@@ -1228,6 +1228,9 @@ async fn assert_pick_beaten(state: &LibraryState, person: &Caller, id: &str) {
     let beaten = hold.beaten_by.unwrap();
     assert_eq!(beaten.by.id, person.person_id());
     assert_eq!(beaten.channel, "in chat, relayed by research (Juno)");
+    assert_eq!(beaten.channel_code.as_deref(), Some("chat_relay"));
+    let values = json!({"agent":"research","vendor":"Juno"});
+    assert_eq!(serde_json::to_value(beaten.channel_values).unwrap(), values);
 }
 
 async fn not_me_latest(

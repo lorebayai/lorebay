@@ -1,7 +1,4 @@
-import { host } from "@host";
-
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
-import { webAddress } from "../../server/address";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { signInAction } from "../actions/sign-in";
@@ -14,9 +11,14 @@ import {
   releasedEntryAddress,
   signUpDrawn,
 } from "../auth/account-entry";
-import { returnAddress, returnPath } from "../auth/auth-action";
+import {
+  isExportDownloadAddress,
+  returnAddress,
+  returnPath,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -24,7 +26,7 @@ import {
 import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("sign_in");
 
 function exportAsking(
   query: URLSearchParams,
@@ -35,8 +37,7 @@ function exportAsking(
     singleQuery(query, "for") === "export"
   )
     return "again";
-  const downloads = webAddress(host.bases, "/web/exports/").pathname;
-  if (next !== undefined && returnAddress(next).pathname.startsWith(downloads))
+  if (next !== undefined && isExportDownloadAddress(returnAddress(next)))
     return "download";
 }
 
@@ -57,6 +58,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
       action={signInAction.bind(null, next, fresh)}
       entry={{ returnTo: next }}
       forExport={exportAsking(url.searchParams, next)}
+      fresh={fresh}
       methods={methods}
       emailOnly={emailSignInOnly(discovery)}
       providers={providers}

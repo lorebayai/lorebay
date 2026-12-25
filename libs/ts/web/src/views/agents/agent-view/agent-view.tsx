@@ -13,6 +13,7 @@ import {
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { OfflineNotice } from "../../../shell/state-view";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -299,11 +300,7 @@ export function AgentView({
       <Card className={css.rosterCards}>
         <ul>
           {roster.entries
-            .filter(({ name }) =>
-              name
-                .toLocaleLowerCase()
-                .includes(roster.query.trim().toLocaleLowerCase()),
-            )
+            .filter(({ name }) => matchesFoldedText(name, roster.query))
             .map((entry) => (
               <li key={entry.id}>
                 <AgentRow

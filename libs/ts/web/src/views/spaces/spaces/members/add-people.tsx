@@ -1,5 +1,6 @@
 "use client";
 
+import { foldLetters } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -156,12 +157,12 @@ export function AddPeople({
       setActionsTaken((count) => count - 1);
     };
   }, []);
-  const normalized = name.toLocaleLowerCase().trim();
+  const normalized = foldLetters(name).trim();
   const matched = candidates.filter(
     (person) =>
       normalized &&
-      (person.name.toLocaleLowerCase().includes(normalized) ||
-        person.email.toLocaleLowerCase() === normalized),
+      (foldLetters(person.name).includes(normalized) ||
+        foldLetters(person.email) === normalized),
   );
   const selected =
     candidates.find((person) => person.id === id) ??

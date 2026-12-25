@@ -44,6 +44,11 @@ use helpers::{
 mod agent_file_stores;
 #[expect(
     clippy::unwrap_used,
+    reason = "agent status scenario setup and outcome assertions"
+)]
+mod agent_status;
+#[expect(
+    clippy::unwrap_used,
     reason = "change-index scenario setup and outcome assertions"
 )]
 mod catch_up;
@@ -128,6 +133,11 @@ mod space_hold;
     reason = "assertion failures fail the layout scenarios"
 )]
 mod space_layout;
+#[expect(
+    clippy::unwrap_used,
+    reason = "assertion failures fail the leave scenarios"
+)]
+mod space_leave;
 mod task_claims;
 #[expect(
     clippy::unwrap_used,
@@ -153,6 +163,11 @@ mod tenants;
 mod text_ceilings;
 mod transactions;
 mod vendors;
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
+mod view_choices;
 
 fn assert_result_text_guards() {
     assert!(matches!(

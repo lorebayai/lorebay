@@ -47,6 +47,8 @@ export const knowledgeProvenance = z.object({
   approved_by: named.nullable(),
   at: time,
   channel: z.string().nullable(),
+  channel_code: z.string().nullable(),
+  channel_values: z.record(z.string(), z.unknown()),
   mark: z.string().nullable(),
 });
 

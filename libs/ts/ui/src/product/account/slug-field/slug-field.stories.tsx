@@ -104,7 +104,7 @@ function Organization({
             defaultDraft={defaultDraft}
             label="Address"
             className={styles.address}
-            addressOwner="Rowanfield's"
+            addressOwner="Rowanfield"
             hint="Old links keep working, and nobody else can take the old address."
             renderLayout={({ inputId, field, save }) => (
               <>
@@ -176,7 +176,6 @@ function Phone({ defaultDraft }: { defaultDraft?: string }) {
             defaultValue={world.me.personal}
             defaultDraft={defaultDraft}
             label="Username"
-            addressOwner="Your"
             hint="Old links keep working, and nobody else can take the old username. Your tokens, webhooks, and agents keep working."
             renderLayout={({ inputId, field, save }) => (
               <>
@@ -203,7 +202,7 @@ const meta = {
     defaultValue: world.org.slug,
     label: "Address",
     prefix: "lorebay.example.com/",
-    addressOwner: "Rowanfield's",
+    addressOwner: "Rowanfield",
     hint: "Old links keep working, and nobody else can take the old address.",
   },
 } satisfies Meta<typeof SlugField>;
@@ -300,7 +299,11 @@ export const Saved: Story = {
       expect(save).not.toHaveAttribute("aria-disabled", "true"),
     );
     await userEvent.click(save);
-    await canvas.findByText(/Saved\. Rowanfield/);
+    await canvas.findByText(
+      (_, element) =>
+        element?.getAttribute("role") === "status" &&
+        /^Saved\. Rowanfield's address is /.test(element.textContent),
+    );
   },
 };
 export const CheckFailed: Story = {
@@ -347,7 +350,7 @@ const usernameInput = (
     <FieldLabel>Username</FieldLabel>
     <SlugInput prefix="lorebay.example.com/" defaultValue="elena-ortiz" />
     <FieldDescription>
-      Use 3 to 63 lowercase letters, numbers or hyphens.
+      Use 1 to 63 lowercase letters, numbers or hyphens.
     </FieldDescription>
   </Field>
 );
@@ -363,4 +366,13 @@ export const RightToLeft: Story = {
 export const InAFormRightToLeft: Story = {
   globals: { direction: "rtl" },
   render: () => usernameInput,
+};
+export const RepairAddress: Story = {
+  render: () => <Organization {...callbacks} defaultDraft="Großbäckerei" />,
+  play: async ({ canvas }) => {
+    const button = await canvas.findByRole("button", {
+      name: /Use grossbackerei/u,
+    });
+    await expect(button).toBeVisible();
+  },
 };

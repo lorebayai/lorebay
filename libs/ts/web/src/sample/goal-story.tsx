@@ -52,6 +52,7 @@ import {
   type GoalListGoal,
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { goalGateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { englishTranslator } from "./translator";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
   elapsedDays,
@@ -1152,7 +1153,7 @@ function GoalRecordStory({
           ...new Set([visible.owner, ...members.map(({ name }) => name)]),
         ],
         onAdd: (gate) => {
-          const words = goalGateWords(gate);
+          const words = goalGateWords(englishTranslator, gate);
           if (record)
             termsOwner?.act(record.href, { kind: "add-gate", gate: words });
           else

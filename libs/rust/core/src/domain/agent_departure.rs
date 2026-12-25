@@ -162,7 +162,7 @@ pub async fn readable_agent_departure(
                 .map(|item| require_stored_id(&item.space_id))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let roles = super::space_access::roles_in_spaces(
-                handle.transaction(),
+                handle,
                 caller,
                 &spaces.into_iter().collect::<Vec<_>>(),
             )
@@ -836,7 +836,7 @@ pub(super) async fn end_sponsored_work_in_spaces(
     };
     let spaces = member_spaces(&members);
     let in_scope = |space, agent| pairs.contains(&(space, agent));
-    let locked = (person.id, None);
+    let locked = (person.id, None, &[][..]);
     lock_sponsor_work(transaction, (&spaces, &agents), &[], locked, in_scope).await?;
     let rows = departure_rows_in_spaces(
         transaction,
@@ -927,7 +927,7 @@ async fn locked_sponsored_rows(
         transaction,
         (&spaces, &agents),
         &member_ids,
-        (require_stored_id(person)?, None),
+        (require_stored_id(person)?, None, &[]),
         |_, _| true,
     )
     .await?;
@@ -1291,7 +1291,7 @@ impl SpaceDeparture {
             .await?;
         let pursuits = &self.rows.pursuits;
         let requests = &self.rows.requests;
-        let goals = lock_departure_goals(tx, &self.rows.tasks, pursuits, requests).await?;
+        let goals = lock_departure_goals(tx, &self.rows.tasks, pursuits, requests, &[]).await?;
         let goal_reasons = goal_cancel_reasons(tx, &self.rows.tasks, &goals).await?;
         for task in &self.rows.tasks {
             if task.planner_person_id.is_some()
@@ -1334,7 +1334,7 @@ impl SpaceDeparture {
         Ok(())
     }
 
-    pub async fn preview(&self, write: &Write<'_>) -> anyhow::Result<ArchivePreview> {
+    pub async fn preview(&self, write: &Write<'_>, space: Uuid) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
         let counts = self.rows.counts();
         let mut requests = self
@@ -1365,11 +1365,17 @@ impl SpaceDeparture {
                 }
             }
         }
+        let goals_frozen = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .count_active_in_space(space)
+            .await?;
         Ok(ArchivePreview {
             agents_disconnected: self.rows.members.len() as u64,
             tasks_canceled: counts.working_tasks,
             planned_tasks_returned: counts.planned_assignments,
             requests_withdrawn: requests,
+            goals_frozen,
         })
     }
 
@@ -1437,7 +1443,8 @@ impl DepartureRows {
 
     fn retain_locked(&mut self, locked: &BTreeSet<Uuid>) {
         self.requests.retain(|row| {
-            row.from_task_id.is_some()
+            row.from_task_id
+                .is_some_and(|id| self.tasks.iter().any(|task| task.id == id))
                 || row.kind == "agent_join"
                 || row.space_id.is_some_and(|id| locked.contains(&id))
         });
@@ -1608,17 +1615,22 @@ async fn locked_departure_rows(
     let DepartureRows {
         tasks, pursuits, ..
     } = &after_members;
-    lock_departure_goals(transaction, tasks, pursuits, &[]).await?;
+    lock_departure_goals(transaction, tasks, pursuits, &[], &[]).await?;
+    let task_ids: BTreeSet<_> = after_members
+        .tasks
+        .iter()
+        .map(|row| row.id)
+        .chain(
+            after_members
+                .requests
+                .iter()
+                .filter_map(|row| row.from_task_id),
+        )
+        .collect();
     TaskRepository::builder()
         .connection(transaction)
         .build()
-        .lock_ids(
-            &after_members
-                .tasks
-                .iter()
-                .map(|row| row.id)
-                .collect::<Vec<_>>(),
-        )
+        .lock_ids(&task_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let mut after_tasks = departure_rows(transaction, tenant, input).await?;
     after_tasks.retain_locked(&locked);
@@ -1742,17 +1754,14 @@ async fn record_departure_flags(
         .await?;
     let episodes = task_episodes(write.transaction(), tasks).await?;
     let empty = HoldEpisodes::default();
-    let timers = (write.task_timers().claim_lease, write.task_timers().lapse);
+    let settings = write.task_settings();
+    let (lapse, stalled_after) = (settings.lapse, settings.stalled_after);
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let before = flags(
-                before,
-                now,
-                pause,
-                task_claim(before, now, pause, timers.1)?,
-            );
-            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers.1)?);
+            let at = (now, stalled_after);
+            let before = flags(before, at, pause, task_claim(before, now, pause, lapse)?);
+            let after = flags(&row, at, pause, task_claim(&row, now, pause, lapse)?);
             record_flag_change(
                 write,
                 tenant,
@@ -1875,7 +1884,8 @@ async fn departure_requests(
         .await?;
     // Requests attached to selected tasks and pending joins are already scoped by ID.
     requests.retain(|row| {
-        row.from_task_id.is_some()
+        row.from_task_id
+            .is_some_and(|id| tasks.iter().any(|task| task.id == id))
             || row.kind == "agent_join"
             || row.space_id.is_none()
             || row
@@ -1927,12 +1937,13 @@ async fn wake_health(write: &Write<'_>, goals: &[Uuid], now: DateTime<Utc>) -> R
         .await
 }
 
-/// Locks the goals of planned tasks, pursuits and open confirmations in one pass, in ID order.
+/// Locks the goals of planned tasks, pursuits, open confirmations and `owned` in one ID-ordered pass.
 async fn lock_departure_goals(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
     pursuits: &[space_goal_pursuit::Model],
     requests: &[space_person_request::Model],
+    owned: &[Uuid],
 ) -> Result<Vec<space_goal::Model>, DbErr> {
     let goal_ids = tasks
         .iter()
@@ -1940,6 +1951,7 @@ async fn lock_departure_goals(
         .filter_map(|task| task.goal_id)
         .chain(pursuits.iter().map(|row| row.goal_id))
         .chain(requests.iter().filter_map(|row| row.goal_id))
+        .chain(owned.iter().copied())
         .collect::<BTreeSet<_>>();
     GoalRepository::builder()
         .connection(transaction)
@@ -2069,21 +2081,28 @@ pub(super) async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
-    (person, approved): (Uuid, Option<Uuid>),
+    (person, approved, owned): (Uuid, Option<Uuid>, &[Uuid]),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope).await?;
     let (waiting, _) = departing_requests(transaction, spaces, person).await?;
+    let before_tasks =
+        departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
     let task_ids = tasks
         .iter()
         .map(|row| row.id)
-        .chain(waiting.iter().filter_map(|row| row.from_task_id))
+        .chain(
+            waiting
+                .iter()
+                .chain(&before_tasks)
+                .filter_map(|row| row.from_task_id),
+        )
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
     let pursuits = current_pursuits(transaction, (scope, agents), in_scope).await?;
-    lock_departure_goals(transaction, &tasks, &pursuits, &[]).await?;
+    lock_departure_goals(transaction, &tasks, &pursuits, &waiting, owned).await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()

@@ -619,24 +619,8 @@ pub async fn join_agent_in_namespace(
     let path = format!("/api/v1/namespaces/{namespace}/spaces/{space}/join");
     let body = json!({"name":name,"code":prompt["join_code"]});
     let joined = server
-        .json(
-            Method::POST,
-            &path,
-            body.clone(),
-            tokens["access_token"].as_str(),
-        )
+        .json(Method::POST, &path, body, tokens["access_token"].as_str())
         .await;
-    let joined = if joined.status() == StatusCode::CONFLICT {
-        assert_eq!(
-            joined.json::<Value>().await.unwrap()["code"],
-            "agent.name_taken"
-        );
-        server
-            .json(Method::POST, &path, body, tokens["access_token"].as_str())
-            .await
-    } else {
-        joined
-    };
     if joined.status() == StatusCode::ACCEPTED {
         let waiting: Value = joined.json().await.unwrap();
         confirm_agent_join(server, person, &waiting).await;

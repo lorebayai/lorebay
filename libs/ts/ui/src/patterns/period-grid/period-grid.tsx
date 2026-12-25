@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -14,6 +15,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import type { Translate } from "../../../messages";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { StateChip, type StateChipTone } from "../../primitives/state-chip";
@@ -67,33 +70,45 @@ export interface PeriodGridLabels {
   empty: string;
 }
 
-export const periodGridLabels: PeriodGridLabels = {
-  checks: {
-    passed: "Passed",
-    says: "Claimed pass",
-    failed: "Failed",
-    unchecked: "Not checked",
-    missing: "Update missing",
-  },
-  weeks: {
-    held: "Held",
-    failed: "Failed",
-    open: "Open",
-    missing: "Update missing",
-  },
-  week: (week) => `Week of ${week}`,
-  checkInWeek: (check, week) => `${check} · week of ${week}`,
-  passed: (passed, total, current) =>
-    `${String(passed)} of ${String(total)} checks${current ? " so far" : ""}`,
-  noUpdate: (agent) => `No update from ${agent || "the agent"}`,
-  current: "This week",
-  showEarlier: (weeks) =>
-    `Show ${String(weeks)} earlier ${weeks === 1 ? "week" : "weeks"}`,
-  hideEarlier: "Show fewer",
-  caption: "Each week and its checks",
-  columns: { week: "Week", state: "State" },
-  empty: "No periods yet.",
-};
+export function periodGridLabels(t: Translate): PeriodGridLabels {
+  return {
+    checks: {
+      passed: t("ui.patterns.periodGrid.checkPassed"),
+      says: t("ui.patterns.periodGrid.checkSays"),
+      failed: t("ui.patterns.periodGrid.checkFailed"),
+      unchecked: t("ui.patterns.periodGrid.checkUnchecked"),
+      missing: t("ui.patterns.periodGrid.checkMissing"),
+    },
+    weeks: {
+      held: t("ui.patterns.periodGrid.weekHeld"),
+      failed: t("ui.patterns.periodGrid.weekFailed"),
+      open: t("ui.patterns.periodGrid.weekOpen"),
+      missing: t("ui.patterns.periodGrid.weekMissing"),
+    },
+    week: (week) => t("ui.patterns.periodGrid.week", { week }),
+    checkInWeek: (check, week) =>
+      t("ui.patterns.periodGrid.checkInWeek", { check, week }),
+    passed: (passed, total, current) =>
+      current
+        ? t("ui.patterns.periodGrid.passedSoFar", { passed, total })
+        : t("ui.patterns.periodGrid.passed", { passed, total }),
+    noUpdate: (agent) =>
+      agent
+        ? t("ui.patterns.periodGrid.noUpdate", {
+            agent: `\u2068${agent}\u2069`,
+          })
+        : t("ui.patterns.periodGrid.noUpdateAgent"),
+    current: t("ui.patterns.periodGrid.current"),
+    showEarlier: (weeks) => t("ui.patterns.periodGrid.showEarlier", { weeks }),
+    hideEarlier: t("ui.patterns.periodGrid.hideEarlier"),
+    caption: t("ui.patterns.periodGrid.caption"),
+    columns: {
+      week: t("ui.patterns.periodGrid.weekColumn"),
+      state: t("ui.patterns.periodGrid.stateColumn"),
+    },
+    empty: t("ui.patterns.periodGrid.empty"),
+  };
+}
 
 export interface PeriodGridWeek {
   id: string;
@@ -425,6 +440,8 @@ function WeekList({
   text,
 }: WeeksProps &
   Pick<PeriodGridWeeksProps, "agent" | "renderWeekState"> & { limit: number }) {
+  const t = useTranslations();
+  const { list } = useFormats();
   function row(week: PeriodGridWeek) {
     const states = checks.map(({ id }) => statusOf(week, id));
     const passed = states.filter((state) => state === "passed").length;
@@ -448,12 +465,15 @@ function WeekList({
             <span
               className={styles.pips}
               role="img"
-              aria-label={checks
-                .map(
-                  ({ id, label }) =>
-                    `${label}: ${text.checks[statusOf(week, id)]}`,
-                )
-                .join(", ")}
+              aria-label={list(
+                checks.map(({ id, label }) =>
+                  t("ui.patterns.periodGrid.checkState", {
+                    label,
+                    state: text.checks[statusOf(week, id)],
+                  }),
+                ),
+                "comma",
+              )}
             >
               {checks.map(({ id }) => (
                 <span key={id} aria-hidden="true">
@@ -518,7 +538,8 @@ export function PeriodGrid({
   className,
   ...props
 }: PeriodGridProps) {
-  const text = { ...periodGridLabels, ...labels };
+  const t = useTranslations();
+  const text: PeriodGridLabels = { ...periodGridLabels(t), ...labels };
   const figureClass = cx(styles.figure, className);
   const hasPeriods =
     props.variant === "table"

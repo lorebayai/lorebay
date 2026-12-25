@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import {
   GripVertical,
   LayoutGrid,
@@ -282,6 +283,7 @@ export function WidgetGrid({
   const galleryEpoch = transaction.current;
   const phone = variant === "phone" || (compactOnNarrow && compactGrid);
   const t = useTranslations();
+  const { list, number } = useFormats();
   const text = { ...widgetGridLabels(t, context, spaceName), ...labels };
   const definitionFor = (id: string) =>
     Object.hasOwn(widgets, id) ? widgets[id] : undefined;
@@ -475,7 +477,10 @@ export function WidgetGrid({
     editBase.current = value;
     setDraft(value);
     say(
-      `Editing the layout. ${String(visible.length)} widgets. Space on a handle lifts a widget.`,
+      t("ui.patterns.widgetGrid.editingAnnouncement", {
+        count: visible.length,
+        formatted: number(visible.length, { useGrouping: false }),
+      }),
     );
   }
 
@@ -516,8 +521,12 @@ export function WidgetGrid({
       exit();
       say(
         home
-          ? "Home saved."
-          : `Saved. Everyone in ${spaceName ?? "this space"} sees this layout.`,
+          ? t("ui.patterns.widgetGrid.homeSaved")
+          : spaceName === undefined
+            ? t("ui.patterns.widgetGrid.savedForThisSpace")
+            : t("ui.patterns.widgetGrid.savedForSpace", {
+                space: `\u2068${spaceName}\u2069`,
+              }),
       );
       if (!home) notify(text.savedForEveryone);
     } catch {
@@ -563,7 +572,13 @@ export function WidgetGrid({
     motion.enter(next.key);
     updateItems([...liveValue.current.items, next]);
     say(
-      `${widget.title} added, ${String(liveValue.current.items.length)} of ${String(liveValue.current.items.length)}`,
+      t("ui.patterns.widgetGrid.addedAt", {
+        widget: widget.title,
+        position: number(liveValue.current.items.length, {
+          useGrouping: false,
+        }),
+        count: number(liveValue.current.items.length, { useGrouping: false }),
+      }),
     );
     notify(text.added(widget.title), () => {
       if (epoch === transaction.current) remove(next.key, false);
@@ -588,7 +603,10 @@ export function WidgetGrid({
     motion.capture();
     update({ ...liveValue.current, items, templateId: id });
     say(
-      `${home ? "Home" : "The Overview"} is set to ${template.name}. Save to keep it.`,
+      t("ui.patterns.widgetGrid.templateApplied", {
+        context,
+        template: `\u2068${template.name}\u2069`,
+      }),
     );
   }
 
@@ -656,7 +674,7 @@ export function WidgetGrid({
     }
     updateItems(items.filter((entry) => entry.key !== key));
     if (!withUndo) return;
-    say(`${name} removed. Undo is in the message at the bottom.`);
+    say(t("ui.patterns.widgetGrid.removedWithUndo", { widget: name }));
     notify(text.removed(name, editing), () => {
       const current = liveValue.current.items;
       if (
@@ -683,7 +701,7 @@ export function WidgetGrid({
         current.filter((entry) => entry.item.key !== key),
       );
       updateItems(next);
-      say(`${name} is back`);
+      say(t("ui.patterns.widgetGrid.restored", { widget: name }));
     });
   }
 
@@ -697,7 +715,11 @@ export function WidgetGrid({
     const to = items.findIndex((entry) => entry.key === target.key);
     updateItems(moveWidget(items, from, to));
     say(
-      `${titleOf(item)}, moved to ${String(visible.indexOf(target) + 1)} of ${String(visible.length)}`,
+      t("ui.patterns.widgetGrid.dragMovedTo", {
+        widget: titleOf(item),
+        position: number(visible.indexOf(target) + 1, { useGrouping: false }),
+        count: number(visible.length, { useGrouping: false }),
+      }),
     );
   }
 
@@ -741,7 +763,7 @@ export function WidgetGrid({
       if (document.activeElement?.matches(":focus-visible") !== true)
         motion.capture();
       changeItem(item.key, { size: next });
-      say(`${name}, size ${next}`);
+      say(t("ui.patterns.widgetGrid.resized", { widget: name, size: next }));
     }
 
     const frameProps: BoardFrameProps = {
@@ -842,7 +864,18 @@ export function WidgetGrid({
                 if (!canUpdateLayout()) return;
                 changeItem(item.key, { scope });
                 say(
-                  `${name} shows ${scope.length ? scope.map((id) => spaces.find((space) => space.id === id)?.label ?? id).join(", ") : "every space"}`,
+                  t("ui.patterns.widgetGrid.showsScope", {
+                    widget: name,
+                    scope: scope.length
+                      ? list(
+                          scope.map(
+                            (id) =>
+                              `\u2068${spaces.find((space) => space.id === id)?.label ?? id}\u2069`,
+                          ),
+                          "comma",
+                        )
+                      : t("ui.patterns.widgetGrid.everySpace"),
+                  }),
                 );
               }}
               onRemove={(pointer) => {
@@ -968,7 +1001,7 @@ export function WidgetGrid({
               onClick={() => {
                 if (!canUpdateLayout()) return;
                 exit();
-                say("Changes discarded.");
+                say(t("ui.patterns.widgetGrid.changesDiscarded"));
               }}
             >
               {text.cancel}
@@ -1090,7 +1123,7 @@ export function WidgetGrid({
         )}
       </div>
       <VisuallyHidden id={`${id}-reorder`}>
-        Space lifts it. Arrow keys move it. Space drops it. Escape cancels.
+        {t("ui.patterns.widgetGrid.reorderInstructions")}
       </VisuallyHidden>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       <ToastRegion

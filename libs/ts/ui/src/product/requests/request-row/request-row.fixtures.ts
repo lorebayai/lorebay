@@ -114,5 +114,9 @@ export const worstQuestion: StoryRequest = {
 };
 
 export function answerOptionsFor(request: StoryRequest): AnswerOption[] {
-  return request.options.map((label) => ({ id: label, label }));
+  return request.options.map((label) => ({
+    id: label,
+    label,
+    ...(label === ownAnswer ? { own: true as const } : {}),
+  }));
 }

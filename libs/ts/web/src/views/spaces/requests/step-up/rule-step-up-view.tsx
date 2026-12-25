@@ -6,7 +6,7 @@ import { Card } from "@lorebay/ui/card";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef } from "react";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { OfflineNotice } from "../../../../shell/state-view";
@@ -33,7 +33,13 @@ import ruleCss from "./rule-step-up.module.css";
 type FocusTarget = {
   changeId: string;
   target:
-    "confirm" | "password" | "receipt" | "continue" | "decline" | "refusal";
+    | "confirm"
+    | "password"
+    | "receipt"
+    | "continue"
+    | "decline"
+    | "refusal"
+    | "settled";
 };
 
 export type RuleStepUpViewProps = {
@@ -80,8 +86,10 @@ export function RuleStepUpView({
   onDismiss,
 }: RuleStepUpViewProps) {
   const t = useTranslations();
+  const idBase = useId();
   const actionSize = phone ? "touch" : "lg";
   const cardElements = useRef(new Map<string, HTMLElement>());
+  const refreshNotice = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<FocusTarget | null>(null);
   const previousNeedsPassword = useRef<Record<string, boolean>>({});
   const previousKinds = useRef<Record<string, string>>({});
@@ -130,6 +138,8 @@ export function RuleStepUpView({
       element = card.querySelector<HTMLElement>("[role='status']");
     } else if (request.target === "refusal") {
       element = card.querySelector<HTMLElement>("[data-refusal-notice]");
+    } else if (request.target === "settled") {
+      element = card.querySelector<HTMLElement>("[data-settled-line]");
     } else if (request.target === "continue") {
       element = card.querySelector<HTMLButtonElement>("[data-continue-action]");
     } else {
@@ -138,12 +148,25 @@ export function RuleStepUpView({
     if (element) {
       element.focus();
       pendingFocus.current = null;
+    } else if (
+      request.target === "settled" &&
+      !cards[request.changeId]?.pending
+    ) {
+      pendingFocus.current = null;
     }
   });
 
+  useEffect(() => {
+    if (!refreshFailed) return;
+    pendingFocus.current = null;
+    refreshNotice.current?.focus();
+  }, [refreshFailed]);
+
   const allDecided =
     model.changes.length > 0 &&
-    model.changes.every((change) => change.kind === "decided");
+    model.changes.every(
+      (change) => change.kind === "decided" || change.kind === "not_rule",
+    );
   const askerName = model.asker.name;
   const title = t("web.requests.stepUp.titleMultiple", {
     count: Math.max(1, model.changes.length),
@@ -226,9 +249,15 @@ export function RuleStepUpView({
         </OfflineNotice>
       )}
       {refreshFailed && (
-        <Notice tone="warning" role="status">
-          {t("web.requests.stepUp.recordedRefreshFailed")}
-        </Notice>
+        <div
+          ref={refreshNotice}
+          className={ruleCss.refreshNotice}
+          tabIndex={-1}
+        >
+          <Notice tone="warning" role="status">
+            {t("web.requests.stepUp.recordedRefreshFailed")}
+          </Notice>
+        </div>
       )}
       {model.status === "withdrawn" && (
         <Notice tone="stale" title={t("web.requests.stepUp.withdrawnTitle")}>
@@ -273,6 +302,23 @@ export function RuleStepUpView({
             );
           }
 
+          if (change.kind === "not_rule") {
+            return (
+              <Card
+                key={change.id}
+                ref={bindCard(change.id)}
+                className={ruleCss.card}
+              >
+                <h2 className={ruleCss.cardTitle} dir="auto">
+                  {isolateValues(change.title)}
+                </h2>
+                <p className={css.next} data-settled-line="" tabIndex={-1}>
+                  {t("web.requests.stepUp.notRule")}
+                </p>
+              </Card>
+            );
+          }
+
           if (change.kind === "unlisted_open") {
             return (
               <Card
@@ -283,17 +329,22 @@ export function RuleStepUpView({
                 <h2 className={ruleCss.cardTitle} dir="auto">
                   {isolateValues(change.title)}
                 </h2>
-                <p className={css.next}>{t("web.requests.stepUp.readOnly")}</p>
+                {!refreshFailed && (
+                  <p className={css.next} data-settled-line="" tabIndex={-1}>
+                    {t("web.requests.stepUp.readOnly")}
+                  </p>
+                )}
               </Card>
             );
           }
 
+          const titleId = `${idBase}-title-${change.id}`;
+          const sectionId = `${idBase}-evidence-${change.id}`;
           const refusal = card.refusal;
           const isPasswordRefusal =
             refusal?.code === "step_up.password_mismatch";
           const isLocked = refusal?.code === "sign_in.locked";
           const mayAct =
-            !refreshFailed &&
             model.status === "pending" &&
             (change.canApprove || change.canDecline);
           const canConfirm = change.canApprove && !change.outdated;
@@ -305,7 +356,7 @@ export function RuleStepUpView({
               ref={bindCard(change.id)}
               className={ruleCss.card}
             >
-              <h2 className={ruleCss.cardTitle} dir="auto">
+              <h2 id={titleId} className={ruleCss.cardTitle} dir="auto">
                 {isolateValues(change.title)}
               </h2>
               {change.rationale && (
@@ -319,8 +370,10 @@ export function RuleStepUpView({
                 </figure>
               )}
               <section
+                id={sectionId}
                 className={css.evidence}
                 aria-label={t("web.requests.stepUp.evidenceLabel")}
+                aria-labelledby={`${sectionId} ${titleId}`}
               >
                 <FrameWebBase.Provider value={webBase}>
                   <KnowledgeProposal
@@ -357,8 +410,10 @@ export function RuleStepUpView({
                   </Notice>
                 </div>
               )}
-              {!mayAct ? (
-                <p className={css.next}>{t("web.requests.stepUp.readOnly")}</p>
+              {refreshFailed ? null : !mayAct ? (
+                <p className={css.next} data-settled-line="" tabIndex={-1}>
+                  {t("web.requests.stepUp.readOnly")}
+                </p>
               ) : card.mode === "declining" ? (
                 <ReasonForm
                   form={{
@@ -377,6 +432,10 @@ export function RuleStepUpView({
                     onClearDeclineError(change.id);
                   }}
                   send={(reason, value) => {
+                    pendingFocus.current = {
+                      changeId: change.id,
+                      target: "settled",
+                    };
                     onDecline(change, reason, value);
                   }}
                   cancel={() => {
@@ -393,6 +452,10 @@ export function RuleStepUpView({
                   onSubmit={(event) => {
                     event.preventDefault();
                     if (disabled) return;
+                    pendingFocus.current = {
+                      changeId: change.id,
+                      target: "settled",
+                    };
                     onApprove(change);
                   }}
                 >
@@ -464,8 +527,14 @@ export function RuleStepUpView({
                       focusableWhenDisabled
                       data-decline-action=""
                       onClick={() => {
-                        if (change.isReversal) onDismiss(change);
-                        else onOpenDecline(change.id);
+                        if (disabled) return;
+                        if (change.isReversal) {
+                          pendingFocus.current = {
+                            changeId: change.id,
+                            target: "settled",
+                          };
+                          onDismiss(change);
+                        } else onOpenDecline(change.id);
                       }}
                     >
                       {change.isReversal

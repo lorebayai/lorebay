@@ -52,6 +52,8 @@ export interface OidcCallback {
   state: string;
   cookies: SessionCookies;
   freshChallenge?: string;
+  error?: string;
+  errorDescription?: string;
 }
 
 type RunSignUpForm = {
@@ -167,7 +169,13 @@ export type SecondStepAnswer =
 export interface WebAuth {
   /** Starts sign-in with the chosen method. */
   signIn(form: SignInForm): Promise<AuthAnswer>;
-  /** Exchanges the authorization code in the browser that started OIDC sign-in. */
+  /**
+   * Exchanges the authorization code in the browser that started OIDC sign-in.
+   * - `code` and `state` are empty strings when absent from the callback.
+   * - Match `state` before reading `error`.
+   * - Answer `sign_in.not_finished` when both or neither of `code` and `error` are present, or when `error` is unknown.
+   * - `errorDescription` is the provider's text; read it only to pick a code and never put it in a refusal's sentence.
+   */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
   /**
    * Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address.

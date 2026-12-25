@@ -3,9 +3,12 @@ import "server-only";
 import {
   cookieMaxAge,
   deviceCookie,
+  isSessionCookie,
   sessionCookie,
   type CookieChange,
 } from "../session-cookie";
+
+export { isSessionCookie };
 
 /** A named case the journeys run against a host adapter. */
 export interface ConformanceCase {
@@ -19,15 +22,6 @@ export function check(
   rationale: string,
 ): asserts condition {
   if (!condition) throw new Error(rationale);
-}
-
-/** Matches the unchunked session cookie or a numbered session chunk. */
-export function isSessionCookie(name: string): boolean {
-  return (
-    name === sessionCookie ||
-    (name.startsWith(`${sessionCookie}.`) &&
-      /^\d+$/.test(name.slice(sessionCookie.length + 1)))
-  );
 }
 
 /** Recognizes host-only cookie attributes on writes and clears. */

@@ -23,6 +23,7 @@ mod body_errors;
 mod filters;
 mod idempotency;
 mod knowledge;
+mod links;
 mod others_work;
 mod people;
 mod person_requests;
@@ -3004,7 +3005,7 @@ async fn start_task_says_which_ids_to_pass_when_session_id_is_missing() {
 }
 
 #[tokio::test]
-async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
+async fn keyed_join_returns_same_link_when_name_is_taken() {
     let server = Server::start().await;
     let person = server.tokens().await;
     create_space(&server, &person, "Team").await;
@@ -3019,24 +3020,21 @@ async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
     let client = server.register_client("Echo").await;
     let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
     let k1 = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let error = call_error(
-            &server,
-            &second,
-            "join_space",
-            json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
-        )
-        .await;
-        assert_eq!(error["code"], "agent.name_taken");
-    }
-    let k2 = Uuid::now_v7().to_string();
     let first_wait = call(
         &server,
         &second,
         "join_space",
-        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
     )
     .await;
+    let repeated_key = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+    )
+    .await;
+    let k2 = Uuid::now_v7().to_string();
     let second_wait = call(
         &server,
         &second,
@@ -3044,12 +3042,23 @@ async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
         json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
     )
     .await;
-    for answer in [&first_wait, &second_wait] {
+    for answer in [&first_wait, &repeated_key, &second_wait] {
         assert_eq!(answer["outcome"], "waiting");
         assert_eq!(answer["waiting_on"], TEST_USERNAME);
         assert!(answer["short_link"].as_str().unwrap().contains("/c/"));
     }
+    assert_eq!(repeated_key["short_link"], first_wait["short_link"]);
     assert_eq!(second_wait["short_link"], first_wait["short_link"]);
+    confirm_agent_join(&server, &person, &first_wait).await;
+    let after_confirm = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+    )
+    .await;
+    assert_eq!(after_confirm["outcome"], "done", "{after_confirm}");
+    assert_eq!(after_confirm["join"], "joined", "{after_confirm}");
 }
 
 #[tokio::test]
@@ -3069,13 +3078,8 @@ async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name
     let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
     let join =
         |key: &str| json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": key});
-    let refused = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let error = call_error(&server, &second, "join_space", join(&refused)).await;
-        assert_eq!(error["code"], "agent.name_taken");
-    }
-    let next = Uuid::now_v7().to_string();
-    let waiting = call(&server, &second, "join_space", join(&next)).await;
+    let key = Uuid::now_v7().to_string();
+    let waiting = call(&server, &second, "join_space", join(&key)).await;
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
     confirm_agent_join(&server, &person, &waiting).await;
     assert_eq!(named_agent_id(&server, &second).await, id);

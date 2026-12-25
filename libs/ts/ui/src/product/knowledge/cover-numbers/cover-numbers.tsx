@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { FactList, type Fact } from "../../shared/fact-list";
 import styles from "./cover-numbers.module.css";
 
@@ -35,14 +37,26 @@ export function CoverNumbers({
   daily,
   phone,
 }: CoverNumbersProps) {
-  const facts: Fact[] = [{ label: "Entries", value: entries }];
-  if (fresh) facts.push({ label: "New", value: fresh });
+  const t = useTranslations();
+  const formats = useFormats();
+  const facts: Fact[] = [
+    {
+      label: t("ui.knowledge.coverNumbers.entries"),
+      value: formats.number(entries),
+    },
+  ];
+  if (fresh) {
+    facts.push({
+      label: t("ui.knowledge.coverNumbers.new"),
+      value: formats.number(fresh),
+    });
+  }
   if (daily) {
     facts.push({
-      label: phone ? "Agent reads" : "Agent reads, 14 days",
-      value: daily
-        .reduce((total, count) => total + count, 0)
-        .toLocaleString("en-US"),
+      label: phone
+        ? t("ui.knowledge.coverNumbers.agentReads")
+        : t("ui.knowledge.coverNumbers.agentReads14Days"),
+      value: formats.number(daily.reduce((total, count) => total + count, 0)),
       figure: <DailyBars counts={daily} variant={phone ? "phone" : "cover"} />,
     });
   }

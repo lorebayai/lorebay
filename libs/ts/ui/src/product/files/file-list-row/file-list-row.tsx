@@ -30,7 +30,7 @@ export function FileStatus({
   return (
     <span
       className={css.mark}
-      data-mark={tone ?? children}
+      data-mark={tone}
       data-warning={warning || undefined}
     >
       <i aria-hidden="true" />
@@ -72,6 +72,7 @@ export function FileListRow({
   const words = useId();
   const facts = useId();
   const menu = useRef<HTMLButtonElement>(null);
+  const hasMeta = Boolean(reviewAge || mark);
   const more = action && (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
@@ -93,6 +94,7 @@ export function FileListRow({
       </MenuContent>
     </Menu>
   );
+  const hasTrailing = hasMeta || Boolean(!secondaryLink && more);
   return (
     <li
       className={css.item}
@@ -108,7 +110,7 @@ export function FileListRow({
           type="button"
           className={css.open}
           data-open-file={id}
-          aria-labelledby={`${words} ${facts}`}
+          aria-labelledby={hasMeta ? `${words} ${facts}` : words}
           aria-keyshortcuts={action ? "Shift+F10" : undefined}
           onClick={onOpen}
           onKeyDown={(event) => {
@@ -142,17 +144,21 @@ export function FileListRow({
             {description}
           </InlineOverflow>
         </span>
-        <div className={css.trailing}>
-          <span className={css.meta} id={facts}>
-            {reviewAge && <small>{reviewAge}</small>}
-            {mark && (
-              <FileStatus warning={Boolean(warning)} tone={markTone}>
-                {mark}
-              </FileStatus>
+        {hasTrailing && (
+          <div className={css.trailing}>
+            {hasMeta && (
+              <span className={css.meta} id={facts}>
+                {reviewAge && <small>{reviewAge}</small>}
+                {mark && (
+                  <FileStatus warning={Boolean(warning)} tone={markTone}>
+                    {mark}
+                  </FileStatus>
+                )}
+              </span>
             )}
-          </span>
-          {!secondaryLink && more}
-        </div>
+            {!secondaryLink && more}
+          </div>
+        )}
       </div>
       {secondaryLink && (
         <div className={css.actions}>

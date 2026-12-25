@@ -1,6 +1,7 @@
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";
@@ -37,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("knowledge");
 
 type Params = { namespace: string; space: string; path?: string[] };
 type Search = {
@@ -288,7 +291,7 @@ async function KnowledgePage({
     space,
   );
 
-  const locale = await getLocale();
+  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   const readOnly = space.state === "archived" || space.held === true;
   const personalContext:
     { sessionKey: string; access: PersonalContextAccess } | undefined =
@@ -299,7 +302,9 @@ async function KnowledgePage({
             space.role === "viewer"
               ? {
                   kind: "read",
-                  reason: `Viewer in ${space.name} · set by ${space.name}. You can only read Personal context.`,
+                  reason: t("web.library.client.viewerReason", {
+                    space: `\u2068${space.name}\u2069`,
+                  }),
                 }
               : readOnly
                 ? {
@@ -307,7 +312,7 @@ async function KnowledgePage({
                     // The server refuses an archived space's writes before a hold's.
                     reason:
                       (space.state !== "archived" && space.hold?.sentence) ||
-                      "This space is read-only.",
+                      t("web.library.client.readOnly"),
                   }
                 : { kind: "write" },
         }
@@ -357,6 +362,6 @@ async function KnowledgePage({
 }
 
 export default withAreas(
-  ["agents", "comments", "knowledge", "requests", "spaces"],
+  ["agents", "comments", "knowledge", "web.library", "requests", "spaces"],
   KnowledgePage,
 );

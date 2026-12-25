@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
@@ -53,6 +54,7 @@ export function SpaceRecord({
   onNavigate?: (href: string) => void;
   origin: RefObject<HTMLElement | null>;
 }) {
+  const t = useTranslations();
   const privateTeaser = !openHref && space.visibility === "Private";
   const size = phone ? "touch" : "lg";
   const open = openHref && (
@@ -64,7 +66,7 @@ export function SpaceRecord({
         followRouteLink(event, openHref, onNavigate);
       }}
     >
-      Open space
+      {t("web.spaces.spaceRecord.openSpace")}
     </Button>
   );
   const join = canJoin && !space.joined && !space.archived && (
@@ -78,7 +80,9 @@ export function SpaceRecord({
         else onJoin(space);
       }}
     >
-      {privateTeaser ? "Join as Space owner…" : "Join"}
+      {privateTeaser
+        ? t("web.spaces.spaceRecord.joinAsOwnerTrigger")
+        : t("web.spaces.spaceRecord.join")}
     </Button>
   );
   const footer =
@@ -90,7 +94,7 @@ export function SpaceRecord({
           onRestore(space);
         }}
       >
-        Restore
+        {t("web.spaces.spaceRecord.restore")}
       </Button>
     ) : (
       open || join
@@ -114,19 +118,18 @@ export function SpaceRecord({
       {openHref && space.archived && (
         <>
           <ArchiveCredit space={space} />
-          <p>This space is read-only.</p>
+          <p>{t("web.spaces.spaceRecord.readOnly")}</p>
         </>
       )}
       {privateTeaser ? (
-        <p>
-          Private · Only its members and anyone with reach into every space can
-          find it
-        </p>
+        <p>{t("web.spaces.spaceRecord.privateTeaser")}</p>
       ) : (
         <>
           {!space.archived &&
             space.joined &&
-            space.visibility === "Private" && <p>Private</p>}
+            space.visibility === "Private" && (
+              <p>{t("web.spaces.spaceRecord.privateLabel")}</p>
+            )}
           {space.about && <p>{space.about}</p>}
           {openHref && space.joined && (
             <>
@@ -175,6 +178,7 @@ export function OwnerJoin({
   onJoin: (space: Space) => void;
   origin: RefObject<HTMLElement | null>;
 }) {
+  const t = useTranslations();
   return (
     <DirectoryDialog
       lifecycle={lifecycle}
@@ -183,7 +187,10 @@ export function OwnerJoin({
       origin={origin}
       title={
         <span>
-          Join <bdi>{space.name}</bdi> as Space owner?
+          {t.rich("web.spaces.spaceRecord.ownerJoinTitle", {
+            space: space.name,
+            name: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </span>
       }
       footer={
@@ -196,21 +203,23 @@ export function OwnerJoin({
               onJoin(space);
             }}
           >
-            Join as Space owner
+            {t("web.spaces.spaceRecord.ownerJoinConfirm")}
           </Button>
           <Button
             size={phone ? "touch" : "lg"}
             variant="secondary"
             onClick={onClose}
           >
-            Cancel
+            {t("web.spaces.spaceRecord.cancel")}
           </Button>
         </>
       }
     >
       <p>
-        You’ll be able to read and decide in this space. Its Owners and Admins
-        will be told, and {organization}’s audit log will record your join.
+        {t.rich("web.spaces.spaceRecord.ownerJoinBody", {
+          organization,
+          org: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </p>
       <OutcomeLine outcome={outcome} />
     </DirectoryDialog>

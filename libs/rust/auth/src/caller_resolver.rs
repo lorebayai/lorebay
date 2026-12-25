@@ -15,7 +15,7 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Surface};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Surface, unix_millis};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
@@ -571,7 +571,11 @@ impl CallerResolver for SignInResolver {
             let agents = crate::repository::agent::AgentRepository::builder()
                 .connection(tx)
                 .build()
-                .connected_for(tenant.parse()?, person.parse()?)
+                .connected_for(
+                    tenant.parse()?,
+                    person.parse()?,
+                    unix_millis(self.clock.now())?,
+                )
                 .await?;
             // Core owns admission; its public transaction API reads one named agent at a time.
             for agent in agents {
@@ -583,6 +587,26 @@ impl CallerResolver for SignInResolver {
                 }
             }
             Ok(false)
+        })
+    }
+
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<Vec<(Uuid, String)>>> {
+        Box::pin(async move {
+            let agents = crate::repository::agent::AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .connected_tools_for(tenant_id, sponsor_person_id, now.timestamp_millis())
+                .await?;
+            Ok(agents
+                .into_iter()
+                .map(|agent| (agent.id, agent.name))
+                .collect())
         })
     }
 

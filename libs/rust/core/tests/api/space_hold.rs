@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     CreatedTask, Event, LibraryState, NewSpace, SPACE_HOLD_CHANGED, SpaceError, SpaceHoldInput,
-    SpaceHoldScope, TaskTimers, TenantError, change_space_hold, create_space_as_owner, read_space,
-    read_task_by_id,
+    SpaceHoldScope, TaskSettings, TenantError, change_space_hold, create_space_as_owner,
+    read_space, read_task_by_id,
 };
 use lorebay_types::Clock;
 use serde_json::json;
@@ -173,9 +173,9 @@ async fn restart_claims(fixture: &Fixture) -> anyhow::Result<()> {
 fn timed(fixture: &Fixture, clock: &Arc<StepClock>, seconds: u64) -> LibraryState {
     fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(TaskTimers {
+        task_timers: Some(TaskSettings {
             claim_lease: Duration::from_secs(seconds),
-            ..TaskTimers::default()
+            ..TaskSettings::default()
         }),
         ..Gates::default()
     })

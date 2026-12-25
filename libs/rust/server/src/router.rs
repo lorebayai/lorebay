@@ -11,9 +11,9 @@ use axum::routing::any;
 use axum::{Extension, Router};
 use lorebay_auth::{MCP_SURFACE, SecondStepRoute, WEB_API_SURFACE};
 use lorebay_core::{
-    ACHIEVEMENT_REQUESTS_SURFACE, FIGURES_SURFACE, HOME_SURFACE, OVERVIEW_SURFACE, PINS_SURFACE,
-    PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
-    STEP_UP_SURFACE,
+    ACHIEVEMENT_REQUESTS_SURFACE, FIGURES_SURFACE, HOME_SURFACE, LIVE_VIEW_SURFACE,
+    OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE,
+    SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE, STEP_UP_SURFACE,
 };
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_limits, apply_listener,
@@ -155,6 +155,7 @@ pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
     "step-ups",
     "tasks",
     "tokens",
+    "views",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
@@ -241,6 +242,16 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
                 lorebay_web_api::space_layout_routes(),
                 state,
                 OVERVIEW_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate(
+                lorebay_web_api::view_choice_routes(),
+                state,
+                LIVE_VIEW_SURFACE,
                 Some(WEB_API_SURFACE),
             ),
         ))
@@ -398,6 +409,9 @@ const LAYOUT_PATHS: [&str; 4] = [
     "/namespaces/{namespace}/spaces/{space}/template",
 ];
 
+// View choices are Internal-only.
+const VIEW_PATHS: [&str; 1] = ["/namespaces/{namespace}/views/{view}"];
+
 fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut v1 = web_api_routes(state, listener)
         .merge(discovery::routes())
@@ -436,7 +450,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
                 "/namespaces/{namespace}/spaces/{space}/mark-seen",
                 any(fallback::not_found),
             );
-        for path in HOME_PATHS.into_iter().chain(LAYOUT_PATHS) {
+        for path in HOME_PATHS.into_iter().chain(LAYOUT_PATHS).chain(VIEW_PATHS) {
             v1 = v1.route(path, any(fallback::not_found));
         }
     }
@@ -640,6 +654,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         _ => false,
     };
     let home = path.starts_with("/v1/namespaces/") && path.split('/').nth(4) == Some("home");
+    let views = path.starts_with("/v1/namespaces/") && path.split('/').nth(4) == Some("views");
     let layout = path.starts_with("/v1/namespaces/")
         && matches!(path.split('/').nth(4), Some("spaces"))
         && matches!(
@@ -659,6 +674,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
     let private = preview
         || seen_state
         || home
+        || views
         || layout
         || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;

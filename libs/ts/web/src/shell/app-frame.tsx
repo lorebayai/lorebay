@@ -94,7 +94,11 @@ import {
   useMeSheetHistory,
 } from "./me-sheet";
 import { personOrgParts } from "./namespace-name";
-import { isPlainLinkClick, routeIsVisible } from "./route-navigation";
+import {
+  basedRouteHref,
+  isPlainLinkClick,
+  routeIsVisible,
+} from "./route-navigation";
 import { shortcuts } from "./shortcuts";
 
 export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
@@ -1615,6 +1619,11 @@ export function AppFrame({
         shortcuts={availableShortcuts}
         singleKeys={singleKeyShortcuts}
         helpEmail={helpEmail}
+        apiReferenceHref={
+          routeIsVisible({ released, restrictedTo }, "api_reference")
+            ? basedRouteHref(webBase, "api_reference")
+            : undefined
+        }
         refused={singleKeyShortcutsRefused}
         onOpenChange={closeHelp}
         onSingleKeys={

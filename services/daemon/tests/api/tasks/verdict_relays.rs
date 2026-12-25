@@ -8,6 +8,7 @@ use crate::helpers::{
     done_result, join_agent_in_space, list_page, login, namespace_space_path, request, two_people,
 };
 use crate::idempotency;
+use crate::requests::inbox::wait_for_inbox_update;
 use crate::requests::person_requests::helpers::{body, read as read_request, requests_path};
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 
@@ -141,6 +142,9 @@ async fn assert_accept_projection(
     assert_eq!(accepted["review"], "accepted");
     assert_eq!(accepted["verdict"]["by"]["name"], "alice");
     assert_eq!(accepted["verdict"]["channel"], expected_channel);
+    assert_eq!(accepted["verdict"]["channel_code"], "cli_relay");
+    let relayer = json!({"agent": "Moss", "vendor": "Claude"});
+    assert_eq!(accepted["verdict"]["channel_values"], relayer);
     assert_eq!(accepted["verdict"]["relay"]["agent"]["name"], "Moss");
     assert_eq!(accepted["verdict"]["relay"]["sponsor"]["name"], "alice");
     assert_eq!(accepted["verdict"]["relay"]["quote"], ACCEPT_WORDS);
@@ -149,6 +153,8 @@ async fn assert_accept_projection(
     let results = history_verdicts(server, alice, key).await;
     let verdicts = results[0]["verdicts"].as_array().unwrap();
     assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0]["channel_code"], "cli_relay");
+    assert_eq!(verdicts[0]["channel_values"], relayer);
     assert_eq!(verdicts[0]["relay"]["agent"]["name"], "Moss");
     assert_eq!(verdicts[0]["relay"]["sign_in"]["tool"]["name"], "Moss");
     assert_eq!(verdicts[0]["relay"]["vendor"]["name"], "Claude");
@@ -160,6 +166,39 @@ async fn assert_accept_projection(
     assert_eq!(resolved["resolution"]["relay"], verdicts[0]["relay"]);
     assert_eq!(resolved["resolution"]["not_me"]["state"], "available");
     assert_eq!(resolved["resolution"]["not_me"]["mode"], "preview");
+}
+
+#[tokio::test]
+async fn relayed_verdict_names_other_persons_agent_with_its_person() {
+    let (server, alice, harbor, _moss) = relay_setup().await;
+    let bob = login(&server, "bob").await;
+    let bobs_harbor = authorize_claude_agent(&server, &bob, "Harbor").await;
+    let done = finish_for_verdict(&server, &harbor, "Two Harbors", true, None).await;
+    let key = done["key"].as_str().unwrap();
+
+    let args = json!({"task_id":done["task_id"],"version":1,"quote":ACCEPT_WORDS});
+    done_result(call(&server, &bobs_harbor, "accept_task", args).await);
+    let alice_id = read_task(&server, &alice, key).await["person_id"].clone();
+
+    let decided = format!("bob accepted alice's Harbor's result v1 on {key} · Team");
+    assert_update_of_harbor(&server, &bob, &alice_id, &decided).await;
+    let own = format!("bob accepted Harbor's result v1 on {key} · Team");
+    assert_update_of_harbor(&server, &alice, &alice_id, &own).await;
+    server.stop().await;
+}
+
+/// The reader's Inbox holds `line`, about Alice's agent Harbor.
+async fn assert_update_of_harbor(server: &Server, reader: &Value, alice_id: &Value, line: &str) {
+    let bearer = reader["access_token"].as_str().unwrap();
+    let inbox = "/v1/namespaces/team/inbox";
+    let page = wait_for_inbox_update(server, bearer, inbox, |item| item["text"] == line)
+        .await
+        .unwrap();
+    let items = page["items"].as_array().unwrap();
+    let update = items.iter().find(|item| item["text"] == line).unwrap();
+    assert_eq!(update["agent"]["name"], "Harbor");
+    assert_eq!(update["agent"]["sponsor"]["id"], *alice_id);
+    assert_eq!(update["agent"]["sponsor"]["name"], "alice");
 }
 
 #[tokio::test]
@@ -192,6 +231,11 @@ async fn mcp_verdict_relay_table_includes_owners_second_agent_on_first_agents_re
         assert_eq!(
             out["verdict"]["channel"],
             "in chat, relayed by Moss (Claude)"
+        );
+        assert_eq!(out["verdict"]["channel_code"], "chat_relay");
+        assert_eq!(
+            out["verdict"]["channel_values"],
+            json!({"agent": "Moss", "vendor": "Claude"})
         );
         assert_eq!(out["verdict"]["relay"]["agent"]["name"], "Moss");
     }

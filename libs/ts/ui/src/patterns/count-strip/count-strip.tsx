@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { useState } from "react";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { StackedBar, type StackedBarTone } from "../stacked-bar";
@@ -41,8 +42,6 @@ export type CountStripProps = Omit<
   onSelectionChange?: (key: string | null) => void;
 };
 
-const formatter = new Intl.NumberFormat("en-US");
-
 function isCounted(
   item: CountStripItem,
 ): item is CountStripItem & { count: number } {
@@ -62,6 +61,7 @@ export function CountStrip({
   render,
   ...props
 }: CountStripProps) {
+  const { number: formatNumber } = useFormats();
   const [selection, setSelection] = useState(defaultSelectedKey);
   const activeKey = selectedKey === undefined ? selection : selectedKey;
   if (!items.some(({ count }) => count !== undefined && count > 0)) return null;
@@ -83,9 +83,7 @@ export function CountStrip({
     };
     const number =
       count === undefined ? null : (
-        <b>
-          {count > cap ? `${formatter.format(cap)}+` : formatter.format(count)}
-        </b>
+        <b>{count > cap ? `${formatNumber(cap)}+` : formatNumber(count)}</b>
       );
     const children = tile ? (
       <>

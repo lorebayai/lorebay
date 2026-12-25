@@ -181,9 +181,7 @@ export function PersonalNamespaceStory({
             namespace={opening.namespace}
             personal
             organization={session.personalNamespace.name}
-            addressUnavailable={(slug) =>
-              slug === "settings" ? "reserved" : undefined
-            }
+            takenSlugs={new Set<string>()}
             onClose={() => {
               setOpening(undefined);
               setRefused(false);

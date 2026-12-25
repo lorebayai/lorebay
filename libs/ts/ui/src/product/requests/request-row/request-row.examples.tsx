@@ -40,7 +40,6 @@ import { RequestRow } from "./request-row";
 import { RequestRowHeld } from "./request-row-held";
 import {
   answerOptionsFor,
-  ownAnswer,
   storyRequest,
   type StoryRequest,
 } from "./request-row.fixtures";
@@ -199,8 +198,7 @@ function RowAnswerOptions({
       className={styles.choices}
       data-placement={placement}
       data-long={
-        options.some(({ label }) => label !== ownAnswer && label.length > 13) ||
-        undefined
+        options.some(({ own, label }) => !own && label.length > 13) || undefined
       }
       options={placement === "count" ? options.slice(0, 1) : options}
       asker={request.data.asker?.name}

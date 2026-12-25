@@ -239,7 +239,7 @@ fn seal(
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn text<'a>(
+pub(super) fn text<'a>(
     argument: &'a Option<PageArgument>,
     field: &'static str,
 ) -> Result<Option<&'a str>, TaskError> {
@@ -254,7 +254,7 @@ fn text<'a>(
         .ok_or_else(|| invalid(field))
 }
 
-fn number(
+pub(super) fn number(
     argument: Option<&PageArgument>,
     field: &'static str,
     max: u64,

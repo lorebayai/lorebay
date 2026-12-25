@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -21,35 +23,123 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
+import {
+  kindLabel,
+  kindSelectKey,
+  verbLabel,
+  verbSelectKey,
+} from "./inbox-model";
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
-function Sentence({ item }: { item: Activity }) {
-  if (item.text) return item.text;
-  const before =
-    !item.actor || (item.actor === "Lorebay" && !item.verb)
-      ? ""
-      : [item.actor, item.verb].filter(Boolean).join(" ");
-  return (
-    <>
-      {before && `${before} `}
-      <strong>
-        <bdi>{isolateValues(item.object ?? "")}</bdi>
-      </strong>
-      {item.after && ` ${item.after}`}
-    </>
-  );
+function requestObject(t: Translate, item: Activity): string {
+  const req = item.request;
+  if (req?.amount && req.payee) {
+    return t("web.catchUp.inbox.amountToPayee", {
+      amount: req.amount,
+      payee: `\u2068${req.payee}\u2069`,
+    });
+  }
+  if (req?.changes) {
+    return t("web.catchUp.inbox.changesToTarget", {
+      count: req.changes.length,
+      target: `\u2068${req.target.title}\u2069`,
+    });
+  }
+  return item.object ?? "";
 }
 
-const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
-  Result: "See the result",
-  Task: "See the task",
-  Goal: "See the goal",
-  Space: "See the space",
-  Org: "See the members",
-  Knowledge: "See the proposal",
-  Security: "Review sign-ins",
-};
+function Sentence({ item }: { item: Activity }) {
+  const t = useTranslations();
+  if (item.text) return item.text;
+  const act = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const txt = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const obj = () => (
+    <strong>
+      <bdi>{isolateValues(requestObject(t, item))}</bdi>
+    </strong>
+  );
+  const actor = item.actorIsYou
+    ? t("web.catchUp.inbox.you")
+    : (item.actor ?? "");
+  if (item.removedFromSpace && actor) {
+    return t.rich("web.catchUp.inbox.removedFromSpaceSentence", {
+      actor,
+      act,
+      obj,
+    });
+  }
+  if (item.request && actor && !item.receipt) {
+    return t.rich("web.catchUp.inbox.requestSentence", {
+      kind: kindSelectKey(item.request.kind),
+      actor,
+      act,
+      obj,
+    });
+  }
+  if (!item.actor || (item.actor === "Lorebay" && !item.verb)) {
+    return item.after
+      ? t.rich("web.catchUp.inbox.sentenceObjectAfter", {
+          after: item.after,
+          obj,
+        })
+      : t.rich("web.catchUp.inbox.sentenceObject", { obj });
+  }
+  if (item.outcomeVerb && !item.after) {
+    const objectText = requestObject(t, item);
+    return objectText
+      ? t.rich("web.catchUp.inbox.receiptByActor", {
+          actor,
+          verb: verbSelectKey(item.outcomeVerb),
+          text: objectText,
+          act,
+          txt,
+        })
+      : t.rich("web.catchUp.inbox.receiptByActorNoText", {
+          actor,
+          verb: verbSelectKey(item.outcomeVerb),
+          act,
+        });
+  }
+  if (item.outcomeVerb && item.after) {
+    return t.rich("web.catchUp.inbox.sentenceWithOutcomeAfter", {
+      actor,
+      verb: verbSelectKey(item.outcomeVerb),
+      after: item.after,
+      act,
+      obj,
+    });
+  }
+  if (item.verb && item.after) {
+    return t.rich("web.catchUp.inbox.sentenceWithAfter", {
+      actor,
+      verb: item.verb,
+      after: item.after,
+      act,
+      obj,
+    });
+  }
+  return item.verb
+    ? t.rich("web.catchUp.inbox.sentenceWithVerb", {
+        actor,
+        verb: item.verb,
+        act,
+        obj,
+      })
+    : t.rich("web.catchUp.inbox.sentenceObject", { obj });
+}
+
+const openWordKeys = {
+  Result: "web.catchUp.inbox.openResult",
+  Task: "web.catchUp.inbox.openTask",
+  Goal: "web.catchUp.inbox.openGoal",
+  Space: "web.catchUp.inbox.openSpace",
+  Org: "web.catchUp.inbox.openOrg",
+  Knowledge: "web.catchUp.inbox.openKnowledge",
+  Security: "web.catchUp.inbox.openSecurity",
+} as const satisfies Partial<
+  Record<NonNullable<Activity["kind"]>, Parameters<Translate>[0]>
+>;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -120,21 +210,50 @@ export function ActivityRow({
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
 }) {
+  const t = useTranslations();
   const time = readTime(item.minutes);
   const spaceName = item.space && spaces[item.space]?.name;
   const otherSpace =
     !item.spaceInText && spaceName !== item.object && spaceName;
   // The server sends the note as one string of values.
-  const subline = [...item.note.split(" · "), otherSpace].filter(Boolean);
+  const actor = item.actorIsYou
+    ? t("web.catchUp.inbox.you")
+    : (item.actor ?? "");
+  const note =
+    item.request && actor && !item.receipt && item.noteKind === "request"
+      ? t("web.catchUp.inbox.requestNote", {
+          kind: kindSelectKey(item.request.kind),
+          actor: `\u2068${actor}\u2069`,
+        })
+      : item.request &&
+          actor &&
+          item.outcomeVerb &&
+          item.noteKind === "resolved"
+        ? t("web.catchUp.inbox.requestResolvedNote", {
+            actor: `\u2068${actor}\u2069`,
+            verb: verbSelectKey(item.outcomeVerb),
+          })
+        : item.note;
+  const subline = [...note.split(" · "), otherSpace].filter(Boolean);
   const hasContext = Boolean(subline.length || item.state);
+  const shownState = item.waiting
+    ? t("web.catchUp.inbox.waitingOnYou")
+    : item.outcomeState
+      ? item.outcomeState.answer
+        ? t("web.catchUp.inbox.outcomePair", {
+            verb: verbLabel(t, item.outcomeState.verb),
+            answer: item.outcomeState.answer,
+          })
+        : verbLabel(t, item.outcomeState.verb)
+      : item.state;
   const words = (
     <VisuallyHidden>
-      {item.kind && `${item.kind} · `}
+      {item.kind && `${kindLabel(t, item.kind)} · `}
       {item.title && item.text && `${item.title} · `}
       <Sentence item={item} />
       {otherSpace && ` · ${otherSpace}`}
-      {item.state && <> · {item.state}</>}
-      {unread && " · Unread"} · {time.label}
+      {shownState && <> · {shownState}</>}
+      {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
     </VisuallyHidden>
   );
   return (
@@ -155,7 +274,9 @@ export function ActivityRow({
       {/* The cut line takes its direction from here, not from a child. */}
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
         <strong>
-          {isolateValues(item.title ?? item.text ?? capital(item.object ?? ""))}
+          {isolateValues(
+            item.title ?? item.text ?? capital(requestObject(t, item)),
+          )}
         </strong>
       </span>
       {error ? (
@@ -176,9 +297,9 @@ export function ActivityRow({
             {item.state && (
               <span
                 className={css.activityState}
-                data-waiting={item.state === "Waiting on you" || undefined}
+                data-waiting={item.waiting || undefined}
               >
-                {item.state}
+                {shownState}
               </span>
             )}
           </span>
@@ -227,16 +348,20 @@ export function ActivityRow({
           className={css.allUndo}
           variant="ghost"
           size="sm"
-          aria-label={`Undo ${item.id}`}
+          aria-label={t("web.catchUp.inbox.undoItem", { id: item.id })}
           onClick={undo}
         >
-          Undo
+          {t("web.catchUp.inbox.undo")}
         </Button>
       )}
       {mark && item.updateId && !isOpenRequest(item) && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
-          label={unread ? "Mark as read" : "Mark as unread"}
+          label={
+            unread
+              ? t("web.catchUp.inbox.markAsRead")
+              : t("web.catchUp.inbox.markAsUnread")
+          }
           className={css.activityRead}
           disabled={readPending.has(`read:${item.updateId}`)}
           onClick={() => {
@@ -350,15 +475,18 @@ export function ActivityDetail({
   navigation: RouteNavigation;
   receipt?: ReactNode;
 }) {
+  const t = useTranslations();
   const time = readTime(item.minutes);
   const base = useContext(FrameWebBase);
   const href = allowedRouteHref(base, navigation, item.href, undefined, {
     spaceId: item.space,
   });
   const destination =
-    item.kind === "Space" && item.verb === "removed you from"
-      ? "See your spaces"
-      : (item.kind && openWords[item.kind]) || "Open";
+    item.kind === "Space" && item.removedFromSpace
+      ? t("web.catchUp.inbox.seeYourSpaces")
+      : item.kind && item.kind in openWordKeys
+        ? t(openWordKeys[item.kind as keyof typeof openWordKeys])
+        : t("web.catchUp.inbox.open");
   const open = href && (
     <Button
       render={<a href={href} />}
@@ -377,7 +505,9 @@ export function ActivityDetail({
       disabled={readAction.disabled}
       onClick={readAction.toggle}
     >
-      {readAction.unread ? "Mark as read" : "Mark as unread"}
+      {readAction.unread
+        ? t("web.catchUp.inbox.markAsRead")
+        : t("web.catchUp.inbox.markAsUnread")}
     </Button>
   );
   const footer =
@@ -423,7 +553,7 @@ export function ActivityDetail({
         {item.kind && (
           <span className={css.activityKind}>
             <Icon icon={kindIcons[item.kind]} />
-            {item.kind}
+            {kindLabel(t, item.kind)}
           </span>
         )}
         <time dateTime={time.dateTime}>{time.label}</time>
@@ -439,7 +569,7 @@ export function ActivityDetail({
       {item.kind === "Result"
         ? (item.object || item.result || href) && (
             <ResultCard
-              name={capital(item.object ?? "")}
+              name={capital(requestObject(t, item))}
               {...item.result}
               href={href}
               onNavigate={navigation.onNavigate}
@@ -454,7 +584,9 @@ export function ActivityDetail({
                 </span>
               )}
               <span className={css.objectWords}>
-                <strong>{isolateValues(capital(item.object ?? ""))}</strong>
+                <strong>
+                  {isolateValues(capital(requestObject(t, item)))}
+                </strong>
                 {(item.fact || space) && (
                   <span>
                     {item.fact}

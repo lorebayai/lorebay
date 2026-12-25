@@ -119,7 +119,10 @@ export function auditTarget(target: AuditTarget) {
   }
 }
 
-export function auditChoices(events: readonly AuditEvent[]) {
+export function auditChoices(
+  events: readonly AuditEvent[],
+  compare: (a: string, b: string) => number,
+) {
   const people = new Map<string, string>();
   const kinds = new Map<string, string>();
   for (const event of events) {
@@ -130,7 +133,7 @@ export function auditChoices(events: readonly AuditEvent[]) {
   }
   const choices = (labels: ReadonlyMap<string, string>) =>
     Array.from(labels, ([value, label]) => ({ value, label })).sort((a, b) =>
-      a.label.localeCompare(b.label),
+      compare(a.label, b.label),
     );
   return { who: choices(people), what: choices(kinds) };
 }

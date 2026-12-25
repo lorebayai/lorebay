@@ -26,7 +26,9 @@ import {
 import { withAreas } from "../messages";
 import { SecondStepClient } from "./second-step-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("sign_in_second_step");
 
 const Page = withAuthPageRetry(async function SecondStepPage() {
   const access = await gate("second_step");

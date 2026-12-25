@@ -1145,14 +1145,6 @@ async fn verify_alpha_reconnect_after_link_sweep(
     let recon_bearer = reconnect_tokens["access_token"]
         .as_str()
         .context("recon bearer")?;
-    join_team_space(
-        auth,
-        recon_bearer,
-        &seed.prompt,
-        "Alpha",
-        StatusCode::CONFLICT,
-    )
-    .await?;
     let waiting = join_team_space(
         auth,
         recon_bearer,

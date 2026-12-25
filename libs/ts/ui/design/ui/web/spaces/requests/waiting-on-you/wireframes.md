@@ -27,9 +27,22 @@ Stories in Storybook
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
 - Question · no target
+- Question on a finished task
+- Question on a finished task · phone
 - Approval
 - Approval · nothing left to change
 - You can also decide
+
+## Question on a finished task
+
+A question asked on a task that finished Done stays in Other requests, marked
+"Task finished" on the row and in the pane header. It no longer blocks the
+task. The person can answer it as usual or dismiss it with one tap via Dismiss.
+
+Stories in Storybook
+
+- Question on a finished task
+- Question on a finished task · phone
 
 ## The full review in the pane
 
@@ -159,9 +172,9 @@ with an address short enough to type there, and to copy. It shows no
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next
-step: go back to Claude Code and say you're signed in, paste the message again
-in a new Codex chat, go back to Antigravity and say what you want to work on
-(with nothing to paste), or paste the prompt into any other tool. Under every
+step: go back to Claude Code or Antigravity and say what you want to work on
+(with nothing to paste), paste the message again in a new Codex chat, or paste
+the prompt into any other tool. Under every
 connected line, a quiet row holds Connect another tool, which shows the tool
 choice in place, and for Claude Code also Copy the message again. While Lorebay hasn't heard
 from Claude Code's or Codex's plugin, the card then holds the

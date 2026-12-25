@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -96,20 +97,6 @@ export type AnswerCardLabels = {
   approvalTerms: (payee: string, period: string) => string;
   openProposal: string;
   proposalHint: (previousDeadline: string) => string;
-};
-
-const answerCardLabels: AnswerCardLabels = {
-  why: "Why",
-  meanwhile: "Meanwhile",
-  deadline: "Deadline",
-  checks: "Checks",
-  newRule: "New",
-  addsCheck: "Adds",
-  rationale: "says why",
-  approvalTerms: (payee, period) => `to ${payee} · for ${period}`,
-  openProposal: "Open the proposal",
-  proposalHint: (previousDeadline) =>
-    `Approve it or keep ${previousDeadline} on the proposal.`,
 };
 
 export type AnswerCardProps = Omit<PartProps<"article">, "children"> & {
@@ -324,7 +311,22 @@ export function AnswerCardContent({
   decisionOutlet,
   ...props
 }: AnswerCardProps & { decisionOutlet?: DecisionOutlet }) {
-  const labels = { ...answerCardLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: AnswerCardLabels = {
+    why: t("ui.requests.answerCard.why"),
+    meanwhile: t("ui.requests.answerCard.meanwhile"),
+    deadline: t("ui.requests.answerCard.deadline"),
+    checks: t("ui.requests.answerCard.checks"),
+    newRule: t("ui.requests.answerCard.newRule"),
+    addsCheck: t("ui.requests.answerCard.addsCheck"),
+    rationale: t("ui.requests.answerCard.rationale"),
+    approvalTerms: (payee, period) =>
+      t("ui.requests.answerCard.approvalTerms", { payee, period }),
+    openProposal: t("ui.requests.answerCard.openProposal"),
+    proposalHint: (previousDeadline) =>
+      t("ui.requests.answerCard.proposalHint", { previousDeadline }),
+    ...labelOverrides,
+  };
   const scope = useRef<HTMLDivElement>(null);
   const heading = useId();
   const target = <Target space={request.space} target={request.target} />;

@@ -1,12 +1,15 @@
+import { useTranslations } from "#translator";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { Request } from "../../../spaces/requests/request";
+import { requestWords } from "./inbox-model";
 import css from "./inbox-view.module.css";
 
 export function LoadingRows({ rows }: { rows: readonly Request[] }) {
+  const t = useTranslations();
   return (
     <div className={css.index} role="status" aria-busy="true">
-      <VisuallyHidden>Loading the Inbox…</VisuallyHidden>
+      <VisuallyHidden>{t("web.catchUp.inbox.loading")}</VisuallyHidden>
       {[true, false].map((blocking) => (
         <div className={css.group} key={String(blocking)}>
           <h2 aria-hidden="true">
@@ -21,8 +24,11 @@ export function LoadingRows({ rows }: { rows: readonly Request[] }) {
                   <Skeleton className={css.loadingMeta} />
                   <Skeleton render={<strong />} className={css.loadingTitle}>
                     {row.changes
-                      ? `${String(row.changes.length)} changes · 0 of ${String(row.changes.length)} viewed`
-                      : `“${row.question}”`}
+                      ? t("web.catchUp.inbox.changesViewed", {
+                          count: row.changes.length,
+                          viewed: 0,
+                        })
+                      : requestWords(t, row)}
                   </Skeleton>
                   <Skeleton className={css.loadingQuiet} />
                 </div>
@@ -35,9 +41,10 @@ export function LoadingRows({ rows }: { rows: readonly Request[] }) {
 }
 
 export function LoadingActivity() {
+  const t = useTranslations();
   return (
     <div role="status" aria-busy="true">
-      <VisuallyHidden>Loading the Inbox…</VisuallyHidden>
+      <VisuallyHidden>{t("web.catchUp.inbox.loading")}</VisuallyHidden>
       {[0, 1, 2].map((index) => (
         <div key={index} className={css.activityRow} aria-hidden="true">
           <Skeleton

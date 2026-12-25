@@ -10,7 +10,9 @@ import { AuthLinkNotice, withAuthPageRetry } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { NewPasswordClient } from "./new-password-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("new_password");
 
 const Page = withAuthPageRetry(async function NewPasswordPage() {
   const access = await gate("new_password");
@@ -24,6 +26,7 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
       recovery={{
         forgotPasswordHref: entryAddress("forgot_password"),
         newerEmail: mode === "hosted",
+        webBase: host.bases.web,
       }}
     />
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Inbox } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -151,6 +152,7 @@ function compareRecords(
   a: WaitingOnYouRecord,
   b: WaitingOnYouRecord,
   order: WaitingOnYouOrder,
+  compare: (first: string, second: string) => number,
 ) {
   const blocking =
     Number(b.request.blocking ?? false) - Number(a.request.blocking ?? false);
@@ -159,7 +161,7 @@ function compareRecords(
     case "oldest":
       return b.ageMinutes - a.ageMinutes;
     case "space":
-      return a.space.name.localeCompare(b.space.name);
+      return compare(a.space.name, b.space.name);
     case "kind":
       return kinds.indexOf(a.request.kind) - kinds.indexOf(b.request.kind);
     default:
@@ -266,6 +268,7 @@ export function WaitingOnYou({
   cardClassName,
   ...frameProps
 }: WaitingOnYouProps) {
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const [filter, setFilter] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReadonlyMap<string, Progress>>(
@@ -305,7 +308,7 @@ export function WaitingOnYou({
   const activeFilter = !isPhone && matching ? filter : null;
   const filtered = scoped
     .filter((record) => matches(record, activeFilter))
-    .sort((a, b) => compareRecords(a, b, activeOrder));
+    .sort((a, b) => compareRecords(a, b, activeOrder, format.compare));
   const heldRows = filtered
     .filter(({ id }) => progress.get(id)?.state === "held")
     .slice(0, limits[size]);

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbBackend, IntoActiveModel, Set,
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
 use super::control_operations::{self, Prepared};
+use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
@@ -31,8 +32,7 @@ use super::request_ask::{
 };
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
-    RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_channel,
-    relay_context,
+    RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
 };
 use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::short_links::request_short_link;
@@ -434,13 +434,13 @@ async fn non_web_join_waiting_line(
         None => member.agent_name.clone().unwrap_or_default(),
     };
     super::agent_members::pending_waiting_line(
-        write.transaction(),
+        (write.transaction(), write.handle().catalogs()),
         &caller.tenant_id,
-        &agent_name,
-        &space.name,
+        (&agent_name, &space.name),
         member.id,
     )
     .await
+    .map(|line| line.english())
     .map_err(map_agent_membership_error)
 }
 
@@ -513,7 +513,7 @@ async fn closed_join_message(
             "declined"
         },
         decision_name(write, row).await?,
-        decision_channel(row),
+        DecisionChannel::of_request(row).message().english(),
         row.decided_at.map(english_clock).unwrap_or_default(),
         decision_outcome(row)
     ))
@@ -842,21 +842,67 @@ pub(super) async fn withdraw_tasks_requests(
             Ok((task.id, now))
         })
         .collect::<Result<HashMap<_, _>, PersonRequestError>>()?;
+    let finished_ids: BTreeSet<Uuid> = tasks
+        .iter()
+        .filter(|task| task.state == "done")
+        .map(|task| task.id)
+        .collect();
     let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
     take_back_task_request_holds(write, &mut rows, |row| {
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
     .await?;
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
         return Ok(());
     }
     withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+}
+
+async fn clear_finished_questions(
+    write: &mut Write<'_>,
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Result<(), PersonRequestError> {
+    let cleared = keep_finished_questions(rows, finished_ids);
+    if !cleared.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_blocking(&cleared)
+            .await?;
+    }
+    Ok(())
+}
+
+fn keep_finished_questions(
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Vec<Uuid> {
+    let mut cleared = Vec::new();
+    rows.retain(|row| {
+        let keep = row.kind == "question"
+            && row.status == "pending"
+            && row.host_kind.is_none()
+            && row
+                .from_task_id
+                .is_some_and(|id| finished_ids.contains(&id));
+        if keep && row.blocking {
+            cleared.push(row.id);
+        }
+        !keep
+    });
+    cleared
 }
 
 async fn take_back_task_request_holds(
@@ -933,6 +979,9 @@ pub(super) async fn stale_task_requests(
         .build()
         .pending_task(task.id, task.result_revision, false)
         .await?;
+    if task.state == "done" {
+        rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
+    }
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
     take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
@@ -1318,8 +1367,14 @@ async fn decision_words(
         let act = (quote, relay_act(operation));
         relay_context(write, caller, RelayTarget::Request(row), act).await?
     };
+    let allow_dismiss = operation == WriteOperation::DeclineRequest
+        && row.kind == "question"
+        && (row.from_task_deleted
+            || request_task(write, row)
+                .await?
+                .is_some_and(|task| task.state == "done"));
     let mut cleaner = TextSanitizer::new();
-    clean_decision(caller, row, operation, input, &mut cleaner)?;
+    clean_decision(caller, row, (operation, allow_dismiss), input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
@@ -1474,7 +1529,7 @@ async fn validate_decider(
             let detail = match &words.link {
                 Some(link) => format!(
                     "{prefix} It waits on {name}, so {name} {} at {link}.",
-                    act.does()
+                    act.does(target)
                 ),
                 None => format!("{prefix} It waits on {name}."),
             };
@@ -1490,12 +1545,12 @@ async fn validate_decider(
 fn clean_decision(
     caller: &Caller,
     row: &space_person_request::Model,
-    operation: WriteOperation,
+    (operation, allow_dismiss): (WriteOperation, bool),
     input: &mut RequestAnswer,
     cleaner: &mut TextSanitizer,
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
-    if (answer && row.kind != "question") || (!answer && row.kind != "approval") {
+    if (answer && row.kind != "question") || (!answer && row.kind != "approval" && !allow_dismiss) {
         return Err(kind_refusal(caller, row));
     }
     let key = request_label(row);
@@ -1623,10 +1678,11 @@ async fn check_state(
                 Some("approve_request") => "approved",
                 Some("accept_task") => "accepted",
                 Some("return_task") => "returned",
+                Some("decline_request") if row.kind == "question" => "dismissed",
                 _ => "declined",
             },
             decision_name(write, row).await?,
-            decided_channel_words(write, row).await?,
+            row_channel(write, row).await?.message().english(),
             row.decided_at.map(english_clock).unwrap_or_default(),
             decision_outcome(row)
         )));
@@ -1655,16 +1711,16 @@ fn server_approved_words(row: &space_person_request::Model) -> String {
     .english()
 }
 
-/// The row's decision channel in words, naming the agent that relayed it.
-async fn decided_channel_words(
+/// The row's decision channel, naming the agent that relayed it.
+async fn row_channel(
     write: &Write<'_>,
     row: &space_person_request::Model,
-) -> Result<String, PersonRequestError> {
+) -> Result<DecisionChannel, PersonRequestError> {
     let Some(decision) = row
         .decision_id
         .filter(|_| row.decided_channel.as_deref() == Some("relay"))
     else {
-        return Ok(decision_channel(row));
+        return Ok(DecisionChannel::of_request(row));
     };
     let relay = RequestRelayRepository::builder()
         .connection(write.transaction())
@@ -1673,7 +1729,10 @@ async fn decided_channel_words(
         .await?
         .ok_or_else(|| anyhow::anyhow!("Missing decision relay"))?;
     let agents = agent_names(write.transaction(), &[relay.space_id]).await?;
-    Ok(relay_channel(&relay, &agent_name(&agents, relay.agent_id)?))
+    Ok(DecisionChannel::relayed(
+        &relay,
+        &agent_name(&agents, relay.agent_id)?,
+    ))
 }
 
 fn relay_act(operation: WriteOperation) -> RelayAct {
@@ -1682,29 +1741,6 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
         WriteOperation::ApproveRequest => RelayAct::ApproveRequest,
         _ => RelayAct::DeclineRequest,
     }
-}
-
-pub(super) fn format_channel(
-    channel: Option<&str>,
-    device: Option<&str>,
-    tool: Option<&str>,
-) -> String {
-    match channel {
-        Some("web") => "on the web".into(),
-        Some("step_up") => match tool {
-            Some(tool) => format!("on the step-up page, opened from {tool}"),
-            None => "on the step-up page".into(),
-        },
-        _ => device.map_or_else(|| "CLI".into(), |device| format!("CLI, {device}")),
-    }
-}
-
-pub(super) fn decision_channel(row: &space_person_request::Model) -> String {
-    format_channel(
-        row.decided_channel.as_deref(),
-        row.decided_device.as_deref(),
-        row.decided_tool.as_deref(),
-    )
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
@@ -1717,6 +1753,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
             Some("confirm_goal") => "Confirmed".into(),
             Some("not_yet_goal") => "Not yet".into(),
             Some("return_task") => "Returned".into(),
+            Some("decline_request") if row.kind == "question" => "Dismissed".into(),
             _ => "Declined".into(),
         })
 }
@@ -2210,7 +2247,7 @@ async fn hold_pick(
     Ok(())
 }
 
-/// Starts the caller's ten-second hold on a request that has none.
+/// Starts the caller's hold on a request that has none, for as long as it can be undone.
 pub(super) async fn insert_hold(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -2233,14 +2270,14 @@ pub(super) async fn insert_hold(
         option_id,
         decision_id,
         channel: "web".into(),
-        deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
+        deadline_at: (db_now + write.request_settings().undo).fixed_offset(),
         state: "held".into(),
         beaten_by: None,
         beaten_channel: None,
         beaten_at: None,
         created_at: db_now.fixed_offset(),
         app_created_at: stored_time(app_now)?,
-        resume_lease_ms: i64::try_from(write.task_timers().claim_lease.as_millis())
+        resume_lease_ms: i64::try_from(write.task_settings().claim_lease.as_millis())
             .map_err(anyhow::Error::from)?,
         updated_at: now,
     };

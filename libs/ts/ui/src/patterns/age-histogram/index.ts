@@ -1,6 +1,7 @@
 export {
   AgeHistogram,
   ageHistogramLabels,
+  ageHistogramParts,
   ageHistogramTable,
   ageHistogramWords,
   countWaitAges,

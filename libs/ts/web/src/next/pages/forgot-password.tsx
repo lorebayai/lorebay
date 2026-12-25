@@ -19,7 +19,9 @@ import {
 import { withAreas } from "../messages";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("forgot_password");
 
 const Page = withAuthPageRetry(async function ForgotPasswordPage() {
   const discovery = await readAccountDiscovery();
@@ -36,11 +38,11 @@ const Page = withAuthPageRetry(async function ForgotPasswordPage() {
     <ForgotPasswordClient
       action={forgotPasswordAction.bind(null, next)}
       entry={{ returnTo: next }}
-      signInHref={releasedEntryAddress(
-        "sign_in",
-        releasedSurfaces(discovery),
-        next,
-      )}
+      signInHref={
+        access.viewer
+          ? undefined
+          : releasedEntryAddress("sign_in", releasedSurfaces(discovery), next)
+      }
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}
     />

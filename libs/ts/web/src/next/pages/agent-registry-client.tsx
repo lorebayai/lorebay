@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
 import { useContext, useState, type ReactNode } from "react";
@@ -152,7 +153,10 @@ export function AgentRegistryClient({
   );
   const statusDetails = Object.fromEntries(
     roster.items.flatMap((item): [string, RegistryStatusDetail][] => {
-      const who = item.waiting_on_name;
+      const who =
+        item.status === "blocked"
+          ? item.status_task?.key
+          : item.waiting_on_name;
       const since =
         item.status === "quiet" && item.last_write_at
           ? registryAge(item.last_write_at, roster.nowMs)
@@ -163,6 +167,7 @@ export function AgentRegistryClient({
       ];
     }),
   );
+  const format = useFormats();
   const choices = registryPageChoices({
     counts: roster.counts,
     items: roster.items,
@@ -171,6 +176,7 @@ export function AgentRegistryClient({
     peopleById,
     spaces,
     query: shown,
+    compare: format.compare,
   });
   const filters: RegistryFilters = {
     ...(shown.sponsor ? { sponsor: shown.sponsor } : {}),

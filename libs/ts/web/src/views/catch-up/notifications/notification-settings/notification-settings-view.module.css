@@ -28,7 +28,8 @@
 
 .option label,
 .schedule label,
-.schedule > span {
+.schedule > span,
+.schedule > div > span {
   color: var(--color-on-surface);
   font: var(--type-label-md);
 }
@@ -56,11 +57,9 @@
   max-inline-size: 100%;
 }
 
-.fieldError {
-  color: var(--color-danger);
-  font: var(--type-body-sm);
-  flex-basis: 100%;
-  margin: 0;
+.previewRow {
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .saveNotice {
@@ -173,8 +172,9 @@
 
 .sender {
   display: flex;
-  align-items: center;
-  gap: var(--space-sm);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3xs);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   padding: var(--space-sm) var(--space-md);
 }

@@ -23,6 +23,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::{ProblemSettings, apply_problems};
+use lorebay_messages::message;
 use lorebay_problem::ExitCodes;
 use lorebay_server::{AppState, Server, ServerBuilder};
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
@@ -50,6 +51,7 @@ use crate::helpers::{
     observed_library, rollback_library, sign_in_config, sign_in_config_for_namespace,
     users_file_builder, write_users_file,
 };
+use crate::languages::messages;
 use crate::listeners::{configure, serve};
 
 mod person_requests;
@@ -72,12 +74,12 @@ impl HostRequestKind for TestHostJoinKind {
         vec![
             KindDecision {
                 operation: KindOperation::Approve,
-                label: "Approve".to_owned(),
+                label: message!(messages, "ref-approve"),
                 required_parts: Vec::new(),
             },
             KindDecision {
                 operation: KindOperation::Decline,
-                label: "Decline".to_owned(),
+                label: message!(messages, "ref-decline"),
                 required_parts: Vec::new(),
             },
         ]

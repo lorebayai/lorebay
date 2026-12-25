@@ -23,6 +23,7 @@ use crate::domain::person_request_list::{
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link_address};
+use crate::domain::stored::stored_id;
 use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_goal as goal,
@@ -34,6 +35,7 @@ use crate::entity::{
 use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
 use crate::{
     AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState, NamespaceIdentity,
+    qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
@@ -162,6 +164,8 @@ struct Records {
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
     duplicates: HashMap<Uuid, String>,
+    /// The reading person, whose own agents lines name alone.
+    reader: Option<Uuid>,
     words: Words,
 }
 
@@ -283,7 +287,9 @@ impl Records {
                 ),
         )
         .await?;
-        let people = ids("person").chain(rows.clone().filter_map(|row| row.actor_person_id));
+        let people = ids("person")
+            .chain(rows.clone().filter_map(|row| row.actor_person_id))
+            .chain(agents.values().map(|member| member.account_id));
         let delivered = refs("task")
             .filter(|row| row.subkind == "result_delivered")
             .filter_map(|row| row.version_id);
@@ -304,6 +310,7 @@ impl Records {
             agents,
             vendor_marks: load_vendor_marks(access, rows.clone()).await?,
             verdicts: load_verdicts(access, rows.clone()).await?,
+            reader: stored_id(access.caller.person_id()),
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
@@ -327,6 +334,11 @@ impl Records {
         rows.clone()
             .flat_map(scopes)
             .chain(rows.flat_map(actor_scopes))
+            .chain(
+                self.agents
+                    .values()
+                    .map(|member| record_scope(member.account_id)),
+            )
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),
@@ -496,6 +508,18 @@ impl Records {
             .flatten()
     }
 
+    /// An agent as a line names it: with its person to anyone else, while that person has a name.
+    fn agent_for_reader(&self, tenant: Uuid, space: Uuid, id: Uuid) -> Option<String> {
+        let name = self.agent_name(tenant, space, id)?;
+        let sponsor = self.agents.get(&(space, id))?.account_id;
+        Some(self.qualified(&name, self.person(sponsor).as_ref()))
+    }
+
+    fn qualified(&self, agent: &str, person: Option<&FeedPerson>) -> String {
+        let person = person.filter(|person| Some(person.id) != self.reader);
+        qualified_agent_name(agent, person.map(|person| person.name.as_str()))
+    }
+
     fn person(&self, id: Uuid) -> Option<FeedPerson> {
         let row = self.people.get(&id)?;
         self.words
@@ -526,7 +550,7 @@ impl Records {
             "request" => self.request_words(row, &mut record, (removed, settings))?,
             "agent" if !removed => (
                 "people",
-                self.agent_name(row.tenant_id, row.space_id, row.record_id)?,
+                self.agent_for_reader(row.tenant_id, row.space_id, row.record_id)?,
             ),
             "person" if !removed => ("people", self.person(row.record_id)?.name),
             _ => ("people", "Removed".into()),
@@ -755,6 +779,7 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
         "return_task" => "Returned".into(),
+        "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     }
 }
@@ -1016,10 +1041,9 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 .map(|actor| actor.id)
         },
         |lines| {
-            let name = lines[0]
-                .actor
-                .as_ref()
-                .map_or("", |actor| actor.name.as_str());
+            let name = lines[0].actor.as_ref().map_or_else(String::new, |actor| {
+                records.qualified(&actor.name, actor.sponsor.as_ref())
+            });
             let count: usize = lines.iter().map(|line| line.changes.len()).sum();
             let text = format!("{name} · {count} changes");
             vec![combine(lines, text)]

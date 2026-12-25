@@ -1,4 +1,10 @@
 {
+  "downloadStarted": {
+    "title": "Your download has started",
+    "description": "You’re signed in. Your file should start downloading right away.",
+    "continue": "Go to {brand}",
+    "again": "Download again"
+  },
   "linkChange": {
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
@@ -10,5 +16,400 @@
     "continue": "Continue",
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment."
+  },
+  "sessions": {
+    "todayAt": "today at {time}",
+    "yesterdayAt": "yesterday at {time}",
+    "dateAt": "{date} at {time}"
+  },
+  "page": {
+    "loadingPage": "Loading page",
+    "backTo": {
+      "signInAndSecurity": "Back to Sign-in & security",
+      "appearance": "Back to Appearance",
+      "tokens": "Back to Tokens"
+    }
+  },
+  "appearance": {
+    "themes": {
+      "light": "Light",
+      "dark": "Dark",
+      "system": "Match my device"
+    },
+    "saveRefused": "Couldn’t save your appearance. Your previous choices still apply.",
+    "tryAgain": "Try again",
+    "theme": "Theme",
+    "readingAndMotion": "Reading and motion",
+    "motion": "Motion",
+    "lessMotion": "Less motion",
+    "textSize": "Text size",
+    "standard": "Standard",
+    "larger": "Larger",
+    "alwaysUnderlineLinks": "Always underline links",
+    "singleKeyShortcuts": "Single-key shortcuts",
+    "saved": "Appearance saved.",
+    "undo": "Undo"
+  },
+  "security": {
+    "method": {
+      "emailAndPassword": "Email and password"
+    },
+    "actions": {
+      "setPassword": "Set a password",
+      "setPasswordMore": "Set a password…",
+      "changePassword": "Change password",
+      "changePasswordMore": "Change password…",
+      "linkLabel": "Link {name}",
+      "linkMore": "Link…",
+      "unlinkLabel": "Unlink {name}",
+      "unlinkMore": "Unlink…"
+    },
+    "methodStatus": {
+      "changed": "Changed {date}",
+      "set": "Set",
+      "notSet": "Not set",
+      "notLinked": "Not linked"
+    },
+    "waysToSignIn": "Ways to sign in",
+    "twoStep": {
+      "heading": "Two-step sign-in",
+      "requiredBy": "{org} requires two-step sign-in.",
+      "authenticatorApp": "Authenticator app",
+      "onSince": "On since {date}",
+      "off": "Off",
+      "removeMore": "Remove…",
+      "setUpMore": "Set up…",
+      "backupCodes": "Backup codes",
+      "backupCodesLeft": "{count, plural, one {# of {total} left} other {# of {total} left}}",
+      "newCodesMore": "New codes…"
+    },
+    "sessions": {
+      "heading": "Where you’re signed in",
+      "browsersLabel": "Signed-in browsers",
+      "thisBrowser": "This browser",
+      "signedInAt": "Signed in {date}",
+      "signOutBrowserLabel": "Sign out {name}",
+      "signOutMore": "Sign out…",
+      "signOutEverywhereMore": "Sign out everywhere else…",
+      "everyOtherBrowser": "{count, plural, =0 {Every other browser signed in to your account is signed out. Ends your CLI sign-ins.} one {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal token.} other {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal tokens.}}",
+      "agentsStayConnected": "Agents stay connected.",
+      "myAgents": "My agents"
+    },
+    "securityEmails": "Security emails are always sent.",
+    "code": {
+      "label": "Code from your authenticator app",
+      "wrong": "That code didn't work. Check your app and try again.",
+      "verifying": "Checking…",
+      "locked": "Too many tries. Try again later.",
+      "enter": "Enter your code"
+    },
+    "setup": {
+      "title": "Set up two-step sign-in",
+      "recoveryTitle": "Set up a new authenticator",
+      "description": "Step 1 of 2 · Connect your authenticator",
+      "qrLabel": "Authenticator setup QR code",
+      "submit": "Turn on and view codes",
+      "recoverySubmit": "Set up authenticator",
+      "backToSignIn": "Back to sign in",
+      "cancel": "Cancel",
+      "addApp": "Add {brand} to your authenticator app",
+      "openInAuthenticator": "Open in your authenticator",
+      "addManually": "Add {brand} manually using the key below.",
+      "scanQr": "Scan with your authenticator app",
+      "enterKey": "Enter this key",
+      "orEnterKey": "Or enter this key",
+      "copyKey": "Copy setup key",
+      "showQr": "Show the QR code",
+      "scanOtherDevice": "Scan it from another device.",
+      "otherBrowsersNote": "Every other browser signed in to your account is signed out. Next, save 10 backup codes.",
+      "otherBrowsersRecoveryNote": "Every other browser signed in to your account is signed out.",
+      "recoveryLead": "You signed in with a backup code. Set up your authenticator app again to continue.",
+      "backLabel": "Back to Sign-in & security"
+    },
+    "manageCodes": {
+      "removeTitle": "Remove two-step sign-in?",
+      "newTitle": "Make new backup codes?",
+      "removeDescription": "When you sign in, you’ll no longer enter a code from your authenticator app.",
+      "newDescription": "Your unused backup codes will stop working. You’ll see the 10 new codes once.",
+      "removeSummary": "You’ll lose access to these organizations, and your personal tokens there will be held until you set up two-step sign-in again.",
+      "close": "Close",
+      "keepTwoStep": "Keep two-step sign-in",
+      "keepExisting": "Keep existing codes",
+      "removeConfirm": "Remove two-step sign-in",
+      "newConfirm": "Make new backup codes"
+    },
+    "password": {
+      "setTitle": "Set a password",
+      "changeTitle": "Change password",
+      "description": "Every other browser signed in to your account is signed out. Your tokens, CLI sign-ins and agents stay connected.",
+      "setConfirm": "Set password",
+      "keepCurrent": "Keep current sign-in",
+      "newPassword": "New password"
+    },
+    "fresh": {
+      "title": "Sign in again",
+      "codeTitle": "Enter your sign-in code",
+      "endedSetup": "Your session ended. Sign in to continue to two-step setup.",
+      "endedSummary": "Your session ended. Sign in to continue: <summary></summary>.",
+      "description": "Sign in again to continue with this change.",
+      "continueWith": "Continue with <name></name>",
+      "continue": "Continue",
+      "cancel": "Cancel",
+      "changeLabel": "Change",
+      "wayLegend": "Way to sign in",
+      "passwordLabel": "Password",
+      "continueAs": "Continue as <address></address>."
+    },
+    "signOut": {
+      "title": "Sign out everywhere else?",
+      "description": "Every other browser signed in to your account is signed out.",
+      "thisBrowser": "This browser",
+      "staysSignedIn": "Stays signed in",
+      "cliSignIns": "CLI sign-ins",
+      "endEveryDevice": "End on every device",
+      "personalTokens": "Personal tokens",
+      "allTokensEnd": "{count, plural, one {All # end} other {All # end}}",
+      "agents": "Agents",
+      "stayConnected": "Stay connected",
+      "signingOut": "Signing out…",
+      "keepOthers": "Keep other browsers signed in",
+      "confirm": "Sign out everywhere else",
+      "browserTitle": "Sign out <name></name>?",
+      "browserDescription": "That browser will need to sign in again.",
+      "otherBrowsersCli": "Other browsers & CLI",
+      "staySignedIn": "Stay signed in",
+      "keepSignedIn": "Keep signed in",
+      "confirmBrowser": "Sign out browser"
+    },
+    "provider": {
+      "unlinkTitle": "Unlink <name></name>?",
+      "unlinkDescription": "You’ll lose the ability to sign in with <name></name>. Browsers that signed in through <name></name> will be signed out.",
+      "unlinkDescriptionAs": "You’ll lose the ability to sign in with <name></name> as <address></address>. Browsers that signed in through <name></name> will be signed out.",
+      "keepLinked": "Keep <name></name> linked",
+      "unlinkConfirm": "Unlink <name></name>",
+      "linkTitle": "Link <name></name>",
+      "linkDescription": "Continue with <name></name> to add it as a way to sign in to {brand}.",
+      "tryAgainWith": "Try again with <name></name>",
+      "continueWith": "Continue with <name></name>",
+      "refused": "That <name></name> account can't be linked. Try another one."
+    }
+  },
+  "tokens": {
+    "states": {
+      "active": "Active",
+      "expiring": "Expiring",
+      "waiting": "Waiting",
+      "held": "Held",
+      "stopped": "Stopped"
+    },
+    "stateStops": "{state} · Stops {date}",
+    "access": {
+      "read": "Read",
+      "write": "Read and write"
+    },
+    "rowDescription": "{reach}, {access, select, read {read} other {read and write}}",
+    "rowDescriptionReason": "{reach}, {access, select, read {read} other {read and write}} · {reason}",
+    "reference": {
+      "link": "What a token can read and write",
+      "intro": "A token acts in one org, your own or one you’ve joined. You can limit it to one space you’re in.",
+      "read": "Read what you can where the token acts.",
+      "write": "Also do the work, make decisions and comment as you can.",
+      "limit": "To change members, settings, agents, tokens or webhooks, or to export, use your own sign-in.",
+      "example": "Each write and decision names you and the token, for example <example></example>."
+    },
+    "newToken": "New token",
+    "personalTokens": "Personal tokens",
+    "findToken": "Find a token",
+    "emptyTitle": "No personal tokens yet",
+    "emptyLine": "Tokens you create for your scripts appear here.",
+    "noMatch": "No match",
+    "terminals": "Signed in on the command line",
+    "noTerminals": "Terminals appear here when you sign them in to {brand}.",
+    "agentsNote": "Agents don't use personal tokens; each agent signs in as itself.",
+    "myAgents": "My agents",
+    "closeDetails": "Close details",
+    "facts": {
+      "name": "Name",
+      "actsIn": "Acts in",
+      "space": "Space",
+      "can": "Can",
+      "state": "State",
+      "expires": "Expires",
+      "madeIn": "Made in",
+      "token": "Token",
+      "lastUsed": "Last used"
+    },
+    "revokeMore": "Revoke…",
+    "signOutMore": "Sign out…",
+    "revokeTitle": "Revoke <name></name>?",
+    "signOutTitle": "Sign out <name></name>?",
+    "revokeDescription": "This token acts in <reach></reach>. Its next call will be refused.",
+    "signOutDescription": "This terminal acts in <reach></reach>. It will need to sign in again.",
+    "revokeConfirm": "Revoke token",
+    "signOutConfirm": "Sign out terminal",
+    "keepToken": "Keep token",
+    "keepSignedIn": "Keep signed in",
+    "form": {
+      "allSpaces": "All your spaces",
+      "reviewPolicy": "The rules for this token changed. Review its namespace, space, access, and expiry.",
+      "backLabel": "Back to Tokens",
+      "continueToSignIn": "Continue to sign in",
+      "createToken": "Create token",
+      "cancel": "Cancel",
+      "namePlaceholder": "weekly-report",
+      "nameMissing": "Enter a name for this token.",
+      "readDescription": "Read what you can in the chosen space or account.",
+      "writeDescription": "Also do the work, make decisions and comment as you can.",
+      "expiresAfter": "Expires after",
+      "requiresApproval": "This token will wait for a <name></name> admin’s OK."
+    },
+    "fresh": {
+      "unavailable": "Unavailable",
+      "verifyTitle": "Verify your sign-in",
+      "title": "Sign in again",
+      "verifyDescription": "Enter the code from your authenticator app to create this token.",
+      "description": "Confirm it’s you before creating this token.",
+      "verifySubmit": "Verify and create token",
+      "secondStepSubmit": "Continue to second step",
+      "submit": "Sign in and create token",
+      "backToForm": "Back to new token",
+      "codeLabel": "Authenticator code"
+    }
+  },
+  "profile": {
+    "usernameSuggestion": "{rule} Try {suggestion}.",
+    "fields": {
+      "name": "Name",
+      "username": "Username",
+      "email": "Email",
+      "zone": "Time zone"
+    },
+    "editAction": "Edit",
+    "editField": {
+      "name": "Edit name",
+      "username": "Edit username",
+      "email": "Edit email",
+      "zone": "Edit time zone"
+    },
+    "heading": "Your profile",
+    "loading": "Loading profile",
+    "detailsLabel": "Profile details",
+    "changePhoto": "Change photo",
+    "downloadRefusals": {
+      "expiredTitle": "That export has expired",
+      "expiredDetail": "Start a new one in the settings of the organization or space it was for.",
+      "refusedTitle": "That download was refused",
+      "refusedDetail": "The export doesn’t exist, or it isn’t yours.",
+      "voidedTitle": "That export can no longer be downloaded",
+      "voidedDetail": "Content was removed since it was made. Start a new one in the settings of the organization or space it was for."
+    },
+    "pendingEmail": {
+      "expiredBoth": "The links to <current></current> and <next></next> expired. Edit your email to send new ones.",
+      "expiredOne": "The link to <address></address> expired. Edit your email to send a new one.",
+      "pendingBothCurrent": "We sent links to <current></current> and <next></next>. Waiting for the new address.",
+      "pendingBothNew": "We sent links to <current></current> and <next></next>. Waiting for the current address.",
+      "pendingBoth": "We sent links to <current></current> and <next></next>. Waiting for both links.",
+      "pendingOne": "We sent a link to <next></next>. Your email changes once you confirm it."
+    },
+    "zoneOffer": {
+      "title": "Update your time zone?",
+      "description": "Your device uses <zone></zone>.",
+      "update": "Update time zone",
+      "dismiss": "Dismiss"
+    },
+    "export": {
+      "label": "Export",
+      "value": "Your personal spaces",
+      "action": "Export my spaces"
+    },
+    "deleteRow": {
+      "label": "Delete account",
+      "action": "Delete my account…"
+    },
+    "saving": "Saving…",
+    "freshSignIn": {
+      "title": "Confirm it’s you",
+      "submit": "Sign in and delete",
+      "backLabel": "Back to Profile"
+    },
+    "offlineDetail": "Reconnect to load this page.",
+    "editor": {
+      "newEmail": "New email",
+      "invalidName": "Enter a name of 1 to 100 characters.",
+      "usernameRule": "Use 1 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.",
+      "invalidEmail": "Enter a valid email address.",
+      "sameEmail": "Enter a different email address.",
+      "tokens": "tokens",
+      "webhooks": "webhooks",
+      "agents": "agents",
+      "findZone": "Find a time zone",
+      "searchZone": "Search by city or region…",
+      "noZoneMatch": "No time zone matches “<query></query>”.",
+      "usernameDescription": "Old links keep working, and nobody else can take the old username. Your {connections} keep working.",
+      "emailDescriptionBoth": "A link goes to both addresses. Your email changes after both are confirmed.",
+      "emailDescriptionOne": "A link goes to the new address to confirm.",
+      "trySuggestion": "Try <value></value>",
+      "saving": "Saving…",
+      "sendLinks": "Send confirmation links",
+      "sendLink": "Send confirmation link",
+      "save": "Save",
+      "cancel": "Cancel"
+    },
+    "photo": {
+      "title": "Photo",
+      "profilePhoto": "Profile photo",
+      "cropLabel": "Crop your photo",
+      "cropAction": "Crop photo",
+      "saving": "Saving photo…",
+      "remove": "Remove photo",
+      "cancel": "Cancel",
+      "upload": "Choose photo",
+      "replace": "Choose another photo",
+      "clear": "Clear selected photo",
+      "hint": "PNG, JPEG or WebP up to 5 MB.",
+      "dropHint": "Drop your photo here.",
+      "opening": "Opening photo",
+      "openingFile": "Opening {name}",
+      "progress": "Photo upload",
+      "errorTooLarge": "{name} is larger than 5 MB.",
+      "errorNotImage": "{name} is not an image. Choose a PNG, JPEG or WebP.",
+      "errorWrongType": "Choose a PNG, JPEG or WebP for {name}.",
+      "errorUnreadable": "Couldn’t open {name}. Try another photo."
+    },
+    "delete": {
+      "title": "Delete your account for good?",
+      "description": "This happens now and cannot be undone.",
+      "goesHeading": "Goes from your account",
+      "stopsIn": "Stops in {name}",
+      "staysIn": "Stays in {name}",
+      "personalSpaces": "{count, plural, one {# personal space} other {# personal spaces}}",
+      "exportSpaces": "Export my spaces ›",
+      "deleted": "Deleted",
+      "goalsAndFiles": "{goals, plural, one {# goal} other {# goals}} · {files, plural, one {# file} other {# files}}",
+      "personalAccess": "{agents, plural, one {# personal agent} other {# personal agents}} · {tokens, plural, one {# token} other {# tokens}}",
+      "personalAccessWebhooks": "{agents, plural, one {# personal agent} other {# personal agents}} · {tokens, plural, one {# token} other {# tokens}} · {webhooks, plural, one {# webhook} other {# webhooks}}",
+      "inboxAndSettings": "Your Inbox and settings",
+      "orgAgents": "{count, plural, one {# agent} other {# agents}}",
+      "disconnect": "Disconnect",
+      "orgSignIns": "{count, plural, one {# tool sign-in} other {# tool sign-ins}}",
+      "end": "End",
+      "orgTokens": "{count, plural, one {# token} other {# tokens}}",
+      "workingCanceled": "{working} canceled",
+      "requestsWithdrawn": "{count, plural, one {# request} other {# requests}} withdrawn",
+      "workingAndRequests": "{working} canceled · {count, plural, one {# request} other {# requests}} withdrawn",
+      "noOpenWork": "No open work",
+      "losesAgent": "Loses its agent",
+      "plannedTask": "Planned task · {label}",
+      "returnsToPlanned": "Returns to Planned",
+      "yourWork": "Your work",
+      "formerMember": "Shown as a former member’s",
+      "confirmLabel": "Type your email to confirm",
+      "mismatch": "That doesn’t match your email.",
+      "blocked": "Enter your email to delete",
+      "deleting": "Deleting your account…",
+      "continueToSignIn": "Continue to sign in",
+      "confirm": "Delete my account",
+      "cancel": "Keep my account"
+    }
   }
 }

@@ -202,14 +202,19 @@ async fn current_pin(
         return Ok(row);
     }
     let mut name = target.name;
-    if target.kind == PinTargetKind::File {
+    if matches!(target.kind, PinTargetKind::File | PinTargetKind::LiveView) {
         let task = TaskRepository::builder()
             .connection(tx)
             .build()
             .by_id(&target.outer.to_string())
             .await?
             .ok_or(PinError::NotFound)?;
-        name = format!("{}/{name}", format_key(KeyKind::Task, task.number));
+        let key = format_key(KeyKind::Task, task.number);
+        name = if target.kind == PinTargetKind::LiveView {
+            key
+        } else {
+            format!("{key}/{name}")
+        };
     }
     Err(PinError::NotPinned {
         target: name,
@@ -226,6 +231,7 @@ fn record(
     let kind = match row.target_kind.as_str() {
         "entry" => "knowledge",
         "file" | "link" => "file",
+        "live_view" => "task",
         other => other,
     };
     let mut refs = object_refs(kind, row.target_id, Some(row.space_id));

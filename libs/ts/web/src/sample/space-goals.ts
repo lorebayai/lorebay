@@ -173,7 +173,7 @@ const newGoal = fixture(
     due: "Dec 12",
     budget: 400,
     prompt: {
-      text: "Work on Gather Crew customer questions in Crew launch:\nlorebay.example.com/g/3vb8yt6c",
+      text: "Work on G-301 in crew:\nlorebay.example.com/g/3vb8yt6c",
       label: "Copy a prompt for Lark",
     },
     outcome:
@@ -481,8 +481,9 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
   ];
 }
 
-export const goalAddress = (spaceId: string, key: string) =>
-  routePath("goal", { namespace: world.org.slug, space: spaceId, key });
+export function goalAddress(spaceId: string, key: string) {
+  return routePath("goal", { namespace: world.org.slug, space: spaceId, key });
+}
 
 export function listGoalFixtures(
   state: string,

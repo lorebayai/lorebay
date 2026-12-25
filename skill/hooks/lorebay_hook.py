@@ -4295,8 +4295,10 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                     claim = body.get("claim") if isinstance(body.get("claim"), dict) else {}
                     if isinstance(state, str) and state not in HELD_TASK_STATES:
                         pruned.add(task_id)
+                    elif body.get("renewed") is False:
+                        pruned.add(task_id)
                     elif claim.get("lapsed") is True:
-                        # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
+                        # Older servers omit renewed; same-session renewals within 24h return lapsed=false while true appears only for another holder.
                         pruned.add(task_id)
                     elif isinstance(state, str) and state in HELD_TASK_STATES:
                         task_updates[task_id] = {"state": state}
