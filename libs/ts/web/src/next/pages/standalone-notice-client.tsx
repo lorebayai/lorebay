@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 
-export function StartNoticeClient({
+export function StandaloneNoticeClient({
   webBase,
   reader,
   returnPath,

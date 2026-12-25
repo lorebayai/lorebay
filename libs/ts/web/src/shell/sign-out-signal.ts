@@ -213,6 +213,9 @@ export function useSignOutRedirect(
   const [restoring, setRestoring] = useState(
     () => reader !== undefined && latestNavigation().kept === true,
   );
+  const restoringRef = useRef(
+    reader !== undefined && latestNavigation().kept === true,
+  );
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
 
   useSignOutListener(basePath, () => {
@@ -230,6 +233,7 @@ export function useSignOutRedirect(
     checkOnMount: restoring,
     stopped: () => signedOutRef.current,
     onHide: () => {
+      restoringRef.current = true;
       flushSync(() => {
         setRestoring(true);
       });
@@ -248,7 +252,12 @@ export function useSignOutRedirect(
         window.location.replace(new URL(returnPath, new URL(base).origin).href);
         return false;
       }
-      if (response && !isUnansweredStatus(response.status)) {
+      const unanswered =
+        !response ||
+        isUnansweredStatus(response.status) ||
+        (restoringRef.current && response.status === 500);
+      if (!unanswered) {
+        restoringRef.current = false;
         setOffline(false);
         setRestoring(false);
         return true;

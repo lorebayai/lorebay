@@ -22,7 +22,7 @@ import { routeIsVisible } from "../../shell/route-navigation";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { withAreas } from "../messages";
 import { namespaceNotice } from "./notice-namespace";
-import { StartNoticeClient } from "./start-notice-client";
+import { StandaloneNoticeClient } from "./standalone-notice-client";
 
 async function StartPage() {
   const address = await requestAddress();
@@ -91,7 +91,7 @@ async function StartPage() {
         }
       : undefined;
   return (
-    <StartNoticeClient
+    <StandaloneNoticeClient
       webBase={host.bases.web}
       reader={viewer?.userId}
       returnPath={address}
@@ -100,7 +100,7 @@ async function StartPage() {
         slotContext(discovery, null, null, await getLocale()),
       )}
       <LinkNoticeView {...notice} frame="standalone" back={back} />
-    </StartNoticeClient>
+    </StandaloneNoticeClient>
   );
 }
 

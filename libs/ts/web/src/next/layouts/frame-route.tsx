@@ -366,6 +366,7 @@ export default function FrameRoute({
   const [restoring, setRestoring] = useState(
     () => latestNavigation().kept === true,
   );
+  const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
   const ownSignOutRedirected = useRef(false);
   const signInHref = base + routePath("sign_in");
@@ -396,11 +397,17 @@ export default function FrameRoute({
         leaveSignedOut("reload");
         return undefined;
       }
-      const answer =
-        response && !isUnansweredStatus(response.status) ? response : undefined;
+      const unanswered =
+        !response ||
+        isUnansweredStatus(response.status) ||
+        (restoringRef.current && response.status === 500);
+      const answer = unanswered ? undefined : response;
       // Only an answer made for the server shows it's away; none at all may be the network.
       setOffline(answer ? false : response ? "away" : "offline");
-      if (answer) setRestoring(false);
+      if (answer) {
+        restoringRef.current = false;
+        setRestoring(false);
+      }
       return answer;
     },
     [leaveSignedOut],
@@ -439,6 +446,7 @@ export default function FrameRoute({
     checkOnMount: restoring,
     stopped: () => signingOut.current,
     onHide: () => {
+      restoringRef.current = true;
       flushSync(() => {
         setRestoring(true);
       });
