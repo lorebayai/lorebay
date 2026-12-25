@@ -39,5 +39,37 @@
     "tryAgain": "[qaa] Try again",
     "dismiss": "[qaa] Dismiss"
   },
-  "deleted": "[qaa] <v>{name}</v> is deleted."
+  "deleted": "[qaa] <v>{name}</v> is deleted.",
+  "apiReference": {
+    "title": "[qaa] API reference",
+    "back": "[qaa] Back",
+    "baseUrl": "[qaa] Base URL",
+    "copyBaseUrl": "[qaa] Copy base URL",
+    "searchLabel": "[qaa] Search routes",
+    "searchPlaceholder": "[qaa] Search routes…",
+    "clearSearch": "[qaa] Clear search",
+    "loading": "[qaa] Loading API reference…",
+    "emptyTitle": "[qaa] No public routes are listed",
+    "emptyDetail": "[qaa] This server’s public API document doesn’t include any routes yet.",
+    "noMatchesTitle": "[qaa] No routes match this search",
+    "noMatchesDetail": "[qaa] Try a different path, method, or problem code.",
+    "errorTitle": "[qaa] API reference couldn’t load",
+    "errorDetail": "[qaa] The server couldn’t load the public OpenAPI document. Try again in a minute.",
+    "authNone": "[qaa] No sign-in",
+    "authBearer": "[qaa] Bearer token",
+    "authOptional": "[qaa] Optional bearer token",
+    "operationId": "[qaa] Operation ID",
+    "arguments": "[qaa] Arguments",
+    "requestBody": "[qaa] Request body",
+    "answers": "[qaa] Answers",
+    "problems": "[qaa] Problem codes",
+    "types": "[qaa] Types",
+    "columnName": "[qaa] Name",
+    "columnLocation": "[qaa] In",
+    "columnType": "[qaa] Type",
+    "columnDescription": "[qaa] Description",
+    "required": "[qaa] required",
+    "indexLabel": "[qaa] Route groups",
+    "routesLabel": "[qaa] Public routes"
+  }
 }

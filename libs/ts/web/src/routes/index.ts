@@ -167,7 +167,7 @@ const sharedRoutes = {
   api_reference: {
     path: "/docs/api",
     surface: "api_reference",
-    built: false,
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -397,7 +397,15 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["spaces", "knowledge", "requests", "members", "agents", "tenant"],
+    hints: [
+      "spaces",
+      "knowledge",
+      "requests",
+      "members",
+      "agents",
+      "tenant",
+      "inbox",
+    ],
   },
   namespace_settings: {
     path: "/[namespace]/settings",
