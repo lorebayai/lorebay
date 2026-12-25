@@ -416,7 +416,7 @@ async fn get_goal_counts_its_work_by_state() {
         assert_eq!(serde_json::to_value(&read.work.questions).unwrap(), json!([{"id": req.request.details.id, "key": req_key, "title": "Which host?", "short_link": link}]));
         let g1_list = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (100, None)).await.unwrap();
         let done_summary = g1_list.items.iter().find(|i| i.key == done.key).unwrap();
-        assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
+        assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "short_link": done.short_link, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
         assert_undoable_parity(f, &waiting, &req).await;
     }).await;
 }

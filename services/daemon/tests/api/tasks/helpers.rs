@@ -501,7 +501,15 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         ),
         (
             "CheckpointAddedResponse",
-            vec!["outcome", "task_id", "key", "title", "checkpoint", "lacks"],
+            vec![
+                "outcome",
+                "task_id",
+                "key",
+                "short_link",
+                "title",
+                "checkpoint",
+                "lacks",
+            ],
         ),
     ] {
         let schema = &schemas[name];

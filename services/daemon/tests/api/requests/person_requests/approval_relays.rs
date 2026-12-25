@@ -106,7 +106,7 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
     assert_eq!(not_me["version"], 2);
     assert_eq!(
         not_me["entry"],
-        json!({"id":pending["target"]["id"],"key":pending["target"]["key"]})
+        json!({"id":pending["target"]["id"],"key":pending["target"]["key"],"short_link":pending["target"]["short_link"]})
     );
     for key in ["request", "decision", "mode"] {
         assert!(not_me.get(key).is_none());

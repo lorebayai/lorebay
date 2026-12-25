@@ -45,7 +45,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 22);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{}\n", server.username, human_time(&json!(time)))));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{}\t", server.username, human_time(&json!(time)))));
             assert!(!text.contains("T-2\tTask 2\t"));
             assert!(text.ends_with("\nworking: 20 of 26 shown.\n"));
             let last_text = String::from_utf8_lossy(&last.stdout);
@@ -219,12 +219,13 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(agent_files[1]["agent_name"], "Task agent");
     assert_eq!(agent_files[2]["agent_name"], "Task agent");
     let changed_at = human_time(&expected["state_changed_at"]);
+    let short = expected["short_link"].as_str().unwrap();
     let agent_files = human_files(agent_files);
     assert_task_opened(&server, &space, &expected, &human.stdout).await;
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nHeadline: # Findings\\u{{200f}}\nDeliverables: F-1 report.txt (requested; 14 bytes)\n  F-2 chart.csv (requested; 14 bytes)\n  F-4 continued.txt (requested; 14 bytes)\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nConfidence: None stated.\nFiles: {agent_files}\n",
+            "Key: T-1\nShort link: {short}\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nHeadline: # Findings\\u{{200f}}\nDeliverables: F-1 report.txt (requested; 14 bytes)\n  F-2 chart.csv (requested; 14 bytes)\n  F-4 continued.txt (requested; 14 bytes)\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nConfidence: None stated.\nFiles: {agent_files}\n",
             server.username, server.username, server.username
         )
     );
@@ -259,10 +260,11 @@ async fn assert_failed_task_show(server: &Server, space: &str, agent: &Value) {
     let started = human_time(&ended["started_at"]);
     let finished_at = human_time(&ended["ended_at"]);
     let last_activity = human_time(&ended["last_activity_at"]);
+    let short = ended["short_link"].as_str().unwrap_or_default();
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-2\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
+            "Key: T-2\nShort link: {short}\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );
@@ -295,10 +297,11 @@ async fn assert_canceled_task_show(server: &Server, space: &str, agent: &Value) 
     let started = human_time(&ended["started_at"]);
     let canceled_at = human_time(&ended["ended_at"]);
     let last_activity = human_time(&ended["last_activity_at"]);
+    let short = ended["short_link"].as_str().unwrap_or_default();
     assert_eq!(
         String::from_utf8_lossy(&human.stdout),
         format!(
-            "Key: T-3\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
+            "Key: T-3\nShort link: {short}\nTask ID: {id}\nGoal: Unfiled\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nHeadline: None stated.\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: None stated.\nConfidence: None stated.\nFiles: \n",
             server.username, server.username
         )
     );

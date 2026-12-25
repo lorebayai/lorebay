@@ -18,7 +18,7 @@ async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
     let helper = authorize_for(&server, &person, "Helper agent").await;
     let parent = create(&server, &agent, SPACE, "Parent").await;
     let blocker = create(&server, &agent, SPACE, "Books").await;
-    knowledge::seed(&server, &person, "vendor-list").await;
+    let seeded = knowledge::seed(&server, &person, "vendor-list").await;
 
     let planned = plan_with(
         &server,
@@ -35,7 +35,7 @@ async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
     assert_eq!(task["blocked_by"][0]["state"], "working");
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"vendor-list","removed":false}])
+        json!([{"path":"vendor-list","removed":false,"short_link":seeded["short_link"]}])
     );
     assert_eq!(
         read(&server, &person, &task_key(2)).await["blocks"][0]["key"],
@@ -409,7 +409,7 @@ async fn team_of_three() -> (Server, Value, Value, Value) {
 async fn read_task_follows_linked_knowledge_path_and_hides_removed_entry_from_agent() {
     let (server, person, agent) = setup().await;
     let parent = create(&server, &agent, SPACE, "Parent").await;
-    knowledge::seed(&server, &person, "vendor-list").await;
+    let seeded = knowledge::seed(&server, &person, "vendor-list").await;
     plan_with(
         &server,
         &agent,
@@ -423,14 +423,14 @@ async fn read_task_follows_linked_knowledge_path_and_hides_removed_entry_from_ag
     let task = read(&server, &person, &task_key(2)).await;
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"suppliers","removed":false}])
+        json!([{"path":"suppliers","removed":false,"short_link":seeded["short_link"]}])
     );
     knowledge::delete(&server, &person, &entry).await;
 
     let task = read(&server, &person, &task_key(2)).await;
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"suppliers","removed":true}])
+        json!([{"path":"suppliers","removed":true,"short_link":null}])
     );
     let task = read(&server, &agent, &task_key(2)).await;
     assert_eq!(task["knowledge"], json!([]));
