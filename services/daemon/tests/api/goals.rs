@@ -1,4 +1,5 @@
-use reqwest::{Method, StatusCode};
+use reqwest::header::CONTENT_TYPE;
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -938,13 +939,49 @@ async fn revise_plan_takes_full_plan_in_chinese() {
     let text = |characters| "\u{8BA1}".repeat(characters);
     let milestones = vec![json!({"name": text(200)}); 50];
     let items = vec![json!({"title": text(200), "brief": text(4_000)}); 200];
-    let body = json!({"base": 0, "reason": text(2_000), "milestones": milestones, "items": items});
+    let full = json!({
+        "base": 0,
+        "reason": text(2_000),
+        "round_cap": 0,
+        "milestones": milestones,
+        "items": items
+    });
+    let full_json = serde_json::to_string(&full)
+        .unwrap()
+        .replace('\u{8BA1}', "\\u8ba1");
+    assert!(full_json.len() > 5_000_000);
     let path = format!("{GOALS}/G-1/plan/revisions");
+    let token = agent["access_token"].as_str().unwrap();
+    let refused = post_raw_json(&server, token, &path, full_json).await;
+    let problem = assert_problem(refused, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    assert_eq!(problem["errors"][0]["field"], "round_cap");
 
-    let response = request(&server, &agent, Method::POST, &path, body).await;
-
-    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved_body = json!({
+        "base": 0,
+        "reason": text(2_000),
+        "items": [{"title": text(200), "brief": text(4_000)}]
+    });
+    let padding = " ".repeat(1_048_576);
+    let saved_json = format!("{padding}{}", serde_json::to_string(&saved_body).unwrap());
+    assert!(saved_json.len() > 1_048_576);
+    let saved = post_raw_json(&server, token, &path, saved_json).await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let recorded: Value = saved.json().await.unwrap();
+    assert_eq!(recorded["plan"]["number"], 1);
+    assert_eq!(recorded["created"].as_array().unwrap().len(), 1);
     server.stop().await;
+}
+
+async fn post_raw_json(server: &Server, token: &str, path: &str, body: String) -> Response {
+    server
+        .client
+        .post(format!("{}{path}", server.api_base()))
+        .bearer_auth(token)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
