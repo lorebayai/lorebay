@@ -27,6 +27,7 @@ web-api-preview-grants-tab-alone = Request a tab preview grant on its own.
 web-api-preview-grants-tokens-range = Send between 1 and 100 preview grant tokens.
 web-api-validation-failed-as-of-format = Send an RFC 3339 time.
 web-api-validation-failed-delete-confirm = Confirm this deletion.
+web-api-validation-failed-duplicate-of-required = Name the duplicate entry.
 web-api-validation-failed-export-scope = Choose a space or set org to true.
 web-api-validation-failed-feed-cards = Give at most 100 card IDs.
 web-api-validation-failed-field-not-accepted = `{ $field }` is not accepted.

@@ -9,13 +9,13 @@ use lorebay_http::ProblemResponse;
 use lorebay_messages::{HostCatalogs, Locale, message, message_id};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, Server, ServerError, ServerListeners, catalogs};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use crate::agent_creates::{JoinPolicy, planner};
-use crate::auth_boundary::mounted_body;
+use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::TestHostJoinKind;
@@ -120,6 +120,29 @@ async fn held_agent_refusal_follows_request() {
         assert_eq!(refused["code"], "agent.join_waiting", "{response}");
         assert_eq!(refused["detail"], detail, "{response}");
     }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn decline_field_error_follows_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let path = "/v1/namespaces/team/spaces/team/knowledge/proposals/any/decline";
+    let headers = "Content-Type: application/json\r\nAccept-Language: qaa\r\n";
+    let input = json!({"hash": "any", "reason": "duplicate"}).to_string();
+    let target = ("POST", path, Some(alice.as_str()), headers, input.as_str());
+
+    let response = mounted_request(internal, target).await;
+
+    let refused = mounted_body(&response, 422);
+    let detail = &refused["errors"][0]["detail"];
+    assert_eq!(detail, "[qaa] Name the duplicate entry.", "{response}");
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

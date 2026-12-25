@@ -2420,11 +2420,8 @@ impl RejectRequest {
             .map(DeclineReason::try_from)
             .transpose()?;
         if reason == Some(DeclineReason::Duplicate) && self.duplicate_of.is_none() {
-            return Err(ApiProblem::invalid(
-                "duplicate_of",
-                "required",
-                "Name the duplicate entry.",
-            ));
+            let detail = message!(messages, "web-api-validation-failed-duplicate-of-required");
+            return Err(ApiProblem::invalid("duplicate_of", "required", detail));
         }
         let duplicate = self
             .duplicate_of
