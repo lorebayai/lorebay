@@ -1,3 +1,4 @@
+import { foldLetters, formats } from "../../format";
 import { scenarioAgents, scenarioPeople } from "../story-data/scenario-cast";
 import {
   researchListRows,
@@ -91,13 +92,14 @@ export const OpenOnPhone: Story = {
 };
 
 const priya = person("priya")?.name ?? world.me.name;
+const sortLabels = formats("en").compare;
 const sampleNames = [
   ...world.people.map(({ id, name }) => ({ value: id, label: name })),
   ...Object.values(scenarioPeople).map(({ id, name }) => ({
     value: id,
     label: name,
   })),
-].sort((a, b) => a.label.localeCompare(b.label));
+].sort((a, b) => sortLabels(a.label, b.label));
 // Two people can share a name; their usernames tell them apart.
 const samplePeople: readonly FilterOption[] = sampleNames.flatMap((option) =>
   option.label === priya
@@ -117,11 +119,12 @@ function peopleFinder(fails: boolean): FilterFind {
     failed: "Couldn’t load people.",
     load: (query) => {
       if (fails) return Promise.reject(new Error("offline"));
-      const words = query.toLowerCase().split(/\s+/u);
+      const words = foldLetters(query).trim().split(/\s+/u).filter(Boolean);
       return Promise.resolve({
-        items: samplePeople.filter(({ label = "" }) =>
-          words.every((word) => label.toLowerCase().includes(word)),
-        ),
+        items: samplePeople.filter(({ label = "" }) => {
+          const folded = foldLetters(label);
+          return words.every((word) => folded.includes(word));
+        }),
         hasMore: !query,
       });
     },

@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { slugFromName } from "../../../format/search-text";
 import { Icon } from "../../../icon";
 import type { Translate } from "../../../../messages";
 import { Button } from "../../../primitives/button";
@@ -70,10 +71,7 @@ function validationReason(slug: string): SlugInvalidReason | undefined {
 }
 
 function normalizeSlug(slug: string) {
-  return slug
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  return slugFromName(slug) ?? "";
 }
 
 type Draft = { slug: string; verified?: true };

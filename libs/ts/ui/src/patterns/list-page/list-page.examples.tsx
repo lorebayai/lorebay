@@ -1,3 +1,4 @@
+import { foldLetters } from "../../format/search-text";
 import { Copy, Search } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../icon";
@@ -183,10 +184,10 @@ function filteredTasks(
   filters: FilterSelections,
   query: string,
 ) {
-  const needle = query.trim().toLowerCase();
+  const needle = foldLetters(query).trim();
   return source.filter(
     (task) =>
-      `${task.key} ${task.title}`.toLowerCase().includes(needle) &&
+      foldLetters(`${task.key} ${task.title}`).includes(needle) &&
       definitions.every(({ label, value }) => {
         const selected = filters[label];
         return !selected?.length || selected.includes(value(task) ?? "");
@@ -693,9 +694,9 @@ export function TabbedExample({
     { value: "members", label: "Members", count: 18, people: members },
     { value: "admins", label: "Admins", count: admins.length, people: admins },
   ].map(({ value, label, count, people }) => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldLetters(query).trim();
     const rows = people.filter(({ name, email }) =>
-      `${name} ${email}`.toLowerCase().includes(needle),
+      foldLetters(`${name} ${email}`).includes(needle),
     );
     const content = rows.length ? (
       <>

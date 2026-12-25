@@ -1,3 +1,4 @@
+import { foldLetters } from "../../format/search-text";
 import { ListChecks } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useOverflowProps } from "../../styles/overflow";
@@ -230,11 +231,10 @@ export function FilterExample({
     }),
   );
   function matching(value: FilterSelections) {
+    const needle = foldLetters(query).trim();
     return source.filter(
       (task) =>
-        `${task.key} ${task.title}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()) &&
+        foldLetters(`${task.key} ${task.title}`).includes(needle) &&
         definitions.every(
           ({ id, of }) => !value[id]?.length || value[id].includes(of(task)),
         ),

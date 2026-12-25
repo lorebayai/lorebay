@@ -1,23 +1,22 @@
+import { foldLetters, matchesFoldedTerm } from "../../format/search-text";
+
 export function foldSearchText(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/gu, "")
-    .normalize("NFC")
-    .toLowerCase();
+  return foldLetters(value);
 }
 
 /** Normalizes the query before both matching and marking its word prefixes. */
 export function searchWords(value: string): string[] {
-  return foldSearchText(value).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
+  return foldLetters(value).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
 }
 
-/** Every query word must start a word in the candidate. */
+/** Every query word must start a word in the candidate, or match anywhere in an unspaced script. */
 export function matchesSearchWords(
   text: string,
   queryWords: readonly string[],
 ): boolean {
-  const candidates = searchWords(text);
+  const foldedText = foldLetters(text);
+  const candidates = foldedText.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
   return queryWords.every((term) =>
-    candidates.some((word) => word.startsWith(term)),
+    matchesFoldedTerm(candidates, foldedText, term),
   );
 }
