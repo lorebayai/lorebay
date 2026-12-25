@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value, message};
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
@@ -27,7 +28,7 @@ use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
     TaskRepository, TaskSnapshot,
 };
-use crate::{Caller, LibraryState, TextSanitizer, Write};
+use crate::{Caller, LibraryState, TextSanitizer, Write, messages};
 
 pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
 pub const TASK_LINKS_MAX: usize = 100;
@@ -245,7 +246,7 @@ pub(super) fn check_link_counts(
     blocked_by: &[String],
     knowledge: &[String],
 ) -> Result<(), TaskError> {
-    for (field, given, noun) in [
+    for (field, given, kind) in [
         ("blocked_by", blocked_by, "tasks"),
         ("knowledge", knowledge, "paths"),
     ] {
@@ -253,7 +254,12 @@ pub(super) fn check_link_counts(
             return Err(TaskError::Validation {
                 field,
                 code: "too_long",
-                detail: format!("Give at most {TASK_LINKS_MAX} {noun}."),
+                detail: message!(
+                    messages,
+                    "core-validation-failed-too-many-links",
+                    max = Value::Count(TASK_LINKS_MAX as i64),
+                    kind = Value::Text(kind.to_owned())
+                ),
             });
         }
     }
@@ -274,10 +280,11 @@ pub(super) fn clean_brief(
         return Err(TaskError::Validation {
             field: "brief",
             code: "too_long",
-            detail: format!(
-                "The brief is {} characters; the limit is {}. Store the rest as a file.",
-                super::format_count(actual),
-                super::format_count(BRIEF_MAX_CHARACTERS)
+            detail: message!(
+                messages,
+                "core-validation-failed-brief-too-long",
+                actual = Value::Number(i64::try_from(actual).unwrap_or(i64::MAX)),
+                limit = Value::Number(i64::try_from(BRIEF_MAX_CHARACTERS).unwrap_or(i64::MAX))
             ),
         });
     }
@@ -628,7 +635,7 @@ async fn checked_blockers(
         return Err(TaskError::Validation {
             field: "blocked_by",
             code: "invalid",
-            detail: "Name another task in this space.".into(),
+            detail: message!(messages, "core-validation-failed-other-task"),
         });
     }
     Ok(rows)
@@ -638,7 +645,7 @@ fn knowledge_refusal() -> TaskError {
     TaskError::Validation {
         field: "knowledge",
         code: "invalid",
-        detail: "Name a Knowledge entry in this space.".into(),
+        detail: message!(messages, "core-validation-failed-knowledge-entry"),
     }
 }
 

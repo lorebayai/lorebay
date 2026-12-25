@@ -156,6 +156,8 @@ pub(crate) struct AuthorizationDetails {
     pub posts: Option<bool>,
     /// The host of the document a document app describes itself in.
     pub document_host: Option<String>,
+    /// The request's redirect address, once the client is found to list it.
+    pub redirect_uri: String,
 }
 
 #[derive(Clone, Debug)]
@@ -663,6 +665,7 @@ async fn client_details<C: ConnectionTrait>(
         .vendor(vendor)
         .posts(posts)
         .document_host(document_host)
+        .redirect_uri(input.redirect_uri.clone())
         .build())
 }
 

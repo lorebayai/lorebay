@@ -41,6 +41,9 @@ pub struct Config {
     /// The sub-tasks an agent's read of a task names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub subtasks_named: Option<usize>,
+    /// The matching lines a refused ambiguous passage quote names before it counts the rest: 1 to 100, 10 by default.
+    #[builder(default = None)]
+    pub passage_lines_named: Option<usize>,
     /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
     #[builder(default = None)]
     pub other_agent_tasks_named: Option<usize>,
@@ -58,6 +61,7 @@ pub struct Settings {
     pub kept_slugs_max: NonZeroU32,
     pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
+    pub passage_lines_named: NonZeroUsize,
     pub other_agent_tasks_named: NonZeroUsize,
     /// From `timers`: `TimersConfig::check` sets it.
     pub request_reminder: Duration,
@@ -111,18 +115,7 @@ impl Config {
             defaults.upload_store_lifetime,
             UPLOAD_STORE_LIFETIME_RANGE,
         );
-        let subtasks = group.count(
-            "subtasks_named",
-            self.subtasks_named,
-            defaults.subtasks_named.get(),
-            1..=TASK_LINKS_MAX,
-        );
-        let named = group.count(
-            "other_agent_tasks_named",
-            self.other_agent_tasks_named,
-            defaults.other_agent_tasks_named.get(),
-            1..=OTHER_AGENT_TASKS_NAMED_MAX,
-        );
+        let (subtasks, passage_lines, named) = self.check_named_limits(group, &defaults);
         let (file_purge_step_rows, purge_batch_rows) = self.check_purge_limits(group, &defaults);
         Settings {
             agent_activity_saved_every: every.value,
@@ -134,9 +127,9 @@ impl Config {
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
             purge_batch_rows,
             upload_store_lifetime: lifetime.value,
-            subtasks_named: NonZeroUsize::new(subtasks.value).unwrap_or(defaults.subtasks_named),
-            other_agent_tasks_named: NonZeroUsize::new(named.value)
-                .unwrap_or(defaults.other_agent_tasks_named),
+            subtasks_named: subtasks,
+            passage_lines_named: passage_lines,
+            other_agent_tasks_named: named,
             ..defaults
         }
     }
@@ -161,6 +154,36 @@ impl Config {
         (
             NonZeroUsize::new(at_once.value).unwrap_or(defaults.exports_at_once),
             kept.value,
+        )
+    }
+
+    fn check_named_limits(
+        &self,
+        group: &mut Group<'_>,
+        defaults: &Settings,
+    ) -> (NonZeroUsize, NonZeroUsize, NonZeroUsize) {
+        let subtasks = group.count(
+            "subtasks_named",
+            self.subtasks_named,
+            defaults.subtasks_named.get(),
+            1..=TASK_LINKS_MAX,
+        );
+        let passage_lines = group.count(
+            "passage_lines_named",
+            self.passage_lines_named,
+            defaults.passage_lines_named.get(),
+            1..=PASSAGE_LINES_NAMED_MAX,
+        );
+        let named = group.count(
+            "other_agent_tasks_named",
+            self.other_agent_tasks_named,
+            defaults.other_agent_tasks_named.get(),
+            1..=OTHER_AGENT_TASKS_NAMED_MAX,
+        );
+        (
+            NonZeroUsize::new(subtasks.value).unwrap_or(defaults.subtasks_named),
+            NonZeroUsize::new(passage_lines.value).unwrap_or(defaults.passage_lines_named),
+            NonZeroUsize::new(named.value).unwrap_or(defaults.other_agent_tasks_named),
         )
     }
 
@@ -206,6 +229,7 @@ impl Default for Settings {
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
+            passage_lines_named: DEFAULT_PASSAGE_LINES_NAMED,
             other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
             task_timers: TaskTimers::default(),
@@ -261,6 +285,8 @@ const DEFAULT_PURGE_BATCH_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999)
 // `PurgeFunction::purge` removes at most 1,000 rows per transaction.
 const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
+const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
+const PASSAGE_LINES_NAMED_MAX: usize = 100;
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);

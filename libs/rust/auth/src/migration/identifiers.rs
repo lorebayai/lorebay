@@ -28,6 +28,7 @@ pub(super) enum AgentSignIn {
     OauthClientId,
     Posts,
     PostsSource,
+    RedirectUri,
     RefreshExpiresAt,
     RefreshTokenHash,
     RenewalTokenGeneration,

@@ -410,6 +410,7 @@ export const getSignInRequest = {
     tool: z.object({
       name: z.string(),
       document_host: z.string().optional(),
+      redirect_uri: z.string().optional(),
       vendor: z.object({
         code: z.string().nullish(),
         name: z.string(),
