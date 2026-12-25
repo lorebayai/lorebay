@@ -30,7 +30,7 @@ const owners = [
   [/^next\/auth\//, "account"],
   [byName("audit"), "audit"],
   [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
-  [byName("space|join-space|namespace|notice-namespace"), "spaces"],
+  [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [byName("member|people"), "people"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],

@@ -353,6 +353,8 @@ export function PinnedList({
     const target = rows
       .map((row) => row && buttons.current.get(row))
       .find(Boolean);
+    // A removed button fires no blur, so only a new focus may name a row again.
+    if (lost) focused.current = undefined;
     (target || heading.current)?.focus({ preventScroll: true });
     nextFocus.current = undefined;
   }, [items]);
@@ -407,7 +409,7 @@ export function PinnedList({
                 undoRef={button(item.id)}
                 undoPending={item.pending}
                 silent
-                paused={item.pending}
+                paused={item.pending || Boolean(item.error)}
                 onUndo={() => {
                   onPinnedChange(item.id, true, "undo");
                 }}

@@ -330,16 +330,20 @@ function secondUnpinned(state: Partial<PinnedItem>): PinnedItem[] {
 function UndoExample({
   phone,
   refusal,
+  failure,
 }: {
   phone?: boolean;
   /** Shown on the row above the one just unpinned. */
   refusal?: string;
+  /** Shown on the just unpinned row, after an Undo that can be tried again. */
+  failure?: string;
 }) {
   const [items] = useState(() =>
-    secondUnpinned({ undoUntil: Date.now() + 10_000 }).map((item, index) =>
-      refusal && index === 0
-        ? { ...item, pinned: false, error: refusal }
-        : item,
+    secondUnpinned({ undoUntil: Date.now() + 10_000, error: failure }).map(
+      (item, index) =>
+        refusal && index === 0
+          ? { ...item, pinned: false, error: refusal }
+          : item,
     ),
   );
   return <ListExample initialItems={items} phone={phone} />;
@@ -352,6 +356,15 @@ export const UnpinnedWithUndo: Story = {
   render: () => (
     <div className={styles.stage}>
       <UndoExample />
+    </div>
+  ),
+};
+
+export const UndoFailed: Story = {
+  name: "Undo failed",
+  render: () => (
+    <div className={styles.stage}>
+      <UndoExample failure="Couldn’t pin it again. Try again." />
     </div>
   ),
 };

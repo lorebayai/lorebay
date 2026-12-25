@@ -6,7 +6,13 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { Check } from "lucide-react";
-import { useCallback, type MouseEvent, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useId,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -54,6 +60,7 @@ export function RequestRowHeld({
   className,
   ...props
 }: RequestRowHeldProps) {
+  const textId = useId();
   const syncTimer = useCallback(
     (bar: HTMLSpanElement | null) => {
       const [drain] = bar?.getAnimations() ?? [];
@@ -78,7 +85,11 @@ export function RequestRowHeld({
             <span className={styles.check}>
               <Icon icon={Check} />
             </span>
-            <p className={styles.heldText} role={silent ? undefined : "status"}>
+            <p
+              id={textId}
+              className={styles.heldText}
+              role={silent ? undefined : "status"}
+            >
               {verb}
               {detail && (
                 <>
@@ -94,6 +105,7 @@ export function RequestRowHeld({
               size="sm"
               variant="ghost"
               loading={undoPending}
+              aria-describedby={textId}
               onClick={onUndo}
             >
               {undoLabel}

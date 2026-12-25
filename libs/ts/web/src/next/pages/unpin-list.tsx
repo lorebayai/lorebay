@@ -8,7 +8,6 @@ import {
   newIdempotencyKey as newKey,
   type ActionResult,
 } from "../../shell/action-result";
-import { useAppRefresh } from "../../shell/navigation";
 import { repinAction, unpinAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
 import type { OverviewAnswers } from "./overview-data";
@@ -44,6 +43,7 @@ export function UnpinList({
   pins,
   phone,
   say,
+  reread,
 }: {
   /** The namespace's ID. */
   namespace: string;
@@ -51,9 +51,9 @@ export function UnpinList({
   pins: OverviewAnswers["pins"];
   phone: boolean;
   say: (message: ReactNode) => void;
+  reread: () => void;
 }) {
   const t = useTranslations();
-  const refresh = useAppRefresh();
   const [changed, setChanged] = useState<Readonly<Record<string, Row>>>({});
   // Closing Edit layout takes the list away, so a later refusal needs a toast.
   const closed = useRef(false);
@@ -67,8 +67,11 @@ export function UnpinList({
   const rows: (Partial<Row> & Pick<Row, "pin">)[] = pins
     .filter(({ id }) => !changed[id])
     .map((pin) => ({ pin }));
-  for (const row of Object.values(changed).sort((a, b) => a.at - b.at))
-    rows.splice(row.at, 0, row);
+  for (const row of Object.values(changed).sort((a, b) => a.at - b.at)) {
+    // A pin put back is credited to whoever pressed Undo, which only a reread tells.
+    const pin = pins.find(({ id }) => id === row.pin.id) ?? row.pin;
+    rows.splice(row.at, 0, { ...row, pin });
+  }
 
   const scope = { namespace, space: space.id };
 
@@ -83,8 +86,9 @@ export function UnpinList({
     said: "web.spaces.unpin.stillPinned" | "web.spaces.unpin.notRestored",
     write: () => Promise<ActionResult<T>>,
   ) {
-    const refuse = (reason: string) => {
-      change({ ...row, error: reason });
+    // The row keeps its Undo only where trying again can help.
+    const refuse = (reason: string, final = false) => {
+      change({ ...row, until: final ? undefined : row.until, error: reason });
       if (closed.current) say(t(said, { name: row.pin.title, reason }));
     };
     const result = await networkResult(write).catch((thrown: unknown) => {
@@ -92,7 +96,7 @@ export function UnpinList({
       throw thrown;
     });
     if (result.ok) return result;
-    refuse(result.detail ?? unanswered);
+    refuse(result.detail ?? unanswered, result.code !== "unavailable");
   }
 
   async function unpin({ pin }: Pick<Row, "pin">, at: number) {
@@ -107,26 +111,30 @@ export function UnpinList({
       setChanged((current) => {
         const row = current[pin.id];
         // An Undo on its way keeps the row until it is answered.
-        return row?.until === until && !row.pending
+        return row?.until === until && !row.pending && !row.error
           ? { ...current, [pin.id]: { pin, at, unpinned: true } }
           : current;
       });
     }, undoWindow);
-    refresh();
+    reread();
   }
 
   async function undo({ pin }: Pick<Row, "pin">, at: number, until: number) {
     change({ pin, at, unpinned: true, pending: true, until });
+    // A row with a write on its way counts as that write will leave it.
+    const before = rows
+      .slice(0, at)
+      .filter((row) => Boolean(row.unpinned) === Boolean(row.pending));
     const input = {
       ...scope,
       record: pin.id,
       version: pin.pinnedVersion,
-      place: 1 + rows.slice(0, at).filter((row) => !row.unpinned).length,
+      place: before.length + 1,
       idempotencyKey: newKey(),
       moveKey: newKey(),
     };
     const done = await answer(
-      { pin, at, unpinned: true },
+      { pin, at, unpinned: true, until },
       t("web.spaces.unpin.undoFailed"),
       "web.spaces.unpin.notRestored",
       () => repinAction(input),
@@ -135,7 +143,7 @@ export function UnpinList({
     // Pinned again but out of its place, the row says why.
     change({ pin, at, error: done.value });
     if (done.value && closed.current) say(done.value);
-    refresh();
+    reread();
   }
 
   return (

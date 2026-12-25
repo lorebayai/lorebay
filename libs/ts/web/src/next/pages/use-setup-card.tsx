@@ -78,6 +78,10 @@ export function useSetupCard(
     [toaster],
   );
 
+  function reread() {
+    if (!left.current) refresh();
+  }
+
   async function write(forEveryone: boolean, hidden: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -242,5 +246,5 @@ export function useSetupCard(
     </>
   );
 
-  return { setup, dismiss: () => void write(true, true), say, aside };
+  return { setup, dismiss: () => void write(true, true), say, reread, aside };
 }
