@@ -278,7 +278,7 @@ const setupLinkSpace = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string().optional(),
-  role: z.enum(["owner", "contributor", "viewer"]),
+  role: spaceRole,
 });
 
 export const getSetupLink = {
@@ -294,7 +294,7 @@ export const getSetupLink = {
     username: z.string().optional(),
     tenant: scoped,
     role: z.enum(["admin", "member"]),
-    spaces: z.array(setupLinkSpace.extend({ role: spaceRole })).optional(),
+    spaces: z.array(setupLinkSpace).optional(),
     open_spaces: z.array(setupLinkSpace).optional(),
     acceptance: z
       .enum(["without_code", "with_code", "confirm_link_required"])

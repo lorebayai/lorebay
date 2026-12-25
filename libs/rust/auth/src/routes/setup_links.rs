@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
@@ -72,7 +74,7 @@ pub(super) struct CodeQuery {
     ),
     request_body(
         content = AddPersonBody,
-        description = "Send either a direct add (`name`, optionally `id` or `username`, without `setup_link`), or a setup link acceptance (`setup_link` and `revision`, with optional `code`). Additional fields are rejected.",
+        description = "Send either a direct add (`name`, optionally `id` or `username`, without `setup_link`), or a setup link acceptance (`setup_link` and `revision`, with optional `code` and `spaces`). Additional fields are rejected.",
     ),
     responses(
         (status = 200, description = "The person was already an active member", body = AcceptResponse,
@@ -465,6 +467,10 @@ struct AcceptRequest {
     code: Option<String>,
     #[schema(required = true, nullable = false)]
     revision: Option<i32>,
+    /// The Open spaces the person chose.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>)]
+    spaces: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -557,6 +563,9 @@ struct SetupLinkResponse {
     /// The spaces accepting would add, on a confirm link's code only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
+    /// The org's Open spaces, each with its joining role; omitted when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    open_spaces: Vec<SetupLinkSpaceResponse>,
     /// Omitted for signed-out callers.
     #[serde(skip_serializing_if = "Option::is_none")]
     acceptance: Option<SetupLinkAcceptanceMode>,
@@ -596,6 +605,12 @@ impl SetupLinkResponse {
             .role(SetupLinkRole::from(view.role))
             .spaces(
                 view.spaces
+                    .into_iter()
+                    .map(SetupLinkSpaceResponse::from)
+                    .collect::<Vec<_>>(),
+            )
+            .open_spaces(
+                view.open_spaces
                     .into_iter()
                     .map(SetupLinkSpaceResponse::from)
                     .collect::<Vec<_>>(),
@@ -801,6 +816,7 @@ async fn read_acceptance(
         .code(request.code.map(Secret::from))
         .revision(revision)
         .key(key)
+        .spaces(request.spaces)
         .build())
 }
 

@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AccountCall, ActorChannel, SetupLinkSpace, Tenant, givable_setup_link_spaces, tenants_by_id,
+    AccountCall, ActorChannel, SetupLinkSpace, Tenant, givable_setup_link_spaces, open_space_ids,
+    tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_types::{Secret, sha256_hex};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 use super::SetupLinkError;
 use super::accept::joining_caller;
 use super::confirm::confirm_is_live;
-use super::spaces::{offers, space_error};
+use super::spaces::{offers, open_offers, space_error};
 use crate::domain::account_change::read_personal_slug;
 use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::primary_key;
@@ -39,6 +40,9 @@ pub struct SetupLinkView {
     /// The spaces an acceptance would add now, in the link's order.
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
+    /// The Open spaces the person may choose to join, on a read by the link's code.
+    #[builder(default = Vec::new())]
+    pub open_spaces: Vec<SetupLinkSpace>,
     #[builder(default = false)]
     pub ended: bool,
     #[builder(default = false)]
@@ -124,10 +128,11 @@ pub(crate) async fn read_by_code(
     } else {
         Vec::new()
     };
+    let open_spaces = open_now(state, &transaction, &link).await?;
     let named = named_account(&transaction, link.account_id).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     let mut view = view(link, tenant)?;
-    view.spaces = spaces;
+    (view.spaces, view.open_spaces) = (spaces, open_spaces);
     view.account = named;
     Ok((view, acceptance))
 }
@@ -318,6 +323,29 @@ async fn offered_now(
         link.tenant_id,
         &offers,
         joiner.as_ref(),
+    )
+    .await
+    .map_err(space_error)
+}
+
+/// The Open spaces an acceptance may add now. A link that names an account adds no person.
+async fn open_now(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: &setup_link::Model,
+) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
+    if link.account_id.is_some() {
+        return Ok(Vec::new());
+    }
+    let ids = open_space_ids(transaction, link.tenant_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    givable_setup_link_spaces(
+        &state.library,
+        transaction,
+        link.tenant_id,
+        &open_offers(ids),
+        None,
     )
     .await
     .map_err(space_error)

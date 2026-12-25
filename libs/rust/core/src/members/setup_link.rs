@@ -50,6 +50,15 @@ pub struct SetupLinkGiver {
     pub name: String,
 }
 
+/// The tenant's Open spaces, by name, which a person accepting a setup link may choose.
+pub async fn open_space_ids(tx: &DatabaseTransaction, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
+    SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .open_ids_in_tenant(tenant)
+        .await
+}
+
 /// Whether every offer names a space of this tenant.
 pub async fn are_tenant_spaces(
     tx: &DatabaseTransaction,
@@ -295,6 +304,7 @@ impl Offered {
             .lapsed
             .get(&space.id)
             .is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed"));
+        // A default offer, one with no giver, takes the space's joining role, not the offer's.
         let Some(giver) = offer.given_by else {
             let open =
                 stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
