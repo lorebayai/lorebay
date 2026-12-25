@@ -166,7 +166,7 @@ impl Server {
             .unwrap()
             .iter()
             .find(|entry| {
-                entry["bases"]["api"] == saved["current_server"] && entry["namespace"] == "team"
+                entry["bases"]["api"] == saved["current"]["server"] && entry["namespace"] == "team"
             })
             .unwrap()
             .clone()
@@ -705,10 +705,22 @@ impl Server {
     }
 
     pub async fn set_access_lifetime(&mut self, seconds: u64) {
+        self.reconfigure(|config| {
+            config["identity"]["access_token_lifetime_seconds"] = json!(seconds);
+        })
+        .await;
+    }
+
+    pub async fn rename_org(&mut self, slug: &str) {
+        self.reconfigure(|config| config["org"]["slug"] = json!(slug))
+            .await;
+    }
+
+    async fn reconfigure(&mut self, change: impl FnOnce(&mut Value)) {
         self.stop();
         let path = self.directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["identity"]["access_token_lifetime_seconds"] = json!(seconds);
+        change(&mut config);
         fs::write(&path, config.to_string()).unwrap();
         self.process = Daemon::start(&self.directory);
         assert!(

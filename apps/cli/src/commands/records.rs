@@ -4,12 +4,12 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, qualified_space, resolve_sign_in, resolve_sign_in_for_surface};
+use crate::addressing::{Space, qualified_space, read_with_each};
 use crate::constants::{
     CLI_USAGE, FILE_GROUP, GOAL_GROUP, KNOWLEDGE_GROUP, NAMESPACES, OPEN_COMMAND, PIN_GROUP,
-    PIN_TARGETS, PINS_SURFACE, REQUEST_GROUP, TASK_GROUP,
+    PIN_TARGETS, PINS_SURFACE, REQUEST_GROUP, TASK_GROUP, WEB_API_SURFACE,
 };
-use crate::credentials::{Session, Store};
+use crate::credentials::{SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::links::{self, Address, Given, Link, ShortLink};
@@ -77,6 +77,8 @@ impl RecordKind {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct Named {
+    /// The store for the rest of the command, on the sign-in that could read the link.
+    pub store: Store,
     /// The qualified space from the link, or `--space` as given.
     pub space: Option<String>,
     /// The key, ID or Knowledge path from the link, or the argument as given.
@@ -116,6 +118,7 @@ pub(super) async fn named(
     };
     let Given::Link { raw, url } = given else {
         return Ok(Named {
+            store: store.clone(),
             space: supplied.map(str::to_owned),
             item: input.to_owned(),
             revision: None,
@@ -125,26 +128,28 @@ pub(super) async fn named(
         return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
     }
     let (api, link) = links::on_server(store, raw, &url, None)?;
-    let address = match link {
-        Link::Address(address) => address,
+    let (store, address) = match link {
+        Link::Address(address) => (store.clone(), address),
         Link::Short(short) => {
             if short.kind != kind.letter() {
                 return Err(kind.wrong_kind());
             }
-            let link = read_short(store, &short, kind.link_kind(), &api).await?;
+            let (store, link) = read_short(store, &short, kind.link_kind(), &api).await?;
             if kind == RecordKind::Request && link.get("space").is_some_and(Value::is_null) {
                 let item = link["id"].as_str().ok_or_else(Failure::not_found)?;
                 Uuid::parse_str(item).map_err(|_| Failure::not_found())?;
                 return Ok(Named {
+                    store,
                     space: None,
                     item: item.to_owned(),
                     revision: None,
                 });
             }
-            canonical_address(store, &link, &api)?
+            let address = canonical_address(&store, &link, &api)?;
+            (store, address)
         }
     };
-    named_address(store, &address, &api, kind).await
+    named_address(&store, &address, &api, kind).await
 }
 
 // A namespace can be named `localhost`, so `namespace/space#key` is checked before host detection.
@@ -164,70 +169,93 @@ pub(super) fn address_parts<'a>(parts: &'a [&str]) -> Result<(&'a str, &'a str, 
     Ok((namespace, slug, rest))
 }
 
-pub(super) fn link_space(
+pub(super) async fn link_space(
     store: &Store,
     namespace: &str,
     slug: &str,
     api: &str,
     group: &str,
 ) -> Result<Space> {
-    let space = Space::named(store, namespace, slug, group)?;
+    let space = Space::named(store, namespace, slug, group).await?;
     if space.session.sign_in.bases.api != api {
         return Err(Failure::login_required());
     }
     Ok(space)
 }
 
+/// Reads a short link, and returns the store of the sign-in that could.
 pub(super) async fn read_short(
     store: &Store,
     short: &ShortLink,
     kind: &str,
     api: &str,
-) -> Result<Value> {
+) -> Result<(Store, Value)> {
     let revision = if kind == "space" {
         None
     } else {
         refuse_versions(&short.query)?;
         revision(&short.query)?
     };
-    let session = resolve_sign_in(store, OPEN_COMMAND)?;
-    if session.sign_in.bases.api != api {
-        return Err(Failure::login_required());
-    }
-    resolve_short(&session, short, kind, revision).await
+    let access = (OPEN_COMMAND, [WEB_API_SURFACE].as_slice());
+    resolve_short(store, (short, kind, revision), api, access).await
 }
 
-pub(super) async fn read_short_pin(store: &Store, short: &ShortLink, api: &str) -> Result<Value> {
-    let session = resolve_sign_in_for_surface(store, PIN_GROUP, PINS_SURFACE)?;
-    if session.sign_in.bases.api != api {
-        return Err(Failure::login_required());
-    }
+pub(super) async fn read_short_pin(
+    store: &Store,
+    short: &ShortLink,
+    api: &str,
+) -> Result<(Store, Value)> {
     let kind = match short.kind.as_str() {
         "f" => "file",
         "g" => "goal",
         "k" => "knowledge",
         _ => return Err(Failure::local(CLI_USAGE, PIN_TARGETS)),
     };
-    resolve_short(&session, short, kind, None).await
+    let access = (PIN_GROUP, [WEB_API_SURFACE, PINS_SURFACE].as_slice());
+    resolve_short(store, (short, kind, None), api, access).await
 }
 
+/// A link names no namespace, so without `--namespace` each of a person's sign-ins may read it.
 async fn resolve_short(
-    session: &Session,
-    short: &ShortLink,
-    kind: &str,
-    revision: Option<i64>,
-) -> Result<Value> {
-    let mut path = api_path(&[NAMESPACES, &session.sign_in.namespace, LINKS, &short.token])?;
-    if let Some(revision) = revision {
-        path.push_str(&format!("?{REVISION_QUERY}={revision}"));
-    }
-    let link = Http::new()?
-        .authorized(session, Method::GET, &path, None)
-        .await?;
+    store: &Store,
+    (short, kind, revision): (&ShortLink, &str, Option<i64>),
+    api: &str,
+    (group, surfaces): (&str, &[&str]),
+) -> Result<(Store, Value)> {
+    let path = |sign_in: &SignIn| {
+        if sign_in.bases.api != api {
+            return Err(Failure::login_required());
+        }
+        let mut path = api_path(&[NAMESPACES, &sign_in.namespace, LINKS, &short.token])?;
+        if let Some(revision) = revision {
+            path.push_str(&format!("?{REVISION_QUERY}={revision}"));
+        }
+        Ok(path)
+    };
+    let (session, link) = if store.agent.is_none() && store.namespace.is_none() {
+        let saved = store.read()?;
+        let sign_ins: Vec<_> = saved.on_current_server().into_iter().cloned().collect();
+        if sign_ins.is_empty() {
+            return Err(Failure::login_required());
+        }
+        read_with_each(store, sign_ins, (group, surfaces), path).await?
+    } else {
+        let session = store.session()?;
+        if !surfaces
+            .iter()
+            .all(|surface| session.sign_in.lists(surface))
+        {
+            return Err(unsupported(&[group.to_owned()]));
+        }
+        let path = path(&session.sign_in)?;
+        let http = Http::new()?;
+        let link = http.authorized(&session, Method::GET, &path, None).await?;
+        (session, link)
+    };
     if link["kind"] != kind {
         return Err(Failure::not_found());
     }
-    Ok(link)
+    Ok((session.store, link))
 }
 
 pub(super) fn canonical_address(store: &Store, link: &Value, api: &str) -> Result<Address> {
@@ -271,7 +299,7 @@ async fn named_address(
     if matches!(target, Target::GoalHistory | Target::CheckFile)
         || (!rest.is_empty() && revision.is_err())
     {
-        let space = link_space(store, namespace, slug, api, kind.group())?;
+        let space = link_space(store, namespace, slug, api, kind.group()).await?;
         super::spaces::read(&space, true).await?;
     }
     let revision = revision?;
@@ -280,14 +308,8 @@ async fn named_address(
         | (RecordKind::Request, Target::Request(item))
         | (RecordKind::Entry, Target::Knowledge(item))
         | (RecordKind::File, Target::File(item))
-        | (RecordKind::Goal, Target::Goal(item)) => {
-            link_space(store, namespace, slug, api, kind.group())?;
-            item
-        }
-        (RecordKind::File, Target::TaskFile { task, name }) => {
-            link_space(store, namespace, slug, api, kind.group())?;
-            format!("{task}/{name}")
-        }
+        | (RecordKind::Goal, Target::Goal(item)) => item,
+        (RecordKind::File, Target::TaskFile { task, name }) => format!("{task}/{name}"),
         (RecordKind::Goal, Target::GoalHistory) => {
             return Err(unsupported(&[GOAL_HISTORY.to_owned()]));
         }
@@ -296,7 +318,9 @@ async fn named_address(
         }
         _ => return Err(kind.wrong_kind()),
     };
+    let space = link_space(store, namespace, slug, api, kind.group()).await?;
     Ok(Named {
+        store: space.session.store,
         space: Some(format!("{namespace}/{slug}")),
         item,
         revision,

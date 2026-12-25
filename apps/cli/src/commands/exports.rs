@@ -86,17 +86,18 @@ async fn export(
 
 async fn resolve_space(store: &Store, input: &str) -> Result<Space> {
     if input.starts_with("localhost/") && qualified_space(input).is_ok() {
-        return Space::resolve(store, input, GROUP);
+        return Space::resolve(store, input, GROUP).await;
     }
     let Given::Link { raw, url } = links::given(input)? else {
-        return Space::resolve(store, input, GROUP);
+        return Space::resolve(store, input, GROUP).await;
     };
     let (api, link) = links::on_server(store, raw, &url, None)?;
-    let address = match link {
-        Link::Address(address) => address,
+    let (store, address) = match link {
+        Link::Address(address) => (store.clone(), address),
         Link::Short(short) if short.kind == "s" => {
-            let link = read_short(store, &short, "space", &api).await?;
-            canonical_address(store, &link, &api)?
+            let (store, link) = read_short(store, &short, "space", &api).await?;
+            let address = canonical_address(&store, &link, &api)?;
+            (store, address)
         }
         Link::Short(_) => return Err(Failure::not_found()),
     };
@@ -105,7 +106,7 @@ async fn resolve_space(store: &Store, input: &str) -> Result<Space> {
     if !matches!(target(rest)?, Target::Space) {
         return Err(Failure::not_found());
     }
-    link_space(store, namespace, slug, &api, GROUP)
+    link_space(&store, namespace, slug, &api, GROUP).await
 }
 
 fn scope_query(key: &str, value: &str) -> String {

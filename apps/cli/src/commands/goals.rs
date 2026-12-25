@@ -91,6 +91,7 @@ async fn show(
     version: Option<i64>,
 ) -> Result<Outcome> {
     let named = records::named(store, space, goal, RecordKind::Goal).await?;
+    let store = &named.store;
     if let (Some(link), Some(flag)) = (named.revision, version)
         && link != flag
     {
@@ -98,7 +99,7 @@ async fn show(
             "The link names version {link}, and --version names {flag}."
         )));
     }
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)?;
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP).await?;
     read(&space, &key, version.or(named.revision)).await
 }
 
@@ -197,7 +198,8 @@ async fn goal_named(store: &Store, target: &GoalReference) -> Result<(Space, Str
         RecordKind::Goal,
     )
     .await?;
-    Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)
+    let store = &named.store;
+    Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP).await
 }
 
 async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Result<Outcome> {
@@ -863,9 +865,10 @@ async fn list(
     filters: GoalFilters,
     page: Page,
 ) -> Result<Outcome> {
-    let space = supplied
-        .map(|space| Space::resolve(store, space, GOAL_GROUP))
-        .transpose()?;
+    let space = match supplied {
+        Some(space) => Some(Space::resolve(store, space, GOAL_GROUP).await?),
+        None => None,
+    };
     let session = match &space {
         Some(space) => space.session.clone(),
         None => resolve_sign_in(store, GOAL_GROUP)?,
@@ -873,7 +876,7 @@ async fn list(
     let query = list_query(space.as_ref(), filters).await?;
     let mut command = format!(
         "goal list --namespace {}",
-        output::shell_word(&session.sign_in.namespace)
+        output::shell_word(&session.sign_in.slug)
     );
     let (path, columns, fields) = if let Some(space) = &space {
         command.push_str(&format!(" --space {}", space.argument()));
@@ -948,7 +951,7 @@ async fn list_query(
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
     parse_due(&options.due)?;
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
-    let space = Space::required(store, options.space.as_deref(), GOAL_GROUP)?;
+    let space = Space::required(store, options.space.as_deref(), GOAL_GROUP).await?;
     let mut people = People::builder().build();
     let mut checks = checks(matches)?;
     bind_people(&space, &mut people, &mut checks).await?;
@@ -1324,7 +1327,7 @@ fn no_agent_lines(body: &Value, space: &Space, lines: &mut Vec<String>) {
     if no_agent["needs_connect"] == true {
         lines.push(format!(
             "Run lorebay space join-prompt {}/{} to connect an agent.",
-            space.session.sign_in.namespace,
+            space.session.sign_in.slug,
             body["space"]["slug"].as_str().unwrap_or(&space.slug)
         ));
     }

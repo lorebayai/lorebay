@@ -86,7 +86,7 @@ pub(super) async fn read(space: &Space, member_only: bool) -> Result<Outcome> {
         } else {
             Ok(outside_space_output(
                 body,
-                &space.session.sign_in.namespace,
+                &space.session.sign_in.slug,
                 command,
             ))
         };
@@ -172,7 +172,10 @@ async fn list(
 ) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
     let namespace = &session.sign_in.namespace;
-    let mut command = format!("space list --namespace {}", shell_word(namespace));
+    let mut command = format!(
+        "space list --namespace {}",
+        shell_word(&session.sign_in.slug)
+    );
     let mut columns = vec![
         "Slug",
         "Name",
@@ -203,6 +206,8 @@ async fn list(
         command.push_str(&format!(" --visibility {value}"));
         query.push(("visibility", value.to_owned()));
     }
+    columns.push("ID");
+    fields.push("id");
     let listing = Listing::builder()
         .path(api_path(&[NAMESPACES, namespace, SPACES])?)
         .command(command)
@@ -235,7 +240,7 @@ fn space_list_field(item: &Value, field: &str) -> String {
 }
 
 async fn join(store: &Store, target: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -248,7 +253,7 @@ async fn join(store: &Store, target: &str) -> Result<Outcome> {
 }
 
 async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
-    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["join-as-owner"])?;
     let preview = match http
@@ -302,7 +307,7 @@ async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) 
 }
 
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
-    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -395,7 +400,7 @@ fn space_request(
 }
 
 async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let method = Method::POST;
     let path = space.path(&["rotate-join-code"])?;
     let body = Http::new()?
@@ -411,7 +416,7 @@ async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
 }
 
 async fn show(store: &Store, space: &str) -> Result<Outcome> {
-    read(&Space::resolve(store, space, SPACE_GROUP)?, false).await
+    read(&Space::resolve(store, space, SPACE_GROUP).await?, false).await
 }
 
 fn visibility_label(body: &Value) -> Option<&'static str> {
@@ -468,6 +473,7 @@ fn outside_space_output(body: Value, namespace: &str, command: &str) -> Outcome 
         "Join",
         format!("lorebay space {command} {address}"),
     ));
+    fields.push(Field::SingleLine("ID", super::display_field(&body, "id")));
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
@@ -506,6 +512,7 @@ fn space_output(body: Value) -> Outcome {
     if let Some(sentence) = body["hold"]["sentence"].as_str() {
         fields.push(Field::SingleLine("Hold", sentence.to_owned()));
     }
+    fields.push(Field::SingleLine("ID", super::display_field(&body, "id")));
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
@@ -519,7 +526,7 @@ fn archive_mark(body: &Value) -> Option<String> {
 }
 
 async fn archive(store: &Store, target: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
-    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["archive"])?;
     let response = http
@@ -592,7 +599,7 @@ async fn delete(
     yes: bool,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&[])?;
     let response = http
@@ -690,7 +697,7 @@ fn delete_needs_confirmation() -> Failure {
 }
 
 async fn restore(store: &Store, target: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, target, SPACE_GROUP)?;
+    let space = Space::resolve(store, target, SPACE_GROUP).await?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -719,7 +726,7 @@ async fn join_prompt(
     tool: Option<String>,
     prompt_only: bool,
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
     let base = space.path(&["join-prompt"])?;
     let path = tool

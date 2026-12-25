@@ -85,7 +85,7 @@ async fn list(
     kind: Option<PinKind>,
     page: Page,
 ) -> Result<Outcome> {
-    let space = Space::required(store, input, PIN_GROUP)?;
+    let space = Space::required(store, input, PIN_GROUP).await?;
     require_pins(&space)?;
     let mut command = format!("pin list --space {}", space.argument());
     let mut query = Vec::new();
@@ -240,7 +240,7 @@ async fn resolve(
         links::given(input)?
     };
     let Given::Link { raw, url } = given else {
-        let (space, item) = reference(store, supplied, input)?;
+        let (space, item) = reference(store, supplied, input).await?;
         require_pins(&space)?;
         let record = match canonical_key(&item, 'G') {
             Some(key) => Record::Goal(address_path(&space, GOALS, &key)?),
@@ -256,21 +256,22 @@ async fn resolve(
         return Err(Failure::local(CLI_USAGE, records::LINK_WITH_SPACE));
     }
     let (api, link) = links::on_server(store, raw, &url, None)?;
-    let (address, version) = match link {
-        Link::Address(address) => (address, version),
+    let (store, address, version) = match link {
+        Link::Address(address) => (store.clone(), address, version),
         Link::Short(short) => {
             let version = merge_version(records::version_query(&short.query)?, version)?;
             if version.is_some() && short.kind != "f" {
                 return Err(wrong_kind());
             }
-            let link = records::read_short_pin(store, &short, &api).await?;
-            (records::canonical_address(store, &link, &api)?, version)
+            let (store, link) = records::read_short_pin(store, &short, &api).await?;
+            let address = records::canonical_address(&store, &link, &api)?;
+            (store, address, version)
         }
     };
     let version = merge_version(records::version_query(&address.query)?, version)?;
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = records::address_parts(&parts)?;
-    let space = records::link_space(store, namespace, slug, &api, PIN_GROUP)?;
+    let space = records::link_space(&store, namespace, slug, &api, PIN_GROUP).await?;
     require_pins(&space)?;
     let target = match records::request_key(&address.query)? {
         Some(key) => Target::Request(key),
@@ -289,7 +290,7 @@ async fn resolve(
     })
 }
 
-fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Space, String)> {
+async fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Space, String)> {
     let key = |value: &str| {
         ['F', 'K', 'T', 'R', 'G']
             .into_iter()
@@ -299,12 +300,12 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
     if input.split_once('#').is_some_and(|(prefix, item)| {
         key(item).is_some() && (prefix.is_empty() || records::is_qualified_reference(input))
     }) {
-        let (space, item) = Space::item(store, supplied, input, PIN_GROUP)?;
+        let (space, item) = Space::item(store, supplied, input, PIN_GROUP).await?;
         return Ok((space, key(&item).unwrap_or(item)));
     }
     let canonical = key(input).unwrap_or_else(|| input.to_owned());
     api_path(&input.split('/').collect::<Vec<_>>())?;
-    let space = Space::of_record(store, supplied, &canonical, PIN_GROUP)?;
+    let space = Space::of_record(store, supplied, &canonical, PIN_GROUP).await?;
     Ok((space, canonical))
 }
 

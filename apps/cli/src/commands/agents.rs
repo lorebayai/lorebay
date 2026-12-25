@@ -44,7 +44,7 @@ pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) 
                     ])?)
                     .command(format!(
                         "agent list --namespace {}",
-                        output::shell_word(&session.sign_in.namespace)
+                        output::shell_word(&session.sign_in.slug)
                     ))
                     .columns(vec!["ID", "Name", "State"])
                     .fields(vec!["id", "name", "state"])
@@ -93,10 +93,8 @@ async fn sign_ins(
 ) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
     let namespace = session.sign_in.namespace.as_str();
-    let mut command = format!(
-        "agent sign-ins --namespace {}",
-        output::shell_word(namespace)
-    );
+    let slug = session.sign_in.slug.as_str();
+    let mut command = format!("agent sign-ins --namespace {}", output::shell_word(slug));
     let mut segments = vec![NAMESPACES, namespace];
     let mut query = Vec::new();
     if let Some(agent) = &agent {
@@ -104,7 +102,7 @@ async fn sign_ins(
         command = format!(
             "agent sign-ins {} --namespace {}",
             output::shell_word(agent),
-            output::shell_word(namespace)
+            output::shell_word(slug)
         );
     }
     segments.push("sign-ins");
@@ -175,10 +173,10 @@ pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>)
 }
 
 /// The sign-in a `--space` picks, and the space's name in it.
-fn space_target(store: &Store, space: Option<&str>) -> Result<(Session, Option<String>)> {
+async fn space_target(store: &Store, space: Option<&str>) -> Result<(Session, Option<String>)> {
     Ok(match space {
         Some(space) => {
-            let resolved = Space::resolve(store, space, AGENT_GROUP)?;
+            let resolved = Space::resolve(store, space, AGENT_GROUP).await?;
             (resolved.session, Some(resolved.slug))
         }
         None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
@@ -189,7 +187,7 @@ async fn add_run(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
     if let Some(signed_in) = &store.agent {
         return agent_shell::refuse_person_only(store, signed_in, "agent add-run", None).await;
     }
-    let (session, space) = space_target(store, space)?;
+    let (session, space) = space_target(store, space).await?;
     let namespace = session.sign_in.namespace.as_str();
     let record = api_path(&[NAMESPACES, namespace, "agents", agent])?;
     let runs = api_path(&[NAMESPACES, namespace, "agents", agent, "runs"])?;
@@ -293,7 +291,7 @@ fn run_output(body: Value) -> Result<Outcome> {
 }
 
 async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
-    let (session, slug) = space_target(store, space)?;
+    let (session, slug) = space_target(store, space).await?;
     let body = post_ok(&session, agent, slug.as_deref()).await?;
     if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
         return super::person_requests::hand_off_browser_approval(&session, body, no_wait).await;
@@ -305,7 +303,7 @@ async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> R
 }
 
 async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outcome> {
-    let space = Space::required(store, space, AGENT_GROUP)?;
+    let space = Space::required(store, space, AGENT_GROUP).await?;
     let path = api_path(&[
         NAMESPACES,
         &space.session.sign_in.namespace,
@@ -349,7 +347,7 @@ async fn remove(
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
-    let space = Space::required(store, space, AGENT_GROUP)?;
+    let space = Space::required(store, space, AGENT_GROUP).await?;
     control(
         &space.session,
         Method::DELETE,

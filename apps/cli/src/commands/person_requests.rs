@@ -194,12 +194,12 @@ enum RequestPlace {
 }
 
 impl RequestPlace {
-    fn named(store: &Store, supplied: Option<&str>, item: &str) -> Result<(Self, String)> {
+    async fn named(store: &Store, supplied: Option<&str>, item: &str) -> Result<(Self, String)> {
         if supplied.is_none() && Uuid::parse_str(item).is_ok() {
             let session = resolve_sign_in(store, REQUEST_GROUP)?;
             return Ok((Self::Namespace(session), item.to_owned()));
         }
-        let (space, key) = Space::item(store, supplied, item, REQUEST_GROUP)?;
+        let (space, key) = Space::item(store, supplied, item, REQUEST_GROUP).await?;
         Ok((Self::Space(space), key))
     }
 
@@ -238,7 +238,7 @@ async fn placed(
     supplied: Option<&str>,
     item: &str,
 ) -> Result<(RequestPlace, String, Option<Value>)> {
-    let (place, key) = RequestPlace::named(store, supplied, item)?;
+    let (place, key) = RequestPlace::named(store, supplied, item).await?;
     if matches!(place, RequestPlace::Space(_)) {
         return Ok((place, key, None));
     }
@@ -264,6 +264,7 @@ async fn decline(
     input: Value,
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
+    let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
     decide_request(store, (&place, &key), "decline", input, current).await
 }
@@ -292,6 +293,7 @@ async fn asked_goal(
     reference: &str,
 ) -> Result<(Space, String, String)> {
     let named = records::named(store, supplied, reference, RecordKind::Request).await?;
+    let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
     let current = match current {
         Some(current) => current,
@@ -397,7 +399,8 @@ pub(super) async fn show_request(
     person_request: &str,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied, person_request, RecordKind::Request).await?;
-    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    let store = &named.store;
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     request(
         place.session(),
         (Method::GET, place.path(&[&key])?),
@@ -409,7 +412,8 @@ pub(super) async fn show_request(
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
-    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item)?;
+    let store = &named.store;
+    let (place, key) = RequestPlace::named(store, named.space.as_deref(), &named.item).await?;
     let call = (Method::POST, place.path(&[&key, "withdraw"])?);
     request(place.session(), call, Some(&json!({})), None).await
 }
@@ -464,7 +468,9 @@ async fn revise(
         RecordKind::Request,
     )
     .await?;
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
+    let store = &named.store;
+    let (space, key) =
+        Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"proposal_id": proposal_id});
     for (field, value) in [
@@ -502,7 +508,9 @@ async fn revisions(
         RecordKind::Request,
     )
     .await?;
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP)?;
+    let store = &named.store;
+    let (space, key) =
+        Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
     let listing = Listing::builder()
         .path(space.path(&[PERSON_REQUESTS, &key, "revisions"])?)
         .command(format!(
@@ -582,7 +590,7 @@ async fn create(
     (summary, rationale): (String, Option<String>),
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let space = Space::required(store, supplied, REQUEST_GROUP)?;
+    let space = Space::required(store, supplied, REQUEST_GROUP).await?;
     let (text, digest) = content::read(source)?;
     let mut body = json!({
         "action": "create", "path":path, "name": name, "summary": summary,
@@ -600,7 +608,7 @@ async fn list(
     page: Page,
     (status, keyword): (Option<PersonRequestStatus>, Option<String>),
 ) -> Result<Outcome> {
-    let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
+    let space = Space::resolve(store, supplied, REQUEST_GROUP).await?;
     let query: Vec<_> = [
         ("status", status.map(|status| status.as_str().to_owned())),
         ("keyword", keyword),
@@ -634,7 +642,7 @@ async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<O
         .path(api_path(&[NAMESPACES, namespace, PERSON_REQUESTS])?)
         .command(format!(
             "request list --namespace {}",
-            output::shell_word(namespace)
+            output::shell_word(&session.sign_in.slug)
         ))
         .columns(vec!["Key", "Space", "To do", "Blocking", "Asked by"])
         .fields(vec!["key", "space", "verb", "blocking", "asker"])
@@ -1035,6 +1043,7 @@ async fn approve(
     no_wait: bool,
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
+    let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
     let current = match current {
         Some(current) => current,
@@ -1287,6 +1296,7 @@ async fn answer(
     (text, option): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
+    let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
     let input = match text {
         Some(text) => json!({"text":text}),

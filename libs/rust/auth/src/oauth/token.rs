@@ -3,6 +3,7 @@ use axum::extract::rejection::FormRejection;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
+use lorebay_core::Tenant;
 use lorebay_types::{Bases, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -125,14 +126,18 @@ struct TokenResponse {
     expires_in: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     namespace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    namespace_id: Option<String>,
 }
 
-impl From<(Tokens, Option<String>)> for TokenResponse {
-    fn from((tokens, namespace): (Tokens, Option<String>)) -> Self {
+impl From<(Tokens, Option<Tenant>)> for TokenResponse {
+    fn from((tokens, tenant): (Tokens, Option<Tenant>)) -> Self {
+        let (namespace, namespace_id) = tenant.map(|tenant| (tenant.slug, tenant.id)).unzip();
         Self::builder()
             .access_token(tokens.access_token)
             .refresh_token(tokens.refresh_token)
             .namespace(namespace)
+            .namespace_id(namespace_id)
             .token_type("Bearer")
             .expires_in(tokens.expires_in)
             .build()

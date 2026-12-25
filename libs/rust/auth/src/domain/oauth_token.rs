@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::{CallerError, TenantError, namespace_name, tenants_by_id};
+use lorebay_core::{CallerError, Tenant, TenantError, namespace_name, tenants_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -138,7 +138,7 @@ pub(crate) async fn grant_tokens(
     state: &AuthState,
     database: &Database,
     grant: TokenGrant,
-) -> Result<(Tokens, Option<String>), TokenError> {
+) -> Result<(Tokens, Option<Tenant>), TokenError> {
     match grant {
         TokenGrant::AuthorizationCode(input) => exchange_code(state, database, input)
             .await
@@ -155,7 +155,7 @@ pub(crate) async fn grant_tokens(
             target_tenant.as_deref(),
         )
         .await
-        .map(|(tokens, namespace)| (tokens, Some(namespace)))?),
+        .map(|(tokens, tenant)| (tokens, Some(tenant)))?),
         TokenGrant::RefreshToken(input) => refresh_tokens(state, database, input)
             .await
             .map(|tokens| (tokens, None)),

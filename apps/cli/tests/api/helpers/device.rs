@@ -84,6 +84,7 @@ pub async fn assert_refresh_resource(server: &Server) {
     entry["token_endpoint"] = json!(format!("{api}/oauth/token"));
     entry["expires_at"] = json!(0);
     restore_sign_in(server, entry);
+    let namespace = namespace_id(&original);
     let reply = async {
         let captured = respond_refresh(&listener).await;
         assert_resource(&captured, &api);
@@ -91,7 +92,7 @@ pub async fn assert_refresh_resource(server: &Server) {
         let (socket, _) = listener.accept().await.unwrap();
         respond(
             socket,
-            &format!("GET /api{} ", agents_path("team")),
+            &format!("GET /api{} ", agents_path(namespace)),
             "200 OK",
             json!({"items":[], "next_cursor":null}),
         )
@@ -140,7 +141,7 @@ pub async fn assert_logout_unauthorized(server: &Server) {
 pub fn assert_signed_out(server: &Server) {
     let saved: Value =
         serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert!(saved["current_server"].is_string());
+    assert!(saved["current"]["server"].is_string());
     assert_eq!(saved["sign_ins"], json!([]));
 }
 
@@ -160,12 +161,13 @@ pub fn expected_device_name() -> String {
 
 pub async fn assert_write_retries(server: &Server) {
     let original = server.credentials();
+    let namespace = namespace_id(&original);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut saved = original.clone();
     saved["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    document["current_server"] = saved["bases"]["api"].clone();
+    document["current"]["server"] = saved["bases"]["api"].clone();
     document["sign_ins"][0] = saved;
     fs::write(&path, document.to_string()).unwrap();
     let mut first_key = None;
@@ -181,7 +183,7 @@ pub async fn assert_write_retries(server: &Server) {
             let (socket, _) = listener.accept().await.unwrap();
             respond(
                 socket,
-                &format!("POST /api{}/Retry/disconnect ", agents_path("team")),
+                &format!("POST /api{}/Retry/disconnect ", agents_path(namespace)),
                 status,
                 body,
             )
@@ -240,7 +242,7 @@ async fn assert_fresh_write_retries(server: &Server, listener: &TcpListener) {
             .spawn()
             .unwrap();
         let output = timeout(WAIT, async {
-            serve_fresh_write(listener, &server.url, state, exit).await;
+            serve_fresh_write(listener, &server.url, namespace_id(&entry), state, exit).await;
             tokio::select! {
                 output = child.wait_with_output() => output.unwrap(),
                 _ = listener.accept() => panic!("The CLI sent an extra request after confirmation ended."),
@@ -273,8 +275,14 @@ async fn assert_fresh_write_retries(server: &Server, listener: &TcpListener) {
     }
 }
 
-async fn serve_fresh_write(listener: &TcpListener, web: &str, state: &str, exit: i32) {
-    let command = format!("POST /api{}/Retry/disconnect ", agents_path("team"));
+async fn serve_fresh_write(
+    listener: &TcpListener,
+    web: &str,
+    namespace: &str,
+    state: &str,
+    exit: i32,
+) {
+    let command = format!("POST /api{}/Retry/disconnect ", agents_path(namespace));
     let denied = fresh_refusal("fixture-challenge-first");
     let original = respond(
         listener.accept().await.unwrap().0,
@@ -390,12 +398,16 @@ fn request_body(request: &str) -> Value {
 
 pub async fn assert_ok_destination_outside_bases(server: &Server) {
     let original = server.credentials();
+    let asked = format!(
+        "POST /api{}/Pending/ok ",
+        agents_path(namespace_id(&original))
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut saved = original.clone();
     saved["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    document["current_server"] = saved["bases"]["api"].clone();
+    document["current"]["server"] = saved["bases"]["api"].clone();
     document["sign_ins"][0] = saved;
     fs::write(&path, document.to_string()).unwrap();
     let (opener, marker) = server.browser_opener();
@@ -407,13 +419,7 @@ pub async fn assert_ok_destination_outside_bases(server: &Server) {
     for no_wait in [true, false] {
         let reply = async {
             let (socket, _) = listener.accept().await.unwrap();
-            respond(
-                socket,
-                "POST /api/v1/namespaces/team/agents/Pending/ok ",
-                "202 Accepted",
-                waiting.clone(),
-            )
-            .await;
+            respond(socket, &asked, "202 Accepted", waiting.clone()).await;
         };
         let mut command = if no_wait {
             server.cli(&["agent", "ok", "Pending", "--no-wait", "--json"])
@@ -446,7 +452,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
     let mut saved: Value = serde_json::from_slice(&original).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api = format!("http://{}/api", listener.local_addr().unwrap());
-    saved["current_server"] = json!(api);
+    saved["current"] = json!({"server": api, "namespace": null});
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
         entry["bases"]["api"] = json!(api);
     }
@@ -548,7 +554,9 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
         let path = server.home().join(CREDENTIALS_FILE);
         fs::write(
             &path,
-            json!({"current_server": entry["bases"]["api"], "sign_ins":[entry]}).to_string(),
+            json!({"current": {"server": entry["bases"]["api"], "namespace": entry["namespace_id"]},
+                "sign_ins":[entry]})
+            .to_string(),
         )
         .unwrap();
         let other = add_namespace(server);
@@ -558,7 +566,7 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
             let (socket, _) = listener.accept().await.unwrap();
             respond(
                 socket,
-                &format!("GET /api{} ", agents_path("team")),
+                &format!("GET /api{} ", agents_path(namespace_id(&original))),
                 "401 Unauthorized",
                 problem.clone(),
             )
@@ -571,7 +579,12 @@ pub async fn assert_ended_sign_in(server: &Server, original: Value) {
         assert_eq!(output.status.code(), Some(3));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(error, problem);
+        let mut expected = problem.clone();
+        expected["detail"] = json!(format!(
+            "This sign-in has ended. {}",
+            how_to_choose("other")
+        ));
+        assert_eq!(error, expected);
         assert!(
             timeout(Duration::from_millis(100), listener.accept())
                 .await
@@ -615,13 +628,29 @@ pub async fn assert_server_sign_in_ended(server: &Server, saved: &Value) {
     );
 }
 
+fn namespace_id(entry: &Value) -> &str {
+    entry["namespace_id"].as_str().unwrap()
+}
+
+pub fn how_to_choose(slugs: &str) -> String {
+    format!(
+        "Signed in to: {slugs}. Choose one with --namespace <namespace>, or for later commands \
+         too with `lorebay space use <namespace>/<space>`."
+    )
+}
+
 fn device_answer(error: &str) -> (&'static str, Value) {
     if !error.starts_with("namespace_") {
         return ("400 Bad Request", json!({"error": error}));
     }
-    let mut tokens = json!({"access_token":"unused-access", "refresh_token":"unused-refresh", "token_type":"Bearer", "expires_in":900});
-    if error == "namespace_empty" {
-        tokens["namespace"] = json!("");
+    let mut tokens = json!({"access_token":"unused-access", "refresh_token":"unused-refresh",
+        "token_type":"Bearer", "expires_in":900, "namespace":"team",
+        "namespace_id":"0190a1b2-0000-7000-8000-000000000000"});
+    if let Some(field) = error.strip_suffix("_empty") {
+        tokens[field] = json!("");
+    }
+    if let Some(field) = error.strip_suffix("_missing") {
+        tokens.as_object_mut().unwrap().remove(field);
     }
     ("200 OK", tokens)
 }
@@ -734,7 +763,7 @@ async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
 fn restore_sign_in(server: &Server, original: Value) {
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    document["current_server"] = original["bases"]["api"].clone();
+    document["current"]["server"] = original["bases"]["api"].clone();
     document["sign_ins"][0] = original;
     fs::write(path, document.to_string()).unwrap();
 }
