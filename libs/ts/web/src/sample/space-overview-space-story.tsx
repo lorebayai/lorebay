@@ -7,6 +7,7 @@ import {
   storyLiveNowInput,
   world,
 } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import {
   Activity,
   BookOpen,
@@ -22,7 +23,6 @@ import {
 import { useState } from "react";
 import { routePath } from "../routes";
 import type { Request } from "../views/spaces/requests/request";
-import { ageText } from "../views/spaces/requests/request";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import {
   SpaceOverviewView,
@@ -33,7 +33,6 @@ import { SampleAppFrame } from "./frame-search";
 import { stressNames } from "./people";
 import { requiredFixture } from "./required-fixture";
 import { names, overviewDay, widget } from "./space-overview-data";
-import { englishTranslator } from "./translator";
 
 export type SpaceDataStoryProps = {
   state?: "ready" | "loading" | "failed" | "viewer" | "archived";
@@ -104,7 +103,7 @@ function waitingRecords(people: SpaceDataStoryProps["people"]) {
         askerHarness: asker.harness,
         question: source.q,
         minutes,
-        age: ageText(englishTranslator, minutes),
+        age: formats("en").age(minutes),
         blocking: index === 0,
         target: {
           spaceId: space.id,
@@ -186,7 +185,7 @@ export function SpaceDataStory({
   const first = requiredFixture(agents[0], "the first agent");
   const age = (minutes: number) => ({
     minutes,
-    label: ageText(englishTranslator, minutes),
+    label: formats("en").age(minutes),
   });
   const widgets: Record<string, OverviewWidget> = {
     waiting: shows(

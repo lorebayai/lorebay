@@ -775,8 +775,7 @@ fn verifier_lines(body: &Value) -> Vec<String> {
             let day = DateTime::parse_from_rfc3339(&since)
                 .map_or(since, |at| at.format("%b %-d").to_string());
             format!(
-                "{agent} for {} · verifying {} since {day}",
-                display_value(&verifier["sponsor"]["name"]),
+                "{agent} · verifying {} since {day}",
                 display_value(&body["key"])
             )
         })

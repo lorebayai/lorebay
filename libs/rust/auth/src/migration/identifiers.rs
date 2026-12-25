@@ -28,6 +28,7 @@ pub(super) enum AgentSignIn {
     OauthClientId,
     Posts,
     PostsSource,
+    RedirectUri,
     RefreshExpiresAt,
     RefreshTokenHash,
     RenewalTokenGeneration,
@@ -297,6 +298,7 @@ pub(super) enum SignUpAllowlist {
 
 #[derive(DeriveIden)]
 pub(super) enum SetupLink {
+    AccountId,
     CodeHash,
     CreatedAt,
     Email,

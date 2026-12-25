@@ -4,7 +4,6 @@ import {
   type FileRecords,
 } from "../views/spaces/files/file-view/file-record";
 import {
-  dateLabel,
   sameCheckReview,
   type GoalCheck,
 } from "../views/spaces/goals/goal-page/goal-model";
@@ -18,6 +17,7 @@ import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import { world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { createContext, useRef, useState } from "react";
 import { checkFindingAccess, goalNow } from "./goal";
 import {
@@ -155,7 +155,9 @@ export function goalWithRecordAction(
       )
     )
       return goal;
-    const observedOn = dateLabel("en", new Date(goalNow).toISOString());
+    const observedOn = formats("en", "UTC").monthDay(
+      new Date(goalNow).toISOString(),
+    );
     return {
       ...goal,
       finished: "Achieved",
@@ -450,7 +452,7 @@ export function applyCheckFinding(
       kind: "action",
       actor: reader,
       action: "Checked",
-      date: dateLabel("en", at),
+      date: formats("en", "UTC").monthDay(at),
     },
   };
 }

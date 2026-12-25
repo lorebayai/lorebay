@@ -1,5 +1,5 @@
 import { getLocale, getTranslations } from "next-intl/server";
-import type { Translate } from "@lorebay/ui/messages";
+import { formats } from "@lorebay/ui/format";
 import "server-only";
 
 import {
@@ -13,7 +13,6 @@ import {
   type SpaceRequest,
   type SpaceRequestDetail,
 } from "../api/knowledge";
-import { noticeDate } from "../tables/notice-change";
 import { initials } from "../views/people/members/model";
 import {
   deriveFolderName,
@@ -29,7 +28,6 @@ import type {
   ReviewProposal,
   RuleLimit,
 } from "../views/spaces/knowledge/review/review-model";
-import { ageText } from "../views/spaces/requests/request";
 import { call, WebApiError } from "./caller";
 import { collectPages, mergeEntry, projectEntry } from "./knowledge";
 import {
@@ -98,7 +96,7 @@ const hidesRule = (req: SpaceRequest) =>
 const harnessOf = (req: SpaceRequest) =>
   req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
 
-function whoseChange(
+export function whoseChange(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["mine"] {
@@ -131,7 +129,10 @@ const leafOf = (path: string | null | undefined) =>
 const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
 
-function namesOf(item: KnowledgeProposalItem, baseEntry?: KnowledgeEntry) {
+export function namesOf(
+  item: KnowledgeProposalItem,
+  baseEntry?: KnowledgeEntry,
+) {
   const basePath = item.base_path ?? item.target.path;
   const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
   const proposedPath = item.new_path ?? basePath;
@@ -150,13 +151,13 @@ const entryRefOf = (item: KnowledgeProposalItem) =>
 const baseKeyOf = (item: KnowledgeProposalItem) =>
   `${entryRefOf(item)}:${String(item.base_version ?? "")}`;
 
-function ageAndHours(t: Translate, createdAt: string, nowMs: number) {
+function ageAndHours(locale: string, createdAt: string, nowMs: number) {
   const minutes = Math.max(
     0,
     Math.floor((nowMs - Date.parse(createdAt)) / 60_000),
   );
   return {
-    age: ageText(t, minutes),
+    age: formats(locale).age(minutes),
     hours: minutes / 60,
   };
 }
@@ -200,6 +201,7 @@ function mapDecision(
   item: KnowledgeProposalItem,
   req: SpaceRequestDetail,
   timeZone: string,
+  nowMs: number,
 ): Decision | undefined {
   if (
     item.status === "pending" ||
@@ -225,16 +227,11 @@ function mapDecision(
               name: actor,
               initials: initials(actor),
             },
-            at: noticeDate(locale, at, timeZone),
+            at: formats(locale, timeZone).date(at, nowMs),
           },
         }
       : {}),
   };
-}
-
-function sameDayInZone(iso: string, timeZone: string, nowMs: number): boolean {
-  const format = new Intl.DateTimeFormat("en-CA", { timeZone });
-  return format.format(new Date(iso)) === format.format(new Date(nowMs));
 }
 
 function withdrawalClock(iso: string, timeZone: string): string {
@@ -280,9 +277,10 @@ function mapWithdrawal(
   // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
   const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
   const clock = at ? withdrawalClock(at, timeZone) : undefined;
+  const format = formats(locale, timeZone);
   const date =
-    at && !sameDayInZone(at, timeZone, nowMs)
-      ? noticeDate(locale, at, timeZone, nowMs)
+    at && format.isoDay(at) !== format.isoDay(nowMs)
+      ? format.date(at, nowMs)
       : undefined;
   const wholeRequest = !item || req.proposals.length <= 1;
   return {
@@ -309,7 +307,7 @@ function proposalTitle(req: SpaceRequest): string {
 }
 
 function waitingBar(
-  t: Translate,
+  locale: string,
   rows: readonly SpaceRequest[],
   viewerPersonId: string | undefined,
   nowMs: number,
@@ -341,7 +339,7 @@ function waitingBar(
   return {
     group,
     count,
-    age: ageAndHours(t, oldest, nowMs).age,
+    age: ageAndHours(locale, oldest, nowMs).age,
     ...(count === 1 && last
       ? {
           entry:
@@ -481,7 +479,7 @@ export async function readKnowledgeReviewData({
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const waiting = waitingBar(t, proposalRows, viewerPersonId, nowMs);
+  const waiting = waitingBar(locale, proposalRows, viewerPersonId, nowMs);
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
   );
@@ -495,7 +493,7 @@ export async function readKnowledgeReviewData({
           row.proposals.some((p) => canDeclineProposal(p))
         ),
     )
-    .map((row) => ageAndHours(t, row.created_at, nowMs).hours);
+    .map((row) => ageAndHours(locale, row.created_at, nowMs).hours);
 
   const readDetail = (request: string) =>
     safeGet(async () => {
@@ -596,7 +594,7 @@ export async function readKnowledgeReviewData({
   const bindings: Record<string, ProposalChangeBinding> = {};
   const proposals: ReviewProposal[] = detailed.map((req) => {
     const requestKey = req.key ?? req.id;
-    const { age, hours } = ageAndHours(t, req.created_at, nowMs);
+    const { age, hours } = ageAndHours(locale, req.created_at, nowMs);
     const canApprove = canApproveRequest(req);
     const canDeclineOwn =
       hasOp(req.decisions, "decline_knowledge", "dismiss_knowledge") ||
@@ -650,7 +648,7 @@ export async function readKnowledgeReviewData({
       const folderName = targetSegments.length
         ? placementFolder
         : t("web.knowledge.topLevel");
-      const decision = mapDecision(locale, item, req, timeZone);
+      const decision = mapDecision(locale, item, req, timeZone, nowMs);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
         proposalUuid: item.id,

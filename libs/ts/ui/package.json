@@ -9,6 +9,7 @@
     }
   },
   "exports": {
+    "./eslint": "./eslint.interface-text.js",
     "./styles.css": "./src/styles/styles.css",
     "./tokens": "./src/styles/tokens.ts",
     "./messages": "./messages/index.ts",
@@ -294,16 +295,25 @@
     "use-intl": "catalog:"
   },
   "peerDependencies": {
+    "eslint": "catalog:",
+    "eslint-plugin-formatjs": "catalog:",
     "next-intl": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"
   },
   "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    },
+    "eslint-plugin-formatjs": {
+      "optional": true
+    },
     "next-intl": {
       "optional": true
     }
   },
   "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-docs": "catalog:",
     "@storybook/react-vite": "catalog:",
@@ -311,6 +321,7 @@
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "eslint": "catalog:",
+    "eslint-plugin-formatjs": "catalog:",
     "eslint-plugin-react-hooks": "catalog:",
     "next-intl": "catalog:",
     "prettier": "catalog:",

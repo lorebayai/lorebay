@@ -257,7 +257,7 @@ mod device_sign_in;
 mod openapi;
 mod people;
 mod person_sign_in;
-mod sessions;
+pub(crate) mod sessions;
 mod setup_links;
 mod sign_in_attempts;
 mod step_ups;

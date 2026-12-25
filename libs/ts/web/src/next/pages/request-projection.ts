@@ -1,6 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 import {
   requiresInboxHandoff,
@@ -20,7 +21,6 @@ import {
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Receipt,
@@ -359,7 +359,7 @@ export function projectFocusedRequest(
   const minutes = Number.isFinite(createdMs)
     ? Math.max(0, Math.round((ctx.now - createdMs) / minute))
     : 0;
-  const age = ageText(t, minutes);
+  const age = formats(ctx.locale).age(minutes);
 
   const requesterName = req.requester_agent_name ?? req.requested_by;
   const actor: KindActor = req.requester_agent_id

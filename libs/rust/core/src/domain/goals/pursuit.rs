@@ -16,7 +16,9 @@ use super::verifying::verifies;
 use super::words::api_time;
 use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite};
 use crate::domain::agent_members::AgentMembershipError;
-use crate::domain::agent_names::{agent_name, agent_names_for_reader, qualified_agent_name};
+use crate::domain::agent_names::{
+    agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+};
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::people::people_names;
@@ -141,7 +143,7 @@ async fn latest_pursuits(
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
     let unique_spaces = unique_uuids(&spaces);
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let reader = caller.is_agent().then_some(caller);
+    let reader = qualifies_for_caller(caller).then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
@@ -159,7 +161,7 @@ async fn latest_pursuits(
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
-            let addressed_name = if caller.is_agent() {
+            let addressed_name = if qualifies_for_caller(caller) {
                 agent.name.clone()
             } else {
                 let person =

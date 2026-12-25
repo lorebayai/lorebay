@@ -2,6 +2,7 @@ import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 
+import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";
 import { getKnowledgeRequest } from "../../api/knowledge";
 import { isReleased } from "../../capabilities";
@@ -24,7 +25,6 @@ import {
 import { requireViewer } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
-import { noticeDate } from "../../tables/notice-change";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -216,7 +216,7 @@ async function readKnowledgePage(params: Params, search: Search) {
       initials: frame.viewer.initial,
     },
     webBase: host.bases.web,
-    today: noticeDate(await getLocale(), new Date().toISOString(), timeZone),
+    today: formats(await getLocale(), timeZone).monthDay(Date.now()),
     discovery,
   } as const;
 }

@@ -20,14 +20,20 @@ const listStyles = {
 const isCalendarDay = (at: DateInput) =>
   typeof at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(at);
 
-function knownZone(timeZone: string) {
+/** Whether `value` is an IANA time zone this runtime knows. */
+export function isTimeZone(value: string) {
+  if (!value) return false;
   try {
-    new Intl.DateTimeFormat("en", { timeZone });
-    return timeZone;
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return true;
   } catch {
-    return "UTC";
+    return false;
   }
 }
+
+/** The browser's current IANA time zone. */
+export const browserTimeZone = () =>
+  Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 function largestUnit(minutes: number) {
   const total = Math.max(1, Math.floor(minutes));
@@ -40,7 +46,7 @@ function create(tag: string, zone: string) {
   // For a tag it doesn't know, each machine would take its own language.
   const [locale = "en"] = Intl.DateTimeFormat.supportedLocalesOf([tag, "en"]);
   const english = new Intl.Locale(locale).language === "en";
-  const timeZone = knownZone(zone);
+  const timeZone = isTimeZone(zone) ? zone : "UTC";
   const intl = createFormatter({ locale, timeZone });
   const collator = new Intl.Collator(locale);
   const dayParts = new Intl.DateTimeFormat("en-US", {
@@ -78,7 +84,8 @@ function create(tag: string, zone: string) {
     return number(count, {
       style: "unit",
       unit,
-      unitDisplay: style ? "long" : "short",
+      // Spelled out, a wait still reads "5 min".
+      unitDisplay: style && unit !== "minute" ? "long" : "short",
       useGrouping: false,
     });
   }

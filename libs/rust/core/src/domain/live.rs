@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
 use anyhow::Result;
+use lorebay_messages::{Value, message};
 use lorebay_storage::{ErasureCause, Scope as StorageScope, ScopeKind, covering_tombstones};
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
@@ -17,7 +18,7 @@ use crate::operation::OperationAccess;
 use crate::repository::{MemberRepository, RESULT_BATCH, SpaceRepository, TaskRepository};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState,
-    OperationHandle, Scope, TargetKind, TaskError, TenantError,
+    OperationHandle, Scope, TargetKind, TaskError, TenantError, messages,
 };
 
 /// Space and optional live-view scopes resolved when opening a browser change stream.
@@ -164,7 +165,11 @@ pub async fn resolve_viewer_scopes_in_namespace(
                     return Err(TaskError::Validation {
                         field: "ids",
                         code: "invalid",
-                        detail: format!("Supply 1 to {MAX_VIEWER_IDS} task IDs."),
+                        detail: message!(
+                            messages,
+                            "core-validation-failed-live-ids",
+                            max = Value::Count(MAX_VIEWER_IDS as i64)
+                        ),
                     });
                 }
                 Ok(Some(

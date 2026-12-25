@@ -21,6 +21,7 @@ use lorebay_core::{
 use lorebay_http::{
     IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer, malformed,
 };
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +30,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -103,7 +105,10 @@ fn refuse_item(item: Option<IdempotencyItem>) -> Result<(), ApiProblem> {
         Some(_) => Err(ApiProblem::invalid(
             "Idempotency-Item",
             "not_allowed",
-            "Send each Personal context change on its own, without an Idempotency-Item.",
+            message!(
+                messages,
+                "web-api-validation-failed-personal-context-idempotency-item"
+            ),
         )),
         None => Ok(()),
     }

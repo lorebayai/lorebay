@@ -79,6 +79,7 @@ use crate::refusals::{
 };
 use crate::release_gates::released;
 use crate::router::Routers;
+use crate::server_admins;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
@@ -729,6 +730,10 @@ impl ServerBuilder {
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
         let events = self.parts.get::<EventLog>().context("missing EventLog")?;
+        let core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
@@ -736,11 +741,11 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(),
+                home_purge_functions(core.purge_batch_rows),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events),
+                file_purge_functions(entitlements.clone(), events, &core),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
@@ -921,6 +926,7 @@ impl ServerBuilder {
         ));
         let state = AppState::new(&self.parts, &self.config)?;
         self.sync_users(&state).await?;
+        self.set_up_server_admins(&state).await?;
         if let Some(initialize) = self.initialize.take() {
             initialize(&state)?;
         }
@@ -1064,6 +1070,27 @@ impl ServerBuilder {
         Ok(())
     }
 
+    /// On database accounts the start makes the configured Server admins and their way in.
+    async fn set_up_server_admins(&self, state: &AppState) -> Result<()> {
+        let auth = AuthState::from_ref(state);
+        server_admins::forget_withdrawn_resets(&auth.database, &self.config.resets).await?;
+        let store = self
+            .parts
+            .get::<Arc<dyn AccountStore>>()
+            .context("missing AccountStore")?;
+        if store.database_accounts().is_none() || self.config.server_admins.is_empty() {
+            return Ok(());
+        }
+        let Some(org) = auth.org_tenant.get() else {
+            return Ok(());
+        };
+        let map = self
+            .users_file_accounts
+            .as_deref()
+            .context("server_admins requires a host account map from users_file_accounts")?;
+        server_admins::set_up(&auth, &self.config, map, org).await
+    }
+
     async fn migrate(&mut self) -> Result<DatabaseOptions> {
         let url = self
             .config
@@ -1157,7 +1184,7 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
 
 /// Names the Server admins, who add a departed person back.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
-    // Admins are accounts of the users file, so without one the setting names nobody.
+    // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
     if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }

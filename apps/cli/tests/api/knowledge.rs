@@ -14,7 +14,7 @@ use crate::helpers::{
     assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create, create_entry,
     knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args, pages,
     piped_yes, read_entry_version, request_key, rollback_second_version, run_in_home,
-    run_list_hint, save_agent_credentials, show_entry, space_path, while_waiting,
+    run_list_hint, save_agent_credentials, show_entry, space_path, team, while_waiting,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -1339,4 +1339,54 @@ async fn cli_reversing_proposal(
         )
         .await;
     Some(reversal)
+}
+
+#[tokio::test]
+async fn knowledge_proposals_prints_person_proposer_without_doubling() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    assert_success(
+        &server
+            .run_as(
+                SECOND_USERNAME,
+                &[
+                    "knowledge",
+                    "write",
+                    "guide.md",
+                    "--content",
+                    "Proposal body",
+                    "--summary",
+                    "Guide summary",
+                    "--space",
+                    &space,
+                ],
+            )
+            .await,
+    );
+    let output = server
+        .run(&["knowledge", "proposals", "--space", &space])
+        .await;
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("Proposed by: {SECOND_USERNAME} at ")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains(&format!("{SECOND_USERNAME}'s {SECOND_USERNAME}")),
+        "{stdout}"
+    );
 }

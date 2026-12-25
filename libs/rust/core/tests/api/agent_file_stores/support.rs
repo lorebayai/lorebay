@@ -149,6 +149,11 @@ impl Entitlements for StoresRecorded {
             included,
             stop: 110,
             set_by: "this server".to_owned(),
+            set_by_code: Some("test.server".to_owned()),
+            set_by_values: serde_json::Map::from_iter([(
+                "name".to_owned(),
+                serde_json::json!("this server"),
+            )]),
         };
         async move { Ok(vec![storage]) }.boxed()
     }
@@ -529,7 +534,7 @@ pub fn store_registry(entitlements: Arc<dyn Entitlements>, events: EventLog) -> 
         [
             purge_functions(),
             comment_purge_functions(),
-            file_purge_functions(entitlements, events),
+            file_purge_functions(entitlements, events, &lorebay_core::Settings::default()),
             render_job_purge_functions(),
         ]
         .concat(),

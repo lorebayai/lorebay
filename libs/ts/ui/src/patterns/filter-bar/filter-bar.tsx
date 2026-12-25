@@ -3,6 +3,7 @@
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Checkbox, CheckboxIndicator } from "../../primitives/checkbox";
@@ -77,10 +78,8 @@ export interface FilterBarLabels {
   noMatches: string;
 }
 
-const defaultLabels: FilterBarLabels = {
+const defaultLabels: Omit<FilterBarLabels, "results"> = {
   filters: "Filters",
-  results: (count) =>
-    `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`,
   shown: (results) => `${results} shown`,
   changed: "Filters changed",
   cleared: "Filters cleared",
@@ -172,6 +171,7 @@ function InlineField({
   removeLabel: string;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const { number } = useFormats();
   const trigger = useRef<HTMLButtonElement>(null);
   const active = value.length > 0;
   const first = value[0];
@@ -234,9 +234,7 @@ function InlineField({
                 >
                   <span className={styles.optionLabel}>{label}</span>
                   {count !== undefined && (
-                    <span className={styles.count}>
-                      {count.toLocaleString()}
-                    </span>
+                    <span className={styles.count}>{number(count)}</span>
                   )}
                   <MenuItemIndicator keepMounted />
                 </MenuCheckboxItem>
@@ -261,6 +259,16 @@ function InlineField({
   );
 }
 
+function useLabels(custom?: Partial<FilterBarLabels>): FilterBarLabels {
+  const { number } = useFormats();
+  return {
+    ...defaultLabels,
+    results: (count) =>
+      `${number(count)} ${count === 1 ? "result" : "results"}`,
+    ...custom,
+  };
+}
+
 function InlineFilterBar({
   className,
   fields,
@@ -272,7 +280,7 @@ function InlineFilterBar({
   children,
   onOpenChange,
 }: InlineProps) {
-  const labels = { ...defaultLabels, ...customLabels };
+  const labels = useLabels(customLabels);
   const input = useRef<HTMLInputElement>(null);
   const [announcement, setAnnouncement] = useState("");
   const hasSearch = search !== undefined;
@@ -396,7 +404,8 @@ function StagedFilterBar({
   onOpenChange,
   getResultCount,
 }: StagedProps) {
-  const labels = { ...defaultLabels, ...customLabels };
+  const labels = useLabels(customLabels);
+  const { number } = useFormats();
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(value);
   const matches = getResultCount?.(draft);
@@ -503,7 +512,9 @@ function StagedFilterBar({
                       ({ value: option, label = option, count }) => (
                         <ChoiceChip
                           key={option}
-                          count={count?.toLocaleString()}
+                          count={
+                            count === undefined ? undefined : number(count)
+                          }
                           disabled={count === 0}
                           pressed={draft[field.id]?.includes(option) ?? false}
                           onPressedChange={(pressed) => {
@@ -539,9 +550,7 @@ function StagedFilterBar({
                         </Checkbox>
                         <span className={styles.optionLabel}>{label}</span>
                         {count !== undefined && (
-                          <span className={styles.count}>
-                            {count.toLocaleString()}
-                          </span>
+                          <span className={styles.count}>{number(count)}</span>
                         )}
                       </label>
                     ),

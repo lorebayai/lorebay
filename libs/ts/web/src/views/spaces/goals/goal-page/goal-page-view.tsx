@@ -50,7 +50,6 @@ import { isReleased } from "../../../../capabilities";
 import { ChecksTab, type ChecksTabProps } from "./checks-tab";
 import { DetailsTab, type DetailsTabProps } from "./details-tab";
 import {
-  dateLabel,
   elapsedDays,
   money,
   type GoalDialog,
@@ -60,6 +59,7 @@ import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
 import { LtrValue } from "@lorebay/ui/ltr-value";
+import { formats } from "@lorebay/ui/format";
 
 type HeldGoalDecision = { requestId: string; version: number };
 
@@ -125,7 +125,7 @@ function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
   else if (due && left !== undefined)
     facts.push({
       label: "Due",
-      value: dateLabel(locale, due.date),
+      value: formats(locale, "UTC").monthDay(due.date),
       detail:
         left > 0
           ? `${String(left)} ${left === 1 ? "day" : "days"} left`

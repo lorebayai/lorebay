@@ -115,6 +115,22 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .await
     }
 
+    /// Agents currently pursuing a goal in the given spaces.
+    pub async fn active_agent_ids(&self, spaces: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .column(Column::AgentId)
+            .distinct()
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn current_for_agents(
         &self,
         spaces: DepartureSpaces<'_>,

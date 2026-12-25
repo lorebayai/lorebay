@@ -1,13 +1,12 @@
-import type { Translate } from "@lorebay/ui/messages";
 import type { z } from "zod";
 
+import { formats } from "@lorebay/ui/format";
 import {
   listTasks,
   taskGroupNames,
   taskStates,
   type TaskSummary,
 } from "../../api/tasks";
-import { ageText } from "../../views/spaces/requests/request";
 import type {
   Task,
   TaskGroup,
@@ -58,12 +57,12 @@ export function quietWords(
   return task.flags.find((flag) => flag.kind === "quiet")?.words || undefined;
 }
 
-function ageAt(t: Translate, at: string | undefined, now: number) {
+function ageAt(locale: string, at: string | undefined, now: number) {
   if (!at) return { minutes: undefined, age: undefined };
   const parsed = Date.parse(at);
   if (!Number.isFinite(parsed)) return { minutes: undefined, age: undefined };
   const minutes = Math.max(0, Math.floor((now - parsed) / 60_000));
-  return { minutes, age: ageText(t, minutes) };
+  return { minutes, age: formats(locale).age(minutes) };
 }
 
 function blockedWords({ flags }: Pick<TaskSummary, "flags">) {
@@ -71,7 +70,7 @@ function blockedWords({ flags }: Pick<TaskSummary, "flags">) {
 }
 
 function reviewRowFields(
-  t: Translate,
+  locale: string,
   summary: TaskSummary,
   group: TaskGroup,
   now: number,
@@ -88,7 +87,7 @@ function reviewRowFields(
 > {
   if (group === "review") {
     const request = summary.review_request;
-    const timing = ageAt(t, request?.asked_at, now);
+    const timing = ageAt(locale, request?.asked_at, now);
     return {
       status: "to review",
       waiter: request?.waits_on?.name ?? undefined,
@@ -157,16 +156,16 @@ function rowAgent(summary: TaskSummary): Pick<Task, "agent" | "agentInfo"> {
 }
 
 export function taskRow(
-  t: Translate,
+  locale: string,
   summary: TaskSummary,
   spaceId: string,
   now: number,
 ): Task {
   const group = viewGroup(summary.group);
   const latest = summary.latest_checkpoint;
-  const updated = ageAt(t, latest?.at, now);
-  const stateTiming = ageAt(t, summary.state_changed_at, now);
-  const fields = reviewRowFields(t, summary, group, now, stateTiming);
+  const updated = ageAt(locale, latest?.at, now);
+  const stateTiming = ageAt(locale, summary.state_changed_at, now);
+  const fields = reviewRowFields(locale, summary, group, now, stateTiming);
   const elapsed = fields.status === "quiet" ? stateTiming.age : fields.age;
   return {
     id: summary.task_id,

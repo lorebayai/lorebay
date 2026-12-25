@@ -1,15 +1,14 @@
 {
-  "age": {
-    "days": "{count} d",
-    "hours": "{count} h",
-    "minutes": "{count} min"
-  },
   "decline": {
     "duplicateOf": "Duplicate of…",
     "notNeeded": "Not needed",
     "wrongApproach": "Wrong approach",
     "notTrue": "Not true",
     "wrongPlace": "Wrong place"
+  },
+  "whoDecides": {
+    "rule": "An owner or admin decides this Rule change.",
+    "viewer": "An owner, admin or contributor decides this change."
   },
   "changeTag": {
     "incomplete": "Incomplete",

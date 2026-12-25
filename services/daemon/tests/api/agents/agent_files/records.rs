@@ -163,6 +163,7 @@ pub(crate) async fn erase_version(server: &Server, id: &str) {
         file_purge_functions(
             Arc::new(AllowAll),
             lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
+            &lorebay_core::Settings::default(),
         ),
         file_location_owners(),
     )
@@ -548,6 +549,12 @@ async fn assert_file_visibility(
     let root = format!("{}/files", namespace_space_path(SPACE));
     space_member(server, alice, Method::POST, "viewer").await;
     let viewer = login(server, "bob").await;
+    let mut viewer_by_task = by_task.clone();
+    for item in viewer_by_task["items"].as_array_mut().unwrap() {
+        for file in item["files"].as_array_mut().unwrap() {
+            file["agent_name"] = json!("alice's Research agent");
+        }
+    }
     assert_eq!(
         list_page(
             server,
@@ -556,7 +563,7 @@ async fn assert_file_visibility(
             &[("task", first["key"].as_str().unwrap())]
         )
         .await,
-        *by_task
+        viewer_by_task
     );
     assert_eq!(
         list_page(

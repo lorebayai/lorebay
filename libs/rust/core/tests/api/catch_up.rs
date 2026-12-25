@@ -1025,7 +1025,7 @@ async fn index_result_request(
                 &fixture.agent,
                 target(task),
                 ReviewTaskInput {
-                    reviewer: ReviewerRef::IdOrUsername(reviewer),
+                    reviewer: Some(ReviewerRef::IdOrUsername(reviewer)),
                 },
             )
             .await

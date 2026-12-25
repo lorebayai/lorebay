@@ -40,7 +40,7 @@ use crate::{
 #[builder(field_defaults(setter(into)))]
 pub(in crate::domain) struct AchievementValues {
     pub checks: Vec<AchievementCheck>,
-    /// The label's first half, such as `Quill says 2 checks pass`.
+    /// The label's first half, such as `Sam's Quill says 2 checks pass`.
     pub head: String,
     /// How many checks only an agent says pass.
     pub claimed: usize,
@@ -116,6 +116,14 @@ impl StandingCheck {
             .map(|finding| (finding.source.by.id, finding.source.by.name.as_str()))
     }
 
+    /// The agent whose claim alone passes the check, always named with its person.
+    fn claimant_source(&self) -> Option<(Uuid, String)> {
+        self.setter
+            .as_ref()
+            .filter(|_| self.check.state == CLAIMED_PASS)
+            .map(|finding| (finding.source.by.id, self.source()))
+    }
+
     /// The setting finding's source formatted without a reader (always `"Sam's Quill"`).
     pub fn source(&self) -> String {
         let Some(source) = self.setter.as_ref().map(|finding| &finding.source) else {
@@ -176,12 +184,23 @@ impl StandingCheck {
 
 /// Who claims passes, with the verb, such as `Quill and Harbor report`.
 pub(super) fn claimants(checks: &[StandingCheck]) -> String {
+    let items = checks
+        .iter()
+        .filter_map(|check| check.claimant().map(|(id, name)| (id, name.to_owned())));
+    format_claimants(items)
+}
+
+fn stored_claimants(checks: &[StandingCheck]) -> String {
+    format_claimants(checks.iter().filter_map(StandingCheck::claimant_source))
+}
+
+fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
     let mut ids = Vec::new();
     let mut names = Vec::new();
-    for (id, name) in checks.iter().filter_map(StandingCheck::claimant) {
+    for (id, name) in items {
         if !ids.contains(&id) {
             ids.push(id);
-            names.push(name.to_owned());
+            names.push(name);
         }
     }
     match names.len() {
@@ -451,8 +470,8 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
     let head = match (claimed, checks.len()) {
         (0, 1) => "The check passes".into(),
         (0, total) => format!("All {total} checks pass"),
-        (1, _) => format!("{} 1 check passes", claimants(checks)),
-        (claimed, _) => format!("{} {claimed} checks pass", claimants(checks)),
+        (1, _) => format!("{} 1 check passes", stored_claimants(checks)),
+        (claimed, _) => format!("{} {claimed} checks pass", stored_claimants(checks)),
     };
     AchievementValues {
         checks: checks.iter().map(StandingCheck::listed).collect(),

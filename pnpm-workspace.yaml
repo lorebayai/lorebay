@@ -39,6 +39,7 @@ catalog:
   "@ui-sdk/core": 0.1.0-beta.26
   "@ui-sdk/react": 0.1.0-beta.26
   eslint: 10.17.0
+  eslint-plugin-formatjs: 8.6.1
   eslint-plugin-react-hooks: 7.1.1
   # 1.87.0 is inside pnpm's minimum release age.
   lucide-react: 1.94.0
