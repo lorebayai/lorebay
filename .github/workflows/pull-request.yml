@@ -148,25 +148,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: moon exec :lint :check :plugin :stylelint --query "project!=[root,lorebay] && language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
 
-  storybook:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout Repo
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-      - name: Setup Moon
-        uses: $/.github/actions/setup-moon
-      - name: Build Storybooks
-        run: moon exec :build-storybook --ci --affected --on-failure continue --summary detailed --downstream none
-
   # The require-ci ruleset requires this check by name, and a skipped job counts as passing,
-  # so it always runs and passes only when all four lint jobs passed.
+  # so it always runs and passes only when all three lint jobs passed.
   lint:
     if: always()
-    needs: [lint-crates, lint-root, entities, storybook]
+    needs: [lint-crates, lint-root, entities]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -175,8 +161,7 @@ jobs:
           CRATES_RESULT: ${{ needs.lint-crates.result }}
           ROOT_RESULT: ${{ needs.lint-root.result }}
           ENTITIES_RESULT: ${{ needs.entities.result }}
-          STORYBOOK_RESULT: ${{ needs.storybook.result }}
-        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$ENTITIES_RESULT" = success && test "$STORYBOOK_RESULT" = success
+        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$ENTITIES_RESULT" = success
 
   typecheck:
     runs-on: ubuntu-latest
@@ -204,7 +189,7 @@ jobs:
       - name: Setup Moon
         uses: $/.github/actions/setup-moon
       - name: Build Web Projects
-        run: moon exec :build --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec :build :build-storybook --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Install Lock Extension
         env:
           GH_TOKEN: ${{ github.token }}
@@ -357,7 +342,6 @@ jobs:
         lint-root,
         lint-crates,
         entities,
-        storybook,
         unit,
         integration-shard,
         integration-postgres-shard,

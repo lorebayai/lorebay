@@ -48,13 +48,13 @@ Every pull request must pass these jobs, then pass them again in the merge queue
 
 - `format` runs `:format` and `typecheck` runs `:typecheck`.
 - `unit` runs workspace Rust unit tests outside the CLI when a Rust test task is affected.
-- `build` runs web `:build` tasks (`language!=rust`) and the action lockfile check.
-- `lint` passes when `lint-crates`, `lint-root`, `entities` and `storybook` pass: `lint-crates`
+- `build` runs web `:build` and `:build-storybook` tasks (`language!=rust`) and the action lockfile check.
+- `lint` passes when `lint-crates`, `lint-root` and `entities` pass: `lint-crates`
   runs workspace Clippy and `ci/check-untranslated.sh` on Rust changes, plus `crate-layers` and `request-card`;
   `lint-root` runs `root:lint` (formatting, Markdown links, root ESLint, npm
   key-management SDK ban) and affected non-Rust `:lint`, `:check`, `:plugin`
   and `:stylelint` tasks; `entities` runs affected `root:entities-check-*`
-  tasks on Postgres 18; `storybook` runs affected `:build-storybook` tasks.
+  tasks on Postgres 18.
 - `integration` runs the SQLite parts in [`.moon/ci-jobs.toml`](.moon/ci-jobs.toml)
   with `root:integration-batch` (`cli` also runs `cargo test --package lorebay-cli --bins --locked`).
   `integration-postgres` runs `server`, `core` and `libs` on Postgres 18 with
