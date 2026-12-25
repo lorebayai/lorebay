@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -21,6 +23,7 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
+import { kindLabel } from "./inbox-model";
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
@@ -41,15 +44,17 @@ function Sentence({ item }: { item: Activity }) {
   );
 }
 
-const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
-  Result: "See the result",
-  Task: "See the task",
-  Goal: "See the goal",
-  Space: "See the space",
-  Org: "See the members",
-  Knowledge: "See the proposal",
-  Security: "Review sign-ins",
-};
+const openWordKeys = {
+  Result: "web.catchUp.inbox.openResult",
+  Task: "web.catchUp.inbox.openTask",
+  Goal: "web.catchUp.inbox.openGoal",
+  Space: "web.catchUp.inbox.openSpace",
+  Org: "web.catchUp.inbox.openOrg",
+  Knowledge: "web.catchUp.inbox.openKnowledge",
+  Security: "web.catchUp.inbox.openSecurity",
+} as const satisfies Partial<
+  Record<NonNullable<Activity["kind"]>, Parameters<Translate>[0]>
+>;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -120,6 +125,7 @@ export function ActivityRow({
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
 }) {
+  const t = useTranslations();
   const time = readTime(item.minutes);
   const spaceName = item.space && spaces[item.space]?.name;
   const otherSpace =
@@ -127,14 +133,18 @@ export function ActivityRow({
   // The server sends the note as one string of values.
   const subline = [...item.note.split(" · "), otherSpace].filter(Boolean);
   const hasContext = Boolean(subline.length || item.state);
+  const shownState =
+    item.state === "Waiting on you"
+      ? t("web.catchUp.inbox.waitingOnYou")
+      : item.state;
   const words = (
     <VisuallyHidden>
-      {item.kind && `${item.kind} · `}
+      {item.kind && `${kindLabel(t, item.kind)} · `}
       {item.title && item.text && `${item.title} · `}
       <Sentence item={item} />
       {otherSpace && ` · ${otherSpace}`}
-      {item.state && <> · {item.state}</>}
-      {unread && " · Unread"} · {time.label}
+      {shownState && <> · {shownState}</>}
+      {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
     </VisuallyHidden>
   );
   return (
@@ -178,7 +188,7 @@ export function ActivityRow({
                 className={css.activityState}
                 data-waiting={item.state === "Waiting on you" || undefined}
               >
-                {item.state}
+                {shownState}
               </span>
             )}
           </span>
@@ -225,16 +235,20 @@ export function ActivityRow({
           className={css.allUndo}
           variant="ghost"
           size="sm"
-          aria-label={`Undo ${item.id}`}
+          aria-label={t("web.catchUp.inbox.undoItem", { id: item.id })}
           onClick={undo}
         >
-          Undo
+          {t("web.catchUp.inbox.undo")}
         </Button>
       )}
       {item.updateId && !isOpenRequest(item) && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
-          label={unread ? "Mark as read" : "Mark as unread"}
+          label={
+            unread
+              ? t("web.catchUp.inbox.markAsRead")
+              : t("web.catchUp.inbox.markAsUnread")
+          }
           className={css.activityRead}
           disabled={readPending.has(`read:${item.updateId}`)}
           onClick={() => {
@@ -342,6 +356,7 @@ export function ActivityDetail({
   navigation: RouteNavigation;
   receipt?: ReactNode;
 }) {
+  const t = useTranslations();
   const time = readTime(item.minutes);
   const base = useContext(FrameWebBase);
   const href = allowedRouteHref(base, navigation, item.href, undefined, {
@@ -349,8 +364,10 @@ export function ActivityDetail({
   });
   const destination =
     item.kind === "Space" && item.verb === "removed you from"
-      ? "See your spaces"
-      : (item.kind && openWords[item.kind]) || "Open";
+      ? t("web.catchUp.inbox.seeYourSpaces")
+      : item.kind && item.kind in openWordKeys
+        ? t(openWordKeys[item.kind as keyof typeof openWordKeys])
+        : t("web.catchUp.inbox.open");
   const open = href && (
     <Button
       render={<a href={href} />}
@@ -369,7 +386,9 @@ export function ActivityDetail({
       disabled={readAction.disabled}
       onClick={readAction.toggle}
     >
-      {readAction.unread ? "Mark as read" : "Mark as unread"}
+      {readAction.unread
+        ? t("web.catchUp.inbox.markAsRead")
+        : t("web.catchUp.inbox.markAsUnread")}
     </Button>
   );
   const footer =
@@ -415,7 +434,7 @@ export function ActivityDetail({
         {item.kind && (
           <span className={css.activityKind}>
             <Icon icon={kindIcons[item.kind]} />
-            {item.kind}
+            {kindLabel(t, item.kind)}
           </span>
         )}
         <time dateTime={time.dateTime}>{time.label}</time>

@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
@@ -512,13 +513,15 @@ export async function readInboxReview(
       task.space.id !== space.id ||
       task.state !== "done" ||
       task.result_version !== words.version
-    )
+    ) {
+      const t = await getTranslations();
       throw new WebApiError(
         409,
         "task.result_changed",
         "problem",
-        "This task result changed. Open the request again.",
+        t("web.catchUp.inbox.resultChanged"),
       );
+    }
     return servedResultReview(task, namespace);
   }
 

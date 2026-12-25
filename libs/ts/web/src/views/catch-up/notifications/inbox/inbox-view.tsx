@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -57,6 +59,8 @@ import { FailedWrites } from "./failed-writes";
 import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
+  kindLabel,
+  lowerInitial,
   pagingStates,
   requestWaits,
   requestSubject,
@@ -93,17 +97,22 @@ function InboxTabs({
   onChange: (value: InboxViewProps["tab"] | null) => void;
   children: ReactNode;
 }) {
+  const t = useTranslations();
+  const fmt = useFormats();
   if (!allTab) return children;
   return (
     <Tabs value={tab} onValueChange={onChange}>
-      <TabsList aria-label="Inbox views" className={css.tabList}>
+      <TabsList
+        aria-label={t("web.catchUp.inbox.viewsAria")}
+        className={css.tabList}
+      >
         <TabsTab value="waiting">
-          Waiting on you
+          {t("web.catchUp.inbox.waitingTab")}
           {count !== undefined && (
-            <span className={css.tabCount}>{countLabel(count)}</span>
+            <span className={css.tabCount}>{countLabel(t, fmt, count)}</span>
           )}
         </TabsTab>
-        <TabsTab value="all">All</TabsTab>
+        <TabsTab value="all">{t("web.catchUp.inbox.allTab")}</TabsTab>
         <TabsIndicator />
       </TabsList>
       {children}
@@ -321,6 +330,7 @@ function inboxFacts(
 }
 
 function InboxContent(projection: InboxViewProps) {
+  const t = useTranslations();
   const { namespaceId, navigation, phone, filters, readTime } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
@@ -444,30 +454,33 @@ function InboxContent(projection: InboxViewProps) {
     })),
   };
 
-  const flush = useCallback(function flushAccepted() {
-    for (const action of accepted.current.splice(0)) {
-      async function run() {
-        try {
-          await action.run();
-        } catch {
-          if (active.current)
-            setErrors((previous) => ({
-              ...previous,
-              [action.row]: "Couldn’t save this change. Try again.",
-            }));
-        } finally {
-          pending.current.delete(action.key);
-          if (active.current)
-            setBusy(
-              (previous) =>
-                new Set([...previous].filter((key) => key !== action.key)),
-            );
-          flushAccepted();
+  const flush = useCallback(
+    function flushAccepted() {
+      for (const action of accepted.current.splice(0)) {
+        async function run() {
+          try {
+            await action.run();
+          } catch {
+            if (active.current)
+              setErrors((previous) => ({
+                ...previous,
+                [action.row]: t("web.catchUp.inbox.saveFailedRetry"),
+              }));
+          } finally {
+            pending.current.delete(action.key);
+            if (active.current)
+              setBusy(
+                (previous) =>
+                  new Set([...previous].filter((key) => key !== action.key)),
+              );
+            flushAccepted();
+          }
         }
+        void run();
       }
-      void run();
-    }
-  }, []);
+    },
+    [t],
+  );
 
   useLayoutEffect(() => {
     active.current = true;
@@ -535,7 +548,10 @@ function InboxContent(projection: InboxViewProps) {
           state:
             outcome.rich ??
             outcome.message ??
-            `${outcome.verb} · ${outcome.answer}`,
+            t("web.catchUp.inbox.outcomePair", {
+              verb: outcome.verb,
+              answer: outcome.answer,
+            }),
         }
       : item;
   });
@@ -1107,11 +1123,11 @@ function InboxContent(projection: InboxViewProps) {
   );
   const problem = listError ? (
     <PageListState
-      title="The Inbox couldn’t load"
-      line="Try again to see what is waiting."
+      title={t("web.catchUp.inbox.loadFailedTitle")}
+      line={t("web.catchUp.inbox.loadFailedLine")}
       pose="error"
       action={{
-        label: "Try again",
+        label: t("web.catchUp.inbox.tryAgain"),
         onClick: () => {
           heading.current?.focus();
           view.onRetry("list");
@@ -1150,7 +1166,7 @@ function InboxContent(projection: InboxViewProps) {
         followRouteLink(event, homeHref, navigation.onNavigate);
       }}
     >
-      See live work
+      {t("web.catchUp.inbox.seeLiveWork")}
     </Button>
   );
   const paging = view.older && pagingStates[view.older];
@@ -1163,14 +1179,20 @@ function InboxContent(projection: InboxViewProps) {
         <LoadMore
           key={tab}
           state={paging}
-          label={tab === "all" ? "Older" : "Load more requests"}
+          label={
+            tab === "all"
+              ? t("web.catchUp.inbox.older")
+              : t("web.catchUp.inbox.loadMoreRequests")
+          }
           loadingLabel={
-            tab === "all" ? "Loading older updates" : "Loading more requests"
+            tab === "all"
+              ? t("web.catchUp.inbox.loadingOlderUpdates")
+              : t("web.catchUp.inbox.loadingMoreRequests")
           }
           failedLabel={
             tab === "all"
-              ? "Couldn’t load older updates."
-              : "Couldn’t load more requests."
+              ? t("web.catchUp.inbox.olderUpdatesFailed")
+              : t("web.catchUp.inbox.moreRequestsFailed")
           }
           onLoad={() => {
             if (tab === "waiting")
@@ -1193,10 +1215,15 @@ function InboxContent(projection: InboxViewProps) {
       initialFocus={paneFocus}
       title={
         tab === "all" || !queueRecord
-          ? "Activity details"
+          ? t("web.catchUp.inbox.activityDetails")
           : picked
-            ? `Resolved ${queueRecord.kind.toLowerCase()}`
-            : `${queueRecord.kind} from ${queueRecord.asker}`
+            ? t("web.catchUp.inbox.resolvedKind", {
+                kind: lowerInitial(kindLabel(t, queueRecord.kind)),
+              })
+            : t("web.catchUp.inbox.kindFromAsker", {
+                kind: kindLabel(t, queueRecord.kind),
+                asker: `\u2068${queueRecord.asker}\u2069`,
+              })
       }
       onClose={() => {
         closePane(currentId);
@@ -1209,7 +1236,7 @@ function InboxContent(projection: InboxViewProps) {
   function recordName(id: string) {
     if (id === "mark-all") return undefined;
     const request = inboxRequests(view).find((item) => item.id === id);
-    if (request) return requestWords(request) || id;
+    if (request) return requestWords(t, request) || id;
     const item = inboxActivities(view).find((item) => item.id === id);
     return item?.title || item?.text || item?.object || id;
   }
@@ -1235,7 +1262,7 @@ function InboxContent(projection: InboxViewProps) {
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
         <h1 ref={heading} tabIndex={-1}>
-          Inbox
+          {t("web.catchUp.inbox.title")}
         </h1>
       </div>
     </div>
@@ -1259,7 +1286,7 @@ function InboxContent(projection: InboxViewProps) {
         {view.status === "no-access" ? (
           <AddressStateView
             state="no-access"
-            backLabel="Go to my Inbox"
+            backLabel={t("web.catchUp.inbox.goToMyInbox")}
             phone={phone}
             backHref={backHref}
             onNavigate={navigation.onNavigate}
@@ -1268,7 +1295,7 @@ function InboxContent(projection: InboxViewProps) {
           <AddressStateView
             state="offline"
             phone={phone}
-            detail="Reconnect to load your Inbox."
+            detail={t("web.catchUp.inbox.offlineDetail")}
             onRetry={() => {
               view.onRetry("connection");
             }}
@@ -1327,7 +1354,7 @@ function InboxContent(projection: InboxViewProps) {
               view.onRetry("connection");
             }}
           >
-            Offline · Your picks stay held until you’re back online.
+            {t("web.catchUp.inbox.offlineBanner")}
           </OfflineNotice>
         ) : view.readError && listVisible ? (
           <OfflineNotice
@@ -1336,7 +1363,7 @@ function InboxContent(projection: InboxViewProps) {
               view.onRetry("list");
             }}
           >
-            {view.readError} Your last view is shown here.
+            {t("web.catchUp.inbox.staleBanner", { detail: view.readError })}
           </OfflineNotice>
         ) : (
           <FrameOfflineNotice />
@@ -1391,7 +1418,7 @@ function InboxContent(projection: InboxViewProps) {
                     {!rows.length &&
                       (hasFilters ? (
                         <NoListMatches
-                          message="No requests match"
+                          message={t("web.catchUp.inbox.noRequestsMatch")}
                           onClear={() => {
                             view.onFiltersChange({});
                           }}
@@ -1404,14 +1431,14 @@ function InboxContent(projection: InboxViewProps) {
                         <EmptyState
                           placement="inline"
                           headingLevel={2}
-                          title="Nothing is waiting on you"
+                          title={t("web.catchUp.inbox.nothingWaiting")}
                           description={null}
                           action={liveWork}
                         />
                       ) : (
                         <PageListState
-                          title="Nothing is waiting on you"
-                          line="Questions, approvals, and reviews will appear here when they need you."
+                          title={t("web.catchUp.inbox.nothingWaiting")}
+                          line={t("web.catchUp.inbox.nothingWaitingLine")}
                           actionContent={liveWork}
                         />
                       ))}
@@ -1433,6 +1460,7 @@ function InboxContent(projection: InboxViewProps) {
                         pick={pick}
                         receipt={(item) =>
                           receiptOf(
+                            t,
                             item,
                             view,
                             takeBack(item),
@@ -1460,7 +1488,7 @@ function InboxContent(projection: InboxViewProps) {
                     (phone ? (
                       <IconButton
                         icon={CheckCheck}
-                        label="Mark all read"
+                        label={t("web.catchUp.inbox.markAllRead")}
                         className={css.markAll}
                         onClick={markAllRead}
                         disabled={busy.has("mark-all")}
@@ -1473,7 +1501,7 @@ function InboxContent(projection: InboxViewProps) {
                         onClick={markAllRead}
                         disabled={busy.has("mark-all")}
                       >
-                        Mark all read
+                        {t("web.catchUp.inbox.markAllRead")}
                       </Button>
                     ))}
                 </div>
@@ -1497,8 +1525,8 @@ function InboxContent(projection: InboxViewProps) {
                         />
                       ) : (
                         <PageListState
-                          title="Nothing here yet"
-                          line="Updates will appear here as work moves forward."
+                          title={t("web.catchUp.inbox.nothingHereYet")}
+                          line={t("web.catchUp.inbox.nothingHereLine")}
                         />
                       ))}
                     {(allRows.length > 0 || activeAll || older) && (

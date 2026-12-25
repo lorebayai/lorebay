@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
@@ -40,6 +42,7 @@ function bindingKey({ operation, targetId, version }: InboxDecisionBinding) {
 }
 
 export function receiptOf(
+  t: Translate,
   item: Activity,
   view: InboxViewProps,
   takeBack?: () => void,
@@ -50,9 +53,12 @@ export function receiptOf(
   const when = view.readTime(minutes).label;
   if (view.takenBack === id)
     return {
-      words: "Taken back",
+      words: t("web.catchUp.inbox.takenBack"),
       when,
-      action: undoTakeBack && { label: "Undo", run: undoTakeBack },
+      action: undoTakeBack && {
+        label: t("web.catchUp.inbox.undo"),
+        run: undoTakeBack,
+      },
     };
   const outcome = view.outcomes[id];
   const actor = outcome?.actor ?? item.actor;
@@ -68,13 +74,13 @@ export function receiptOf(
     detail: [
       receipt.channel,
       item.after,
-      receipt.reply && `you said “${receipt.reply}”`,
+      receipt.reply && t("web.catchUp.inbox.youSaid", { reply: receipt.reply }),
     ]
       .filter(Boolean)
       .join(" · "),
     when,
     trail: view.receiptTrails?.[id],
-    action: takeBack && { label: "Not me", run: takeBack },
+    action: takeBack && { label: t("web.catchUp.inbox.notMe"), run: takeBack },
   };
 }
 
@@ -131,6 +137,7 @@ export function InboxRecord({
     details?: DecisionDetails,
   ) => void;
 }) {
+  const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
@@ -163,7 +170,7 @@ export function InboxRecord({
         </Notice>
       )}
       <Button size="sm" onClick={retry.run}>
-        Try again
+        {t("web.catchUp.inbox.tryAgain")}
       </Button>
     </>
   );
@@ -190,6 +197,7 @@ export function InboxRecord({
   const receipt =
     activity &&
     receiptOf(
+      t,
       activity,
       view,
       takeBackAction &&
@@ -307,11 +315,11 @@ export function InboxRecord({
           words:
             outcome?.rich ??
             outcome?.message ??
-            "This request was answered elsewhere",
+            t("web.catchUp.inbox.answeredElsewhere"),
           detail: outcome?.answer,
           when: current.age,
           action: {
-            label: "Next request",
+            label: t("web.catchUp.inbox.nextRequest"),
             run: () => {
               next(id);
             },
@@ -319,22 +327,28 @@ export function InboxRecord({
         }
       : view.offline && held && outcome
         ? {
-            words: `${outcome.verb} ${outcome.answer}`,
-            detail: "Offline · Held until you’re back online.",
+            words: t("web.catchUp.inbox.outcomeSpaced", {
+              verb: outcome.verb,
+              answer: outcome.answer,
+            }),
+            detail: t("web.catchUp.inbox.offlineHeldDetail"),
             when: current.age,
-            action: undoHold && { label: "Undo", run: undoHold },
+            action: undoHold && {
+              label: t("web.catchUp.inbox.undo"),
+              run: undoHold,
+            },
           }
         : receipt || outcome
           ? undefined
           : (view.unavailable?.[id] ??
             (view.canDecide && !view.canDecide(current)
               ? {
-                  words: "You can read this request.",
+                  words: t("web.catchUp.inbox.readOnly"),
                   when: current.age,
                 }
               : view.offline && current.kind !== "Question"
                 ? {
-                    words: "Reconnect to decide this request.",
+                    words: t("web.catchUp.inbox.reconnectToDecide"),
                     when: current.age,
                   }
                 : undefined));
@@ -363,11 +377,14 @@ export function InboxRecord({
                 actor={requestActor(child, actors)}
                 phone={phone}
                 when={child.age}
-                words={requestWords(child)}
+                words={requestWords(t, child)}
                 detail={
                   error ??
                   (outcome ? (
-                    `${outcome.verb} ${outcome.answer}`
+                    t("web.catchUp.inbox.outcomeSpaced", {
+                      verb: outcome.verb,
+                      answer: outcome.answer,
+                    })
                   ) : (
                     <RequestByline request={child} />
                   ))
@@ -480,7 +497,7 @@ export function InboxRecord({
                 openFoldChild();
               }}
             >
-              Back to grouped requests
+              {t("web.catchUp.inbox.backToGrouped")}
             </Button>
           )
         }
@@ -526,12 +543,18 @@ export function InboxRecord({
                     detail={[
                       facts.channel,
                       entry.after,
-                      facts.reply && `you said “${facts.reply}”`,
+                      facts.reply &&
+                        t("web.catchUp.inbox.youSaid", { reply: facts.reply }),
                       readTime(entry.minutes).label,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
-                    action={reverse && { label: "Not me", run: reverse }}
+                    action={
+                      reverse && {
+                        label: t("web.catchUp.inbox.notMe"),
+                        run: reverse,
+                      }
+                    }
                   />
                 );
               })}
@@ -541,7 +564,9 @@ export function InboxRecord({
                   disabled={readAction.disabled}
                   onClick={readAction.toggle}
                 >
-                  {readAction.unread ? "Mark as read" : "Mark as unread"}
+                  {readAction.unread
+                    ? t("web.catchUp.inbox.markAsRead")
+                    : t("web.catchUp.inbox.markAsUnread")}
                 </Button>
               )}
             </>

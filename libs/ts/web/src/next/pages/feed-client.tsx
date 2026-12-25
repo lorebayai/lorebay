@@ -1,5 +1,8 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { FileShelf } from "@lorebay/ui/file-shelf";
@@ -77,7 +80,10 @@ function markFor(row: Row, asOf: string) {
 }
 
 function order(a: FeedCard, b: FeedCard) {
-  return b.newest_at.localeCompare(a.newest_at) || b.id.localeCompare(a.id);
+  return (
+    (a.newest_at < b.newest_at ? 1 : a.newest_at > b.newest_at ? -1 : 0) ||
+    (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+  );
 }
 
 function rows(page: FeedPage): Row[] {
@@ -219,6 +225,8 @@ function unanswered(ids: readonly string[], answers: readonly unknown[]) {
 }
 
 function actorOptions(
+  t: Translate,
+  compare: (a: string, b: string) => number,
   source: ActorSource,
   kind: "person" | "agent",
   spaceId?: string,
@@ -248,15 +256,25 @@ function actorOptions(
       value,
       label:
         detail && names.indexOf(name) !== names.lastIndexOf(name)
-          ? `${name} · ${detail}`
+          ? t("web.catchUp.feed.actorLabel", { name, detail })
           : name,
     }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => compare(a.label, b.label));
 }
+
+const feedKindKeys = {
+  goal_updates: "web.catchUp.feed.kindGoalUpdates",
+  results: "web.catchUp.feed.kindResults",
+  answers: "web.catchUp.feed.kindAnswers",
+  knowledge: "web.catchUp.feed.kindKnowledge",
+  people_and_live_views: "web.catchUp.feed.kindPeopleAndLiveViews",
+} as const;
 
 type CardRecord = FeedCard["lines"][number]["records"][number];
 
 function project(
+  t: Translate,
+  locale: string,
   card: FeedCard,
   unseen: boolean,
   base: string,
@@ -267,10 +285,8 @@ function project(
     namespace: navigation.namespace ?? "",
     space: card.space.slug,
   };
-  const time = (at: string) =>
-    new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone }).format(
-      new Date(at),
-    );
+  const fmt = formats(locale, timeZone);
+  const time = (at: string) => fmt.time(at);
   function link(record: {
     kind: string;
     short_link: string | null;
@@ -344,7 +360,10 @@ function project(
                 : [
                     {
                       kind: "action",
-                      action: line.kind === "answer" ? "Answered" : "Recorded",
+                      action:
+                        line.kind === "answer"
+                          ? t("web.catchUp.feed.answered")
+                          : t("web.catchUp.feed.recorded"),
                       actor: actor.name,
                     },
                   ]
@@ -392,11 +411,11 @@ function project(
       keepNewest(deliveries, { record, at, title });
     }
     const state = counts.verdict_accepted
-      ? "Accepted"
+      ? t("web.catchUp.feed.verdictAccepted")
       : counts.verdict_declined
-        ? "Declined"
+        ? t("web.catchUp.feed.verdictDeclined")
         : counts.task_returned
-          ? "Returned"
+          ? t("web.catchUp.feed.verdictReturned")
           : undefined;
     if (state && record.version) keepNewest(reviews, { record, at, state });
   }
@@ -441,7 +460,7 @@ function project(
           {card.record.state[0]?.toUpperCase()}
           {card.record.state.slice(1).replaceAll("_", " ")}
         </StateChip>{" "}
-        · {card.count} {card.count === 1 ? "change" : "changes"}
+        · {t("web.catchUp.feed.changeCount", { count: card.count })}
       </>
     ),
     changes: card.lines.filter((line) => !line.folded.length).map(lineWords),
@@ -455,7 +474,7 @@ function project(
       })),
     results: results.length > 0 && (
       <FileShelf
-        title={results.length === 1 ? "Result" : "Results"}
+        title={t("web.catchUp.feed.resultsTitle", { count: results.length })}
         variant="attachments"
         items={results}
       />
@@ -466,23 +485,23 @@ function project(
     actions: [],
     target: {
       href: link(card.record),
-      label: task ? "Open task" : "Open members",
+      label: task
+        ? t("web.catchUp.feed.openTask")
+        : t("web.catchUp.feed.openMembers"),
     },
   } satisfies FeedRecord & { spaceId: string };
 }
 
 function groupDays<T extends FeedDay["cards"][number]>(
+  locale: string,
   cards: readonly FeedCard[],
   timeZone: string,
   item: (card: FeedCard) => T,
 ) {
-  const date = new Intl.DateTimeFormat("en-US", {
-    dateStyle: "long",
-    timeZone,
-  });
+  const fmt = formats(locale, timeZone);
   const groups = new Map<string, T[]>();
   for (const card of cards) {
-    const day = date.format(new Date(card.newest_at));
+    const day = fmt.dateTime(card.newest_at, { dateStyle: "long" });
     const entry = item(card);
     const group = groups.get(day);
     if (group) group.push(entry);
@@ -512,6 +531,9 @@ export function FeedClient({
   timeZone: string;
   viewerId: string;
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const compare = formats(locale).compare;
   const router = useRouter();
   const refresh = useAppRefresh();
   const narrow = usePhone();
@@ -890,7 +912,7 @@ export function FeedClient({
   function settle(key: string, ok: boolean) {
     if (ok) acknowledged.current.add(key);
     else {
-      setReceipt("Couldn’t mark changes seen. Try again.");
+      setReceipt(t("web.catchUp.feed.markSeenFailed"));
       setOptimistic(
         (before) => new Set([...before].filter((id) => id !== key)),
       );
@@ -1143,7 +1165,7 @@ export function FeedClient({
   };
   const unread = new Set(shown.filter(unseen).map(({ card }) => card.id));
   const item = (card: FeedCard) =>
-    project(card, unread.has(card.id), webBase, nav, timeZone);
+    project(t, locale, card, unread.has(card.id), webBase, nav, timeZone);
   const selected = [...shown.map(({ card }) => card), ...history].find(
     ({ id }) => id === selectedId,
   );
@@ -1153,14 +1175,14 @@ export function FeedClient({
   const address = { namespace: scope.namespace, space: space?.slug ?? "" };
   const paths = space
     ? ([
-        ["tasks", "Open Tasks"],
-        ["space_members", "Open members"],
+        ["tasks", t("web.catchUp.feed.openTasks")],
+        ["space_members", t("web.catchUp.feed.openMembers")],
       ] as const)
-    : ([["namespace", "Browse spaces"]] as const);
+    : ([["namespace", t("web.catchUp.feed.browseSpaces")]] as const);
   const emptyAction = [
     ...paths,
-    ["home", "Open Home"],
-    ["inbox", "Open Inbox"],
+    ["home", t("web.catchUp.feed.openHome")],
+    ["inbox", t("web.catchUp.feed.openInbox")],
   ] as const;
   const action = emptyAction.flatMap(([route, label]) => {
     const href = allowedRouteHref(
@@ -1171,7 +1193,7 @@ export function FeedClient({
     );
     return href ? [{ label, href }] : [];
   })[0] ?? {
-    label: "Reload Feed",
+    label: t("web.catchUp.feed.reloadFeed"),
     onClick: () => {
       refresh();
     },
@@ -1195,18 +1217,37 @@ export function FeedClient({
     slug ? (space?.id ?? spaces.find((s) => s.slug === slug)?.id) : undefined;
   const fields = (["person", "agent"] as const).map((id) => ({
     id,
-    label: id === "person" ? "Person" : "Agent",
+    label:
+      id === "person"
+        ? t("web.catchUp.feed.filterPerson")
+        : t("web.catchUp.feed.filterAgent"),
     single: true,
-    options: actorOptions(allActors, id, spaceId(query.space), query[id]),
+    options: actorOptions(
+      t,
+      compare,
+      allActors,
+      id,
+      spaceId(query.space),
+      query[id],
+    ),
     optionsFor: space
       ? undefined
       : (value: Readonly<Record<string, readonly string[]>>) =>
           actorOptions(
+            t,
+            compare,
             allActors,
             id,
             spaceId(value.space?.[0]),
             value[id]?.[0],
           ),
+  }));
+  const kindChoices = data.kinds.map(({ value, label }) => ({
+    value,
+    label:
+      value in feedKindKeys
+        ? t(feedKindKeys[value as keyof typeof feedKindKeys])
+        : label,
   }));
 
   const props = {
@@ -1214,7 +1255,7 @@ export function FeedClient({
     webBase,
     phone,
     state: "ready",
-    backLabel: "Back to Spaces",
+    backLabel: t("web.catchUp.feed.backToSpaces"),
     spaceBanner,
     emptyAction: action,
     filter: {
@@ -1224,7 +1265,7 @@ export function FeedClient({
           : [
               {
                 id: "space",
-                label: "Space",
+                label: t("web.catchUp.feed.filterSpace"),
                 single: true,
                 clears: ["agent"],
                 options: spaces.map(({ slug, name }) => ({
@@ -1233,7 +1274,11 @@ export function FeedClient({
                 })),
               },
             ]),
-        { id: "kind", label: "Kind", options: data.kinds },
+        {
+          id: "kind",
+          label: t("web.catchUp.feed.filterKind"),
+          options: kindChoices,
+        },
         ...fields.filter(({ id }) => expanded || phone || query[id]),
       ],
       value: {
@@ -1250,9 +1295,13 @@ export function FeedClient({
           // Core refuses an agent that isn't in the space.
           agent:
             nextSpace === query.space ||
-            actorOptions(allActors, "agent", spaceId(nextSpace)).some(
-              (option) => option.value === agent,
-            )
+            actorOptions(
+              t,
+              compare,
+              allActors,
+              "agent",
+              spaceId(nextSpace),
+            ).some((option) => option.value === agent)
               ? agent
               : undefined,
           person: value.person?.[0],
@@ -1267,11 +1316,13 @@ export function FeedClient({
       onOpenChange: openFilter,
     },
     days: groupDays(
+      locale,
       shown.map(({ card }) => card),
       timeZone,
       item,
     ),
     earlierDays: groupDays(
+      locale,
       history.filter(({ id }) => !shown.some(({ card }) => card.id === id)),
       timeZone,
       item,
@@ -1297,8 +1348,8 @@ export function FeedClient({
       (view.recoverBulk && view.nextBulk && shown.some(unseen))
         ? {
             label: pending.length
-              ? `${pending.length.toString()} new · Show`
-              : "Show",
+              ? t("web.catchUp.feed.showNew", { count: pending.length })
+              : t("web.catchUp.feed.show"),
             recovery: Boolean(view.recoverBulk),
             disabled:
               !applied ||
@@ -1370,7 +1421,9 @@ export function FeedClient({
           namespace: scope.namespace,
           space: slug,
         });
-        return href ? [{ href, label: `${name} Activity` }] : [];
+        return href
+          ? [{ href, label: t("web.catchUp.feed.spaceActivity", { name }) }]
+          : [];
       }),
     listState:
       data.total === 0 && !shown.length && !pending.length

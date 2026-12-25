@@ -4,7 +4,8 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
+import { endOfDay, formats } from "@lorebay/ui/format";
 import {
   useEffect,
   useEffectEvent,
@@ -27,8 +28,10 @@ import {
 import { matchRoute, routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
-  connectionMissing,
+  connectionMissingKey,
   newIdempotencyKey,
+  refusalText,
+  signInUnreachableKey,
 } from "../../shell/action-result";
 import type { NotificationGroup } from "../../slots";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
@@ -83,7 +86,6 @@ import {
   canReverseUpdate,
   decisionActions,
   exactDecision,
-  endOfDay,
   inboxFilterChoices,
   filterSelections,
   operationVerb,
@@ -312,23 +314,22 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
   }
 }
 
-const listUnavailable = "The Inbox couldn’t load.";
-const focusUnavailable = "This record is unavailable.";
-const writeUnavailable = "Lorebay couldn’t get the result of this change.";
-const signInUnavailable = "Lorebay couldn't reach sign-in. Try again.";
-
-function writeWords(intent: InboxIntent) {
+function writeWords(t: Translate, intent: InboxIntent) {
   if (intent.kind === "mark") {
-    if ("through" in intent.body) return "Mark all read";
-    if ("task" in intent.body) return "Mark as read";
-    return intent.body.read ? "Mark as read" : "Mark as unread";
+    if ("through" in intent.body) return t("web.catchUp.inbox.markAllRead");
+    if ("task" in intent.body) return t("web.catchUp.inbox.markAsRead");
+    return intent.body.read
+      ? t("web.catchUp.inbox.markAsRead")
+      : t("web.catchUp.inbox.markAsUnread");
   }
   if (
     (intent.kind === "decision" && intent.undo) ||
     (intent.kind === "not-me" && intent.phase === "undo")
   )
-    return "Undo";
-  return intent.kind === "not-me" ? "Take back your decision" : "Your decision";
+    return t("web.catchUp.inbox.undo");
+  return intent.kind === "not-me"
+    ? t("web.catchUp.inbox.takeBackAction")
+    : t("web.catchUp.inbox.yourDecision");
 }
 
 type GoalIntent = Extract<InboxIntent, { kind: "goal-preview" }>;
@@ -574,7 +575,7 @@ export function InboxClient({
           }
           setFocusError({
             source: selected,
-            detail: result.detail ?? focusUnavailable,
+            detail: result.detail ?? t("web.catchUp.inbox.focusUnavailable"),
             missing,
           });
         }
@@ -591,6 +592,7 @@ export function InboxClient({
     currentWindow,
     current,
     lostSelectedSpace,
+    t,
   ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
@@ -638,7 +640,7 @@ export function InboxClient({
     windowRead.current = undefined;
     setLoading(false);
     if (!result.ok) {
-      setReadError(result.detail ?? listUnavailable);
+      setReadError(result.detail ?? t("web.catchUp.inbox.loadFailed"));
       setOlder((before) => (before === "loading" ? "idle" : before));
       setNewOlder((before) => (before === "loading" ? "idle" : before));
       return;
@@ -936,13 +938,14 @@ export function InboxClient({
       );
       if (!response.ok) {
         if (response.code === "unavailable") {
+          const known =
+            response.messageKey === signInUnreachableKey ||
+            response.messageKey === connectionMissingKey;
           const failure = {
             accepted,
             detail:
-              response.detail === signInUnavailable ||
-              response.detail === connectionMissing
-                ? response.detail
-                : writeUnavailable,
+              (known && refusalText(t, response)) ||
+              t("web.catchUp.inbox.writeUnavailable", { brand: t("brand") }),
           };
           setFailedWrites((previous) =>
             previous.some((item) => item.accepted === accepted)
@@ -954,10 +957,13 @@ export function InboxClient({
           return false;
         }
         const problem = [
-          response.detail ?? "Lorebay couldn’t save this change.",
+          response.detail ??
+            t("web.catchUp.inbox.saveFailed", { brand: t("brand") }),
           ...("fieldErrors" in response ? (response.fieldErrors ?? []) : [])
             .filter(({ detail }) => detail !== response.detail)
-            .map(({ field, detail }) => `${field}: ${detail}`),
+            .map(({ field, detail }) =>
+              t("web.catchUp.inbox.fieldError", { field, detail }),
+            ),
         ].join(" ");
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });
@@ -1073,7 +1079,7 @@ export function InboxClient({
     if (!source || itemId(source) !== intent.request.id) {
       setReceipt({
         row: intent.request.id,
-        message: "This confirmation changed. Review the current request.",
+        message: t("web.catchUp.inbox.confirmationChanged"),
         refused: false,
       });
       return;
@@ -1093,7 +1099,10 @@ export function InboxClient({
         operation.bound.goal === intent.goal,
     );
     if (!fresh.ok) {
-      setFocusError({ source, detail: fresh.detail ?? focusUnavailable });
+      setFocusError({
+        source,
+        detail: fresh.detail ?? t("web.catchUp.inbox.focusUnavailable"),
+      });
       return;
     }
     const revision = current?.bound.revision;
@@ -1105,7 +1114,7 @@ export function InboxClient({
     ) {
       setReceipt({
         row: intent.request.id,
-        message: "This confirmation changed. Review the current request.",
+        message: t("web.catchUp.inbox.confirmationChanged"),
         refused: false,
       });
       return;
@@ -1121,7 +1130,7 @@ export function InboxClient({
         if (refreshed)
           recordError(
             intent.request.id,
-            "The checks changed again. Review the request and try again.",
+            t("web.catchUp.inbox.checksChangedAgain"),
           );
         else void restartGoal(intent);
       } else if (
@@ -1130,7 +1139,8 @@ export function InboxClient({
       ) {
         setReceipt({
           row: intent.request.id,
-          message: result.value.detail ?? "This confirmation is still waiting.",
+          message:
+            result.value.detail ?? t("web.catchUp.inbox.confirmationWaiting"),
           refused: false,
         });
         void refresh(latest.current.filters);
@@ -1158,8 +1168,8 @@ export function InboxClient({
             message:
               result.value.detail ??
               (result.value.outcome === "done"
-                ? "Confirmed achieved."
-                : "This confirmation is still waiting."),
+                ? t("web.catchUp.inbox.confirmedAchieved")
+                : t("web.catchUp.inbox.confirmationWaiting")),
             refused: false,
           });
           void refresh(latest.current.filters);
@@ -1259,15 +1269,16 @@ export function InboxClient({
           message:
             value.detail ??
             (value.outcome === "waiting"
-              ? "This decision is still waiting."
-              : "Some changes were recorded."),
+              ? t("web.catchUp.inbox.decisionWaiting")
+              : t("web.catchUp.inbox.someRecorded")),
           refused: false,
         });
         void refresh(latest.current.filters);
         return;
       }
       const hold = value.hold;
-      const verb = operationVerb(intent.operation) ?? "Recorded";
+      const verb =
+        operationVerb(intent.operation) ?? t("web.catchUp.inbox.recorded");
       const outcome: Outcome =
         intent.operation === "not_yet_goal"
           ? goalOutcome(t, intent.operation, {
@@ -1327,7 +1338,7 @@ export function InboxClient({
             }));
           setReceipt({
             row: subject.id,
-            message: value.detail ?? "The decision was recorded.",
+            message: value.detail ?? t("web.catchUp.inbox.decisionRecorded"),
             refused: false,
           });
         } else applied = terminal;
@@ -1577,6 +1588,7 @@ export function InboxClient({
             ? withPages(show.navigation)
             : show.navigation,
         },
+        t,
       ),
       show?.update.not_me,
       Boolean(show && canReverseUpdate(show)),
@@ -1614,6 +1626,7 @@ export function InboxClient({
         time,
         canReverse,
         outcomeOf(actual),
+        t,
       ),
       actual.resolution?.not_me,
       canReverse,
@@ -1657,10 +1670,10 @@ export function InboxClient({
         at: entry.at,
         label:
           entry.kind === "hand_off"
-            ? "Handed off"
+            ? t("web.catchUp.inbox.handedOff")
             : entry.kind === "reassigned"
-              ? "Reassigned"
-              : "Passed on",
+              ? t("web.catchUp.inbox.reassigned")
+              : t("web.catchUp.inbox.passedOn"),
         actor: entry.by?.name,
         text: [
           [entry.from?.name, entry.to?.name].filter(Boolean).join(" → "),
@@ -1675,10 +1688,19 @@ export function InboxClient({
         ? [
             {
               at: focusedRow.acknowledged.by,
-              label: "Seen",
+              label: t("web.catchUp.inbox.seen"),
               actor: undefined,
-              text: `by ${activityTime(locale, time, (time - Date.parse(focusedRow.acknowledged.by)) / 60_000, displayTimeZone).day}`,
-              channel: focusedRow.acknowledged.relayed ? "Relayed" : undefined,
+              text: t("web.catchUp.inbox.seenBy", {
+                day: activityTime(
+                  locale,
+                  time,
+                  (time - Date.parse(focusedRow.acknowledged.by)) / 60_000,
+                  displayTimeZone,
+                ).day,
+              }),
+              channel: focusedRow.acknowledged.relayed
+                ? t("web.catchUp.inbox.relayed")
+                : undefined,
               target: focusedRow.acknowledged.not_me,
             },
           ]
@@ -1692,7 +1714,7 @@ export function InboxClient({
       minutes: (time - Date.parse(at)) / 60_000,
       after:
         target?.state === "voided"
-          ? `Taken back by ${target.voided_by.name}`
+          ? t("web.catchUp.inbox.takenBackBy", { name: target.voided_by.name })
           : undefined,
       receipt: {
         verb: label,
@@ -1830,7 +1852,7 @@ export function InboxClient({
     else if (preview.changed)
       reversalOutcome = {
         kind: "refused",
-        message: "What this undoes changed. Review it and take it back again.",
+        message: t("web.catchUp.inbox.previewChanged"),
       };
   }
   const restart = () => {
@@ -1924,7 +1946,7 @@ export function InboxClient({
     .map(({ accepted, detail }) => ({
       id: accepted.row,
       key: accepted.key,
-      action: writeWords(accepted.intent),
+      action: writeWords(t, accepted.intent),
       detail,
       disabled: sendingPreview,
       sending: accepted.pending,
@@ -1969,8 +1991,9 @@ export function InboxClient({
     setReceipt({
       row: change.request.id,
       message: result.ok
-        ? "You took this change back."
-        : (result.detail ?? "Lorebay couldn’t take this change back."),
+        ? t("web.catchUp.inbox.tookChangeBack")
+        : (result.detail ??
+          t("web.catchUp.inbox.takeChangeBackFailed", { brand: t("brand") })),
       refused: !result.ok,
       closed: true,
     });
@@ -1986,6 +2009,7 @@ export function InboxClient({
       tab={query.tab}
       filters={filterSelections(query)}
       filterChoices={inboxFilterChoices(
+        t,
         query.tab,
         spaceOptions,
         agentChoices,

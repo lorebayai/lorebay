@@ -1,4 +1,6 @@
+import type { Formats } from "@lorebay/ui/format";
 import type { LoadMoreState } from "@lorebay/ui/load-more";
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -268,8 +270,10 @@ export function requestSubject(
   };
 }
 
-export const countLabel = (count: number) =>
-  count > 99 ? "99+" : String(count);
+export const countLabel = (t: Translate, fmt: Formats, count: number) =>
+  count > 99
+    ? t("web.catchUp.inbox.countOverflow", { count: 99 })
+    : fmt.number(count);
 
 export function requestWaits(
   request: Request,
@@ -283,22 +287,50 @@ export function requestWaits(
   );
 }
 
-export function requestWords(request: Request, viewed = 0) {
+export function requestWords(t: Translate, request: Request, viewed = 0) {
   if (request.fold || request.person || request.ownAgentApproval)
     return request.question;
   if (request.changes)
-    return `${String(request.changes.length)} changes · ${String(viewed)} of ${String(request.changes.length)} viewed`;
-  return `“${request.question}”`;
+    return t("web.catchUp.inbox.changesViewed", {
+      count: request.changes.length,
+      viewed,
+    });
+  return t("web.catchUp.inbox.quoted", { text: request.question });
 }
 
-export function quietOutcome(outcome: Outcome) {
+export function quietOutcome(t: Translate, outcome: Outcome) {
   return (
     outcome.rich ??
     outcome.message ??
-    `${outcome.verb} ${outcome.answer} · ${outcome.channel ?? "on the web"}`
+    t("web.catchUp.inbox.quietOutcome", {
+      verb: outcome.verb,
+      answer: outcome.answer,
+      channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
+    })
   );
 }
 
 export function lowerInitial(words: string) {
   return words.charAt(0).toLowerCase() + words.slice(1);
+}
+
+export const kindMessageKeys = {
+  Result: "web.catchUp.inbox.kindResult",
+  Task: "web.catchUp.inbox.kindTask",
+  Goal: "web.catchUp.inbox.kindGoal",
+  Space: "web.catchUp.inbox.kindSpace",
+  Org: "web.catchUp.inbox.kindOrg",
+  Knowledge: "web.catchUp.inbox.kindKnowledge",
+  Security: "web.catchUp.inbox.kindSecurity",
+  Comment: "web.catchUp.inbox.kindComment",
+  Question: "web.catchUp.inbox.kindQuestion",
+  Approval: "web.catchUp.inbox.kindApproval",
+  Review: "web.catchUp.inbox.kindReview",
+  "Goal decision": "web.catchUp.inbox.kindGoalDecision",
+} as const;
+
+export function kindLabel(t: Translate, kind: string) {
+  return Object.hasOwn(kindMessageKeys, kind)
+    ? t(kindMessageKeys[kind as keyof typeof kindMessageKeys])
+    : kind;
 }
