@@ -5682,7 +5682,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_session_start_cuts_others_work_to_harness_limit(self):
         heading = "Others' work"
         server_more = "Others worked on 1 more task · list_tasks"
-        items = [{"task_id": "t1", "line": ("甲" * 374) if i < 4 else ("乙" * 375)} for i in range(5)]
+        items = [{"task_id": "t1", "line": ("\u7532" * 374) if i < 4 else ("\u4e59" * 375)} for i in range(5)]
         printed = "\n".join([heading, *(f"{i['line']} (task_id: {i['task_id']})" for i in items), server_more])
         self.assertEqual(len(printed), 2_000)
         body = _named_session_start_payload()
