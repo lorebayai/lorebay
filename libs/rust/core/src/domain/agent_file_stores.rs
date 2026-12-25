@@ -23,7 +23,7 @@ use lorebay_types::{Clock, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
     agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
+use super::file_gone::{erased_values, gone_code, gone_line};
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -918,7 +919,7 @@ pub(super) async fn resolve_file_version(
         .first()
     {
         return Err(AgentFileError::VersionDeleted {
-            tombstone: version_tombstone(tombstone.cause).to_owned(),
+            tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -946,21 +947,27 @@ pub(super) async fn erased_version(
         return Ok(None);
     };
     let number = row.version_number.ok_or(StorageError::Corrupt)? as u64;
-    Ok(version_erasure(tx, row)
-        .await?
-        .map(|tombstone| ErasedFileVersion { number, tombstone }))
+    Ok(version_erasure(tx, row).await?.map(|tombstone_code| {
+        let tombstone_values = erased_values(row.erased_at);
+        ErasedFileVersion {
+            number,
+            tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
+            tombstone_code,
+            tombstone_values,
+        }
+    }))
 }
 
 async fn version_erasure(
     db: &impl ConnectionTrait,
     row: &version::Model,
 ) -> Result<Option<String>, StorageError> {
-    Ok(match &row.tombstone {
-        Some(line) => Some(line.clone()),
+    Ok(match &row.tombstone_code {
+        Some(code) => Some(code.clone()),
         None => covering_tombstones(db, &version_scopes(row))
             .await?
             .first()
-            .map(|tombstone| version_tombstone(tombstone.cause).to_owned()),
+            .map(|tombstone| gone_code(tombstone.cause).to_owned()),
     })
 }
 
@@ -1421,7 +1428,7 @@ async fn purge_versions(
             .map_err(storage_db)?;
     } else {
         versions
-            .scrub_erased(row, now, version_tombstone(rule.cause).to_owned())
+            .scrub_erased(row, now, gone_code(rule.cause).to_owned())
             .await
             .map_err(storage_db)?;
     }
@@ -1544,7 +1551,7 @@ async fn purge_deliverable_references(
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
         deliverables
-            .tombstone_ids(&ids, version_tombstone(rule.cause))
+            .tombstone_ids(&ids, gone_code(rule.cause))
             .await
             .map_err(storage_db)?;
     }
@@ -1553,14 +1560,6 @@ async fn purge_deliverable_references(
 
 fn storage_db(error: DbErr) -> StorageError {
     StorageError::Other(error.into())
-}
-
-pub(super) fn version_tombstone(cause: ErasureCause) -> &'static str {
-    match cause {
-        ErasureCause::Deletion => "File version deleted.",
-        ErasureCause::Erasure => "File version erased.",
-        ErasureCause::Removal => "File version removed.",
-    }
 }
 
 async fn purge_time(tx: &DatabaseTransaction) -> Result<DateTime<FixedOffset>, StorageError> {
@@ -1742,8 +1741,10 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some(tombstone) = version_erasure(db, row).await? {
-        return Err(AgentFileError::VersionDeleted { tombstone });
+    if let Some(code) = version_erasure(db, row).await? {
+        return Err(AgentFileError::VersionDeleted {
+            tombstone: gone_line(&code, &Map::new()),
+        });
     }
     Ok(())
 }

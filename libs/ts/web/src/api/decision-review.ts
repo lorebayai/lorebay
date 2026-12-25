@@ -46,6 +46,8 @@ const resultFile = z.object({
   role: z.enum(["requested", "supporting", "link"]),
   hidden: lines,
   tombstone: z.string().optional(),
+  tombstone_code: z.string().optional(),
+  tombstone_values: z.record(z.string(), z.unknown()).optional(),
 });
 const taskResult = z.object({
   version: positive,

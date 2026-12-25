@@ -11,6 +11,11 @@ core-export-role-space-owner = Only an Owner of { $name } can export it.
 core-export-running = An export of { $name } is already running, started by { $starter } at { $time }.
 core-export-running-former = An export of { $name } is already running, started by a former member at { $time }.
 core-export-voided = Content was removed from { $name } since this export was made. Export it again for a fresh one.
+file-gone-deleted = File version deleted.
+file-gone-deleted-at = deleted by a former member · { $at }
+file-gone-deleted-by = deleted by { $by } · { $at }
+file-gone-erased = File version erased.
+file-gone-removed = File version removed.
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
@@ -24,3 +29,5 @@ file-secret-found =
        *[line] { $file } holds a secret on line { $number }; remove it and store again.
     }
     .title = Secret found
+file-version-deleted = The file version was deleted.
+    .title = File refused

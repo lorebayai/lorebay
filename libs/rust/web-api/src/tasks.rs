@@ -676,6 +676,8 @@ pub(crate) struct DeliverableTombstoneResponse {
     name: String,
     role: ApiTombstoneDeliverableRole,
     tombstone: String,
+    tombstone_code: String,
+    tombstone_values: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -1729,6 +1731,8 @@ impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
         Self::builder()
             .key(tombstone.key)
             .tombstone(tombstone.tombstone)
+            .tombstone_code(tombstone.tombstone_code)
+            .tombstone_values(tombstone.tombstone_values)
             .name(tombstone.name)
             .role(tombstone.role)
             .build()

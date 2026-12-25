@@ -5,14 +5,14 @@ use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_file_stores::{
-    file_scopes, read_file_detail, read_file_text, version_scopes, version_tombstone,
-};
+use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_agent, link_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::file_gone::{erased_values, gone_code, gone_line};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -106,6 +106,8 @@ pub enum FileDetailBody {
 pub struct ErasedFileVersion {
     pub number: u64,
     pub tombstone: String,
+    pub tombstone_code: String,
+    pub tombstone_values: Map<String, Value>,
 }
 
 pub type FileVersionActor = KnowledgeProposalActor;
@@ -394,7 +396,7 @@ async fn history_tombstones<'a>(
         .iter()
         .map(|row| {
             let tombstone = row
-                .tombstone
+                .tombstone_code
                 .as_deref()
                 .or(parent_tombstone)
                 .or_else(|| covered.get(&version_scope(row)).copied());
@@ -413,10 +415,12 @@ impl FileVersion {
     ) -> Result<Self, AgentFileError> {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
-        if let Some(tombstone) = tombstone {
+        if let Some(code) = tombstone {
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
-                tombstone: tombstone.to_owned(),
+                tombstone: gone_line(code, &Map::new()).english(),
+                tombstone_code: code.to_owned(),
+                tombstone_values: erased_values(row.erased_at),
             }));
         }
         let agent = file_agent(row.agent_id)?;
@@ -711,7 +715,7 @@ impl FileVisibility {
                 .await
                 .map_err(tombstone_read_error)?
             {
-                covered.insert(tombstone.scope, version_tombstone(tombstone.cause));
+                covered.insert(tombstone.scope, gone_code(tombstone.cause));
             }
         }
         Ok(covered)
@@ -732,7 +736,7 @@ impl FileVisibility {
     ) -> Option<&'a str> {
         let scopes = version.map_or_else(|| file_scopes(file.tenant_id, file), version_scopes);
         version
-            .and_then(|row| row.tombstone.as_deref())
+            .and_then(|row| row.tombstone_code.as_deref())
             .or_else(|| scopes.iter().find_map(|scope| covered.get(scope).copied()))
     }
 

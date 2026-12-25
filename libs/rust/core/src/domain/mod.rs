@@ -8,6 +8,7 @@ pub use agent_file_input::*;
 pub use agent_file_links::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+mod file_gone;
 pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_prompts::*;

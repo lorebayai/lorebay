@@ -21,7 +21,7 @@ pub struct Model {
     pub version_number: Option<i64>,
     pub erased_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub tombstone: Option<String>,
+    pub tombstone_code: Option<String>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]

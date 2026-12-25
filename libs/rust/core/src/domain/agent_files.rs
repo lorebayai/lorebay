@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -15,6 +15,7 @@ use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
+use super::file_gone::FILE_GONE_DELETED;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
@@ -41,7 +42,7 @@ use crate::repository::{
 };
 use crate::{
     AgentFileRole, Caller, Entitlements, OperationHandle, TenantError, TextSanitizer, Write,
-    WriteOperation,
+    WriteOperation, messages,
 };
 use crate::{FactName, Refs};
 
@@ -103,8 +104,8 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
-    #[error("{tombstone}")]
-    VersionDeleted { tombstone: String },
+    #[error("{}", tombstone.english())]
+    VersionDeleted { tombstone: Message },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -318,7 +319,7 @@ impl From<StorageError> for AgentFileError {
     fn from(error: StorageError) -> Self {
         match error {
             StorageError::ScopeErased(_) => Self::VersionDeleted {
-                tombstone: "The file version was deleted.".to_owned(),
+                tombstone: message!(messages, "file-version-deleted"),
             },
             error => Self::Storage(error),
         }
@@ -505,15 +506,21 @@ async fn tombstone_deleted_deliverable(
 ) -> Result<(), AgentFileError> {
     let person_id = person_id.to_string();
     let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
-    let person = names
-        .get(&person_id)
-        .map_or("a former member", String::as_str);
-    let at = stored_time(at_millis)?;
-    let tombstone = format!("deleted by {person} · {}", at.format("%b %-d, %Y"));
+    let at = stored_time(at_millis)?.to_utc().to_rfc3339();
+    let mut values = serde_json::Map::new();
+    values.insert("at".to_owned(), serde_json::Value::String(at));
+    if let Some(person) = names.get(&person_id) {
+        values.insert("by".to_owned(), serde_json::Value::String(person.clone()));
+    }
     crate::repository::TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build()
-        .tombstone_for_files(from_ref(&file.id), &tombstone, &file_display_name(file))
+        .tombstone_for_files(
+            from_ref(&file.id),
+            FILE_GONE_DELETED,
+            Some(serde_json::Value::Object(values)),
+            Some(&file_display_name(file)),
+        )
         .await?;
     Ok(())
 }
