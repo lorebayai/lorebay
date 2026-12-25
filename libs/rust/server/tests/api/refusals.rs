@@ -38,8 +38,8 @@ const MOUNTED_PATHS: &[&str] = &[
     "/oauth/jwks",
     "/oauth/register",
     "/.well-known/oauth-authorization-server",
-    "/mcp/team",
-    "/.well-known/oauth-protected-resource/mcp/team",
+    "/mcp/team/00000000-0000-7000-8000-000000000001",
+    "/.well-known/oauth-protected-resource/mcp/team/00000000-0000-7000-8000-000000000001",
     "/healthz",
     "/readyz",
 ];

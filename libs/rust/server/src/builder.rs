@@ -68,7 +68,7 @@ use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::capacity::ServerLimits;
 use crate::confirm_link::ServerConfirmLinkReader;
-use crate::consumers::{notification_consumers, oss_consumers};
+use crate::consumers::{NotificationHandlerVersion, notification_consumers, oss_consumers};
 use crate::data_directory::create_data_directory;
 use crate::jobs::{notification_jobs, oss_jobs};
 use crate::library::{library_settings, library_state};
@@ -109,6 +109,7 @@ pub struct ServerBuilder {
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
+    notification_handler_version: i32,
     notification_types: Vec<NotificationType>,
     problem_codes: Vec<ErrorCode>,
     request_kinds: Vec<Arc<dyn HostRequestKind>>,
@@ -162,6 +163,7 @@ impl Server {
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
+            notification_handler_version: 0,
             notification_types: Vec::new(),
             problem_codes: Vec::new(),
             request_kinds: Vec::new(),
@@ -304,6 +306,16 @@ impl ServerBuilder {
     /// Sets the host's own migrations, which run after every OSS migration.
     pub fn migrations(mut self, migrations: HostMigrations) -> Self {
         self.migrations = migrations;
+        self
+    }
+
+    /// Sets the host's part of the notifications handler version (0 or greater).
+    ///
+    /// Raise it whenever host notification types are added or change what the consumer writes, and
+    /// never lower it. Once a server with a higher version has started turning events into
+    /// notifications, a server with a lower version no longer does.
+    pub fn notification_handler_version(mut self, version: i32) -> Self {
+        self.notification_handler_version = version;
         self
     }
 
@@ -569,6 +581,12 @@ impl ServerBuilder {
         check_catalogs(&catalogs(self.host_catalogs))?;
         check_request_kinds(&self.request_kinds)?;
         check_widget_kinds(&self.widget_kinds)?;
+        if self.notification_handler_version < 0 {
+            return Err(ServerError::InvalidNotificationHandlerVersion {
+                version: self.notification_handler_version,
+            }
+            .into());
+        }
         Ok(bases)
     }
 
@@ -665,6 +683,9 @@ impl ServerBuilder {
         types.append(&mut self.notification_types);
         let types = TypeRegistry::new(types).map_err(ServerError::NotificationType)?;
         self.parts.insert(reader);
+        self.parts.insert(NotificationHandlerVersion(
+            self.notification_handler_version,
+        ));
         self.parts.insert(Arc::new(types));
         Ok(())
     }

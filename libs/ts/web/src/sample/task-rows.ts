@@ -55,6 +55,7 @@ export const tested: Tested[] = [
     state: "claimed",
     who: "Harbor",
     when: "says it passes",
+    whenKind: "claimed_pass",
     words: "All four links opened on Nov 24.",
     evidence: "link-check.txt",
   },
@@ -433,6 +434,12 @@ export const manyTested: Tested[] = [
         ? "Nov 24"
         : index % 3 === 0
           ? "says it passes"
+          : undefined,
+    whenKind:
+      index % 5 === 0
+        ? undefined
+        : index % 3 === 0
+          ? "claimed_pass"
           : undefined,
   })),
 ];

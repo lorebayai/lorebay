@@ -201,8 +201,6 @@
     "manualTextLabel": "Recorded text to copy by hand"
   },
   "filesPage": {
-    "title": "Files",
-    "loading": "Loading Files",
     "backToSpaces": "Back to Spaces",
     "widgetLimit": "A Files page holds up to {limit} widgets. Remove one to add another.",
     "file": "File",
@@ -320,9 +318,6 @@
     "statusAsOf": "{status}, as of {date}",
     "asOf": "As of {date}",
     "daysAgo": "{count, plural, one {# day ago} other {# days ago}}"
-  },
-  "filePanelError": {
-    "title": "This file didn’t load"
   },
   "filesClient": {
     "presetAll": "All",

@@ -50,6 +50,7 @@ pub(super) async fn call(
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
+        ToolName::RevisePlan => Box::pin(goals::revise_plan(state, caller, &arguments)).await,
         ToolName::ConfirmGoal => Box::pin(goals::confirm(state, caller, &arguments)).await,
         ToolName::NotYetGoal => Box::pin(goals::not_yet(state, caller, &arguments)).await,
         ToolName::ListSpaces => Box::pin(spaces(state, caller, &arguments)).await,

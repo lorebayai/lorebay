@@ -337,8 +337,9 @@ async fn mcp_team_url(server: &Server) -> String {
         .json()
         .await
         .unwrap();
+    let team_id = server.team_id().await;
     format!(
-        "{}/team",
+        "{}/team/{team_id}",
         discovery["bases"]["mcp"]
             .as_str()
             .unwrap()
@@ -503,6 +504,7 @@ async fn join_second_agent(server: &Server, space: &str, first: &str, second: &s
 
 fn pointer_with_script(
     server: &Server,
+    mcp_url: &str,
     session_id: &str,
     script_body: &str,
 ) -> Vec<(String, String)> {
@@ -512,7 +514,7 @@ fn pointer_with_script(
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
     let pointer = json!({
         "tool": "claude-code",
-        "server": format!("{}/mcp/team", server.url),
+        "server": mcp_url,
         "session": session_id,
         "command": [python, script],
     });
@@ -658,10 +660,11 @@ async fn agent_shell_names_its_agent_and_session_on_shared_sign_in() {
     let space = create(&server, "Shared").await;
     let tokens = join_second_agent(&server, &space, "Harbor", "Tern").await;
     let harbor_id = find_agent_id(&server, "Harbor").await;
+    let mcp_url = mcp_team_url(&server).await;
     let tool = ClaudeTool::new(
         server.directory.path(),
         "shared",
-        &format!("{}/mcp/team", server.url),
+        &mcp_url,
         server.directory.path(),
     );
     tool.write_choice(Some(&harbor_id), Some(&space));
@@ -939,6 +942,7 @@ async fn agent_shell_exits_3_when_agent_or_sign_in_ended() {
 
 fn script_pointer(
     server: &Server,
+    mcp_url: &str,
     label: &str,
     scope: (&str, &str),
     second: (&str, &str),
@@ -955,7 +959,7 @@ out = [{{'session':'{label}','access_token':'bad-1','agent_id':'{agent_id}','spa
 {{'session':'{label}','access_token':{second_tok:?},'agent_id':{second_agent},'space':'{space}'}}]\n\
 print(json.dumps(out[min(c, 1)]))\n"
     );
-    pointer_with_script(server, label, &code)
+    pointer_with_script(server, mcp_url, label, &code)
 }
 
 async fn assert_reread_login_required(
@@ -989,14 +993,15 @@ async fn agent_shell_reads_token_again_once() {
         "--json",
     ];
     let scope = (agent_id.as_str(), space.as_str());
+    let mcp_url = mcp_team_url(&server).await;
 
-    let e_a = script_pointer(&server, "ra", scope, (valid, "None"));
+    let e_a = script_pointer(&server, &mcp_url, "ra", scope, (valid, "None"));
     assert_reread_login_required(&server, &e_a, &propose, SENTENCE_B).await;
     let other = format!("'{}'", Uuid::now_v7());
-    let e_b = script_pointer(&server, "rb", scope, (valid, &other));
+    let e_b = script_pointer(&server, &mcp_url, "rb", scope, (valid, &other));
     assert_reread_login_required(&server, &e_b, &propose, SENTENCE_C).await;
     let same = format!("'{agent_id}'");
-    let e_c = script_pointer(&server, "rc", scope, ("bad-2", &same));
+    let e_c = script_pointer(&server, &mcp_url, "rc", scope, ("bad-2", &same));
     assert_reread_login_required(&server, &e_c, &propose, SENTENCE_A).await;
     assert_eq!(
         fs::read_to_string(server.directory.path().join("cnt-rc")).unwrap(),
@@ -1010,11 +1015,11 @@ async fn agent_shell_reads_token_again_once() {
     assert!(proposals.as_array().unwrap().is_empty());
 
     let codex = Uuid::now_v7().to_string();
-    let e_e = script_pointer(&server, &codex, scope, ("bad-2", &same));
+    let e_e = script_pointer(&server, &mcp_url, &codex, scope, ("bad-2", &same));
     write_codex_pointer(&server, &codex, &into_codex_pointer(&e_e).to_string());
     assert_reread_login_required(&server, &codex_shell(&codex), &propose, CODEX_SENTENCE_A).await;
 
-    let e_d = script_pointer(&server, "rd", scope, (valid, &same));
+    let e_d = script_pointer(&server, &mcp_url, "rd", scope, (valid, &same));
     assert_success(&run_shell(&server, &e_d, &propose).await);
     let updated = &body(
         &server
@@ -1033,7 +1038,11 @@ async fn agent_shell_refuses_when_two_organizations_are_connected() {
     let tool = ClaudeTool::new(work, "two", &mcp_url, work);
     tool.write_credentials(tokens["access_token"].as_str().unwrap());
     let started_with_one = tool.start_session("one").await;
-    let second = mcp_url.replace("/team", "/beta");
+    let second = format!(
+        "{}/beta/{}",
+        mcp_url.rsplit_once("/team/").unwrap().0,
+        Uuid::now_v7()
+    );
     tool.connect(&[("lorebay-team", &mcp_url), ("lorebay-beta", &second)]);
     let started_with_two = tool.start_session("two").await;
 
@@ -1060,19 +1069,25 @@ async fn agent_shell_refuses_broken_pointer() {
         "C",
         "--json",
     ];
+    let mcp_url = mcp_team_url(&server).await;
     let base_cmd = json!(["true"]);
     // A command that answers, so only the second tool's session can refuse those rows.
     let answer = json!({"session": "s", "access_token": "t", "agent_id": Uuid::now_v7()});
     let answering = json!(["echo", answer.to_string()]);
+    let valid_id = mcp_url.rsplit('/').next().unwrap();
     let rows: Vec<Vec<(String, String)>> = vec![
         vec![("LOREBAY_AGENT_SHELL".into(), String::new()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), "{bad".into()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"codex","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"codex","server":mcp_url,"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":"127.0.0.1/mcp/team","session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":base_cmd}).to_string())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), "a".into())],
+        // T8: slug alone, non-UUID ID, and invalid slug with valid UUID must be ignored/refused.
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team/not-an-id", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/Bad_Slug/{valid_id}", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":base_cmd}).to_string())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), "a".into())],
     ];
     for mut env in rows {
         env.push(("PATH".into(), search_path()));
@@ -1100,7 +1115,8 @@ async fn assert_server_mismatch_refusal(
     agent_id: &str,
     cmd: &[&str],
 ) {
-    let direct_mcp = format!("{}/mcp/team", proxy.server.url);
+    let team_id = proxy.server.team_id().await;
+    let direct_mcp = format!("{}/mcp/team/{team_id}", proxy.server.url);
     let tool = ClaudeTool::new(
         proxy.server.directory.path(),
         "mismatch",
@@ -1146,8 +1162,9 @@ async fn agent_shell_refuses_broken_answer() {
         ("notok", "import json; print(json.dumps({'session':'notok','access_token':None,'agent_id':None,'space':None}))".to_owned(), SENTENCE_C),
         ("noag", format!("import json; print(json.dumps({{'session':'noag','access_token':{valid_token:?},'agent_id':None,'space':None}}))"), SENTENCE_B),
     ];
+    let mcp_url = mcp_team_url(&proxy.server).await;
     for (label, code, sentence) in cases {
-        let env = pointer_with_script(&proxy.server, label, &code);
+        let env = pointer_with_script(&proxy.server, &mcp_url, label, &code);
         let err = assert_json_error(
             &run_shell(&proxy.server, &env, &cmd).await,
             3,
@@ -1442,8 +1459,9 @@ async fn agent_shell_refuses_broken_codex_pointer() {
     let session = Uuid::now_v7().to_string();
     // Uppercase, so its own row proves that only the form of an ID Codex sets is taken.
     let other = Uuid::now_v7().to_string().to_uppercase();
+    let mcp_url = mcp_team_url(&server).await;
     let pointer = |id: &str| {
-        let shell = script_pointer(&server, id, scope, (token, &answer));
+        let shell = script_pointer(&server, &mcp_url, id, scope, (token, &answer));
         // A first answer the server takes, so only the broken part can refuse.
         fs::write(server.directory.path().join(format!("cnt-{id}")), "1").unwrap();
         into_codex_pointer(&shell)

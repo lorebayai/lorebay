@@ -386,7 +386,8 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
 
 async fn create_connection(auth: &AuthState) -> Result<(String, Value, String, String)> {
     let registered = request(auth, Method::POST, "/oauth/register", json!({"client_name":"Workbench","redirect_uris":["http://127.0.0.1:49152/callback"],"token_endpoint_auth_method":"none"}), StatusCode::CREATED).await?;
-    let authorized = request(auth, Method::POST, "/namespaces/team/sign-ins", json!({"request":{"client_id":registered["client_id"],"redirect_uri":"http://127.0.0.1:49152/callback","response_type":"code","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256","resource":"http://localhost:8080/mcp/team"},"decision":"connect","posts":false}), StatusCode::CREATED).await?;
+    let team_id = auth.org_tenant.get().context("missing team tenant")?;
+    let authorized = request(auth, Method::POST, "/namespaces/team/sign-ins", json!({"request":{"client_id":registered["client_id"],"redirect_uri":"http://127.0.0.1:49152/callback","response_type":"code","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256","resource":format!("http://localhost:8080/mcp/team/{team_id}")},"decision":"connect","posts":false}), StatusCode::CREATED).await?;
     let redirect = Url::parse(
         authorized["redirect"]
             .as_str()

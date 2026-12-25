@@ -43,7 +43,6 @@ import {
 } from "../../../../shell/frame-offline-notice";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SidePanel } from "@lorebay/ui/side-panel";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { Storage } from "@lorebay/ui/storage";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
@@ -80,6 +79,7 @@ import {
   useFileOperations,
   type FileActionResult,
 } from "../file-view/file-view-activity";
+import { FilesPageLoading, filesTitle } from "./files-loading";
 import css from "./files-page-view.module.css";
 
 export type FilesWidget = {
@@ -163,31 +163,6 @@ export type FilesPageViewProps = SceneNavigation & {
 
 function isInFlight(outcome: FileActionResult) {
   return outcome?.kind === "pending" && !outcome.message;
-}
-
-export function FilesPageLoading() {
-  const t = useTranslations();
-  return (
-    <>
-      <PageHeader
-        className={css.loadingHeader}
-        title={t("web.files.filesPage.title")}
-      />
-      <div
-        className={css.loading}
-        role="status"
-        aria-busy="true"
-        aria-label={t("web.files.filesPage.loading")}
-      >
-        <Skeleton className={css.searchPlaceholder} shape="block" />
-        <div className={css.placeholders}>
-          {[1, 2, 3, 4, 5].map((slot) => (
-            <Skeleton key={slot} shape="block" />
-          ))}
-        </div>
-      </div>
-    </>
-  );
 }
 
 export function FilesPageView(props: FilesPageViewProps) {
@@ -610,7 +585,7 @@ function FilesPage(
           <>
             <PageHeader
               className={css.pageHeader}
-              title={t("web.files.filesPage.title")}
+              title={filesTitle(t)}
               description={props.count}
               actions={
                 <>

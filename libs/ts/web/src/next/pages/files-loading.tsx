@@ -1,6 +1,6 @@
 "use client";
 
-import { FilesPageLoading as FilesLoadingView } from "../../views/spaces/files/files-page/files-page-view";
+import { FilesPageLoading as FilesLoadingView } from "../../views/spaces/files/files-page/files-loading";
 
 export default function FilesLoading() {
   return <FilesLoadingView />;

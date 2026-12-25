@@ -16,7 +16,7 @@ pub(super) const PLUGIN_REPOSITORY: &str = "https://github.com/lorebayai/lorebay
 /// What the pasted message has the agent do once it is connected.
 #[derive(Clone, Copy)]
 pub(crate) enum ConnectGoal<'a> {
-    CreateFirstSpace { namespace_id: &'a str },
+    CreateFirstSpace,
     JoinSpace { slug: &'a str, code: &'a str },
 }
 
@@ -24,6 +24,7 @@ pub(crate) enum ConnectGoal<'a> {
 /// text could tell the agent what to do.
 pub(crate) struct ConnectMessage<'a> {
     pub goal: ConnectGoal<'a>,
+    pub namespace_id: &'a str,
     pub namespace_slug: &'a str,
     pub address: &'a str,
 }
@@ -68,18 +69,24 @@ pub(crate) fn connect_message(
     let web = settings.web_base.trim_end_matches('/');
     let ConnectMessage {
         goal,
+        namespace_id,
         namespace_slug,
         address,
     } = *fill;
     let steps = match tool {
-        "claude-code" => claude_code_steps(&claude_code_connection(namespace_slug), address, goal),
-        "codex" => codex_steps(namespace_slug, address, goal),
-        "antigravity" => antigravity_steps(namespace_slug, address, goal),
+        "claude-code" => claude_code_steps(
+            &claude_code_connection(namespace_slug),
+            namespace_id,
+            address,
+            goal,
+        ),
+        "codex" => codex_steps(namespace_id, namespace_slug, address, goal),
+        "antigravity" => antigravity_steps(namespace_id, namespace_slug, address, goal),
         _ => return None,
     };
     let name = tool_name(tool);
     let outcome = match goal {
-        ConnectGoal::CreateFirstSpace { .. } => "make my first space".to_owned(),
+        ConnectGoal::CreateFirstSpace => "make my first space".to_owned(),
         ConnectGoal::JoinSpace { slug, .. } => format!("join my space \"{slug}\""),
     };
     Some(format!(
@@ -89,17 +96,22 @@ pub(crate) fn connect_message(
 
 fn goal_tool(goal: ConnectGoal<'_>) -> &'static str {
     match goal {
-        ConnectGoal::CreateFirstSpace { .. } => "create_space",
+        ConnectGoal::CreateFirstSpace => "create_space",
         ConnectGoal::JoinSpace { .. } => "join_space",
     }
 }
 
-fn claude_code_steps(connection: &str, address: &str, goal: ConnectGoal<'_>) -> String {
+fn claude_code_steps(
+    connection: &str,
+    namespace_id: &str,
+    address: &str,
+    goal: ConnectGoal<'_>,
+) -> String {
     let add = add_claude_code(connection, address);
     let needed = goal_tool(goal);
-    let last = goal_step(connection, "Claude Code", goal);
+    let last = goal_step(connection, "Claude Code", namespace_id, goal);
     format!(
-        r#"First run "claude mcp list". If a name that starts with lorebay- has the address {address}, use that name below, and go to step 4, or to step 3 if you don't have its {needed} tool. Leave any other Lorebay connection as it is: each belongs to another organization.
+        r#"First run "claude mcp list". If a name that starts with lorebay- has an address that ends in {namespace_id}, use that name below, and go to step 4, or to step 3 if you don't have its {needed} tool. Leave any other Lorebay connection as it is: each belongs to another organization.
 
 1. Add the connection. This adds Lorebay's address to your Claude Code settings, for all your folders. It installs no program. If the name {connection} already exists, it belongs to another address: use {connection}-2 in every step.
 {add}
@@ -109,15 +121,20 @@ fn claude_code_steps(connection: &str, address: &str, goal: ConnectGoal<'_>) -> 
     )
 }
 
-fn codex_steps(namespace_slug: &str, address: &str, goal: ConnectGoal<'_>) -> String {
+fn codex_steps(
+    namespace_id: &str,
+    namespace_slug: &str,
+    address: &str,
+    goal: ConnectGoal<'_>,
+) -> String {
     let add = add_codex(address);
     let needed = goal_tool(goal);
-    let last = goal_step("the lorebay server", "Codex", goal);
+    let last = goal_step("the lorebay server", "Codex", namespace_id, goal);
     format!(
         r#"First run "codex mcp get lorebay".
 - It finds nothing: start at step 1.
-- It shows {address}: go to step 3, or to step 1 if you don't have the {needed} tool of the lorebay server.
-- It shows another address: Codex is connected to another organization. Tell me which one, by the last part of that address, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
+- It shows an address that ends in {namespace_id}: go to step 3, or to step 1 if you don't have the {needed} tool of the lorebay server.
+- It shows another address: Codex is connected to another organization. Tell me which one, by the part of that address before its ID, and that new chats will work in {namespace_slug} instead; its sign-in stays. Then start at step 1.
 
 1. Add the connection. This adds Lorebay's address to your Codex settings. It installs no program. The command needs network access and changes your Codex settings, so ask me to approve it. It opens my browser, where I sign in and press Connect; wait for it to finish.
 {add}
@@ -126,15 +143,20 @@ fn codex_steps(namespace_slug: &str, address: &str, goal: ConnectGoal<'_>) -> St
     )
 }
 
-fn antigravity_steps(namespace_slug: &str, address: &str, goal: ConnectGoal<'_>) -> String {
+fn antigravity_steps(
+    namespace_id: &str,
+    namespace_slug: &str,
+    address: &str,
+    goal: ConnectGoal<'_>,
+) -> String {
     let add = add_antigravity(address);
     let needed = goal_tool(goal);
-    let last = goal_step("the lorebay server", "Antigravity", goal);
+    let last = goal_step("the lorebay server", "Antigravity", namespace_id, goal);
     format!(
         r#"First run "agy mcp list".
 - It shows no lorebay: start at step 1.
-- It shows lorebay at {address}: go to step 3, or to step 2 if you don't have the {needed} tool of the lorebay server.
-- It shows lorebay at another address: agy is connected to another organization. Tell me which one, by the last part of that address, and ask me if {namespace_slug} should replace it. If I say yes, start at step 1. If I don't, stop here: every step needs it.
+- It shows lorebay at an address that ends in {namespace_id}: go to step 3, or to step 2 if you don't have the {needed} tool of the lorebay server.
+- It shows lorebay at another address: agy is connected to another organization. Tell me which one, by the part of that address before its ID, and ask me if {namespace_slug} should replace it. If I say yes, start at step 1. If I don't, stop here: every step needs it.
 
 1. Add the connection. This adds Lorebay's address to your agy settings, for all your folders. It installs no program.
 {add}
@@ -145,9 +167,9 @@ fn antigravity_steps(namespace_slug: &str, address: &str, goal: ConnectGoal<'_>)
 
 const NAME_TAKEN: &str = "If Lorebay answers that the name is taken, do what its answer says; if it says the vendor does not match (another tool holds that name), ask me for a name.";
 
-fn goal_step(connection: &str, name: &str, goal: ConnectGoal<'_>) -> String {
+fn goal_step(connection: &str, name: &str, namespace_id: &str, goal: ConnectGoal<'_>) -> String {
     match goal {
-        ConnectGoal::CreateFirstSpace { namespace_id } => format!(
+        ConnectGoal::CreateFirstSpace => format!(
             "Ask me what I want to work on. Then call create_space of {connection} with namespace {namespace_id}, a short name for that work and agent_name \"{name}\". {NAME_TAKEN} Keep what you learn there out of other organizations."
         ),
         ConnectGoal::JoinSpace { code, .. } => format!(

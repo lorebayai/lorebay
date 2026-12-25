@@ -20,7 +20,10 @@ use crate::Write;
 use crate::entity::{
     agent_arrival as arrival, agent_departure_notice as notice, member, space,
     space_agent_approval as approval, space_checkpoint as checkpoint, space_goal as goal,
-    space_goal_check as goal_check, space_goal_finding as finding, space_goal_pursuit as pursuit,
+    space_goal_check as goal_check, space_goal_finding as finding, space_goal_plan as plan,
+    space_goal_plan_drop as plan_drop, space_goal_plan_item as plan_item,
+    space_goal_plan_item_check as plan_item_check, space_goal_plan_milestone as plan_milestone,
+    space_goal_plan_milestone_check as plan_milestone_check, space_goal_pursuit as pursuit,
     space_goal_round as round, space_goal_round_decision as round_decision,
     space_goal_round_found as round_found, space_goal_term_check as term_check,
     space_goal_terms as terms, space_goal_verifier as verifier, space_hold as hold,
@@ -198,7 +201,7 @@ pub(super) async fn end_space_access(
 
 const MAX_PURGE_ROWS: u64 = 1_000;
 const PART: &str = "core.space_rows";
-pub(super) const PURGE_STEPS: usize = 41;
+pub(super) const PURGE_STEPS: usize = 47;
 
 struct SpaceRowsPurge;
 
@@ -282,66 +285,99 @@ pub(super) async fn purge_space_batch(
         11 => return clear_knowledge_versions(tx, id, limit).await,
         15..=23 => task_child_batch(id, step, limit),
         24 => return clear_task_links(tx, id, limit).await,
-        25 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
-        26..=40 => goal_and_space_batch(id, step, limit)?,
+        25..=30 => goal_plan_batch(id, step, limit)?,
+        31 => delete_batch(task::Entity, task::Column::SpaceId.eq(id), limit),
+        32..=46 => goal_and_space_batch(id, step, limit)?,
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     };
     Ok(tx.execute(&delete).await?.rows_affected())
 }
 
+fn goal_plan_batch(id: Uuid, step: usize, limit: u64) -> Result<DeleteStatement, DbErr> {
+    Ok(match step {
+        25 => delete_batch(
+            plan_drop::Entity,
+            plan_drop::Column::PlanId.in_subquery(plan_ids(id)),
+            limit,
+        ),
+        26 => delete_batch(
+            plan_item_check::Entity,
+            plan_item_check::Column::PlanId.in_subquery(plan_ids(id)),
+            limit,
+        ),
+        27 => delete_batch(
+            plan_item::Entity,
+            plan_item::Column::PlanId.in_subquery(plan_ids(id)),
+            limit,
+        ),
+        28 => delete_batch(
+            plan_milestone_check::Entity,
+            plan_milestone_check::Column::PlanId.in_subquery(plan_ids(id)),
+            limit,
+        ),
+        29 => delete_batch(
+            plan_milestone::Entity,
+            plan_milestone::Column::PlanId.in_subquery(plan_ids(id)),
+            limit,
+        ),
+        30 => delete_batch(plan::Entity, plan::Column::SpaceId.eq(id), limit),
+        _ => return Err(DbErr::Custom("Unknown space purge step".into())),
+    })
+}
+
 fn goal_and_space_batch(id: Uuid, step: usize, limit: u64) -> Result<DeleteStatement, DbErr> {
     Ok(match step {
-        26 => delete_batch(
+        32 => delete_batch(
             finding::Entity,
             finding::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        27 => delete_batch(
+        33 => delete_batch(
             round_decision::Entity,
             round_decision::Column::RoundId.in_subquery(round_ids(id)),
             limit,
         ),
-        28 => delete_batch(
+        34 => delete_batch(
             round_found::Entity,
             round_found::Column::RoundId.in_subquery(round_ids(id)),
             limit,
         ),
-        29 => delete_batch(
+        35 => delete_batch(
             round::Entity,
             round::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        30 => delete_batch(
+        36 => delete_batch(
             term_check::Entity,
             term_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        31 => delete_batch(
+        37 => delete_batch(
             goal_check::Entity,
             goal_check::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        32 => delete_batch(
+        38 => delete_batch(
             terms::Entity,
             terms::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        33 => delete_batch(
+        39 => delete_batch(
             verifier::Entity,
             verifier::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
-        34 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
-        35 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
-        36 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
-        37 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
-        38 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
-        39 => delete_batch(
+        40 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
+        41 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
+        42 => delete_batch(hold::Entity, hold::Column::SpaceId.eq(id), limit),
+        43 => delete_batch(member::Entity, member::Column::SpaceId.eq(id), limit),
+        44 => delete_batch(slug::Entity, slug::Column::SpaceId.eq(id), limit),
+        45 => delete_batch(
             search_name::Entity,
             search_name::Column::SpaceId.eq(id),
             limit,
         ),
-        40 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
+        46 => delete_batch(space::Entity, space::Column::Id.eq(id), limit),
         _ => return Err(DbErr::Custom("Unknown space purge step".into())),
     })
 }
@@ -537,6 +573,10 @@ async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Res
 
 fn goal_ids(id: Uuid) -> SelectStatement {
     ids(goal::Entity, goal::Column::Id, goal::Column::SpaceId.eq(id))
+}
+
+fn plan_ids(id: Uuid) -> SelectStatement {
+    ids(plan::Entity, plan::Column::Id, plan::Column::SpaceId.eq(id))
 }
 
 fn round_ids(id: Uuid) -> SelectStatement {

@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ReactNode } from "react";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import type { DecisionDetails } from "../../requests/request";
@@ -332,11 +333,38 @@ export function isStopped({ terminal, status }: TaskLiveScene) {
   return Boolean(terminal) || status === "Planned";
 }
 
-export const lanes = [
-  "Asked and decided",
-  "Checked and found",
-  "Files and links",
-] as const;
+export const laneCodes = ["asked", "checked", "files"] as const;
+export type LaneCode = (typeof laneCodes)[number];
+
+const laneKeys = {
+  asked: "web.outlines.task.laneAsked",
+  checked: "web.outlines.task.laneChecked",
+  files: "web.outlines.task.laneFiles",
+} as const satisfies Record<LaneCode, string>;
+
+export function laneLabel(t: Translate, lane: LaneCode) {
+  return t(laneKeys[lane]);
+}
+
+const childStatusKeys = {
+  Done: "web.outlines.task.statusDone",
+  Waiting: "web.outlines.task.statusWaiting",
+  Failed: "web.outlines.task.statusFailed",
+  Canceled: "web.outlines.task.statusCanceled",
+  Planned: "web.outlines.task.statusPlanned",
+  Working: "web.outlines.task.statusWorking",
+} as const satisfies Record<TaskLiveChild["status"], string>;
+
+export function childStatusLabel(
+  t: Translate,
+  status: TaskLiveChild["status"],
+) {
+  return t(childStatusKeys[status]);
+}
+
+export function isolateText(value: string) {
+  return `\u2068${value}\u2069`;
+}
 
 export function verdictPermissions(
   scene: TaskLiveScene,
@@ -390,37 +418,43 @@ export function suggestionWithdrawal(
   return { id, taskId, spaceId, readerId, authorId: author.id, anchor };
 }
 
-export function laneFor(kind: RecordKind) {
+export function laneFor(kind: RecordKind): LaneCode | undefined {
   switch (kind) {
     case "decision":
     case "proposal":
     case "answer":
     case "attempt":
-      return lanes[0];
+      return "asked";
     case "check":
     case "finding":
-      return lanes[1];
+      return "checked";
     case "file":
-      return lanes[2];
+      return "files";
     default:
       return undefined;
   }
 }
 
-export function checkpointTally(chapter: TaskLiveChapter) {
+export function checkpointTally(t: Translate, chapter: TaskLiveChapter) {
+  if (chapter.count !== undefined && chapter.records.length < chapter.count)
+    return t("web.outlines.task.tallyRecords", { count: chapter.count });
   const parts = [
     [
       chapter.records.filter(({ kind }) => kind === "decision").length,
-      "decision",
+      "web.outlines.task.tallyDecisions",
     ],
-    [chapter.records.filter(({ kind }) => kind === "check").length, "check"],
-    [chapter.records.filter(({ kind }) => kind === "file").length, "file"],
-    [chapter.notes.length, "note"],
+    [
+      chapter.records.filter(({ kind }) => kind === "check").length,
+      "web.outlines.task.tallyChecks",
+    ],
+    [
+      chapter.records.filter(({ kind }) => kind === "file").length,
+      "web.outlines.task.tallyFiles",
+    ],
+    [chapter.notes.length, "web.outlines.menu.notes"],
   ] as const;
-  if (chapter.count !== undefined && chapter.records.length < chapter.count)
-    return `${String(chapter.count)} record${chapter.count === 1 ? "" : "s"}`;
   return parts
     .filter(([count]) => count > 0)
-    .map(([count, noun]) => `${String(count)} ${noun}${count === 1 ? "" : "s"}`)
+    .map(([count, key]) => t(key, { count }))
     .join(" · ");
 }

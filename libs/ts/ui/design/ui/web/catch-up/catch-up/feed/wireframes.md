@@ -8,12 +8,14 @@ Story: Feed.
 
 The Feed's unseen group cards, newest activity first, ending at "You're
 caught up". Each change sits in one card: its goal's, else its task's, else
-its space's, and one agent's changes fold into one line inside it. A card
-counts as seen once the reader scrolls through all of it, or chooses Mark
-this card seen in its ⋯ menu, which also holds Mute. New activity waits
-behind "3 new · Show", beside Mark all seen. Earlier opens the cards the
-reader has seen, a batch at a time. A space's Activity uses the same cards
-and seen state with the space filter fixed.
+its space's, and one agent's changes fold into one line inside it. A card is
+its title, one line naming who did what, and its state. An empty preview
+isn't drawn, and a count shows once. A card counts as seen once the reader
+scrolls through all of it, or chooses Mark this card seen in its ⋯ menu,
+which also holds Mute. New activity waits behind "3 new · Show", beside Mark
+all seen. Earlier opens the cards the reader has seen, a batch at a time. A
+space's Activity uses the same cards and seen state with the space filter
+fixed.
 
 ## More than 50 unseen cards
 

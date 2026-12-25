@@ -4,15 +4,15 @@ use axum::http::StatusCode;
 use lorebay_core::{
     CallTarget, DecisionInput, GoalVerdict, NewFinding, NewGoalReading, NewRound, NewRoundFinding,
     NewRoundFound, NewRoundUsed, PursuitTarget, RecordedRound, TargetKind, WriteCall,
-    WriteOperation, Written, write_once,
+    WriteOperation,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
+use lorebay_http::{IdempotencyKey, WriteResult};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::{GoalPath, keyed_goal_path};
+use super::{GoalPath, keyed_goal_path, write_goal_once};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -42,6 +42,10 @@ pub(crate) struct RoundRequest {
     #[serde(default)]
     #[builder(default = Vec::new())]
     used: Vec<RoundUsedRequest>,
+    /// Optional one-line handover read-back of the goal's current plan.
+    #[serde(default)]
+    #[builder(default = None)]
+    plan_read_back: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -104,6 +108,7 @@ impl From<RoundRequest> for NewRound {
             found: value.found.into_iter().map(Into::into).collect(),
             findings: value.findings.into_iter().map(Into::into).collect(),
             used: value.used.into_iter().map(Into::into).collect(),
+            plan_read_back: value.plan_read_back,
         }
     }
 }
@@ -195,33 +200,23 @@ pub(crate) async fn add<S: WebApiState>(
         operation: WriteOperation::AddRound,
         target,
     };
-    if keyed.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, target).await?;
-    }
     let input = NewRound::from(request);
-    let result = write_once(state.library(), call, async |write| {
-        let goal = PursuitTarget {
-            path_space: Some(&path.space),
-            goal_id: &path.goal,
-        };
-        let recorded =
-            Box::pin(lorebay_core::add_round(write, &caller, goal, input.clone())).await?;
-        let outcome = RecordedOutcome::builder()
-            .status(201_u16)
-            .result_ids(vec![recorded.id])
-            .build();
-        Ok::<_, ApiProblem>((recorded, outcome))
-    })
+    let recorded = write_goal_once(
+        state.library(),
+        call,
+        StatusCode::CREATED,
+        async |write| {
+            let goal = PursuitTarget {
+                path_space: Some(&path.space),
+                goal_id: &path.goal,
+            };
+            let recorded =
+                Box::pin(lorebay_core::add_round(write, &caller, goal, input.clone())).await?;
+            let id = recorded.id;
+            Ok((recorded, id))
+        },
+        async |id| Ok(lorebay_core::read_round(state.library(), &caller, &path.goal, id).await?),
+    )
     .await?;
-    let recorded = match result {
-        Written::First(recorded) => recorded,
-        Written::Repeated(outcome) => {
-            let id = outcome
-                .result_ids
-                .first()
-                .ok_or_else(|| anyhow::anyhow!("Missing recorded round ID"))?;
-            lorebay_core::read_round(state.library(), &caller, &path.goal, *id).await?
-        }
-    };
     Ok((StatusCode::CREATED, Json(WriteResult::done(recorded))))
 }

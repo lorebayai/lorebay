@@ -4,7 +4,12 @@ import { Button } from "@lorebay/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { openThing } from "./chapter-panel";
-import { siblings, type TaskDestination, type Thing } from "./records";
+import {
+  siblings,
+  type Scene,
+  type TaskDestination,
+  type Thing,
+} from "./records";
 import css from "./panel-content.module.css";
 import type { PanelSelection, LiveView } from "./view-model";
 
@@ -17,6 +22,24 @@ export function openTaskDestination(
   else open({ kind: "step", id: destination.id });
 }
 
+export function taskNeighbors(scene: Scene, thing: Thing) {
+  const tasks = siblings(scene, thing);
+  const index = tasks.findIndex(({ id }) => id === thing.id);
+  return {
+    previous: index > 0 ? tasks[index - 1] : undefined,
+    next: index >= 0 ? tasks[index + 1] : undefined,
+  };
+}
+
+export function moveToTaskDestination(
+  task: TaskDestination,
+  view: LiveView,
+  open: PanelSelection,
+) {
+  if (task.kind === "record") open({ kind: "task", id: task.id });
+  else openTaskDestination(task, view, open);
+}
+
 export function TaskLinks({
   thing,
   view,
@@ -26,13 +49,9 @@ export function TaskLinks({
   view: LiveView;
   open: PanelSelection;
 }) {
-  const tasks = siblings(view.scene, thing);
-  const index = tasks.findIndex(({ id }) => id === thing.id);
-  const previous = index > 0 ? tasks[index - 1] : undefined;
-  const next = index >= 0 ? tasks[index + 1] : undefined;
+  const { previous, next } = taskNeighbors(view.scene, thing);
   const move = (task: TaskDestination) => {
-    if (task.kind === "record") open({ kind: "task", id: task.id });
-    else openTaskDestination(task, view, open);
+    moveToTaskDestination(task, view, open);
   };
   return (
     <>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { viewStateKey } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import { Pip, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
@@ -22,11 +24,11 @@ import {
   type CheckState,
 } from "../../tasks/task-page/model";
 
-const verdictWords = {
-  accepted: "Accepted",
-  returned: "Changes requested",
-  declined: "Declined",
-};
+const verdictKeys = {
+  accepted: "web.outlines.result.verdictAccepted",
+  returned: "web.outlines.result.verdictReturned",
+  declined: "web.outlines.result.verdictDeclined",
+} as const;
 type CoreVerifiedState = Extract<
   DecisionReview,
   { kind: "result" }
@@ -49,6 +51,8 @@ function verifiedStamp(state: CheckState | CoreVerifiedState) {
 }
 
 export function ResultPanel({ view }: { view: TaskPanelContext }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { scene, address } = view;
   const receipt = useRef<HTMLDivElement>(null);
   const lastVerdict = useRef(scene.verdict);
@@ -70,7 +74,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
   ).size;
   const decisionKey = viewStateKey(scene.id, scene.review?.requestId, version);
   const editorKey = viewStateKey(decisionKey, canAccept, canReturn, canDecline);
-  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const [refusalKey, setRefusalKey] = useState<string>();
   const submitted = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (lastVerdict.current === scene.verdict) return;
@@ -87,8 +91,14 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           name={scene.agent}
           actor={view.actor(scene.agent, scene.harness)}
         >
-          {(address.version ?? version) && (
-            <> · Version&nbsp;{address.version ?? version}</>
+          {(address.version ?? version) !== undefined && (
+            <>
+              {" "}
+              ·{" "}
+              {t("web.outlines.task.version", {
+                version: format.number(address.version ?? version ?? 0),
+              })}
+            </>
           )}
         </PersonLine>
       }
@@ -96,8 +106,13 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
     >
       {stale ? (
         <p role="status">
-          Nothing was recorded. The result is at version&nbsp;{version}. The
-          answer was for version&nbsp;{address.version}.
+          {t("web.outlines.result.staleNotice", {
+            current: version !== undefined ? format.number(version) : "",
+            answered:
+              address.version !== undefined
+                ? format.number(address.version)
+                : "",
+          })}
         </p>
       ) : (
         <>
@@ -109,14 +124,25 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               ref={receipt}
             >
               <strong>
-                {verdictWords[scene.verdict]} · Version&nbsp;{version}
+                {t("web.outlines.result.verdictHeading", {
+                  verdict: t(verdictKeys[scene.verdict]),
+                  version: version !== undefined ? format.number(version) : "",
+                })}
               </strong>
               {scene.verdictBy && (
                 <PersonLine
                   name={scene.verdictBy}
                   actor={view.actor(scene.verdictBy)}
                 >
-                  {scene.verdictWhen && ` · on the web · ${scene.verdictWhen}`}
+                  {scene.verdictWhen && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      {t("web.outlines.result.verdictWhen", {
+                        when: scene.verdictWhen,
+                      })}
+                    </>
+                  )}
                 </PersonLine>
               )}
               {scene.verdictReason && <p>{scene.verdictReason}</p>}
@@ -124,8 +150,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           )}
           <OutcomeLine
             outcome={
-              refusal?.key === editorKey
-                ? { kind: "refused", message: refusal.words }
+              refusalKey === editorKey
+                ? {
+                    kind: "refused",
+                    message: t("web.outlines.result.declineRefused"),
+                  }
                 : undefined
             }
           />
@@ -145,7 +174,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       view.openChapter(id);
                     }}
                   >
-                    Open checkpoint
+                    {t("web.outlines.result.openCheckpoint")}
                   </Button>
                 ) : undefined
               }
@@ -153,7 +182,8 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           )}
           {!fields && !full && scene.tested.length > 0 && (
             <p className={css.tested}>
-              <strong>Tested</strong> <Pips items={scene.tested} />
+              <strong>{t("web.outlines.result.tested")}</strong>{" "}
+              <Pips items={scene.tested} />
             </p>
           )}
           {!fields && scene.review && !scene.verdict && (
@@ -166,13 +196,14 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
             <FileRows files={files} view={view} />
           )}
           {!fields && hidden > 0 && (
-            <p>
-              {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
-            </p>
+            <p>{t("web.outlines.result.hiddenText", { count: hidden })}</p>
           )}
           {!fields && !full && scene.tested.length > 0 && (
-            <section className={css.group} aria-label="Evidence">
-              <h3>Evidence</h3>
+            <section
+              className={css.group}
+              aria-label={t("web.outlines.result.evidence")}
+            >
+              <h3>{t("web.outlines.result.evidence")}</h3>
               <RecordList>
                 {scene.tested.map((item) => {
                   const proof = item.evidence && view.files.get(item.evidence);
@@ -199,7 +230,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                               actor={view.actor(item.who, item.harness)}
                             >
                               {item.when &&
-                                item.when !== "says it passes" &&
+                                item.whenKind !== "claimed_pass" &&
                                 ` · ${item.when}`}
                             </PersonLine>
                           )}
@@ -234,8 +265,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
             scene.review?.authority && <p>{scene.review.authority}</p>}
           {!fields && canAccept && (
             <p>
-              Accepting version&nbsp;{version} closes this review and tells{" "}
-              {scene.agent}.
+              {t.rich("web.outlines.result.acceptCloses", {
+                version: version !== undefined ? format.number(version) : "",
+                agent: scene.agent,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </p>
           )}
         </>
@@ -253,7 +287,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           view.onAddressChange({ ...address, version });
         }}
       >
-        Review version {version}
+        {t("web.outlines.result.reviewVersion", {
+          version: version !== undefined ? format.number(version) : "",
+        })}
       </Button>,
     );
 
@@ -269,7 +305,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
         actionSize="page-action"
         actionDensity="compact"
         canAccept={canAccept}
-        acceptLabel={`Accept version ${String(version)}`}
+        acceptLabel={t("web.outlines.result.acceptVersion", {
+          version: format.number(version),
+        })}
         canRequestChanges={canReturn}
         canDecline={canDecline}
         key={editorKey}
@@ -290,15 +328,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               ? taskDeclineDetails(details, scene.key, view.duplicateTaskKeys)
               : undefined;
           if (verdict === "declined" && !decline) {
-            setRefusal({
-              key: editorKey,
-              words:
-                "Choose a reason and enter another task in this space for a duplicate.",
-            });
+            setRefusalKey(editorKey);
             return;
           }
           submitted.current = decisionKey;
-          setRefusal(undefined);
+          setRefusalKey(undefined);
           view.onVerdict(
             version,
             verdict === "changes" ? "returned" : verdict,

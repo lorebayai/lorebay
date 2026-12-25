@@ -157,6 +157,13 @@ pub const SERVER_TIMEOUT: ErrorCode = ErrorCode {
 #[derive(Debug)]
 pub struct ProblemResponse(Box<Problem>);
 
+impl ProblemResponse {
+    /// Unwraps the inner problem document.
+    pub fn into_problem(self) -> Problem {
+        *self.0
+    }
+}
+
 /// Selects whether documents carry CLI exit codes, which host server errors name and the
 /// languages that word them.
 #[derive(Clone, Debug, TypedBuilder)]

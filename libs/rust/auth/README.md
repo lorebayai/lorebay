@@ -11,7 +11,7 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(direct admin add, or `setup_link`+`revision`). `session_routes()` serves
+(direct add, or `setup_link`+`revision`, `spaces`). `session_routes()` serves
 Internal refresh, username acceptance and sign-in attempts, which require a key.
 `setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
 Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.

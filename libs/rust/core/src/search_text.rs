@@ -14,6 +14,11 @@ pub(crate) fn stored_name<'a>(fields: impl IntoIterator<Item = &'a str>) -> Stri
     format!("\n{}\n", fields.join("\n"))
 }
 
+/// The stored form a keyword filter searches: the fields present, folded, a line each.
+pub(crate) fn folded_text<'a>(fields: impl IntoIterator<Item = Option<&'a str>>) -> String {
+    fold_letters(&fields.into_iter().flatten().collect::<Vec<_>>().join("\n"))
+}
+
 /// Text as filters and lists compare it: case, accents, typed variants and invisible
 /// characters don't count. Punctuation and spaces stay.
 pub fn fold_letters(text: &str) -> String {

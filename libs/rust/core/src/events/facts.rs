@@ -116,8 +116,8 @@ pub(crate) async fn keep_moment_facts_batch(
             scopes.extend(fact_scope_rows(id, &names)?);
         }
     }
-    // Five bound columns per scope keep SQLite inserts below its parameter limit.
-    for chunk in scopes.chunks(READ_CHUNK / 5) {
+    // Five bound columns per scope.
+    for chunk in scopes.chunks(insert_parameters(transaction) / 5) {
         fact_scope::Entity::insert_many(chunk.iter().cloned())
             .exec(transaction)
             .await?;
@@ -214,6 +214,16 @@ pub(crate) async fn delete_moment_facts(
 }
 
 pub(super) const READ_CHUNK: usize = 500;
+// Postgres binds 65,535 parameters a statement, so a write's facts fit in fewer round trips.
+const POSTGRES_INSERT_PARAMETERS: usize = 4_000;
+
+/// SQLite may bind as few as 999 parameters a statement.
+fn insert_parameters(transaction: &DatabaseTransaction) -> usize {
+    match transaction.get_database_backend() {
+        DbBackend::Postgres => POSTGRES_INSERT_PARAMETERS,
+        _ => READ_CHUNK,
+    }
+}
 
 fn fact_row(event: &Event, names: &BTreeMap<Uuid, &FactName>) -> Result<ActiveModel, DbErr> {
     let text = names
@@ -241,8 +251,8 @@ async fn insert_fact_rows(
     rows: &[ActiveModel],
 ) -> Result<BTreeSet<Uuid>, DbErr> {
     let mut inserted = BTreeSet::new();
-    // Eight bound columns per fact keep SQLite inserts below its parameter limit.
-    for chunk in rows.chunks(READ_CHUNK / 8) {
+    // Eight bound columns per fact.
+    for chunk in rows.chunks(insert_parameters(transaction) / 8) {
         if let TryInsertResult::Inserted(rows) = Entity::insert_many(chunk.iter().cloned())
             .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
             .try_insert()

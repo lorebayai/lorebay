@@ -54,7 +54,7 @@ def _process_start() -> float:
 _PROCESS_START = _process_start()
 
 import tomllib
-from typing import Any
+from typing import Any, NamedTuple
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -221,12 +221,31 @@ def is_allowed_url(url: str) -> bool:
     return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS
 
 
-def extract_namespace(mcp_url: str) -> str | None:
-    path = urllib.parse.urlsplit(mcp_url).path.rstrip("/")
-    if not path:
+class McpNamespace(NamedTuple):
+    slug: str
+    id: str
+
+
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_CANONICAL_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def extract_namespace(mcp_url: str) -> McpNamespace | None:
+    parts = urllib.parse.urlsplit(mcp_url)
+    if parts.query or parts.fragment or "//" in parts.path.rstrip("/"):
         return None
-    slug = path.rsplit("/", 1)[-1]
-    return slug or None
+    segments = [seg for seg in parts.path.rstrip("/").split("/") if seg]
+    if len(segments) < 2:
+        return None
+    slug, ns_id = segments[-2], segments[-1]
+    if not _SLUG_RE.fullmatch(slug) or not _CANONICAL_UUID_RE.fullmatch(ns_id):
+        return None
+    return McpNamespace(slug=slug, id=ns_id)
+
+
+def _valid_mcp_url(raw_url: Any) -> str | None:
+    url = _normalize_url(raw_url)
+    return url if url and is_allowed_url(url) and extract_namespace(url) else None
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -293,8 +312,8 @@ def _claude_connections() -> dict[str, list[str]]:
     servers = read_json((Path(folder) if folder else Path.home()) / ".claude.json").get("mcpServers")
     found: dict[str, list[str]] = {}
     for name, entry in servers.items() if isinstance(servers, dict) else ():
-        url = _normalize_url(entry.get("url")) if isinstance(entry, dict) else None
-        if name.startswith("lorebay-") and url and is_allowed_url(url) and extract_namespace(url):
+        url = _valid_mcp_url(entry.get("url")) if isinstance(entry, dict) else None
+        if name.startswith("lorebay-") and url:
             found.setdefault(url, []).append(name)
     return found
 
@@ -314,7 +333,7 @@ def _read_codex_mcp_url() -> str | None:
     if not isinstance(servers, dict):
         return None
     lorebay = servers.get("lorebay")
-    return _normalize_url(lorebay.get("url")) if isinstance(lorebay, dict) else None
+    return _valid_mcp_url(lorebay.get("url")) if isinstance(lorebay, dict) else None
 
 
 def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str | None:
@@ -395,7 +414,7 @@ def _read_antigravity_mcp_url() -> str | None:
     lorebay = servers.get("lorebay") if isinstance(servers, dict) else None
     if not isinstance(lorebay, dict) or lorebay.get("disabled") is True:
         return None
-    return _normalize_url(lorebay.get("serverUrl") or lorebay.get("url"))
+    return _valid_mcp_url(lorebay.get("serverUrl") or lorebay.get("url"))
 
 
 def read_connections(harness: str) -> dict[str, list[str]]:
@@ -1123,18 +1142,18 @@ def _emit_hook_context(event_name: str, text: str) -> int:
     return 0
 
 
-def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, str, str] | None:
+def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, McpNamespace, str] | None:
     harness = detect_harness()
     if not harness:
         return None
     mcp_url = read_mcp_url(harness)
     if not mcp_url or not is_allowed_url(mcp_url):
         return None
-    namespace = extract_namespace(mcp_url)
+    target = extract_namespace(mcp_url)
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-    if not namespace or not session_id:
+    if not target or not session_id:
         return None
-    return harness, mcp_url, namespace, session_id
+    return harness, mcp_url, target, session_id
 
 
 def _problem_detail(status: int, body: dict[str, Any] | None) -> str:
@@ -1602,7 +1621,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             _write_shell_pointer(harness, "", session_id)
         paused = _paused_chat(payload)
         return _say_paused_once("SessionStart", *paused) if paused else 0
-    harness, mcp_url, namespace, session_id = ctx
+    harness, mcp_url, target, session_id = ctx
     _write_shell_pointer(harness, mcp_url, session_id)
     # A conversation with no folder keeps its choice to itself: choices.json is neither read nor written.
     no_folder = payload.get("no_folder") is True
@@ -1679,7 +1698,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                 "agent_name": effective_choice.get("agent_name"),
                 "space_id": effective_choice.get("space_id"),
                 "space_slug": effective_choice.get("space_slug"),
-                "tenant": effective_choice.get("tenant") or namespace,
+                "tenant": effective_choice.get("tenant") or target.slug,
                 "org_name": _nonempty_str(org_names.get(mcp_url)),
                 "server": mcp_url,
                 "updated_at": time.time(),
@@ -1715,7 +1734,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             token,
             deadline,
             lambda api_base: (
-                f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+                f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}"
                 f"/session-start?{urllib.parse.urlencode(check_params)}"
             ),
         )
@@ -1753,7 +1772,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         token,
         deadline,
         lambda api_base: (
-            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}"
             f"/session-start?{urllib.parse.urlencode(params)}"
         ),
     )
@@ -1792,7 +1811,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             updated["awaiting_agent_prompt"] = base_count + (1 if at_prompt else 2)
             updated["user_answered_agent_prompt"] = False
             updated["server"] = mcp_url
-            updated["tenant"] = updated.get("tenant") or namespace
+            updated["tenant"] = updated.get("tenant") or target.slug
             raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
             updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
             updated["updated_at"] = time.time()
@@ -1800,7 +1819,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], mark_awaiting)
-        _emit_hook_context("SessionStart", _format_session_start(session_id, body, namespace, harness))
+        _emit_hook_context("SessionStart", _format_session_start(session_id, body, target.slug, harness))
         return 0
 
     fields = _extract_fields("get_session_start", {}, body, None)
@@ -1822,7 +1841,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
     def update_session(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-        updated = _merge_entry(entry, fields, namespace, mcp_url)
+        updated = _merge_entry(entry, fields, target.slug, mcp_url)
         org_names = doc.get("org_names") if isinstance(doc.get("org_names"), dict) else {}
         cached_org = _nonempty_str(org_names.get(mcp_url))
         if cached_org and not _nonempty_str(updated.get("org_name")):
@@ -1857,7 +1876,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                 or live_snapshots.get(scope_key) != startup_snap
             ):
                 return doc
-            normalized = _merge_entry(live_entry, _choice_only_fields(fields), namespace, mcp_url)
+            normalized = _merge_entry(live_entry, _choice_only_fields(fields), target.slug, mcp_url)
             normalized.pop("space_name", None)
             normalized.pop("org_name", None)
             normalized["confirmed"] = True
@@ -1873,7 +1892,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
         update_json_file(paths["choices"], persist_manual_edit)
 
-    _emit_hook_context("SessionStart", _format_session_start(session_id, body, namespace, harness))
+    _emit_hook_context("SessionStart", _format_session_start(session_id, body, target.slug, harness))
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
@@ -1882,7 +1901,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             paths,
             token,
             deadline,
-            lambda api_base: f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}",
+            lambda api_base: f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}",
         )
         if ns_resp is not None and ns_resp[0] == 200 and isinstance(ns_resp[1], dict):
             fetched_org = _nonempty_str(ns_resp[1].get("name"))
@@ -1917,7 +1936,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                     _mint_renewal_token(
                         harness,
                         api_base,
-                        namespace,
+                        target.id,
                         mcp_url,
                         token,
                         paths["renewal"],
@@ -2097,8 +2116,8 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         return _emit_command_result("choose", parse_err)
 
     mcp_url = read_mcp_url(harness)
-    namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
-    if not mcp_url or not namespace:
+    target = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
+    if not mcp_url or not target:
         return _emit_command_result("choose", _no_server_line(harness))
 
     raw_cwd = payload.get("cwd")
@@ -2145,7 +2164,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         token,
         deadline,
         lambda api_base: (
-            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}"
             f"/session-start?{urllib.parse.urlencode(params)}"
         ),
     )
@@ -2216,13 +2235,13 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         if target_scope == "repositories":
             found = _find_repo_entry(repos, target_key)
             live_key, live_entry = found if found is not None else (target_key, {})
-            updated = _merge_entry(live_entry, new_fields, namespace, mcp_url)
+            updated = _merge_entry(live_entry, new_fields, target.slug, mcp_url)
             updated["confirmed"] = True
             repos[live_key] = updated
         else:
             found = _find_folder_entry(folders, target_key)
             live_key, live_entry = found if found is not None else (target_key, {})
-            updated = _merge_entry(live_entry, new_fields, namespace, mcp_url)
+            updated = _merge_entry(live_entry, new_fields, target.slug, mcp_url)
             updated["confirmed"] = True
             folders[live_key] = updated
         result_doc = dict(doc)
@@ -2390,8 +2409,8 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
         return _emit_command_result("status", f"Usage: {prefix}lorebay:status")
 
     mcp_url = read_mcp_url(harness)
-    namespace = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
-    if not mcp_url or not namespace:
+    target = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
+    if not mcp_url or not target:
         return _emit_command_result("status", _no_server_line(harness))
 
     paths = state_paths(harness)
@@ -2428,7 +2447,7 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
         _clean_line((_nonempty_str(session_rec.get("org_name")) if session_rec else None) or "")
         or _clean_line(_nonempty_str(org_names.get(mcp_url)) or "")
         or _clean_line((_nonempty_str(session_rec.get("tenant")) if session_rec else None) or "")
-        or _clean_line(namespace)
+        or _clean_line(target.slug)
     )
 
     matched = None
@@ -2563,7 +2582,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if ctx is None:
         paused = _paused_chat(payload)
         return _say_paused_once("UserPromptSubmit", *paused) if paused else 0
-    harness, mcp_url, namespace, session_id = ctx
+    harness, mcp_url, target, session_id = ctx
     paths = state_paths(harness)
 
     sessions_doc = read_json(paths["sessions"])
@@ -2619,7 +2638,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         token,
         deadline,
         lambda api_base: (
-            f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}"
+            f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}"
             f"/agents/{urllib.parse.quote(agent_id, safe='')}/arrivals?{urllib.parse.urlencode(params)}"
         ),
     )
@@ -3608,8 +3627,8 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
     if not normalized_url or not is_allowed_url(normalized_url):
         return 0
     mcp_url = normalized_url
-    namespace = extract_namespace(mcp_url)
-    if not namespace:
+    target = extract_namespace(mcp_url)
+    if not target:
         return 0
     paths = state_paths(harness)
     # A worker acts only for the one connected organization, whatever was connected when a hook started it.
@@ -3631,7 +3650,7 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
                 _, network_failed = _mint_renewal_token(
                     harness,
                     api_base,
-                    namespace,
+                    target.id,
                     mcp_url,
                     access_token,
                     paths["renewal"],
@@ -3659,9 +3678,9 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     if not normalized_url or not is_allowed_url(normalized_url):
         return 0
     mcp_url = normalized_url
-    namespace = extract_namespace(mcp_url)
+    target = extract_namespace(mcp_url)
     paths = state_paths(harness)
-    if not namespace:
+    if not target:
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
@@ -3736,7 +3755,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                         renewal_token, mint_failed = _mint_renewal_token(
                             harness,
                             api_base,
-                            namespace,
+                            target.id,
                             mcp_url,
                             access_token,
                             paths["renewal"],
@@ -3755,7 +3774,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
             _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not mint_failed)
             return 0
 
-    renew_url = f"{api_base}/v1/namespaces/{urllib.parse.quote(namespace, safe='')}/sign-ins/current/claim-renewals"
+    renew_url = f"{api_base}/v1/namespaces/{urllib.parse.quote(target.id, safe='')}/sign-ins/current/claim-renewals"
     pruned: set[str] = set()
     task_updates: dict[str, dict[str, Any]] = {}
     skipped_agents: set[str | None] = set()
@@ -3784,7 +3803,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                 minted, mint_err = _mint_renewal_token(
                     harness,
                     api_base,
-                    namespace,
+                    target.id,
                     mcp_url,
                     access_token,
                     paths["renewal"],
@@ -4052,8 +4071,8 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     if not connection or not is_allowed_url(connection[0]):
         return 0
     mcp_url, names = connection
-    namespace = extract_namespace(mcp_url)
-    if not namespace:
+    target = extract_namespace(mcp_url)
+    if not target:
         return 0
     tool_name = payload.get("tool_name")
     if not isinstance(tool_name, str) or not tool_name:
@@ -4065,7 +4084,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     if _is_tool_of(tool_name, names):
         raw_cwd = payload.get("cwd")
         fallback_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
-        _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, namespace, mcp_url, paths)
+        _record_lorebay_tool_use(tool_name, payload, session_id, fallback_cwd, target.slug, mcp_url, paths)
         renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
         current_sid: str | None = None
         if renewal_entry and _nonempty_str(renewal_entry.get("token")):

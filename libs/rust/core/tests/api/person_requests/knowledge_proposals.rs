@@ -1,16 +1,18 @@
 use lorebay_core::{
     Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
-    KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
-    NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestSource, SpaceRole,
-    SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
-    change_knowledge_entry, change_lapsed_claims, claim_task, create_knowledge_entry,
-    delete_knowledge_entry, delete_tenant, list_knowledge_proposals, plan_task,
-    read_knowledge_entry, submit_person_request, submit_person_requests,
+    KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
+    PersonRequestRevision, PersonRequestSource, SpaceRole, SubmittedPersonRequest, TaskSettings,
+    TaskTitle, TenantKind, VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims,
+    claim_task, create_knowledge_entry, delete_knowledge_entry, delete_tenant,
+    list_knowledge_proposals, list_person_requests, plan_task, read_knowledge_entry,
+    revise_person_request, submit_person_request, submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
@@ -317,6 +319,181 @@ async fn assert_nobody_told(fixture: &Fixture) -> anyhow::Result<()> {
             .iter()
             .all(|event| event.kind != "knowledge.out_of_date")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_person_requests_matches_keyword_in_every_field_without_accents() {
+    with_postgres(async |fixture| assert_accented_fields_match(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_accented_fields_match(fixture).await.unwrap()).await;
+}
+
+/// A change to each of five entries, each request with one accented word in one searched field.
+async fn assert_accented_fields_match(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let path = KnowledgeChanges::new(
+        Some("Jos\u{00E9}".to_owned()),
+        DisplayNameChange::Keep,
+        None,
+        None,
+        None,
+    )?;
+    propose_change(fixture, ("A-1", None), path).await?;
+    let name = DisplayNameChange::Set("\u{00C9}".to_owned());
+    let name = KnowledgeChanges::new(None, name, None, None, None)?;
+    propose_change(fixture, ("A-2", None), name).await?;
+    propose_change(
+        fixture,
+        ("A-3", None),
+        summary_only("\u{0141}\u{00F3}d\u{017A}")?,
+    )
+    .await?;
+    propose_change(fixture, ("Krak\u{00F3}w", None), content_only()?).await?;
+    propose_change(fixture, ("A-5", Some("Z\u{00FC}rich")), content_only()?).await?;
+    for (keyword, expected) in [
+        ("jose", vec!["R-1"]),
+        // "é" folds to "e", so it also finds José.
+        ("\u{00E9}", vec!["R-1", "R-2"]),
+        ("lodz", vec!["R-3"]),
+        ("krakow", vec!["R-4"]),
+        ("zurich", vec!["R-5"]),
+    ] {
+        assert_requests_found(fixture, keyword, &expected).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_person_requests_matches_keyword_characters_literally() {
+    with_postgres(async |fixture| assert_request_characters(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_request_characters(fixture).await.unwrap()).await;
+}
+
+async fn assert_request_characters(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    for (entry, summary) in [
+        ("A-1", "Plan \u{4E2D}\u{6587}\u{62A5}\u{544A} a%_b\\"),
+        ("A-2", "Memo \u{65E5}\u{672C}\u{8A9E}\u{30E1}\u{30E2} axxb/"),
+        ("A-3", "Note \u{D55C}\u{AD6D}\u{C5B4}"),
+    ] {
+        propose_change(fixture, (entry, None), summary_only(summary)?).await?;
+    }
+    for (keyword, expected) in [
+        ("\u{6587}", "R-1"),
+        ("\u{6587}\u{62A5}", "R-1"),
+        ("\u{672C}", "R-2"),
+        ("\u{672C}\u{8A9E}", "R-2"),
+        ("\u{AD6D}", "R-3"),
+        ("\u{AD6D}\u{C5B4}", "R-3"),
+        ("a%_b\\", "R-1"),
+        ("%", "R-1"),
+        ("_", "R-1"),
+        ("\\", "R-1"),
+    ] {
+        assert_requests_found(fixture, keyword, &[expected]).await?;
+    }
+    // A zero-width space folds to nothing and a lone acute accent to a space.
+    for keyword in ["\u{200B}", "\u{00B4}"] {
+        assert_requests_found(fixture, keyword, &[]).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_person_requests_matches_keyword_in_revised_text_only() {
+    with_postgres(async |fixture| assert_revised_text_matches(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_revised_text_matches(fixture).await.unwrap()).await;
+}
+
+async fn assert_revised_text_matches(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let changes = |name: &str, summary: &str| {
+        let name = DisplayNameChange::Set(name.to_owned());
+        KnowledgeChanges::new(None, name, Some(summary.to_owned()), None, None)
+    };
+    let first = changes("\u{00D6}land", "\u{00C5}ngstr\u{00F6}m")?;
+    let submitted = propose_change(fixture, ("A-1", None), first).await?;
+    let revision = PersonRequestRevision {
+        proposal_id: submitted.proposal_ids[0].clone(),
+        changes: Some(changes("\u{017B}ubr", "Dvo\u{0159}\u{00E1}k")?),
+    };
+    let request = &submitted.person_request.details.id;
+    fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(write, &fixture.person, SPACE, request, revision).await
+        })
+        .await?;
+    for keyword in ["zubr", "dvorak"] {
+        assert_requests_found(fixture, keyword, &["R-1"]).await?;
+    }
+    for keyword in ["oland", "angstrom"] {
+        assert_requests_found(fixture, keyword, &[]).await?;
+    }
+    Ok(())
+}
+
+/// Creates an entry, then asks for `changes` to it.
+async fn propose_change(
+    fixture: &Fixture,
+    (path, display_name): (&str, Option<&str>),
+    changes: KnowledgeChanges,
+) -> anyhow::Result<SubmittedPersonRequest> {
+    let entry = NewKnowledgeEntry::new(
+        path.to_owned(),
+        display_name.map(str::to_owned),
+        "Summary".to_owned(),
+        "Content".to_owned(),
+    )?;
+    let created = fixture
+        .state
+        .run_write(async |write| create_knowledge_entry(write, &fixture.person, SPACE, entry).await)
+        .await?;
+    let key = direct_entry(created)?.entry.key;
+    let content = PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key))?, 1)?,
+        changes,
+        rationale: None,
+    };
+    Ok(fixture
+        .state
+        .run_write(async |write| {
+            let source = PersonRequestSource::Space(SPACE);
+            submit_person_request(write, &fixture.person, source, content).await
+        })
+        .await?)
+}
+
+fn summary_only(summary: &str) -> Result<KnowledgeChanges, KnowledgeInputError> {
+    let summary = Some(summary.to_owned());
+    KnowledgeChanges::new(None, DisplayNameChange::Keep, summary, None, None)
+}
+
+fn content_only() -> Result<KnowledgeChanges, KnowledgeInputError> {
+    let content = Some("Changed".to_owned());
+    KnowledgeChanges::new(None, DisplayNameChange::Keep, None, content, None)
+}
+
+async fn assert_requests_found(
+    fixture: &Fixture,
+    keyword: &str,
+    expected: &[&str],
+) -> anyhow::Result<()> {
+    let listed = list_person_requests(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None, PageSizes::default())?,
+        PersonRequestFilters::new(None, Some(keyword.to_owned()))?,
+    )
+    .await?;
+    let keys: BTreeSet<String> = listed
+        .items
+        .into_iter()
+        .filter_map(|item| item.key)
+        .collect();
+    let expected: BTreeSet<String> = expected.iter().map(|key| (*key).to_owned()).collect();
+    assert_eq!(keys, expected, "{keyword:?}");
     Ok(())
 }
 
