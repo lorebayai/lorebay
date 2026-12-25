@@ -546,20 +546,7 @@ async fn open_proposal(
         .find(|proposal| proposal.id == child_id)
         .ok_or(CommentError::NotFound)?;
     let pending_proposal_rule_change = if proposal.status == PersonRequestStatus::Pending {
-        if !read_allowed(tx, state, caller, space_ref, "list_knowledge_proposals").await? {
-            return Err(CommentError::NotFound);
-        }
-        let open = KnowledgeProposalRepository::builder()
-            .connection(tx)
-            .build()
-            .open_meta(space.space.id, child.id)
-            .await?
-            .ok_or(CommentError::NotFound)?;
-        let rule_change = open.entry_rule || open.new_rule.is_some();
-        if !proposal_visible(space.role, rule_change) {
-            return Err(CommentError::NotFound);
-        }
-        Some(rule_change)
+        Some(pending_rule_change(tx, state, caller, (space, space_ref, child.id)).await?)
     } else {
         None
     };
@@ -588,6 +575,28 @@ async fn open_proposal(
         revision: Some(proposal.revision),
         unversioned: false,
     })
+}
+
+async fn pending_rule_change(
+    tx: &DatabaseTransaction,
+    state: &LibraryState,
+    caller: &Caller,
+    (space, space_ref, child_id): (&AuthorizedSpace, &str, Uuid),
+) -> Result<bool, CommentError> {
+    if !read_allowed(tx, state, caller, space_ref, "list_knowledge_proposals").await? {
+        return Err(CommentError::NotFound);
+    }
+    let open = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .open_meta(space.space.id, child_id)
+        .await?
+        .ok_or(CommentError::NotFound)?;
+    let rule_change = open.entry_rule || open.new_rule.is_some();
+    if !proposal_visible(space.role, rule_change) {
+        return Err(CommentError::NotFound);
+    }
+    Ok(rule_change)
 }
 
 fn proposal_version(number: i64, current: i64) -> CommentVersion {

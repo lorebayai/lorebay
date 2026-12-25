@@ -389,10 +389,10 @@ fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
 }
 
 pub(super) enum Elapsed {
+    Days(i64),
+    Hours(i64),
     JustNow,
     Minutes(i64),
-    Hours(i64),
-    Days(i64),
 }
 
 impl Elapsed {

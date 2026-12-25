@@ -24,17 +24,7 @@ pub(super) async fn save(
     if draft.len() > MAX_WIDGETS {
         return Err(HomeError::TooManyWidgets);
     }
-    let mut seen = HashSet::new();
-    if !draft
-        .iter()
-        .filter_map(|item| item.id)
-        .all(|id| seen.insert(id))
-    {
-        return Err(invalid(
-            "widgets",
-            message!(messages, "core-validation-failed-home-widgets-once"),
-        ));
-    }
+    require_unique_widgets(&draft)?;
     let write = targets.write();
     let WidgetRows {
         shown: mut current,
@@ -82,6 +72,21 @@ pub(super) async fn save(
             .await?;
     }
     reorder_pins(write, row, &pins).await
+}
+
+fn require_unique_widgets(draft: &[SavedWidget]) -> Result<(), HomeError> {
+    let mut seen = HashSet::new();
+    if !draft
+        .iter()
+        .filter_map(|item| item.id)
+        .all(|id| seen.insert(id))
+    {
+        return Err(invalid(
+            "widgets",
+            message!(messages, "core-validation-failed-home-widgets-once"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn new_widget(

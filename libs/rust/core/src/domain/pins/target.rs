@@ -169,12 +169,7 @@ impl Resolver<'_> {
         if tenant_space(tx, self.caller, space).await?.0.id != self.space.space.id {
             return Err(PinError::NotFound);
         }
-        let value = decode_address_value(value).ok_or_else(|| {
-            PinError::InvalidTarget(message!(
-                messages,
-                "core-validation-failed-pin-target-address"
-            ))
-        })?;
+        let value = decode_address_value(value).ok_or_else(invalid_address)?;
         let value = value.as_str();
         match *kind {
             "files" => {
@@ -539,6 +534,13 @@ fn address_version(query: &str, mut version: Option<i64>) -> Result<Option<i64>,
         version = Some(number);
     }
     Ok(version)
+}
+
+fn invalid_address() -> PinError {
+    PinError::InvalidTarget(message!(
+        messages,
+        "core-validation-failed-pin-target-address"
+    ))
 }
 
 fn decode_address_value(value: &str) -> Option<String> {
