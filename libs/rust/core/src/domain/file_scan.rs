@@ -21,38 +21,6 @@ pub(crate) struct PlainTextBuffer {
     validated: usize,
 }
 
-impl PlainTextBuffer {
-    pub(crate) fn new() -> Self {
-        Self {
-            bytes: Some(Vec::new()),
-            validated: 0,
-        }
-    }
-
-    pub(crate) fn push(&mut self, chunk: &[u8]) {
-        let Some(bytes) = self.bytes.as_mut() else {
-            return;
-        };
-        if !chunk.iter().copied().all(is_text_byte) {
-            self.bytes = None;
-            return;
-        }
-        bytes.extend_from_slice(chunk);
-        match str::from_utf8(&bytes[self.validated..]) {
-            Ok(_) => self.validated = bytes.len(),
-            Err(error) if error.error_len().is_none() => {
-                self.validated += error.valid_up_to();
-            }
-            Err(_) => self.bytes = None,
-        }
-    }
-
-    pub(crate) fn finish(self) -> Option<Vec<u8>> {
-        let bytes = self.bytes?;
-        (!bytes.is_empty() && self.validated == bytes.len()).then_some(bytes)
-    }
-}
-
 #[derive(Clone, Debug)]
 pub enum Verdict {
     CannotScan(Reason),
@@ -140,6 +108,38 @@ impl Verdict {
     }
 }
 
+impl PlainTextBuffer {
+    pub(crate) fn new() -> Self {
+        Self {
+            bytes: Some(Vec::new()),
+            validated: 0,
+        }
+    }
+
+    pub(crate) fn push(&mut self, chunk: &[u8]) {
+        let Some(bytes) = self.bytes.as_mut() else {
+            return;
+        };
+        if !chunk.iter().copied().all(is_text_byte) {
+            self.bytes = None;
+            return;
+        }
+        bytes.extend_from_slice(chunk);
+        match str::from_utf8(&bytes[self.validated..]) {
+            Ok(_) => self.validated = bytes.len(),
+            Err(error) if error.error_len().is_none() => {
+                self.validated += error.valid_up_to();
+            }
+            Err(_) => self.bytes = None,
+        }
+    }
+
+    pub(crate) fn finish(self) -> Option<Vec<u8>> {
+        let bytes = self.bytes?;
+        (!bytes.is_empty() && self.validated == bytes.len()).then_some(bytes)
+    }
+}
+
 pub(crate) fn is_named_inline(file_name: &str) -> bool {
     let kind = classify_file_kind(file_name);
     kind == "pdf" || is_own_text(kind)
@@ -151,37 +151,12 @@ pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8]) -> ScanOutcome {
     if kind == "pdf" {
         return scan_pdf(bytes);
     }
-    if is_own_text(kind) {
-        let Ok(text) = str::from_utf8(bytes) else {
-            return ScanOutcome {
-                verdict: Verdict::CannotScan(Reason::NotUtf8),
-                extracted: None,
-            };
-        };
-        return scan_text(text, true);
-    }
-    let Some(text) = plain_text(bytes) else {
+    let Ok(text) = str::from_utf8(bytes) else {
         return ScanOutcome {
-            verdict: Verdict::Clean,
+            verdict: Verdict::CannotScan(Reason::NotUtf8),
             extracted: None,
         };
     };
-    scan_text(text, false)
-}
-
-/// Allows backspace, tab, LF, form feed, CR and ESC alongside printable and non-ASCII UTF-8 bytes.
-fn is_text_byte(byte: u8) -> bool {
-    !matches!(byte, 0x00..=0x07 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F | 0x7F)
-}
-
-fn plain_text(bytes: &[u8]) -> Option<&str> {
-    if bytes.is_empty() || !bytes.iter().copied().all(is_text_byte) {
-        return None;
-    }
-    str::from_utf8(bytes).ok()
-}
-
-fn scan_text(text: &str, keep_text: bool) -> ScanOutcome {
     if let Some(secret) = find_first_secret(text) {
         return ScanOutcome {
             verdict: Verdict::Secret(Place::Line(secret.line)),
@@ -190,7 +165,7 @@ fn scan_text(text: &str, keep_text: bool) -> ScanOutcome {
     }
     ScanOutcome {
         verdict: Verdict::Clean,
-        extracted: keep_text.then(|| ExtractedText {
+        extracted: is_own_text(kind).then(|| ExtractedText {
             text: text.to_owned(),
             hidden_runs: character_hidden_runs(text),
         }),
@@ -416,6 +391,11 @@ const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PDF_PAGES: usize = 1024;
 const MIN_OVER_LIMIT_TENTHS: u64 = 11;
 const TEXT_CUT_STEP_BYTES: u64 = 100_000;
+
+/// Allows backspace, tab, LF, form feed, CR and ESC alongside printable and non-ASCII UTF-8 bytes.
+fn is_text_byte(byte: u8) -> bool {
+    !matches!(byte, 0x00..=0x07 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F | 0x7F)
+}
 
 fn collect_chunk_visible(visible: &mut Vec<u8>, base: u64, bytes: &[u8], merged: &[Range<u64>]) {
     let end = base + bytes.len() as u64;

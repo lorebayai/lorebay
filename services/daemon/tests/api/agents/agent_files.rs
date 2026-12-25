@@ -68,6 +68,7 @@ async fn upload_file_stores_inline_content() {
     assert_escaped_inline_file(&server, &agent, &task).await;
     assert_inline_refusals(&server, &agent, &task).await;
     assert_text_scan_refusals(&server, &agent, &task).await;
+    assert_non_text_secret_refusals(&server, &agent, &task).await;
     let problem = assert_problem(
         registration(
             &server,
@@ -850,11 +851,33 @@ async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value)
             assert_scan_report_repeats(server, agent, store).await;
         }
     }
+    let problem = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":"bad.txt","size":1,"description":"Text","content":"/w==","encoding":"base64"})).await;
+    let problem = assert_problem(
+        problem,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "file.scan_unfinished",
+    )
+    .await;
+    assert_eq!(problem["title"], "Scan unfinished");
+    assert_eq!(problem["exit_code"], 2);
+    assert_eq!(
+        problem["detail"],
+        "bad.txt isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link."
+    );
+    let task = read(server, agent, task["key"].as_str().unwrap()).await;
+    assert_eq!(task["files"], before);
+}
+
+async fn assert_non_text_secret_refusals(server: &Server, agent: &Value, task: &Value) {
+    let bytes = b"one\ntwo\nthree\npassword=secret12";
     for name in ["credentials", "id_rsa.custom", "deck.pptx"] {
-        let mut body = body.clone();
-        body["name"] = json!(name);
-        body["content"] = json!(BASE64_STANDARD.encode(bytes));
-        body["encoding"] = json!("base64");
+        let body = json!({
+            "name": name,
+            "size": bytes.len(),
+            "description": "Config",
+            "content": BASE64_STANDARD.encode(bytes),
+            "encoding": "base64",
+        });
         let response = registration(
             server,
             agent,
@@ -874,21 +897,6 @@ async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value)
             format!("{name} holds a secret on line 4; remove it and store again.")
         );
     }
-    let problem = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":"bad.txt","size":1,"description":"Text","content":"/w==","encoding":"base64"})).await;
-    let problem = assert_problem(
-        problem,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "file.scan_unfinished",
-    )
-    .await;
-    assert_eq!(problem["title"], "Scan unfinished");
-    assert_eq!(problem["exit_code"], 2);
-    assert_eq!(
-        problem["detail"],
-        "bad.txt isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link."
-    );
-    let task = read(server, agent, task["key"].as_str().unwrap()).await;
-    assert_eq!(task["files"], before);
 }
 
 async fn assert_pdf_scan(server: &Server, agent: &Value, task: &Value) {
