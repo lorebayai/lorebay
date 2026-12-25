@@ -28,7 +28,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { activityTime, operationVerb } from "./inbox-projection";
+import { activityTime, verbForRequest } from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -216,7 +216,7 @@ function buildStaleDecisionText(
     key: req.key ?? "",
     timed: said.when ? "yes" : "no",
   };
-  if (req.kind === "question") {
+  if (req.kind === "question" && res.decision !== "decline_request") {
     const answered = { ...values, outcome: res.outcome };
     return said.actor === "you"
       ? t("web.requests.stale.answeredByYou", answered)
@@ -225,12 +225,14 @@ function buildStaleDecisionText(
   const hasReason =
     Boolean(res.outcome) &&
     res.outcome !== "Declined" &&
+    res.outcome !== "Dismissed" &&
     res.outcome !== "Approved" &&
     res.outcome !== "Accepted" &&
     res.outcome !== "Returned";
+  const verb = verbForRequest(req, res.decision) ?? "Resolved";
   const decided = {
     ...values,
-    decision: decisionCodes[operationVerb(res.decision) ?? "Resolved"],
+    decision: decisionCodes[verb],
     reasoned: hasReason ? "yes" : "no",
     reason: res.outcome,
   };
@@ -248,8 +250,9 @@ function buildResolvedState(
   if (!res) return {};
 
   const isReader = Boolean(ctx.reader && res.by?.id === ctx.reader);
+  const verb = verbForRequest(req, res.decision) ?? "Resolved";
   const outcome: Outcome = {
-    verb: operationVerb(res.decision) ?? "Resolved",
+    verb,
     actor: isReader ? undefined : res.by?.name,
     answer: res.outcome,
     channel: res.channel,
@@ -272,9 +275,9 @@ function buildResolvedState(
 
   const values = { ...said, outcome: res.outcome };
   let words: string;
-  if (req.kind === "question") {
+  if (req.kind === "question" && res.decision !== "decline_request") {
     words = t("web.requests.resolved.answered", values);
-  } else if (res.decision === "decline_request") {
+  } else if (req.kind !== "question" && res.decision === "decline_request") {
     words =
       res.outcome && res.outcome !== "Declined"
         ? t("web.requests.resolved.declinedWith", values)
@@ -282,12 +285,10 @@ function buildResolvedState(
   } else {
     const decided = {
       ...values,
-      decision: decisionCodes[operationVerb(res.decision) ?? "Resolved"],
+      decision: decisionCodes[verb],
     };
     words =
-      res.outcome &&
-      res.outcome !== operationVerb(res.decision) &&
-      res.outcome !== "Returned"
+      res.outcome && res.outcome !== verb && res.outcome !== "Returned"
         ? t("web.requests.resolved.decidedWith", decided)
         : t("web.requests.resolved.decided", decided);
   }
@@ -300,7 +301,9 @@ function buildResolvedState(
       detail: t("web.requests.channel.words", where),
       when,
       trail:
-        req.kind === "question" && pickedUp
+        req.kind === "question" &&
+        res.decision !== "decline_request" &&
+        pickedUp
           ? {
               answered: when,
               pickedUp,
@@ -449,7 +452,9 @@ export function projectFocusedRequest(
       : undefined;
   if (req.status === "pending") {
     for (const decision of req.decisions) {
-      const verb = decisionVerbByOperation[decision.operation];
+      const verb =
+        verbForRequest(req, decision.operation) ??
+        decisionVerbByOperation[decision.operation];
       if (verb && !allowedVerbs.includes(verb)) allowedVerbs.push(verb);
       const version =
         typeof decision.bound.version === "number"
@@ -559,6 +564,7 @@ export function projectFocusedRequest(
     age,
     minutes,
     blocking: req.blocking,
+    taskFinished: req.task?.state === "done" || undefined,
     target,
     question: questionText,
     options,

@@ -88,6 +88,8 @@ export type Request = {
   question: string;
   target: Target;
   blocking?: boolean;
+  /** Set when the question's source task has finished. */
+  taskFinished?: boolean;
   meanwhile?: string;
   options?: readonly Option[];
   requiresStepUp?: boolean;

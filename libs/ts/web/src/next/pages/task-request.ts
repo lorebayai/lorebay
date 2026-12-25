@@ -3,11 +3,13 @@ import { oldestWaitingRequest } from "./task-projection";
 
 type WaitingRequest = TaskDetail["waiting_requests"][number];
 
-/** Orders waiting requests from oldest asked to newest, preserving tie order. */
+/** Orders waiting requests with blocking first, then oldest asked to newest. */
 export function chronologicalWaitingRequests(
   requests: readonly WaitingRequest[],
 ): WaitingRequest[] {
   return [...requests].sort((left, right) => {
+    const blockingDiff = Number(right.blocking) - Number(left.blocking);
+    if (blockingDiff !== 0) return blockingDiff;
     const leftAt = Date.parse(left.asked_at);
     const rightAt = Date.parse(right.asked_at);
     if (!Number.isFinite(leftAt) || !Number.isFinite(rightAt)) return 0;
@@ -68,7 +70,7 @@ export async function readTaskWaitingRequests(
   waitingRequest: TaskRequestDetail | undefined;
   waitingRequests: Readonly<Record<string, TaskRequestDetail>>;
 }> {
-  if (task.state !== "waiting" || task.waiting_requests.length === 0) {
+  if (task.waiting_requests.length === 0) {
     return { waitingRequest: undefined, waitingRequests: {} };
   }
   const selected = pickWaitingRequest(task.waiting_requests, reader, focused);
