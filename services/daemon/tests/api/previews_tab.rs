@@ -347,6 +347,7 @@ async fn assert_tab_hint(server: &Server, token: &str, ua: Option<&str>, expect_
     assert!(body.contains(r#"data-state="live""#), "{body}");
     assert!(body.contains(r#"data-renew-ms="30000""#), "{body}");
     assert_eq!(body.contains(SCRIPTS_OFF_LINE), expect_line, "{body}");
+    assert!(body.contains(&format!(r#"data-ended="{ENDED}""#)), "{body}");
     let script = body
         .split_once("<script>")
         .and_then(|(_, rest)| rest.split_once("</script>"))
