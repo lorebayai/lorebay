@@ -2,6 +2,8 @@
 
 comment-text-removed =
     .title = Comment text removed
+export-expired =
+    .title = Export expired
 export-not-starter =
     .title = Only the starter can save this export
 export-running =
