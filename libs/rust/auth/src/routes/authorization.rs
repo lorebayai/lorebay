@@ -722,10 +722,14 @@ fn hand_off_details(
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct LinkQuery {
+    /// File version number.
     v: Option<String>,
+    /// Knowledge entry revision number.
     r: Option<String>,
+    /// Version or revision range (`<a>..<b>`) to compare.
     compare: Option<String>,
 }
 
@@ -733,7 +737,11 @@ pub(crate) struct LinkQuery {
     get,
     path = "/v1/namespaces/{namespace}/links/{token}",
     operation_id = "get_link",
-    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("token" = String, Path)),
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("token" = String, Path),
+        LinkQuery,
+    ),
     responses(
         (status = 200, body = Object),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -771,31 +779,41 @@ pub(crate) async fn get_link(
     }
 }
 
+fn valid_compare(raw: &str, parse_number: impl Fn(&str) -> Option<i64>) -> bool {
+    let Some((left, right)) = raw.split_once("..") else {
+        return false;
+    };
+    parse_number(left).is_some() && parse_number(right).is_some()
+}
+
 async fn item_link(
     state: &AuthState,
     caller: &VerifiedCaller,
     (token, found): (&str, &FoundLink),
     query: &LinkQuery,
 ) -> Result<Response, AuthProblem> {
-    if query.compare.is_some() {
-        return Err(not_found_problem().into());
-    }
     let (tenant_id, version) = match found {
         FoundLink::File { tenant_id, .. } if query.r.is_none() => {
-            let version = match &query.v {
-                Some(raw) => Some(parse_file_version(raw).ok_or_else(not_found_problem)?),
-                None => None,
+            let version = match (&query.v, &query.compare) {
+                (None, Some(range)) if valid_compare(range, parse_file_version) => None,
+                (Some(raw), None) => Some(parse_file_version(raw).ok_or_else(not_found_problem)?),
+                (None, None) => None,
+                _ => return Err(not_found_problem().into()),
             };
             (tenant_id, version)
         }
         FoundLink::Knowledge { tenant_id, .. } if query.v.is_none() => {
-            let version = match &query.r {
-                Some(raw) => Some(positive_link_number(raw).ok_or_else(not_found_problem)?),
-                None => None,
+            let version = match (&query.r, &query.compare) {
+                (None, Some(range)) if valid_compare(range, positive_link_number) => None,
+                (Some(raw), None) => Some(positive_link_number(raw).ok_or_else(not_found_problem)?),
+                (None, None) => None,
+                _ => return Err(not_found_problem().into()),
             };
             (tenant_id, version)
         }
-        FoundLink::Task { tenant_id, .. } if query.v.is_none() && query.r.is_none() => {
+        FoundLink::Task { tenant_id, .. }
+            if query.v.is_none() && query.r.is_none() && query.compare.is_none() =>
+        {
             (tenant_id, None)
         }
         _ => return Err(not_found_problem().into()),
