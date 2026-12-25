@@ -39,28 +39,28 @@ const hasOp = (ops: readonly { operation: string }[], name: string) =>
 function latestDecidedProposalId(
   proposals: readonly RequestKnowledgeProposal[],
 ): string | undefined {
-  let latestMs = -Infinity;
+  let latestPersonMs = -Infinity;
+  let latestOtherMs = -Infinity;
   let winner: string | undefined;
   let tied = false;
   for (const proposal of proposals) {
-    if (
-      !proposal.decided_at ||
-      proposal.status === "stale" ||
-      proposal.status === "withdrawn"
-    ) {
-      continue;
-    }
+    if (!proposal.decided_at) continue;
     const ms = Date.parse(proposal.decided_at);
     if (!Number.isFinite(ms)) continue;
-    if (ms > latestMs) {
-      latestMs = ms;
+    // A later stale/withdrawn close leaves request.resolution.channel unset, which reads as CLI.
+    if (proposal.status === "stale" || proposal.status === "withdrawn") {
+      if (ms > latestOtherMs) latestOtherMs = ms;
+      continue;
+    }
+    if (ms > latestPersonMs) {
+      latestPersonMs = ms;
       winner = proposal.id;
       tied = false;
-    } else if (ms === latestMs) {
+    } else if (ms === latestPersonMs) {
       tied = true;
     }
   }
-  return tied ? undefined : winner;
+  return tied || latestOtherMs > latestPersonMs ? undefined : winner;
 }
 
 function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
@@ -275,6 +275,20 @@ export async function readRuleStepUp(
         review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
+      const proposal =
+        review.before && review.entry.path && !review.entry.short_link
+          ? {
+              ...review,
+              entry: {
+                ...review.entry,
+                short_link: routePath("knowledge", {
+                  namespace: resolved.namespaceSlug,
+                  space: space.slug,
+                  path: review.entry.path,
+                }),
+              },
+            }
+          : review;
       return {
         kind: "open",
         id: item.id,
@@ -286,7 +300,7 @@ export async function readRuleStepUp(
         isReversal,
         canApprove,
         canDecline,
-        proposal: review,
+        proposal,
       };
     }
 
