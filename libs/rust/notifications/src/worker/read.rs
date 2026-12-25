@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
+use lorebay_messages::AccountLanguage;
 use sea_orm::ActiveEnum;
 use uuid::Uuid;
 
@@ -40,6 +41,7 @@ pub(super) struct BatchReads {
     addresses: AccountRead<AccountEmailState>,
     stops: AccountRead<AccountStop>,
     zones: AccountRead<String>,
+    languages: AccountRead<AccountLanguage>,
     slugs: Cached<Option<BTreeMap<Uuid, String>>>,
     scoped: Vec<ScopedRead>,
 }
@@ -100,6 +102,7 @@ impl BatchReads {
             addresses: email_accounts(settings, &accounts, EmailLookup::VerifiedAddress),
             stops,
             zones,
+            languages: account_languages(settings, &accounts),
             slugs,
             scoped: scoped_reads(settings, &accounts),
         }
@@ -190,6 +193,16 @@ impl BatchReads {
         require_time_zone(name.map(String::as_str)).map_err(|_| Resolution::unavailable())
     }
 
+    /// An account the read omits has chosen no language and had none detected.
+    pub(super) async fn language(&self, account: Uuid) -> Result<AccountLanguage, Resolution> {
+        let languages = self.languages.clone().await;
+        let languages = languages
+            .as_ref()
+            .as_ref()
+            .ok_or_else(Resolution::unavailable)?;
+        Ok(languages.get(&account).copied().unwrap_or_default())
+    }
+
     pub(super) async fn slugs(&self) -> Result<BTreeMap<Uuid, String>, Resolution> {
         let slugs = self.slugs.clone().await;
         (*slugs).clone().ok_or_else(Resolution::unavailable)
@@ -257,6 +270,17 @@ fn distinct_accounts<'a>(rows: impl Iterator<Item = &'a Model>) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn account_languages(settings: &DeliverySettings, rows: &[&Model]) -> AccountRead<AccountLanguage> {
+    let accounts = distinct_accounts(rows.iter().copied());
+    let directory = settings.directory.clone();
+    cached(async move {
+        if accounts.is_empty() {
+            return Some(HashMap::new());
+        }
+        directory.languages(&accounts).await.ok()
+    })
 }
 
 fn email_accounts(

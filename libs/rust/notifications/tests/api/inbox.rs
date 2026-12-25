@@ -18,6 +18,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, is_database_timeout};
 use lorebay_live::{Frame, Hub, InProcessLiveBus, ScopeCheck, StreamScopes};
+use lorebay_messages::Message;
 use lorebay_notifications::{
     HostKind, InboxQuery, InboxUpdate, KindGroup, MarkError, MarkOperationError,
     NotificationConsumer, NotificationReader, NotificationType, RecipientDirectory, TypeRegistry,
@@ -253,7 +254,7 @@ async fn render_removal(
     let rendered = TypeRegistry::new(core_types())?
         .render(&row.type_key, &row.fields, &context)
         .context("missing removal renderer")?;
-    Ok(rendered.lines)
+    Ok(rendered.lines.iter().map(Message::english).collect())
 }
 
 #[tokio::test]

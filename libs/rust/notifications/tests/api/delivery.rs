@@ -17,6 +17,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     Action, AddressRead, AddressedSend, Channel, CurrentNotification, DeliveryIntent,
     DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
@@ -114,7 +115,8 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
             CONFIRM,
             NotificationClass::Activity { category: None },
             EmailRule::Always {
-                phrase: "confirmation emails".into(),
+                footer: "Lorebay always sends confirmation emails.".into(),
+                listed: None,
                 pace: EmailPace::Batched,
             },
         );
@@ -480,7 +482,8 @@ pub(super) fn addressed_event() -> Result<(Event, Uuid)> {
 
 pub(super) fn always() -> EmailRule {
     EmailRule::Always {
-        phrase: "emails about your exports".into(),
+        footer: "Lorebay always sends emails about your exports. You can't turn them off.".into(),
+        listed: Some("your exports".into()),
         pace: EmailPace::AtOnce,
     }
 }
@@ -506,9 +509,10 @@ impl AddressRead for Confirmation {
             url.set_query(Some(TOKEN));
             Ok(AddressedSend::Owed {
                 names: BTreeMap::new(),
+                language: AccountLanguage::default(),
                 action: Some(
                     Action::builder()
-                        .sentence("Confirm access.")
+                        .sentence(Some("Confirm access.".into()))
                         .link(Some(Link::builder().label("Confirm").url(url).build()))
                         .build(),
                 ),
@@ -530,7 +534,7 @@ impl TypeHandler for HostNotice {
         Some(
             RenderedText::builder()
                 .subject("Your update")
-                .preheader(self.preheader.clone())
+                .preheader(self.preheader.clone().map(Into::into))
                 .lines(Vec::new())
                 .build(),
         )

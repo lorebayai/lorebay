@@ -8,6 +8,7 @@ mod erasure;
 mod footers;
 mod helpers;
 mod inbox;
+mod languages;
 mod mailgun;
 mod new_work;
 mod pipeline;

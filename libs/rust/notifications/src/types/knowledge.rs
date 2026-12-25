@@ -120,7 +120,7 @@ impl TypeHandler for Outcome {
             .unwrap_or("a space you were in");
         if is_erased(fields) {
             let words = format!("A notice about a proposed change was erased · {space}");
-            return Some(RenderedText::sentence(words, None));
+            return Some(RenderedText::sentence(words.into(), None));
         }
         let title = context.name(Some(fields.uuid(TITLE_ID)?))?;
         let actor = context
@@ -145,7 +145,7 @@ impl TypeHandler for Outcome {
             }
         };
         let action = self.opening(fields, context, (space_id, title))?;
-        Some(RenderedText::sentence(words, Some(action)))
+        Some(RenderedText::sentence(words.into(), Some(action)))
     }
 }
 
@@ -170,7 +170,7 @@ impl Outcome {
             ),
         };
         Some(Action {
-            sentence: format!("Open {name} in Lorebay."),
+            sentence: Some(format!("Open {name} in Lorebay.").into()),
             link: context.space_page(space_id, &page, label),
         })
     }

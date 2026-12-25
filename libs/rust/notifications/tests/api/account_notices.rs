@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use lorebay_core::Event;
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::Message;
 use lorebay_notifications::{
     Action, EmailPace, EmailRule, Fields, InboxQuery, InboxUpdate, Link, NotificationClass,
     NotificationType, RecipientDirectory, RenderContext, RenderedText, RowPlace, TypeRegistry,
@@ -15,7 +16,7 @@ use url::Url;
 use uuid::Uuid;
 
 use super::helpers::{
-    AT, WEB_BASE, append, moment, released, render_context, until, with_database,
+    AT, WEB_BASE, append, moment, released, render_context, until, with_database, worded,
 };
 use super::pipeline::{Directory, consumer, run};
 
@@ -82,7 +83,7 @@ async fn render_account_notice_gives_zoned_time_and_one_action() -> Result<()> {
         for row in reread {
             let rendered = registry.render(&row.type_key, &row.fields, &context)
                 .context("missing notice renderer")?;
-            assert!(rendered.lines.iter().any(|line| line.contains("4:02 AM New York time")),
+            assert!(rendered.lines.iter().any(|line| line.english().contains("4:02 AM New York time")),
                 "the saved event uses the reader's current profile zone");
         }
         Ok(())
@@ -155,7 +156,9 @@ fn assert_saved_notice(
         let mut context = context.clone();
         context.released = released(surfaces);
         context.offers_email = email;
-        let rendered = registry.render(&row.type_key, &row.fields, &context);
+        let rendered = registry
+            .render(&row.type_key, &row.fields, &context)
+            .map(in_english);
         assert_eq!(
             rendered,
             Some(RenderedText {
@@ -170,7 +173,7 @@ fn assert_saved_notice(
         assert_eq!(
             registry
                 .render(&row.type_key, &row.fields, &context)
-                .and_then(|notice| notice.action),
+                .and_then(|notice| in_english(notice).action),
             Some(expected_action(sentence, None)?),
             "the reader still gets the action sentence without a web base"
         );
@@ -183,7 +186,7 @@ fn assert_saved_notice(
             .render(&row.type_key, &row.fields, &context)
             .context("missing stored recovery notice")?;
         assert_eq!(
-            rendered.lines.last().map(String::as_str),
+            rendered.lines.last().map(Message::english).as_deref(),
             Some(RECOVERY_WITH_WEBHOOKS)
         );
     }
@@ -211,7 +214,7 @@ fn assert_invalid_bases(
         context.web_base = Some(Url::parse(base)?);
         let action = registry
             .render(&row.type_key, &row.fields, context)
-            .and_then(|notice| notice.action);
+            .and_then(|notice| in_english(notice).action);
         let debug = format!("{context:?}");
         assert_eq!(
             (
@@ -300,13 +303,13 @@ fn account_notice_picks_action_from_server_capabilities() -> Result<()> {
             Arc::new(move |surface| released && surface == Surface("sign_in_security"));
         context.offers_email = email;
         assert_eq!(
-            registry.render(key, &stored, &context).unwrap().action,
+            in_english(registry.render(key, &stored, &context).unwrap()).action,
             Some(expected_action(sentence, link)?),
             "The best available security action must lead to the server's public page"
         );
         context.web_base = None;
         assert_eq!(
-            registry.render(key, &stored, &context).unwrap().action,
+            in_english(registry.render(key, &stored, &context).unwrap()).action,
             Some(expected_action(sentence, None)?),
             "A reader without a web base still needs instructions for what to do"
         );
@@ -395,9 +398,10 @@ fn assert_security_declaration(notice: &NotificationType, key: &str) {
         "Account changes belong in Priority and in each namespace's account updates"
     );
     assert_eq!(
-        notice.email,
+        worded(&notice.email),
         EmailRule::Always {
-            phrase: "security emails".into(),
+            footer: "Lorebay always sends security emails. You can't turn them off.".into(),
+            listed: None,
             pace: EmailPace::AtOnce
         },
         "A reader must receive security emails without a preference or a batching delay"
@@ -482,7 +486,7 @@ fn sign_in_link_notice_omits_unrecognized_details() -> Result<()> {
     let context = render_context()?;
     for candidate in [stored, unrecognized] {
         assert_eq!(
-            registry.render(key, &candidate, &context),
+            registry.render(key, &candidate, &context).map(in_english),
             Some(RenderedText {
                 subject: "A way to sign in was linked to your Lorebay account".into(),
                 preheader: None,
@@ -551,6 +555,26 @@ fn account_event(kind: &str, operation: &str, metadata: Value) -> Result<Event> 
     Ok(event)
 }
 
+/// The text with its messages worded in English, so a test compares them as text.
+fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
+    }
+}
+
 fn expected_action(sentence: &str, link: Option<(&str, &str)>) -> Result<Action> {
     let link = link
         .map(|(label, url)| {
@@ -561,7 +585,7 @@ fn expected_action(sentence: &str, link: Option<(&str, &str)>) -> Result<Action>
         })
         .transpose()?;
     Ok(Action {
-        sentence: sentence.into(),
+        sentence: Some(sentence.into()),
         link,
     })
 }

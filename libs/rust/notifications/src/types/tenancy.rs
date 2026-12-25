@@ -36,7 +36,8 @@ pub(super) fn types() -> [NotificationType; 3] {
             TenancyNotice::Deleted | TenancyNotice::Removed => (
                 NotificationClass::Transactional,
                 EmailRule::Always {
-                    phrase: "emails about changes to your access".into(),
+                    footer: message!(messages, "notifications-always-access"),
+                    listed: Some(message!(messages, "notifications-listed-access")),
                     pace: EmailPace::AtOnce,
                 },
                 RowPlace::PersonalNamespace,
@@ -114,7 +115,7 @@ impl TypeHandler for TenancyNotice {
             }
             Self::Deleted | Self::Removed => context.home_link(),
         };
-        Some(RenderedText::sentence(line, Action::button(link)))
+        Some(RenderedText::sentence(line.into(), Action::button(link)))
     }
 
     fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -135,9 +136,11 @@ impl TypeHandler for TenancyNotice {
         });
         // No button: the account it goes to may not be able to sign in.
         Some(RenderedText {
-            subject: self.headline(fields.uuid(TENANT_ID)?, fields, context),
+            subject: self
+                .headline(fields.uuid(TENANT_ID)?, fields, context)
+                .into(),
             preheader: None,
-            lines: lines.into_iter().collect(),
+            lines: lines.into_iter().map(Into::into).collect(),
             action: None,
         })
     }

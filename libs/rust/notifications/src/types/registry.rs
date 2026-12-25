@@ -236,7 +236,7 @@ fn check_host_kind<'a>(
     kind: &'a HostKind,
     host_kinds: &mut BTreeMap<&'a str, &'a HostKind>,
 ) -> Result<(), TypeRegistryError> {
-    if !valid_prefixed_key(&kind.key) || kind.label.trim().is_empty() {
+    if !valid_prefixed_key(&kind.key) || kind.label.english().trim().is_empty() {
         return Err(TypeRegistryError::MalformedHostKind {
             key: kind.key.clone(),
         });

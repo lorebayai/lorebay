@@ -49,6 +49,7 @@ lorebay-audit.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite"] }
 lorebay-database = { workspace = true, features = ["sqlite"] }
 lorebay-live.workspace = true
+lorebay-messages = { workspace = true, features = ["fixture-locale"] }
 lorebay-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

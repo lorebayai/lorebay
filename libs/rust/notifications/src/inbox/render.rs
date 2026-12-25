@@ -5,6 +5,7 @@ use anyhow::Result;
 use jiff::tz::TimeZone;
 use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Locale, Message};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
@@ -261,6 +262,7 @@ pub(crate) fn build_list_item(
     item: &RenderedUpdate<'_>,
     position: String,
     include_read: bool,
+    locale: &Locale,
 ) -> InboxListItemResponse {
     let actor_info = actors(scope, item);
     let row = &item.update.row;
@@ -269,7 +271,7 @@ pub(crate) fn build_list_item(
         agent: actor_info.agent,
         id: row.code.clone(),
         kind: item.kind.key().to_owned(),
-        label: item.kind.label().to_owned(),
+        label: worded(&item.kind.label(), locale),
         occurred_at: ApiTime(row.occurred_at.to_utc()),
         org: actor_info.org,
         position,
@@ -279,7 +281,7 @@ pub(crate) fn build_list_item(
         record_title: item.record_title.clone(),
         short_link: None,
         space: actor_info.space,
-        text: item.rendered.lines.join("\n"),
+        text: body(item.rendered, locale),
     }
 }
 
@@ -288,6 +290,7 @@ pub(crate) fn build_update_detail(
     item: &RenderedUpdate<'_>,
     records: Vec<InboxRecordResponse>,
     web_base: Option<&Url>,
+    locale: &Locale,
 ) -> InboxUpdateResponse {
     let action = (*item.kind == UpdateKind::Security)
         .then_some(item.rendered.action.as_ref())
@@ -295,7 +298,7 @@ pub(crate) fn build_update_detail(
         .and_then(|a| a.link.as_ref())
         .filter(|l| is_local_action(&l.url, web_base))
         .map(|l| InboxActionResponse {
-            label: l.label.clone(),
+            label: worded(&l.label, locale),
             url: l.url.to_string(),
         });
     let actor_info = actors(scope, item);
@@ -306,7 +309,7 @@ pub(crate) fn build_update_detail(
         agent: actor_info.agent,
         id: row.code.clone(),
         kind: item.kind.key().to_owned(),
-        label: item.kind.label().to_owned(),
+        label: worded(&item.kind.label(), locale),
         not_me: None,
         not_me_command: None,
         occurred_at: ApiTime(row.occurred_at.to_utc()),
@@ -316,8 +319,22 @@ pub(crate) fn build_update_detail(
         records,
         short_link: None,
         space: actor_info.space,
-        text: item.rendered.lines.join("\n"),
+        text: body(item.rendered, locale),
     }
+}
+
+fn body(rendered: &RenderedText, locale: &Locale) -> String {
+    let lines: Vec<_> = rendered
+        .lines
+        .iter()
+        .map(|line| worded(line, locale))
+        .collect();
+    lines.join("\n")
+}
+
+/// Empty only where the catalog can't word it even in English, which it logs.
+fn worded(message: &Message, locale: &Locale) -> String {
+    message.render(locale).unwrap_or_default()
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {

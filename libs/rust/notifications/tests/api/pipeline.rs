@@ -222,6 +222,7 @@ pub(super) struct Directory {
     pub personal: HashMap<Uuid, (Uuid, Uuid)>,
     pub personal_failure: Option<HandlerFailure>,
     pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
+    pub languages: Arc<RwLock<HashMap<Uuid, AccountLanguage>>>,
     pub zone_failure: Option<HandlerFailure>,
     pub slugs_failure: Option<HandlerFailure>,
     pub addresses: HashMap<Uuid, String>,
@@ -272,9 +273,9 @@ impl RecipientDirectory for Directory {
 
     fn languages<'a>(
         &'a self,
-        _accounts: &'a [Uuid],
+        accounts: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountLanguage>>> {
-        Box::pin(ready(Ok(HashMap::new())))
+        Box::pin(ready(select_locked(&self.languages, accounts)))
     }
 
     fn time_zones<'a>(
@@ -550,7 +551,8 @@ fn optional_inbox_types() -> Result<Vec<NotificationType>> {
         moments: BTreeMap::from([("example.email".into(), vec![1])]),
         update_kind: None,
         email: EmailRule::Always {
-            phrase: "security emails".into(),
+            footer: "Lorebay always sends security emails. You can't turn them off.".into(),
+            listed: None,
             pace: EmailPace::AtOnce,
         },
         class: NotificationClass::Security,

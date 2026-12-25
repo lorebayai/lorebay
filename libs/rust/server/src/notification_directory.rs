@@ -965,9 +965,9 @@ fn map_decisions(
                 }
                 let relay = relay_decision.map(|r| {
                     let text = RenderedText {
-                        subject: r.subject,
+                        subject: r.subject.into(),
                         preheader: None,
-                        lines: r.lines,
+                        lines: r.lines.into_iter().map(Into::into).collect(),
                         action: None,
                     };
                     Box::new(RelayDecision {
