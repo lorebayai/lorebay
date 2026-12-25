@@ -790,12 +790,15 @@ async fn read_outline_text_matches_mcp_and_refuses_arguments_by_name() {
     let (server, _person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Outline over the Web API").await;
     let outline = format!("{}/{}/outline", tasks_path(), task_key(1));
-    let text = list_page(&server, &agent, &outline, &[("text", "true")]).await;
+    let mut web = list_page(&server, &agent, &outline, &[("text", "true")]).await;
     let arguments = json!({"task_id": task["task_id"]});
-    assert_eq!(
-        text,
-        call_tool(&server, &agent, "get_task_outline", arguments).await
-    );
+    let mut mcp = call_tool(&server, &agent, "get_task_outline", arguments).await;
+    // A revision holds where the erasure window starts, which moves while nothing is written.
+    for answer in [&mut web, &mut mcp] {
+        let revision = answer.as_object_mut().unwrap().remove("revision");
+        assert!(revision.is_some_and(|value| value.is_string()));
+    }
+    assert_eq!(web, mcp);
     let typed = list_page(&server, &agent, &outline, &[("text", "false")]).await;
     assert!(typed["objects"].is_array() && typed.get("text").is_none());
 
