@@ -376,4 +376,5 @@ async fn add_run_asks_for_space_and_prints_code_once() {
     let shown = server.run(&["agent", "show", RUN_AGENT]).await;
     let shown = String::from_utf8_lossy(&shown.stdout);
     assert!(shown.contains("Tool: unattended run"), "{shown}");
+    assert!(shown.contains("\nPosting: false\n"), "{shown}");
 }

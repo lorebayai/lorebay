@@ -518,11 +518,10 @@ fn connection_lines(value: &Value) -> String {
                 .collect::<Vec<_>>();
             let disconnects_at = connection["disconnects_at"].as_str();
             lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
-            lines.push(format!(
-                "Posting: {} (set by {})",
-                connection["posts"],
-                connection["posts_set_by"].as_str().unwrap_or_default()
-            ));
+            // Nobody set it for an unattended run.
+            let set_by = connection["posts_set_by"].as_str();
+            let set_by = set_by.map_or_else(String::new, |by| format!(" (set by {by})"));
+            lines.push(format!("Posting: {}{set_by}", connection["posts"]));
             if let Some(ending) = connection.get("ending").filter(|value| value.is_object()) {
                 lines.push(format!(
                     "Ended: {} by {}, {}",
