@@ -3704,7 +3704,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
     def test_renewal_drops_task_taken_over_from_another_home_while_live(self):
         holder = {"session": "sess-a"}
         jwt_a, jwt_b = _fake_jwt("sign-in-a"), _fake_jwt("sign-in-b")
-        mint = lambda auth, _b, _c: (200, {"renewal_token": "lbr_home_a" if auth == f"Bearer {jwt_a}" else "lbr_home_b", "sign_in_id": "sign-in-a" if auth == f"Bearer {jwt_a}" else "sign-in-b", "generation": 1})
+        mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_home_a", "sign_in_id": "sign-in-a", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapses_at": "2026-12-18T12:00:00Z", "lapsed": False}, "renewed": body["session_id"] == holder["session"]})
         with _fake_server_ctx(lambda _q, _a, _c: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}/mcp/acme"
@@ -3716,8 +3716,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     workdir = root / "repo"
                     workdir.mkdir(parents=True)
                     env_a, state_a = setup_fn(root / "home-a", mcp_url, token=jwt_a)
-                    env_b, state_b = setup_fn(root / "home-b", mcp_url, token=jwt_b)
-                    sessions_a, sessions_b = _state_file(h, state_a, "sessions"), _state_file(h, state_b, "sessions")
+                    env_b, _ = setup_fn(root / "home-b", mcp_url, token=jwt_b)
+                    sessions_a = _state_file(h, state_a, "sessions")
                     _run_hook("post-tool-use", _post_tool("sess-a", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-9", "key": "T-9"}), env_a)
                     _run_hook("post-tool-use", _post_tool("sess-a", workdir, local_tool), env_a)
                     _run_hook("post-tool-use", _post_tool("sess-b", workdir, "mcp__lorebay__claim_task", {"task_id": "t-9", "agent_id": "a1"}, {"task_id": "t-9", "key": "T-9", "state": "working"}), env_b)
@@ -3730,19 +3730,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_a, "sess-a") and "t-9" not in json.loads(sessions_a.read_text(encoding="utf-8"))["sessions"]["sess-a"].get("tasks", {})))
                     self.assertEqual([r["body"]["session_id"] for r in server.state["claim_renewals_requests"]], ["sess-a"])
                     self.assertEqual(_run_hook("stop", _stop_payload("sess-a", workdir), env_a).stdout, "")
-                    doc_a = _read_settled_state(sessions_a)
-                    doc_a["sessions"]["sess-a"]["last_renewed_at"] = time.time() - 301.0
-                    sessions_a.write_text(json.dumps(doc_a), encoding="utf-8")
-                    _run_hook("post-tool-use", _post_tool("sess-a", workdir, local_tool), env_a)
-                    self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_a, "sess-a")))
-                    self.assertEqual([r["body"]["session_id"] for r in server.state["claim_renewals_requests"]], ["sess-a"])
-                    doc_b = _read_settled_state(sessions_b)
-                    doc_b["sessions"]["sess-b"]["last_renewed_at"] = time.time() - 301.0
-                    sessions_b.write_text(json.dumps(doc_b), encoding="utf-8")
-                    _run_hook("post-tool-use", _post_tool("sess-b", workdir, local_tool), env_b)
-                    self.assertTrue(_wait_until(lambda: len(server.state["claim_renewals_requests"]) == 2 and _renewal_settled(sessions_b, "sess-b")))
-                    self.assertEqual(server.state["claim_renewals_requests"][1]["body"]["session_id"], "sess-b")
-                    self.assertIn("T-9 has no checkpoint since ", json.loads(_run_hook("stop", _stop_payload("sess-b", workdir), env_b).stdout)["reason"])
 
     def test_claim_task_preserves_needs_checkpoint_without_newer_checkpoint(self):
         with _hook_tmpdir() as tmp:

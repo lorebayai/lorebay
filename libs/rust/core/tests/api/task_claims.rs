@@ -363,6 +363,21 @@ async fn session_claim_records(
 
 #[expect(
     clippy::unwrap_used,
+    reason = "assertion failures on renewal calls fail the scenario"
+)]
+async fn renew_at(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+) -> lorebay_core::TaskClaimRenewal {
+    state
+        .run_write(async |write| renew_task_claim(write, caller, target(task)).await)
+        .await
+        .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
     reason = "assertion failures on recorded renewal events fail the scenario"
 )]
 async fn assert_session_renewals(
@@ -378,38 +393,26 @@ async fn assert_session_renewals(
         .lapses_at;
     clock.advance(3);
     let before = records.lock().unwrap().len();
-    let renewed = state
-        .run_write(async |write| renew_task_claim(write, sess_a, target(task)).await)
-        .await
-        .unwrap();
+    let renewed = renew_at(state, sess_a, task).await;
     assert!(renewed.renewed);
     let renewed_lapses_at = renewed.task.task.claim.as_ref().unwrap().lapses_at;
     assert!(renewed_lapses_at > initial_lapses_at);
     clock.advance(3);
-    let other_sess = state
-        .run_write(async |write| renew_task_claim(write, sess_b, target(task)).await)
-        .await
-        .unwrap();
+    let other_sess = renew_at(state, sess_b, task).await;
     assert!(!other_sess.renewed);
     assert_eq!(
         other_sess.task.task.claim.as_ref().unwrap().lapses_at,
         renewed_lapses_at
     );
     clock.advance(10);
-    let still_lapsed = state
-        .run_write(async |write| renew_task_claim(write, sess_b, target(task)).await)
-        .await
-        .unwrap();
+    let still_lapsed = renew_at(state, sess_b, task).await;
     assert!(!still_lapsed.renewed);
     assert!(still_lapsed.task.task.claim.as_ref().unwrap().lapsed);
     assert_eq!(
         still_lapsed.task.task.claim.as_ref().unwrap().lapses_at,
         renewed_lapses_at
     );
-    let lapsed_renewed = state
-        .run_write(async |write| renew_task_claim(write, sess_a, target(task)).await)
-        .await
-        .unwrap();
+    let lapsed_renewed = renew_at(state, sess_a, task).await;
     assert!(lapsed_renewed.renewed);
     assert!(!lapsed_renewed.task.task.claim.as_ref().unwrap().lapsed);
     assert!(lapsed_renewed.task.task.claim.as_ref().unwrap().lapses_at > renewed_lapses_at);
