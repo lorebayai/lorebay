@@ -306,9 +306,10 @@ async function targetNavigation(
 async function updateDestination(
   scope: InboxScope,
   update: z.output<typeof getInboxUpdate.answer>,
+  namespaceSlug: string,
 ) {
   if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
-  const pageScope = { namespace: scope.namespace, space: update.space.slug };
+  const pageScope = { namespace: namespaceSlug, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
   if (
@@ -400,7 +401,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
               },
             );
       const destination = navigation
-        ? await updateDestination(scope, update)
+        ? await updateDestination(scope, update, access.namespace.slug)
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
@@ -415,7 +416,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),
           readInboxReview(
-            { id: scope.namespaceId, slug: scope.namespace },
+            { id: scope.namespaceId, slug: access.namespace.slug },
             row,
             access.namespace.person_id,
           ).then(

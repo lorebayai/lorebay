@@ -487,7 +487,7 @@ export async function readInboxReview(
   if (isKnowledgeProposal(row)) {
     const standing = await readSpace(namespace.id, space.id);
     return withUnlisted(
-      namespace.slug,
+      namespace.id,
       standing,
       row,
       viewerPersonId,

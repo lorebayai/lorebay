@@ -287,7 +287,12 @@ export const readNamespaceResolution = cache(async () => {
     },
   );
   // An open tab keeps its old address for now: redirected, it would drop what is typed in it.
-  if (result.kind === "move" && result.asked && isPageRead(incoming))
+  if (
+    result.kind === "move" &&
+    result.asked &&
+    result.asked.slug.toLowerCase() !== result.asked.id &&
+    isPageRead(incoming)
+  )
     return {
       kind: "current" as const,
       namespace: result.asked,

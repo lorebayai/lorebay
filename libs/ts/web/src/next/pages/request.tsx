@@ -47,7 +47,7 @@ async function readRequestPage({ namespace, space, key }: Params) {
       request: key,
     });
     const record = await pageNamespace();
-    return { kind: "inbox", href: inboxAddress(record.id, id).href } as const;
+    return { kind: "inbox", href: inboxAddress(record.slug, id).href } as const;
   }
   const [page, req, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
@@ -128,7 +128,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     if (!isReleased("inbox", released)) return <LinkNoticePage />;
     redirectWithPageQuery(
       host.bases.web,
-      inboxAddress(page.namespace.id, req.id).href,
+      inboxAddress(page.namespace.slug, req.id).href,
       address,
     );
   }
