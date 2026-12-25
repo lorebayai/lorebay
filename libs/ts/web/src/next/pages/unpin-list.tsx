@@ -130,7 +130,8 @@ export function UnpinList({
       ...scope,
       record: pin.id,
       version: pin.pinnedVersion,
-      place: before.length + 1,
+      kind: pin.kind === "live-view" ? ("live-view" as const) : undefined,
+      place: before.length + 1 + pin.hiddenBefore,
       idempotencyKey: newKey(),
       moveKey: newKey(),
     };

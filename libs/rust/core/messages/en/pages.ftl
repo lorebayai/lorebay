@@ -15,6 +15,7 @@ core-not-found-generic-comment = Not found.
 core-not-found-generic-feed = The record could not be found.
 core-server-feature-unsupported-comments = This server does not offer comments.
 core-server-feature-unsupported-home = Home is unavailable.
+core-server-feature-unsupported-live-view = Live views are unavailable.
 core-server-feature-unsupported-pins = Pins are unavailable.
 core-server-feature-unsupported-seen-state = Seen state is unavailable here.
 core-server-feature-unsupported-space-layouts = Space layouts are unavailable.

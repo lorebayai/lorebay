@@ -276,6 +276,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | MarkSeen
         | AddHomeOpen
         | ChangeHomeLayout
+        | ChangeViewChoice
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
@@ -444,6 +445,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | MarkSeen
         | AddHomeOpen
         | ChangeHomeLayout
+        | ChangeViewChoice
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout

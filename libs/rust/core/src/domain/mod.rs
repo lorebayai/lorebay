@@ -83,6 +83,8 @@ pub(crate) use goals::{
 pub use home::*;
 pub use space_layout::*;
 pub use space_news::*;
+mod view_choice;
+pub use view_choice::*;
 mod previews;
 mod turned_down;
 pub use previews::*;
