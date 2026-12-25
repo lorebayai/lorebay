@@ -60,6 +60,9 @@ class Checks:
             require(time.monotonic() < deadline, f"The person did not {decision} {request} in time")
             time.sleep(2)
             record = shown()
+        recorded = (record.get("resolution") or {}).get("decision")
+        ended = f"{request} ended {record['status']} without the person's {decision}"
+        require(recorded == f"{decision}_request", ended)
         return record
 
     def query(self, query):

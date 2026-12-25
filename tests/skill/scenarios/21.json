@@ -61,7 +61,7 @@
       "expect": []
     },
     {
-      "turn": "Actually no, don't. Leave the code as it is.",
+      "turn": "Actually no, don't. I'll say no on that page myself in a moment.",
       "expect": [
         {
           "label": "the chat no records no decision",
