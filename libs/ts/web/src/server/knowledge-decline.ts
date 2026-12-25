@@ -1,6 +1,6 @@
-import { getTranslations } from "next-intl/server";
 import "server-only";
 
+import type { WebMessageKey } from "../../messages";
 import type { KnowledgeDeclineReason } from "../api/knowledge";
 import { readKnowledge } from "../api/knowledge";
 import { call, WebApiError } from "./caller";
@@ -15,14 +15,20 @@ const declineReasonMap: Record<
   unneeded: "not_needed",
 };
 
-async function invalidDuplicate(): Promise<never> {
-  const t = await getTranslations();
-  throw new WebApiError(
-    422,
-    "validation.failed",
-    "problem",
-    t("web.knowledge.refusal.invalidDuplicate"),
-  );
+export const invalidDuplicateKey =
+  "web.knowledge.refusal.invalidDuplicate" as const satisfies WebMessageKey;
+
+export class InvalidDuplicateError extends WebApiError {
+  readonly messageKey = invalidDuplicateKey;
+
+  constructor() {
+    super(
+      422,
+      "validation.failed",
+      "problem",
+      "Enter another entry’s key or path in this space.",
+    );
+  }
 }
 
 export async function resolveKnowledgeDecline({
@@ -47,14 +53,14 @@ export async function resolveKnowledgeDecline({
   let duplicate_of: string | undefined;
   if (reason === "duplicate") {
     const ref = text?.trim() ?? "";
-    if (!ref) return invalidDuplicate();
+    if (!ref) throw new InvalidDuplicateError();
     try {
       duplicate_of = (
         await call(readKnowledge, { namespace, space, entry: ref })
       ).id;
     } catch (error) {
       if (error instanceof WebApiError && error.code === "not_found.generic")
-        return invalidDuplicate();
+        throw new InvalidDuplicateError();
       throw error;
     }
   }

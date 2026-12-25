@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { PageListState } from "../../../../shell/state-view";
@@ -258,6 +259,7 @@ function KnowledgeReview({
       pageHeading.current?.focus();
   }, [refusal, proposals]);
   const t = useTranslations();
+  const format = useFormats();
   const queue = proposals
     .map((proposal) => {
       const standing = proposalDecisions(proposal, decisions);
@@ -402,12 +404,12 @@ function KnowledgeReview({
             name: proposal.agent,
             type: proposal.person ? "person" : "agent",
           }}
-          kind={"Review"}
+          kind="Review"
           words={
             proposal.changes.length === 1 &&
             proposal.changes[0]?.kind === "rule"
               ? proposal.title
-              : leftToDecide(t, proposal, left, "1")
+              : leftToDecide(t, proposal, left, format.number(1))
           }
           when={proposal.age}
           variant="compact"

@@ -117,6 +117,8 @@ export interface ReviewProposal {
 }
 
 /** The translated name of the root Knowledge library. */
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 export function knowledgeRootName(t: Translate) {
   return t("web.knowledge.name");
 }
@@ -141,7 +143,27 @@ export function leftToDecide(
     return t("web.knowledge.proposedChanges", { count: counted.length });
   return t("web.knowledge.changeTo", {
     count: one,
-    title: (batch && counted[0]?.title) || proposal.title,
+    title: isolate((batch && counted[0]?.title) || proposal.title),
+  });
+}
+
+/** Whole sentence naming what is left to review. */
+export function reviewLeftToDecide(
+  t: Translate,
+  proposal: ReviewProposal,
+  left: readonly ReviewChange[],
+  one: string,
+) {
+  const approvable = left.filter((change) => !change.noApproveDecision);
+  const counted = approvable.length ? approvable : left;
+  const batch = proposal.changes.length > 1;
+  if (batch && counted.length > 1)
+    return t("web.knowledge.focusedReview.reviewProposedChanges", {
+      count: counted.length,
+    });
+  return t("web.knowledge.focusedReview.reviewChangeTo", {
+    count: one,
+    title: isolate((batch && counted[0]?.title) || proposal.title),
   });
 }
 
@@ -392,8 +414,6 @@ export function changeStatus(
   const status = changeStatusCode(decision, viewed, stale, withdrawn);
   return status ? t("web.knowledge.status", { status }) : undefined;
 }
-
-const isolate = (value: string) => `\u2068${value}\u2069`;
 
 /** What an out-of-date change says to this reader. */
 export function redoLine(

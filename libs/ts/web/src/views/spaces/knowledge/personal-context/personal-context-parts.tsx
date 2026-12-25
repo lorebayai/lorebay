@@ -53,12 +53,17 @@ export function WriterLine({
         <ActorMark actor={{ kind: "person", name: writer.name }} />
       )}
       <span>
-        <RelativeTime dateTime={at} variant="sentence" now={now} />
-        {approvedBy &&
+        {approvedBy ? (
           t.rich("web.library.personalContext.approvedBy", {
             name: approvedBy,
+            when: () => (
+              <RelativeTime dateTime={at} variant="sentence" now={now} />
+            ),
             person: (name) => <bdi>{name}</bdi>,
-          })}
+          })
+        ) : (
+          <RelativeTime dateTime={at} variant="sentence" now={now} />
+        )}
       </span>
     </p>
   );
@@ -74,39 +79,36 @@ export function PlainText({ children }: { children: ReactNode }) {
 
 export function SaveDisclosure({
   approveLead,
-  text,
   agents,
 }: {
   approveLead?: boolean;
-  text: string;
   agents: LinkToAgents;
 }) {
   const t = useTranslations();
   const { href, onNavigate } = agents;
-  const name = "My agents";
-  const at = href ? text.indexOf(name) : -1;
-  const content =
-    at < 0 || !href ? (
-      text
-    ) : (
-      <>
-        {text.slice(0, at)}
-        <Link
-          variant="prose"
-          href={href}
-          onClick={(event) => {
-            followRouteLink(event, href, onNavigate);
-          }}
-        >
-          {t("web.library.personalContext.myAgentsLink")}
-        </Link>
-        {text.slice(at + name.length)}
-      </>
-    );
   return (
     <p className={css.disclosure}>
-      {approveLead ? `${t("web.library.personalContext.approveLead")} ` : null}
-      {content}
+      {t.rich(
+        approveLead
+          ? "web.library.personalContext.disclosureApprove"
+          : "web.library.personalContext.disclosure",
+        {
+          agents: (label) =>
+            href ? (
+              <Link
+                variant="prose"
+                href={href}
+                onClick={(event) => {
+                  followRouteLink(event, href, onNavigate);
+                }}
+              >
+                {label}
+              </Link>
+            ) : (
+              label
+            ),
+        },
+      )}
     </p>
   );
 }

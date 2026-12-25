@@ -41,6 +41,7 @@ export function WithdrawnOutcome({
         whenKind,
         date: date ?? "",
         clock: clock ?? "",
+        person: (name) => <bdi>{name}</bdi>,
         key: (value) => <bdi>{value}</bdi>,
         when: (value) =>
           isoDate ? <time dateTime={isoDate}>{value}</time> : <>{value}</>,

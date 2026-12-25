@@ -470,7 +470,7 @@ export function SentStep({
                 <h3>{t("web.library.personalContext.whatStays")}</h3>
                 <PlainText>{rest}</PlainText>
               </div>
-              <SaveDisclosure text={current.disclosure} agents={agents} />
+              <SaveDisclosure agents={agents} />
             </>
           )}
           {!confirming && (

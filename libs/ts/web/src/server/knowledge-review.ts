@@ -1,7 +1,8 @@
+import "server-only";
+
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
-import "server-only";
 
 import {
   getKnowledgeRequest,
@@ -269,7 +270,7 @@ function withdrawalCause(
       key: taskKey ?? "",
     });
   }
-  return sentenceCase(req.cause.replaceAll("_", " "));
+  return t("web.knowledge.server.unknownCause");
 }
 
 function mapWithdrawal(

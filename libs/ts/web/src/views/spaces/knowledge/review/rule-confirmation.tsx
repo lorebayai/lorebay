@@ -18,7 +18,17 @@ import {
 } from "./review-model";
 
 function formatExactPercent(format: Formats, count: number, max: number) {
-  return `${format.number((count / max) * 100, { maximumFractionDigits: 2 })}%`;
+  return format.number(count / max, {
+    style: "percent",
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatWholePercent(format: Formats, percent: number) {
+  return format.number(percent / 100, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  });
 }
 
 export function ruleImpact(
@@ -66,30 +76,24 @@ export function ruleImpact(
     const maxAfter = afterPercent(maxUsed + additional);
     const afterLabel =
       minAfter === maxAfter
-        ? `${format.number(minAfter)}%`
+        ? formatWholePercent(format, minAfter)
         : t("web.knowledge.ruleConfirmation.range", {
-            min: format.number(minAfter),
-            max: format.number(maxAfter),
+            min: formatWholePercent(format, minAfter),
+            max: formatWholePercent(format, maxAfter),
           });
     const needed = Math.ceil(additional / step);
-    const leftText =
-      share > 100
-        ? t("web.knowledge.ruleConfirmation.leftZero")
-        : share === 100
-          ? t("web.knowledge.ruleConfirmation.leftUnderOne")
-          : t("web.knowledge.ruleConfirmation.leftPercent", {
-              left: format.number(100 - share),
-            });
+    const leftKind = share > 100 ? "zero" : share === 100 ? "underOne" : "some";
     return {
       text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
-        before: `${format.number(share)}%`,
+        before: formatWholePercent(format, share),
         after: afterLabel,
       }),
       restriction:
         additional > 0 && minUsed + additional > max
           ? t("web.knowledge.ruleConfirmation.restriction", {
-              needed: format.number(needed),
-              left: leftText,
+              needed: formatWholePercent(format, needed),
+              leftKind,
+              left: formatWholePercent(format, Math.max(0, 100 - share)),
             })
           : undefined,
     };
@@ -104,8 +108,9 @@ export function ruleImpact(
     }),
     restriction:
       next > max && additional > 0
-        ? t("web.knowledge.ruleConfirmation.restrictionExact", {
+        ? t("web.knowledge.ruleConfirmation.restriction", {
             needed: formatExactPercent(format, additional, max),
+            leftKind: "some",
             left: formatExactPercent(format, Math.max(0, max - used), max),
           })
         : undefined,

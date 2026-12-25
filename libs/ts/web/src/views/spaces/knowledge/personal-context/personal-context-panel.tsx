@@ -255,11 +255,7 @@ function ReadStep({
             </div>
           )}
           {writes && document.proposal && (
-            <SaveDisclosure
-              approveLead
-              text={document.disclosure}
-              agents={agents}
-            />
+            <SaveDisclosure approveLead agents={agents} />
           )}
           {access.kind !== "write" && (
             <CapabilityLine cause="read-only">{access.reason}</CapabilityLine>
@@ -427,7 +423,7 @@ function EditStep({
         </FieldDescription>
         {problem && <FieldError match>{problem}</FieldError>}
       </Field>
-      <SaveDisclosure text={current.disclosure} agents={agents} />
+      <SaveDisclosure agents={agents} />
       {!changed && (
         <StepOutcome
           session={session}

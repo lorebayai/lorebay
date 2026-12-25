@@ -75,7 +75,7 @@ import {
   changeStatusCode,
   isRuleChange,
   previewApprovals,
-  leftToDecide,
+  reviewLeftToDecide,
   proposalDecisions,
   reversalApplies,
   reviewAfter,
@@ -386,42 +386,35 @@ export function FocusedReview({
         : [];
     }),
   );
-  const receipt = [
-    approved
-      ? t("web.knowledge.focusedReview.receiptApproved", { count: approved })
-      : "",
-    declined
-      ? t("web.knowledge.focusedReview.receiptDeclined", { count: declined })
-      : "",
-    withdrawnChanges.length
-      ? t("web.knowledge.focusedReview.receiptWithdrawn", {
-          count: withdrawnChanges.length,
-        })
-      : "",
-    stale.length
-      ? t("web.knowledge.focusedReview.receiptNeedsRedoing", {
-          count: stale.length,
-        })
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const withdrawnCount = withdrawnChanges.length;
+  const staleCount = stale.length;
+  const receiptValues = {
+    hasApproved: approved ? "yes" : "no",
+    approved,
+    sep1: approved && (declined || withdrawnCount || staleCount) ? "yes" : "no",
+    hasDeclined: declined ? "yes" : "no",
+    declined,
+    sep2: declined && (withdrawnCount || staleCount) ? "yes" : "no",
+    hasWithdrawn: withdrawnCount ? "yes" : "no",
+    withdrawn: withdrawnCount,
+    sep3: withdrawnCount && staleCount ? "yes" : "no",
+    hasStale: staleCount ? "yes" : "no",
+    stale: staleCount,
+  };
   const hasRecordedReviewer = reviewable.some(
     ({ id }) => decisions[id]?.recordedBy,
   );
-  const batchReceipt = pending.length ? (
-    t("web.knowledge.focusedReview.viewedOf", {
-      viewed: format.number(viewedCount),
-      total: format.number(reviewable.length),
-    })
-  ) : (approved || declined) && !hasRecordedReviewer ? (
-    <>
-      <span>{t("web.knowledge.focusedReview.receiptBy", { receipt })}</span>
-      <ActorMark actor={reviewer} />
-    </>
-  ) : (
-    receipt
-  );
+  const batchReceipt = pending.length
+    ? t("web.knowledge.focusedReview.viewedOf", {
+        viewed: format.number(viewedCount),
+        total: format.number(reviewable.length),
+      })
+    : (approved || declined) && !hasRecordedReviewer
+      ? t.rich("web.knowledge.focusedReview.receiptBy", {
+          ...receiptValues,
+          actor: () => <ActorMark actor={reviewer} />,
+        })
+      : t("web.knowledge.focusedReview.receipt", receiptValues);
 
   const latest = useRef<{
     revisions: ReadonlyMap<string, string>;
@@ -738,9 +731,7 @@ export function FocusedReview({
         ? t("web.knowledge.focusedReview.reviewRuleTitle", {
             title: isolate(proposal.title),
           })
-        : t("web.knowledge.focusedReview.reviewWhat", {
-            what: leftToDecide(t, proposal, pending, format.number(1)),
-          });
+        : reviewLeftToDecide(t, proposal, pending, format.number(1));
   // The visible title is the entry's, so the sentence that says what is reviewed names the pane.
   const paneName =
     pending.length > 0 && !confirmationRule && !proposal.erasure && !reversing
@@ -1045,11 +1036,15 @@ export function FocusedReview({
           {recorded.map(({ id, decision }) => (
             <p key={id} className={css.outcome} role="status">
               <span>
-                {t("web.knowledge.reviewActions.statusBy", {
-                  status: changeStatus(t, decision, true) ?? "",
+                {t.rich("web.knowledge.reviewActions.statusBy", {
+                  status: changeStatusCode(decision, true) ?? "notViewed",
+                  actor: () => (
+                    <ActorMark
+                      actor={decision.recordedBy?.reviewer ?? reviewer}
+                    />
+                  ),
                 })}
               </span>
-              <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
               {decision.reason && <span>· {decision.reason}</span>}
             </p>
           ))}
@@ -1353,15 +1348,22 @@ export function FocusedReview({
                     <p className={css.meta}>
                       {summary.after
                         ? summary.before
-                          ? t("web.knowledge.focusedReview.summaryChange", {
-                              before: summary.before,
+                          ? t.rich(
+                              "web.knowledge.focusedReview.summaryChange",
+                              {
+                                before: summary.before,
+                                after: summary.after,
+                                beforeTag: (v) => <bdi>{v}</bdi>,
+                                afterTag: (v) => <bdi>{v}</bdi>,
+                              },
+                            )
+                          : t.rich("web.knowledge.focusedReview.summaryAdded", {
                               after: summary.after,
+                              afterTag: (v) => <bdi>{v}</bdi>,
                             })
-                          : t("web.knowledge.focusedReview.summaryAdded", {
-                              after: summary.after,
-                            })
-                        : t("web.knowledge.focusedReview.summaryRemoved", {
+                        : t.rich("web.knowledge.focusedReview.summaryRemoved", {
                             before: summary.before,
+                            beforeTag: (v) => <bdi>{v}</bdi>,
                           })}
                     </p>
                   )}
