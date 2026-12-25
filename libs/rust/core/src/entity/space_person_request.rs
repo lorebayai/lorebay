@@ -25,6 +25,7 @@ pub struct Model {
     pub operation: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub arguments: Option<Json>,
+    pub opened_for_join: bool,
     pub reverses_decision: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
     pub from_task_deleted: bool,

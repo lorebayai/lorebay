@@ -70,7 +70,8 @@ pub struct WaitingRequestsHead {
 pub struct ResolvedWaitingRequest {
     #[serde(flatten)]
     pub request: PersonRequestListItem,
-    pub decided_by: String,
+    /// None where a server approved the request itself.
+    pub decided_by: Option<String>,
     pub decided_at: i64,
 }
 
@@ -340,12 +341,8 @@ async fn resolved_items(
     let decider_ids: Vec<String> = rows
         .iter()
         .filter(|row| row.status == "resolved")
-        .map(|row| {
-            row.decided_by
-                .ok_or_else(|| DbErr::Type("Resolved request has no decider".to_owned()))
-                .map(|id| id.to_string())
-        })
-        .collect::<Result<_, _>>()?;
+        .filter_map(|row| row.decided_by.map(|id| id.to_string()))
+        .collect();
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
     project_requests_at(
         (handle, state),
@@ -360,7 +357,7 @@ async fn resolved_items(
     .map(|(request, row)| {
         if let Some(resolution) = &request.resolution {
             return Ok(ResolvedWaitingRequest {
-                decided_by: resolution.by.name.clone(),
+                decided_by: resolution.by.as_ref().map(|by| by.name.clone()),
                 decided_at: resolution.resolved_at.0.timestamp_millis(),
                 request,
             });
@@ -371,7 +368,7 @@ async fn resolved_items(
             .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
         Ok(ResolvedWaitingRequest {
             request,
-            decided_by,
+            decided_by: Some(decided_by),
             decided_at: wire_time(
                 row.decided_at.ok_or_else(|| {
                     DbErr::Type("Resolved request has no decision time".to_owned())

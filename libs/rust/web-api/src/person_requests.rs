@@ -637,7 +637,8 @@ pub(crate) struct WaitingHeadResponse {
 pub(crate) struct ResolvedWaitingResponse {
     #[serde(flatten)]
     request: PersonRequestListItemResponse,
-    decided_by: String,
+    #[schema(required = true)]
+    decided_by: Option<String>,
     decided_at: ApiTime,
 }
 
