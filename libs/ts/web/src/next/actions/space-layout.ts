@@ -11,6 +11,7 @@ import {
   type SpaceLayoutAnswer,
 } from "../../api/layouts";
 import { addSpacePin, moveSpacePin, removeSpacePin } from "../../api/pins";
+import { taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -29,11 +30,14 @@ const saveSchema = changeSpaceLayout.input.strict().extend(ids);
 const setupCardSchema = hideSetupCard.input.strict().extend(ids);
 const unpinSchema = removeSpacePin.input
   .strict()
-  .extend({ ...ids, record: z.uuid() });
+  .extend({ ...ids, record: z.uuid().or(taskId) });
 const repinSchema = moveSpacePin.input
   .strict()
   .extend({ ...unpinSchema.shape, moveKey: z.uuidv7() })
-  .extend({ version: addSpacePin.input.shape.version });
+  .extend({
+    version: addSpacePin.input.shape.version,
+    kind: z.literal("live-view").optional(),
+  });
 
 type LayoutConflict = {
   title: string;
@@ -151,12 +155,21 @@ export async function repinAction(
 ): Promise<ActionResult<string | undefined>> {
   const checked = repinSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, moveKey, version, place, ...pin } = checked.data;
+  const { idempotencyKey, moveKey, version, kind, place, ...pin } =
+    checked.data;
   const t = await getTranslations();
   return actionAnswer(async () => {
     await ensureReleased("pins");
     const { record: target, ...scope } = pin;
-    await call(addSpacePin, { ...scope, target, version }, { idempotencyKey });
+    const addTarget =
+      kind === "live-view"
+        ? `/${scope.namespace}/${scope.space}/tasks/${target}/live`
+        : target;
+    await call(
+      addSpacePin,
+      { ...scope, target: addTarget, version },
+      { idempotencyKey },
+    );
     try {
       await call(moveSpacePin, { ...pin, place }, { idempotencyKey: moveKey });
     } catch (error) {

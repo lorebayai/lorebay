@@ -158,6 +158,11 @@ mod tenants;
 mod text_ceilings;
 mod transactions;
 mod vendors;
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration fixture assertions must fail the scenario"
+)]
+mod view_choices;
 
 fn assert_result_text_guards() {
     assert!(matches!(

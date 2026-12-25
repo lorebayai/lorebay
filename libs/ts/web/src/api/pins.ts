@@ -3,6 +3,7 @@ import { z } from "zod";
 import { endpoint } from "./endpoint";
 
 const spacePin = z.object({
+  place: z.number().int().positive(),
   target: z.object({
     kind: z.string(),
     id: z.string(),
@@ -24,6 +25,7 @@ export const listSpacePins = endpoint({
   input: z.object({
     namespace: z.string(),
     space: z.string(),
+    kind: z.enum(["entry", "file", "goal", "link", "live_view"]).optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),

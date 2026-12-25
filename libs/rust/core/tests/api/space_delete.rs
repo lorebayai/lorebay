@@ -543,6 +543,21 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
                 ("created_at", now.into()),
             ],
         ),
+        (
+            "space_view_choice",
+            vec![
+                ("id", Uuid::now_v7().into()),
+                ("tenant_id", tenant.into()),
+                ("person_id", person.into()),
+                ("account_id", Uuid::now_v7().into()),
+                ("view", "live_view".into()),
+                (
+                    "choice",
+                    json!({"view": "outline", "twin_order": "oldest", "zoom": "chapters"}).into(),
+                ),
+                ("updated_at", now.into()),
+            ],
+        ),
     ];
     let filtered = [json!([space.to_string(), live]), json!([space.to_string()])];
     let filtered = (1..).zip(filtered).map(|(place, spaces)| {
@@ -796,7 +811,7 @@ async fn purge_space_and_tenant(
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     runner.stop().await;
-    for table in ["home_state", "home_widget", "home_pin"]
+    for table in ["home_state", "home_widget", "home_pin", "space_view_choice"]
         .into_iter()
         .chain(SPACE_DISPLAY_TABLES)
     {
@@ -881,6 +896,7 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
             lorebay_core::home_purge_functions(settings.purge_batch_rows),
+            lorebay_core::view_choice_purge_functions(),
             lorebay_core::space_layout_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events, &settings),

@@ -1472,3 +1472,79 @@ fn pin_key(
         .received_at(SystemTime::now())
         .build()
 }
+
+#[tokio::test]
+async fn pins_hold_live_view_until_task_is_deleted() {
+    both(assert_live_view_pin).await;
+}
+
+async fn assert_live_view_pin(fixture: &Fixture) {
+    fixture.space().await;
+    let space = space_id(fixture).await;
+    let task = fixture.task("Live board").await;
+    let entry = create_entry(fixture, "notes.md").await;
+    let pins = PinOps(&fixture.state, &fixture.person);
+    let path = format!(
+        "/{}/{SPACE}/tasks/{}/live",
+        fixture.person.tenant_id, task.key
+    );
+    let ids = prepare_pin_add(&fixture.state, &fixture.person, SPACE, &path, None)
+        .await
+        .unwrap();
+    let pinned = pins.add(&path, None).await.unwrap();
+    assert_eq!(pinned.target.kind, PinTargetKind::LiveView);
+    assert_eq!(pinned.target.id, task.task_id.expose().as_str());
+    assert_eq!(pinned.target.key, task.key);
+    assert_eq!(pinned.target.name, "Live board");
+    let listed = list_pins(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        Some(PinTargetKind::LiveView),
+        page(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed.count, 1);
+    assert_eq!(listed.items[0].target.id, task.task_id.expose().as_str());
+    pins.add(&entry.id, None).await.unwrap();
+    assert_eq!(pins.move_to(&task.key, 2).await.unwrap().place, 2);
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_task",
+            space_id: Some(space.to_string()),
+        })),
+        ..Gates::default()
+    });
+    let hidden = list_pins(&denied, &fixture.person, SPACE, None, page())
+        .await
+        .unwrap();
+    assert_eq!(hidden.count, 1);
+    assert_eq!(hidden.items[0].target.kind, PinTargetKind::Entry);
+    assert_eq!(
+        replay_pin(&fixture.state, &fixture.person, SPACE, ids)
+            .await
+            .unwrap()
+            .target
+            .kind,
+        PinTargetKind::LiveView
+    );
+    pins.remove(&task.key).await.unwrap();
+    pins.add(&path, None).await.unwrap();
+    fixture
+        .state
+        .run_write(async |w| delete_task(w, &fixture.person, target(&task)).await)
+        .await
+        .unwrap();
+    let after = list_pins(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        Some(PinTargetKind::LiveView),
+        page(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(after.count, 1);
+    assert!(after.items.is_empty());
+}

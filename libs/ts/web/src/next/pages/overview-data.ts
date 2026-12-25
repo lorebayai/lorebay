@@ -10,9 +10,14 @@ import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
-import { listTasks, type TaskSummary } from "../../api/tasks";
+import {
+  listTasks,
+  readTask,
+  type TaskDetail,
+  type TaskSummary,
+} from "../../api/tasks";
 import type { RouteId } from "../../routes";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -331,6 +336,30 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
+  const liveViews = new Map(
+    (
+      await Promise.all(
+        items
+          .filter(({ target }) => target.kind === "live_view")
+          .map(async ({ target }) => {
+            try {
+              const task = await call(readTask, {
+                namespace: context.namespace,
+                space: context.space.id,
+                task: target.key,
+              });
+              return [target.id, task] as const;
+            } catch (error) {
+              if (error instanceof WebApiError && error.status === 404)
+                return undefined;
+              throw error;
+            }
+          }),
+      )
+    ).filter(
+      (entry): entry is readonly [string, TaskDetail] => entry !== undefined,
+    ),
+  );
   type Pin = PinnedRecord & { pinnedBy: string; pinnedVersion?: number };
   return items.flatMap((item): Pin | never[] => {
     const { target, version, newer } = item;
@@ -348,6 +377,23 @@ async function readPins(context: OverviewContext) {
             href: page(context, "knowledge", { path: target.path }),
           }
         : [];
+    if (target.kind === "live_view") {
+      const task = liveViews.get(target.id);
+      if (!task) return [];
+      const agent = taskAgent(task);
+      return {
+        ...record,
+        kind: "live-view",
+        href: page(context, "task_live", { key: target.key }),
+        state: task.state,
+        by:
+          agent.id && agent.name
+            ? { kind: "agent", ...agentMark(agent.id, agent.name) }
+            : { kind: "person", name: task.person },
+        summary:
+          task.latest_checkpoint?.headline ?? task.state_reason ?? task.title,
+      };
+    }
     if (target.kind !== "file" && target.kind !== "link") return [];
     const href = page(context, "file", { path: target.key });
     if (target.kind === "link")

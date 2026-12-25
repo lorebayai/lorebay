@@ -450,6 +450,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
@@ -3164,6 +3165,7 @@ pub enum WriteOperation {
     ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
+    ChangeViewChoice,
     ClaimTask,
     CompleteAgentFile,
     ConfirmGoal,

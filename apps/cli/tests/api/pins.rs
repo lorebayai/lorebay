@@ -68,6 +68,19 @@ async fn pins_add_list_move_and_remove_across_kinds_targets_and_pages() {
     assert_pin_moves(&server, &space, &file, field(&link, "key")).await;
     assert_entry_deletion_unpins(&server, &space, &entry).await;
     assert_pin_pages(&server, &space).await;
+    let live_view = format!(
+        "{}/team/{space}/tasks/{}/live",
+        server.url,
+        field(&task, "key")
+    );
+    assert_pin_text(
+        &server.run(&["pin", "add", &live_view]).await,
+        &format!("Pinned {} in Team, place 28.\n", field(&task, "key")),
+    );
+    assert_pin_text(
+        &server.run(&["pin", "remove", &live_view]).await,
+        &format!("Unpinned {} in Team.\n", field(&task, "key")),
+    );
 }
 
 async fn assert_pin_list(server: &Server, space: &str, file_pin: &Value, link: &str) {

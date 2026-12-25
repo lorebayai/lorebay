@@ -1,5 +1,7 @@
 "use client";
 
+import type { RecordPinControls } from "@lorebay/ui/pin-button";
+import { createToaster, ToastRegion } from "@lorebay/ui/toast";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -7,13 +9,21 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useMemo,
+  useOptimistic,
   useState,
+  useTransition,
 } from "react";
 
 import type { TaskDetail } from "../../api/tasks";
+import {
+  DEFAULT_LIVE_VIEW_CHOICE,
+  type LiveViewChoice,
+} from "../../api/view-choices";
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { refreshPage } from "../../shell/navigation";
+import { usePinUndoFeedback } from "../../shell/pin-undo";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -24,8 +34,11 @@ import {
   type TaskLiveViewProps,
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
+import { taskPinAction } from "../actions/task-pin";
+import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
+import { networkResult } from "./network-result";
 import {
   CHAPTER,
   decided,
@@ -51,6 +64,18 @@ import { useDevice } from "./use-phone";
 
 const noop = () => {};
 
+function zoomLevel(zoom: LiveViewChoice["zoom"]): TaskLiveAddress["zoom"] {
+  if (zoom === "overview") return 0;
+  if (zoom === "detail") return 2;
+  return 1;
+}
+
+function zoomName(zoom: TaskLiveAddress["zoom"]): LiveViewChoice["zoom"] {
+  if (zoom === 0) return "overview";
+  if (zoom === 2) return "detail";
+  return "chapters";
+}
+
 function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
   const [now, setNow] = useState(clock.now);
   useEffect(() => {
@@ -68,12 +93,24 @@ function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
   );
 }
 
+export interface TaskLivePinState {
+  pinned: boolean;
+  place?: number;
+  pinnedBy?: string;
+}
+
 export interface TaskLiveClientProps {
   scene: SceneNavigation;
   webBase: string;
   namespaceId: string;
   reader: string;
-  space: TaskSpaceAccess;
+  space: TaskSpaceAccess & {
+    name?: string;
+    archived?: boolean;
+    held?: boolean;
+  };
+  pin?: TaskLivePinState;
+  choice?: LiveViewChoice;
   detail: TaskDetail;
   index: Outline;
   chapter: Outline | null;
@@ -86,6 +123,8 @@ export function TaskLiveClient({
   namespaceId,
   reader,
   space,
+  pin,
+  choice = DEFAULT_LIVE_VIEW_CHOICE,
   detail,
   index: firstIndex,
   chapter: firstChapter,
@@ -114,6 +153,7 @@ export function TaskLiveClient({
             space: scene.spaceSlug,
             task: detail.task_id,
             key: detail.key,
+            order: choice.twin_order,
             ...first,
           })
         : undefined,
@@ -126,6 +166,7 @@ export function TaskLiveClient({
       scene.spaceSlug,
       detail.task_id,
       detail.key,
+      choice.twin_order,
       first,
     ],
   );
@@ -179,8 +220,8 @@ export function TaskLiveClient({
   }, [moved]);
 
   const [view, setView] = useState<Omit<TaskLiveAddress, "chapterId">>(() => ({
-    mode: "canvas",
-    zoom: at === undefined ? 1 : 2,
+    mode: choice.view,
+    zoom: at === undefined ? zoomLevel(choice.zoom) : 2,
   }));
   const address: TaskLiveAddress = {
     ...view,
@@ -195,7 +236,81 @@ export function TaskLiveClient({
     if (canvas && more && status === "ready") session?.loadMore();
   }, [canvas, more, status, session, index?.next_cursor]);
 
-  const [order, setOrder] = useState<"newest" | "oldest">("newest");
+  const [order, setOrder] = useState<"newest" | "oldest">(choice.twin_order);
+  const [optimisticPin, setOptimisticPin] = useOptimistic(pin);
+  const [, startPin] = useTransition();
+  const pinFeedback = usePinUndoFeedback();
+  const [pinErrorToaster] = useState(() => createToaster({ duration: 10_000 }));
+  const canPin =
+    (space.role === "owner" || space.role === "admin") &&
+    !space.archived &&
+    !space.held;
+  const changePin = (next: boolean, intent?: "undo", restorePlace?: number) => {
+    const place = next ? restorePlace : optimisticPin?.place;
+    const key = `live-view:${detail.task_id}`;
+    const spaceName = space.name ?? "";
+    startPin(async () => {
+      setOptimisticPin(
+        next ? { pinned: true, place, pinnedBy: undefined } : { pinned: false },
+      );
+      const result = await networkResult(() =>
+        taskPinAction({
+          namespace: scene.namespace,
+          space: scene.spaceSlug,
+          taskKey: detail.key,
+          taskId: detail.task_id,
+          pinned: next,
+          place: next && intent === "undo" ? place : undefined,
+          idempotencyKey: newIdempotencyKey(),
+          moveKey:
+            next && intent === "undo" && place !== undefined
+              ? newIdempotencyKey()
+              : undefined,
+        }),
+      );
+      if (!result.ok) {
+        pinErrorToaster(
+          result.detail ?? "Couldn’t update this pin. Try again.",
+        );
+        return;
+      }
+      if (next) {
+        pinFeedback?.pinned(key, `Pinned ${detail.key} to ${spaceName}`);
+      } else {
+        pinFeedback?.unpinned({
+          key,
+          message: `Unpinned ${detail.key} from ${spaceName}`,
+          restoredMessage: `Pinned ${detail.key} to ${spaceName}`,
+          restore: () => {
+            changePin(true, "undo", place);
+          },
+        });
+      }
+      router.refresh();
+    });
+  };
+  const pinControls: RecordPinControls | undefined =
+    optimisticPin && (canPin || optimisticPin.pinned)
+      ? {
+          objectName: detail.key,
+          targets: [
+            {
+              id: scene.spaceId,
+              label: space.name ?? "",
+              pinned: optimisticPin.pinned,
+              disabled: !canPin,
+              pinnedBy: optimisticPin.pinned
+                ? optimisticPin.pinnedBy
+                : undefined,
+            },
+          ],
+          onTargetChange: canPin
+            ? (_id, next, intent) => {
+                changePin(next, intent);
+              }
+            : undefined,
+        }
+      : undefined;
   const clock = useMinuteClock(
     pageClock,
     !detail.ended_at && !index?.header?.ended_at,
@@ -474,98 +589,122 @@ export function TaskLiveClient({
     return null;
 
   return (
-    <TaskLiveView
-      {...scene}
-      webBase={webBase}
-      taskId={detail.task_id}
-      taskKey={detail.key}
-      readerId={reader}
-      scene={shown}
-      address={address}
-      phone={phone}
-      shortcuts
-      actors={Object.fromEntries(
-        namedAgents(task, index, opened).map((name) => [
-          name,
-          { name, tint: 1 },
-        ]),
-      )}
-      availability={
-        at !== undefined &&
-        (number === undefined ||
-          (snapshot ? onLatest && snapshot.chapterUnavailable : !first.chapter))
-          ? "unavailable"
-          : undefined
-      }
-      answers={answers}
-      linkQuery={chapterQuery}
-      pause={
-        session && {
-          paused: snapshot?.paused ?? false,
-          arrivals: snapshot?.arrivals ?? 0,
-          onChange: (next) => {
-            session.setPaused(next);
-          },
+    <>
+      <TaskLiveView
+        {...scene}
+        webBase={webBase}
+        taskId={detail.task_id}
+        taskKey={detail.key}
+        readerId={reader}
+        scene={shown}
+        address={address}
+        phone={phone}
+        pin={pinControls}
+        shortcuts
+        actors={Object.fromEntries(
+          namedAgents(task, index, opened).map((name) => [
+            name,
+            { name, tint: 1 },
+          ]),
+        )}
+        availability={
+          at !== undefined &&
+          (number === undefined ||
+            (snapshot
+              ? onLatest && snapshot.chapterUnavailable
+              : !first.chapter))
+            ? "unavailable"
+            : undefined
         }
-      }
-      chapterPage={
-        more
-          ? {
-              has: true,
-              loading: status === "reading",
-              load: () => session?.loadMore(),
-            }
-          : undefined
-      }
-      requestCard={{
-        select: (id, show) => {
-          setChosen(id);
-          if (show) setSheet(id);
-        },
-        card: () => card("card"),
-        dock: phone && request ? card("dock") : undefined,
-      }}
-      outlineOrder={order}
-      onOutlineOrderChange={(next) => {
-        setOrder(next);
-        session?.setOrder(next);
-      }}
-      onAddressChange={({ chapterId, mode, ...next }) => {
-        setView({
-          ...next,
-          mode: device === "desktop" ? mode : view.mode,
-        });
-        if (chapterId === at) return;
-        const url = new URL(window.location.href);
-        if (chapterId) url.searchParams.set("at", chapterId);
-        else url.searchParams.delete("at");
-        window.history.pushState(null, "", url);
-      }}
-      onBack={() => {
-        router.push(
-          routePath("tasks", {
+        answers={answers}
+        linkQuery={chapterQuery}
+        pause={
+          session && {
+            paused: snapshot?.paused ?? false,
+            arrivals: snapshot?.arrivals ?? 0,
+            onChange: (next) => {
+              session.setPaused(next);
+            },
+          }
+        }
+        chapterPage={
+          more
+            ? {
+                has: true,
+                loading: status === "reading",
+                load: () => session?.loadMore(),
+              }
+            : undefined
+        }
+        requestCard={{
+          select: (id, show) => {
+            setChosen(id);
+            if (show) setSheet(id);
+          },
+          card: () => card("card"),
+          dock: phone && request ? card("dock") : undefined,
+        }}
+        outlineOrder={order}
+        onOutlineOrderChange={(next) => {
+          setOrder(next);
+          session?.setOrder(next);
+          void saveLiveViewChoiceAction({
             namespace: scene.namespace,
-            space: scene.spaceSlug,
-          }),
-        );
-      }}
-      onRetry={() => session?.retry()}
-      onNavigate={(href) => {
-        router.push(href);
-      }}
-      onCopyLink={noop}
-      canAnswer={(id) => canAct && own.some((entry) => entry.id === id)}
-      canDecideProposal={false}
-      onAnswer={noop}
-      onUndo={(pick) => {
-        const ask = projected.scene.ask;
-        if (ask?.id === pick.subject.requestId && answerRecord)
-          void decision.onUndoAnswer(ask, answerRecord);
-      }}
-      onProposal={noop}
-      onVerdict={noop}
-      onSuggest={noop}
-      onWithdraw={noop}
-    />
+            twin_order: next,
+          });
+        }}
+        onViewChange={({ mode, zoom }) => {
+          if (mode !== undefined && device === "desktop") {
+            void saveLiveViewChoiceAction({
+              namespace: scene.namespace,
+              view: mode,
+            });
+          }
+          if (zoom !== undefined) {
+            void saveLiveViewChoiceAction({
+              namespace: scene.namespace,
+              zoom: zoomName(zoom),
+            });
+          }
+        }}
+        onAddressChange={({ chapterId, mode, ...next }) => {
+          setView({
+            ...next,
+            mode: device === "desktop" ? mode : view.mode,
+          });
+          if (chapterId === at) return;
+          const url = new URL(window.location.href);
+          if (chapterId) url.searchParams.set("at", chapterId);
+          else url.searchParams.delete("at");
+          window.history.pushState(null, "", url);
+        }}
+        onBack={() => {
+          router.push(
+            routePath("tasks", {
+              namespace: scene.namespace,
+              space: scene.spaceSlug,
+            }),
+          );
+        }}
+        onRetry={() => session?.retry()}
+        onNavigate={(href) => {
+          router.push(href);
+        }}
+        onCopyLink={noop}
+        canAnswer={(id) => canAct && own.some((entry) => entry.id === id)}
+        canDecideProposal={false}
+        onAnswer={noop}
+        onUndo={(pick) => {
+          const ask = projected.scene.ask;
+          if (ask?.id === pick.subject.requestId && answerRecord)
+            void decision.onUndoAnswer(ask, answerRecord);
+        }}
+        onProposal={noop}
+        onVerdict={noop}
+        onSuggest={noop}
+        onWithdraw={noop}
+      />
+      <ToastRegion toaster={pinErrorToaster} maxVisible={1} />
+    </>
   );
 }
