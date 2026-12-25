@@ -158,4 +158,11 @@ mod tests {
         assert_eq!(answer(&OFFERED, &long), "en");
         assert_eq!(answer(&[Locale::ENGLISH], "zh-CN, en"), "en");
     }
+
+    #[test]
+    fn right_to_left_detects_rtl_locales() {
+        assert!(!Locale::ENGLISH.is_right_to_left());
+        assert!(!Locale("zh-CN").is_right_to_left());
+        assert!(Locale("ar").is_right_to_left());
+    }
 }

@@ -454,7 +454,13 @@ impl RenderedText {
     /// The lines, without a first one that only repeats the heading above it.
     pub(crate) fn body_lines(&self, locale: &Locale) -> &[Message] {
         match self.lines.split_first() {
-            Some((first, rest)) if first.render(locale) == self.subject.render(locale) => rest,
+            Some((first, rest))
+                if first
+                    .render(locale)
+                    .is_some_and(|first| Some(first) == self.subject.render(locale)) =>
+            {
+                rest
+            }
             _ => &self.lines,
         }
     }
