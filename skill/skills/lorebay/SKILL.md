@@ -14,7 +14,8 @@ organizations.
 Lorebay's MCP tools are named here by their bare names, such as
 `add_checkpoint`; follow the descriptions and argument schemas the server
 returns. A server may list more tools for more features: use the tools the
-server lists and follow each tool's description. When the server answers "This
+server lists and follow each tool's description. When your person pastes a
+Lorebay link, open it with `get_link`. When the server answers "This
 Lorebay server doesn't support <feature>.", say that sentence as written and
 never work around it.
 

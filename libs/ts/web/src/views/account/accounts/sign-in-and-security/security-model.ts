@@ -1,7 +1,5 @@
-import {
-  signInMethodLabel,
-  type SignInMethod,
-} from "@lorebay/ui/provider-mark";
+import type { Translate } from "@lorebay/ui/messages";
+import type { SignInMethod } from "@lorebay/ui/provider-mark";
 import type { OnceBackupCodes } from "@lorebay/ui/secret-once-field";
 import type { AccountProvider } from "../sign-up/account-parts";
 
@@ -99,10 +97,13 @@ export type SecuritySubmission =
   | { kind: "fresh-password"; password: string }
   | { kind: "fresh-provider"; provider: string };
 
-export function securityMethodLabel(method: SignInMethod): string {
+export function securityMethodLabel(
+  method: SignInMethod,
+  t: Translate,
+): string {
   return method.kind === "password"
-    ? "Email and password"
-    : signInMethodLabel(method);
+    ? t("web.account.security.method.emailAndPassword")
+    : method.provider.name;
 }
 
 export function securityMethodKey(method: SignInMethod): string {

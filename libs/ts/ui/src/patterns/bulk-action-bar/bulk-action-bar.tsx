@@ -2,6 +2,8 @@
 
 import { Toolbar, ToolbarButton } from "@ui-sdk/react/toolbar";
 import type { ComponentProps, ReactNode } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Button, type ButtonProps } from "../../primitives/button";
 import { cx } from "../../styles/cx";
 import { OutcomeLine, type WriteOutcome } from "../outcome-line";
@@ -18,15 +20,6 @@ export interface BulkActionBarLabels {
   selectAll: string;
   selectNone: string;
 }
-
-const defaultLabels: BulkActionBarLabels = {
-  selected: (count) => <>{count} selected</>,
-  cleared: "Selection cleared",
-  cancel: "Cancel",
-  selectItems: "Select items",
-  selectAll: "Select all",
-  selectNone: "Select none",
-};
 
 export type BulkActionBarProps = Omit<
   ComponentProps<typeof Toolbar>,
@@ -53,8 +46,6 @@ export type BulkActionBarProps = Omit<
       }
   );
 
-const number = new Intl.NumberFormat("en-US");
-
 /** A button of the bar, which the arrow keys reach. */
 export function BulkAction({ disabled, ...props }: ButtonProps) {
   // The toolbar item needs `disabled` itself to keep focus and the arrow keys when it turns off.
@@ -68,8 +59,23 @@ export function BulkActionBar({
   labels: customLabels,
   ...props
 }: BulkActionBarProps) {
-  const labels = { ...defaultLabels, ...customLabels };
-  const count = number.format(selectedCount);
+  const t = useTranslations();
+  const { number } = useFormats();
+  const labels: BulkActionBarLabels = {
+    selected: (value) =>
+      t.rich("ui.patterns.bulkActionBar.selected", {
+        count: selectedCount,
+        value: () => value,
+      }),
+    cleared: t("ui.patterns.bulkActionBar.cleared"),
+    cancel: t("ui.patterns.bulkActionBar.cancel"),
+    selectItems: t("ui.patterns.bulkActionBar.selectItems"),
+    selectAll: t("ui.patterns.bulkActionBar.selectAll"),
+    selectNone: t("ui.patterns.bulkActionBar.selectNone"),
+    ...customLabels,
+  };
+  const count = number(selectedCount);
+  const actionsLabel = t("ui.patterns.bulkActionBar.actions");
 
   if (props.variant === "phone") {
     const {
@@ -95,7 +101,7 @@ export function BulkActionBar({
         </div>
         <div className={styles.phoneBody}>{children}</div>
         <Toolbar
-          aria-label="Selection actions"
+          aria-label={actionsLabel}
           {...toolbar}
           className={styles.phoneActions}
         >
@@ -109,7 +115,7 @@ export function BulkActionBar({
   const active = selectedCount > 0 || Boolean(completion);
   const bar = (
     <Toolbar
-      aria-label="Selection actions"
+      aria-label={actionsLabel}
       {...toolbarProps}
       className={styles.bar}
       inert={!active}

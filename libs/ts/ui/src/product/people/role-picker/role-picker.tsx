@@ -428,6 +428,7 @@ export type RoleImpactDialogProps = Pick<
   | "onConfirm"
   | "finalFocus"
   | "trigger"
+  | "children"
 > & {
   person: RolePickerPerson;
   impact: RoleChangeImpact;

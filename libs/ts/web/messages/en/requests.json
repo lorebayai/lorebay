@@ -98,6 +98,7 @@
     "approveUnavailable": "{brand} couldn’t record this approval. Try again.",
     "declineUnavailable": "{brand} couldn’t record this decline. Try again.",
     "revisedNotice": "This change was revised since you opened it. Review the new text.",
+    "notRule": "This entry is no longer a Rule, so this change isn’t decided on this page.",
     "evidenceLabel": "What you’re deciding"
   }
 }

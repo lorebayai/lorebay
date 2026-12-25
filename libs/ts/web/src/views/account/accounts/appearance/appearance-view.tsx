@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
@@ -16,11 +17,7 @@ import { isReleased } from "../../../../capabilities";
 import { AccountPage, type AccountPageProps } from "../account-page";
 import styles from "./appearance-view.module.css";
 
-const themes = [
-  { id: "light", label: "Light" },
-  { id: "dark", label: "Dark" },
-  { id: "system", label: "Match my device" },
-] as const;
+const themeIds = ["light", "dark", "system"] as const;
 
 const touchTargets = "(width <= 640px), (pointer: coarse)";
 
@@ -33,7 +30,7 @@ function subscribeTouchTargets(notify: () => void) {
 }
 
 export type AppearancePreferences = {
-  theme: (typeof themes)[number]["id"];
+  theme: (typeof themeIds)[number];
   lessMotion: boolean;
   largerText: boolean;
   underlineLinks: boolean;
@@ -61,12 +58,18 @@ export function AppearanceView({
   onUndo,
   ...page
 }: AppearanceViewProps) {
+  const t = useTranslations();
   const titleId = useId();
   const touch = useSyncExternalStore(
     subscribeTouchTargets,
     () => window.matchMedia(touchTargets).matches,
     () => false,
   );
+  const themeLabels = {
+    light: t("web.account.appearance.themes.light"),
+    dark: t("web.account.appearance.themes.dark"),
+    system: t("web.account.appearance.themes.system"),
+  };
   return (
     <AccountPage {...page} screen="appearance">
       {(compact, _, guardChange) => {
@@ -90,20 +93,19 @@ export function AppearanceView({
             {saveState === "refused" && (
               <div className={styles.feedback}>
                 <Notice tone="warning" role="status">
-                  Couldn’t save your appearance. Your previous choices still
-                  apply.
+                  {t("web.account.appearance.saveRefused")}
                 </Notice>
                 <Button
                   variant="ghost"
                   size="page-action"
                   onClick={guardChange(onRetrySave)}
                 >
-                  Try again
+                  {t("web.account.appearance.tryAgain")}
                 </Button>
               </div>
             )}
             <section className={styles.theme} aria-labelledby={titleId}>
-              <h2 id={titleId}>Theme</h2>
+              <h2 id={titleId}>{t("web.account.appearance.theme")}</h2>
               <RadioGroup
                 aria-labelledby={titleId}
                 variant="cards"
@@ -127,10 +129,10 @@ export function AppearanceView({
                 }}
               >
                 <div className={styles.themes}>
-                  {themes.map(({ id, label }) => (
+                  {themeIds.map((id) => (
                     <RadioOption
                       key={id}
-                      label={label}
+                      label={themeLabels[id]}
                       value={id}
                       meta={
                         <span className={styles.picture} aria-hidden="true">
@@ -150,12 +152,15 @@ export function AppearanceView({
                 </div>
               </RadioGroup>
             </section>
-            <SettingsTray heading="Reading and motion" icon={Palette}>
+            <SettingsTray
+              heading={t("web.account.appearance.readingAndMotion")}
+              icon={Palette}
+            >
               <SettingsRow
-                label="Motion"
+                label={t("web.account.appearance.motion")}
                 value={
                   <SegmentedControl
-                    aria-label="Motion"
+                    aria-label={t("web.account.appearance.motion")}
                     variant="preferences"
                     size={touch ? "touch" : undefined}
                     value={preferences.lessMotion ? "less" : "system"}
@@ -164,19 +169,19 @@ export function AppearanceView({
                     }}
                   >
                     <SegmentedControlItem value="system">
-                      Match my device
+                      {themeLabels.system}
                     </SegmentedControlItem>
                     <SegmentedControlItem value="less">
-                      Less motion
+                      {t("web.account.appearance.lessMotion")}
                     </SegmentedControlItem>
                   </SegmentedControl>
                 }
               />
               <SettingsRow
-                label="Text size"
+                label={t("web.account.appearance.textSize")}
                 value={
                   <SegmentedControl
-                    aria-label="Text size"
+                    aria-label={t("web.account.appearance.textSize")}
                     variant="preferences"
                     size={touch ? "touch" : undefined}
                     value={preferences.largerText ? "larger" : "standard"}
@@ -185,16 +190,18 @@ export function AppearanceView({
                     }}
                   >
                     <SegmentedControlItem value="standard">
-                      Standard
+                      {t("web.account.appearance.standard")}
                     </SegmentedControlItem>
                     <SegmentedControlItem value="larger">
-                      <span className={styles.larger}>Larger</span>
+                      <span className={styles.larger}>
+                        {t("web.account.appearance.larger")}
+                      </span>
                     </SegmentedControlItem>
                   </SegmentedControl>
                 }
               />
               <SwitchRow
-                label="Always underline links"
+                label={t("web.account.appearance.alwaysUnderlineLinks")}
                 variant={compact ? "phone" : undefined}
                 switchProps={{
                   checked: preferences.underlineLinks,
@@ -205,7 +212,7 @@ export function AppearanceView({
               />
               {isReleased("single_key_shortcuts", page.frame.released) && (
                 <SwitchRow
-                  label="Single-key shortcuts"
+                  label={t("web.account.appearance.singleKeyShortcuts")}
                   variant={compact ? "phone" : undefined}
                   switchProps={{
                     checked: page.frame.singleKeyShortcuts,
@@ -220,14 +227,14 @@ export function AppearanceView({
             {saveState === "saved" && (
               <div className={styles.feedback}>
                 <Notice tone="success" role="status">
-                  Appearance saved.
+                  {t("web.account.appearance.saved")}
                 </Notice>
                 <Button
                   size="page-action"
                   variant="ghost"
                   onClick={guardChange(onUndo)}
                 >
-                  Undo
+                  {t("web.account.appearance.undo")}
                 </Button>
               </div>
             )}

@@ -7,7 +7,7 @@ import { Button } from "../../primitives/button";
 import { DialogClose } from "../../primitives/dialog";
 import { IconButton } from "../../primitives/icon-button";
 import { Textarea } from "../../primitives/textarea";
-import { FullScreenViewPreview } from "../../patterns/full-screen-view/full-screen-view-preview";
+import { FullScreenViewPreview } from "../../patterns/full-screen-view/full-screen-view-story";
 import { HarnessLogo } from "../agents/harness-logo";
 import { AgentMark } from "../shared/agent-mark";
 import { world } from "../story-data/world";

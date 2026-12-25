@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronDown } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -37,6 +38,10 @@ export function Contents({
   entryId: string;
   phone?: boolean;
 }) {
+  const t = useTranslations();
+  const beginningLabel = t("ui.knowledge.reading.beginning");
+  const continueLabel = t("ui.knowledge.reading.continueReading");
+  const endLabel = t("ui.knowledge.reading.end");
   const body = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<readonly Section[]>([]);
 
@@ -55,12 +60,12 @@ export function Contents({
           ? headings
           : long
             ? [
-                { label: "Beginning", target: blocks[0] ?? element },
+                { label: beginningLabel, target: blocks[0] ?? element },
                 {
-                  label: "Continue reading",
+                  label: continueLabel,
                   target: blocks[Math.floor(blocks.length / 2)] ?? element,
                 },
-                { label: "End", target: blocks.at(-1) ?? element },
+                { label: endLabel, target: blocks.at(-1) ?? element },
               ].filter(
                 (section, index, all) =>
                   all.findIndex(({ target }) => target === section.target) ===
@@ -87,12 +92,12 @@ export function Contents({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [entryId, children]);
+  }, [entryId, children, beginningLabel, continueLabel, endLabel]);
 
   return (
     <div className={styles.article}>
       {!!sections.length && (
-        <ReadingFold key={entryId} title="Contents">
+        <ReadingFold key={entryId} title={t("ui.knowledge.reading.contents")}>
           <ol className={styles.contents}>
             {sections.map(({ target, label }, index) => (
               <li key={index}>

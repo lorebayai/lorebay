@@ -5,6 +5,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Check, Lock } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Spinner } from "../../primitives/spinner";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -52,7 +53,11 @@ export function SettingsRow({
   render,
   ...props
 }: SettingsRowProps) {
-  const statusText = saveState === "saved" ? "Saved" : "Saving";
+  const t = useTranslations();
+  const statusText =
+    saveState === "saved"
+      ? t("ui.patterns.settingsRow.saved")
+      : t("ui.patterns.settingsRow.saving");
   const own = {
     className: partClassName(styles.row, className),
     "data-variant": variant,

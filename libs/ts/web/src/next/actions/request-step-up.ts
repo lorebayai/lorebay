@@ -31,6 +31,7 @@ const approveSchema = z.strictObject({
   hash: z.string().min(1),
   stepUpKey: z.uuidv7(),
   approveKey: z.uuidv7(),
+  shown: z.array(z.uuidv7()),
   password: z.string().min(1).optional(),
 });
 
@@ -39,6 +40,7 @@ const declineSchema = z.strictObject({
   proposal: z.uuidv7(),
   hash: z.string().min(1),
   idempotencyKey: z.uuidv7(),
+  shown: z.array(z.uuidv7()),
   dismiss: z.boolean(),
   selectedId: z.string().nullable(),
   text: z.string().optional(),
@@ -88,9 +90,10 @@ async function runStepUpAction(
 
 async function rereadAfterChange(
   token: string,
+  shown: readonly string[],
 ): Promise<RuleStepUpModel | undefined> {
   try {
-    return await readRuleStepUp(token, { allowClosed: true });
+    return await readRuleStepUp(token, { allowClosed: true, shown });
   } catch (error) {
     if (
       error instanceof WebApiError &&
@@ -102,11 +105,24 @@ async function rereadAfterChange(
   }
 }
 
+async function changedOutcome(
+  token: string,
+  shown: readonly string[],
+  error: WebApiError,
+): Promise<RuleStepUpActionOutcome> {
+  const page = await rereadAfterChange(token, shown);
+  if (!page) return { kind: "not_found" };
+  return error.status === 409
+    ? { kind: "changed", page, detail: error.detail }
+    : { kind: "changed", page };
+}
+
 async function rereadAfterDecision(
   token: string,
+  shown: readonly string[],
 ): Promise<RuleStepUpActionOutcome> {
   try {
-    const page = await readRuleStepUp(token, { allowClosed: true });
+    const page = await readRuleStepUp(token, { allowClosed: true, shown });
     return page ? { kind: "done", page } : { kind: "not_found" };
   } catch (error) {
     if (
@@ -120,7 +136,11 @@ async function rereadAfterDecision(
 }
 
 function isChangedOrGone(error: WebApiError): boolean {
-  return error.status === 409 || error.code === "not_found.generic";
+  return (
+    error.status === 409 ||
+    error.code === "not_found.generic" ||
+    error.code === "access.role_not_allowed"
+  );
 }
 
 async function resolveOrNotFound(token: string) {
@@ -142,7 +162,7 @@ export async function approveRuleAction(
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const checked = approveSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { token, proposal, hash, stepUpKey, approveKey, password } =
+  const { token, proposal, hash, stepUpKey, approveKey, shown, password } =
     checked.data;
 
   return runStepUpAction(async () => {
@@ -165,10 +185,7 @@ export async function approveRuleAction(
     } catch (error) {
       if (!(error instanceof WebApiError)) throw error;
       if (isChangedOrGone(error)) {
-        const page = await rereadAfterChange(token);
-        return page
-          ? { kind: "changed", page, detail: error.detail }
-          : { kind: "not_found" };
+        return changedOutcome(token, shown, error);
       }
       const passwordField = error.fieldErrors?.find(
         ({ field }) => field === "password",
@@ -220,15 +237,12 @@ export async function approveRuleAction(
       if (answer.outcome === "waiting") return { kind: "password" };
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error)) {
-        const page = await rereadAfterChange(token);
-        return page
-          ? { kind: "changed", page, detail: error.detail }
-          : { kind: "not_found" };
+        return changedOutcome(token, shown, error);
       }
       throw error;
     }
 
-    return rereadAfterDecision(token);
+    return rereadAfterDecision(token, shown);
   }, "web.requests.stepUp.approveUnavailable");
 }
 
@@ -237,8 +251,16 @@ export async function declineRuleAction(
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const checked = declineSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { token, proposal, hash, idempotencyKey, dismiss, selectedId, text } =
-    checked.data;
+  const {
+    token,
+    proposal,
+    hash,
+    idempotencyKey,
+    shown,
+    dismiss,
+    selectedId,
+    text,
+  } = checked.data;
 
   return runStepUpAction(async () => {
     const link = await resolveOrNotFound(token);
@@ -276,10 +298,7 @@ export async function declineRuleAction(
       }
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error)) {
-        const page = await rereadAfterChange(token);
-        return page
-          ? { kind: "changed", page, detail: error.detail }
-          : { kind: "not_found" };
+        return changedOutcome(token, shown, error);
       }
       if (
         error instanceof WebApiError &&
@@ -291,6 +310,6 @@ export async function declineRuleAction(
       throw error;
     }
 
-    return rereadAfterDecision(token);
+    return rereadAfterDecision(token, shown);
   }, "web.requests.stepUp.declineUnavailable");
 }

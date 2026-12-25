@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useCallback,
   useLayoutEffect,
@@ -11,6 +12,7 @@ import {
   type RefObject,
 } from "react";
 import { SidePanel } from "../../../patterns/side-panel";
+import { requestKindLabel } from "../request-chip/request-chip";
 import {
   AnswerCardContent,
   hasDecision,
@@ -44,12 +46,13 @@ export function AnswerCardPanel({
   onOpenChange,
   list,
   returnFocus,
-  phoneBackLabel = "Inbox",
+  phoneBackLabel,
   phoneFooter,
   panelLabel,
   phoneTitle,
   className,
 }: AnswerCardPanelProps) {
+  const t = useTranslations();
   const phoneScope = useRef<HTMLDivElement>(null);
   const dialogScope = useRef<HTMLElement>(null);
   const cardArea = useRef<HTMLDivElement>(null);
@@ -111,11 +114,17 @@ export function AnswerCardPanel({
     }
   }, [open, phone, decisionFoot]);
   const { kind, asker } = card.request;
+  const kindLabel = requestKindLabel(t, kind);
   const props = {
     open,
     onOpenChange,
     contentKey,
-    label: panelLabel ?? `${kind} from ${asker.name}`,
+    label:
+      panelLabel ??
+      t("ui.requests.answerCard.panelLabel", {
+        kind: kindLabel,
+        asker: asker.name,
+      }),
     returnFocus,
     className,
     footer: hasDecision(card) ? (
@@ -143,11 +152,14 @@ export function AnswerCardPanel({
           {...props}
           variant="push"
           list={list}
-          phoneBackLabel={phoneBackLabel}
+          phoneBackLabel={phoneBackLabel ?? t("ui.requests.answerCard.inbox")}
           phoneFooter={phoneFooter}
           phoneActions={
             <h1 className={styles.phoneTitle}>
-              {phoneTitle ?? (kind === "Goal decision" ? "Decision" : kind)}
+              {phoneTitle ??
+                (kind === "Goal decision"
+                  ? t("ui.requests.answerCard.decision")
+                  : kindLabel)}
             </h1>
           }
         />

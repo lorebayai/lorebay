@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { ChevronDown } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { partClassName } from "../../styles/part-class-name";
@@ -42,6 +43,7 @@ export function MarkdownView({
   className,
   ...props
 }: MarkdownViewProps) {
+  const t = useTranslations();
   const id = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [disclosure, setDisclosure] = useState<"initial" | "open" | "closed">(
@@ -146,7 +148,9 @@ export function MarkdownView({
                 }}
               >
                 <span className={styles.disclosureLabel}>
-                  {expanded ? "Show less" : "Show all"}
+                  {expanded
+                    ? t("ui.patterns.markdownView.showLess")
+                    : t("ui.patterns.markdownView.showAll")}
                   <Icon icon={ChevronDown} className={styles.disclosureIcon} />
                 </span>
               </Button>

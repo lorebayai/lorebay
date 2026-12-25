@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
@@ -97,6 +99,8 @@ function ScopedCheckThis({
   lifecycle,
   proofHref,
 }: CheckThisViewProps & { proofHref?: string }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState(initialNote);
@@ -208,8 +212,14 @@ function ScopedCheckThis({
         )}
         {target && (
           <p>
-            {targetWords(target.direction, target.target, target.unit)} ·
-            baseline {measure(target.baseline, target.unit)}
+            {targetWords(
+              t,
+              formats,
+              target.direction,
+              target.target,
+              target.unit,
+            )}{" "}
+            · baseline {measure(t, formats, target.baseline, target.unit)}
           </p>
         )}
         {check.proof && <p>Proof to look for · {check.proof.label}</p>}

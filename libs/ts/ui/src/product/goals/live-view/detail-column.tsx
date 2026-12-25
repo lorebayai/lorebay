@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useEffectEvent,
@@ -88,6 +89,7 @@ export function DetailColumn({
   onCompactFit?: (shown: number) => void;
   compactStart?: number;
 }) {
+  const t = useTranslations();
   const [starts, setStarts] = useState([0]);
   const [fitted, setFitted] = useState({
     start: -1,
@@ -214,7 +216,7 @@ export function DetailColumn({
                 move(starts.slice(0, -1));
               }}
             >
-              Back
+              {t("ui.goals.detailColumn.back")}
             </Button>
           )}
           {(remaining > 0 || !back) && (
@@ -227,7 +229,9 @@ export function DetailColumn({
                 else all();
               }}
             >
-              {Math.max(1, remaining)} more
+              {t("ui.goals.detailColumn.more", {
+                count: Math.max(1, remaining),
+              })}
             </Button>
           )}
         </div>

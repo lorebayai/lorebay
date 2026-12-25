@@ -1,5 +1,6 @@
 import { BookOpen } from "lucide-react";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
@@ -36,6 +37,25 @@ function externalHref(href: string): string | undefined {
 const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
 const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
 
+function BrokenLinkLabel() {
+  const t = useTranslations();
+  return (
+    <small className={styles.brokenLabel}>
+      {t("ui.patterns.markdownView.linkBroken")}
+    </small>
+  );
+}
+
+function NewTabNotice() {
+  const t = useTranslations();
+  return (
+    <VisuallyHidden>
+      {" "}
+      {t("ui.patterns.markdownView.opensInNewTab")}
+    </VisuallyHidden>
+  );
+}
+
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
     const slug = target.slice("entry:".length);
@@ -46,7 +66,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
       return (
         <>
           <s className={styles.broken}>{text}</s>
-          <small className={styles.brokenLabel}>link broken</small>
+          <BrokenLinkLabel />
         </>
       );
     }
@@ -68,7 +88,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
       rel="noopener noreferrer"
     >
       {text}
-      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+      <NewTabNotice />
     </a>
   ) : (
     text
@@ -161,12 +181,13 @@ function Table({
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
 }) {
+  const t = useTranslations();
   return (
     <div
       className={styles.tableScroll}
       tabIndex={0}
       role="region"
-      aria-label="Table, scrolls sideways"
+      aria-label={t("ui.patterns.markdownView.tableScroll")}
     >
       <table>
         <thead>
@@ -216,6 +237,7 @@ export function MarkdownBody({
   entries,
   preserveListStart = false,
 }: MarkdownBodyProps) {
+  const t = useTranslations();
   const blocks = parseMarkdown(markdown);
   const top =
     topDepth === "first"
@@ -253,7 +275,7 @@ export function MarkdownBody({
         return (
           <pre
             role="region"
-            aria-label="Code block"
+            aria-label={t("ui.patterns.markdownView.codeBlock")}
             tabIndex={0}
             key={block.line}
             dir="ltr"
