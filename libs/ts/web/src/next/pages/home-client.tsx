@@ -273,7 +273,7 @@ export function HomeClient({
       "web/home-data",
       new URL(webBase.replace(/\/?$/u, "/")),
     );
-    address.searchParams.set("namespace", namespace.slug);
+    address.searchParams.set("namespace", namespace.id);
     address.searchParams.set("source", source);
     // Follow along counts every goal, not only the reader's.
     if (source === "done" && saved.template === "follow_along")
@@ -388,7 +388,7 @@ export function HomeClient({
     template?: string,
   ): Promise<HomeWriteResult> {
     return saveHomeAction({
-      namespace: namespace.slug,
+      namespace: namespace.id,
       revision: base.revision,
       template: template === base.template ? undefined : template,
       // A widget added in this edit has no ID until the save creates it.
@@ -510,7 +510,7 @@ export function HomeClient({
           "Content-Type": "application/json",
           "X-Lorebay-Request": "1",
         },
-        body: JSON.stringify({ namespace: namespace.slug, kind }),
+        body: JSON.stringify({ namespace: namespace.id, kind }),
       }).catch(() => undefined);
     frame.onNavigate(href);
   }
@@ -618,7 +618,7 @@ export function HomeClient({
           return;
         }
         return changeHomeTemplateAction({
-          namespace: namespace.slug,
+          namespace: namespace.id,
           template,
         }).then((result) => {
           if (result.ok && result.home.layout) {
@@ -646,7 +646,7 @@ export function HomeClient({
       onDismissNotice={(notice) => {
         if (notice !== "setup") return;
         setShowSetup(false);
-        void dismissHomeSetupAction({ namespace: namespace.slug });
+        void dismissHomeSetupAction({ namespace: namespace.id });
       }}
       spaces={frame.spaces}
       queue={{

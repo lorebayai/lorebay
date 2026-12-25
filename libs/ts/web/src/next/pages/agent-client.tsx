@@ -181,7 +181,6 @@ export default function AgentClient({
     openSignIn,
   } = useAgentDisconnect({
     namespaceId: namespace.id,
-    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
     viewerId,
     reloadRoster: refreshRecord,

@@ -210,7 +210,7 @@ function countsAddress(
   reader: string,
 ) {
   const url = new URL(base + "/web/counts");
-  url.searchParams.set("namespace", namespace.slug);
+  url.searchParams.set("namespace", namespace.id);
   url.searchParams.set("namespace_id", namespace.id);
   url.searchParams.set("reader", reader);
   return url;
@@ -727,7 +727,7 @@ export default function FrameRoute({
   });
 
   const liveScope = {
-    namespace: live ? namespace.slug : "",
+    namespace: live ? namespaceId : "",
     space: currentSpace ? openSpace : undefined,
     liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
     switcher,

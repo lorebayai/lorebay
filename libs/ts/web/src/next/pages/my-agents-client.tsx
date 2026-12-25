@@ -310,7 +310,7 @@ function MyAgentsClientInNamespace({
     initialPage,
     initialFacts,
     initialNowMs,
-    namespace: namespace.slug,
+    namespace: namespace.id,
     query: initialQuery,
     webBase,
   });
@@ -328,7 +328,6 @@ function MyAgentsClientInNamespace({
 
   const disconnect = useAgentDisconnect({
     namespaceId: namespace.id,
-    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
     viewerId,
     readUnfilteredAll: roster.readUnfilteredAll,

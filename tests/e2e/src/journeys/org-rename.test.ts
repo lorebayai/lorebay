@@ -6,6 +6,7 @@ import { at, sameAddress } from "../address";
 import { expect, test } from "../fixtures";
 import {
   browserSignInNeeds,
+  cliRecord,
   cliSignInNeeds,
   inboxAddress,
   needsAll,
@@ -69,6 +70,11 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
   )
     ? await spaceWith(session, "Annual plans")
     : undefined;
+  const orgId = needsAll(...cliSignInNeeds, "surface.web_api")
+    ? cliRecord<{ id: string }>(
+        await session.cli.run("namespace", "show", org.slug),
+      ).id
+    : undefined;
 
   await test.step("the org's Inbox address opens in its shell", async () => {
     await openInbox(signedIn, web, org.slug, org.name);
@@ -112,6 +118,15 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
   await test.step("the old slug takes me to the new one", async () => {
     await openInbox(reopened, web, org.slug, renamed.name, renamed.slug);
   });
+
+  if (orgId) {
+    await test.step("an email link by ID takes me to the new one", async () => {
+      await reopened.goto(inboxAddress(web, orgId).href);
+      await reopened.waitForURL((url) =>
+        sameAddress(url, inboxAddress(web, renamed.slug)),
+      );
+    });
+  }
 
   if (!space) return;
   await test.step("an old bookmark opens the space's tasks as the current space", async () => {

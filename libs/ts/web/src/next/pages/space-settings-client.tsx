@@ -493,8 +493,8 @@ export function SpaceSettingsClient({
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
       ...patch,
     });
     setPending({ kind: mode, id: rowId });
@@ -507,8 +507,8 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         changeSpaceAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           ...patch,
           idempotencyKey: key,
         }),
@@ -736,8 +736,8 @@ export function SpaceSettingsClient({
     inFlightRef.current = true;
     const slot = "rotate-join-code";
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
     });
     setPending({ kind: "code" });
     setConfirmation((current) =>
@@ -747,8 +747,8 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         rotateJoinCodeAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           idempotencyKey: key,
         }),
       );
@@ -992,7 +992,7 @@ export function SpaceSettingsClient({
       current?.kind === "archive" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
     };
@@ -1056,7 +1056,7 @@ export function SpaceSettingsClient({
     setRefusal(undefined);
     setReceipt(undefined);
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
     };
     try {
@@ -1101,7 +1101,7 @@ export function SpaceSettingsClient({
       current?.kind === "delete" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
       name: confirmed?.name,

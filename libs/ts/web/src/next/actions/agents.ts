@@ -126,7 +126,7 @@ async function resolvePreviewDetails<
       try {
         const detail = await call(readTask, {
           namespace,
-          space: space.slug,
+          space: ref.spaceId,
           task: ref.key,
         });
         const title = detail.title.trim();

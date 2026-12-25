@@ -119,7 +119,7 @@ export function useRecordSearch(
       // A failure is an answer, so an older one never comes back while it is retried.
       const failure = [{ ...asked, failed: true, groups: [] }];
       const url = new URL(base + "/web/search");
-      url.searchParams.set("namespace", namespace.slug);
+      url.searchParams.set("namespace", namespaceId);
       url.searchParams.set("namespace_id", namespaceId);
       if (spaceId) url.searchParams.set("space", spaceId);
       url.searchParams.set("q", q);

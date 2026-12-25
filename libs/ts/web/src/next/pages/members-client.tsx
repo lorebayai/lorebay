@@ -804,7 +804,7 @@ export function MembersClient({
     const restore = self ? leaveFrame() : undefined;
     try {
       const result = await removePersonAction({
-        namespace: namespace.slug,
+        namespace: namespace.id,
         person: target.personId,
         idempotencyKey,
       });
