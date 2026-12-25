@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::process::Output;
-use tokio::process::Child;
+use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
 use serde_json::{Value, json};
@@ -213,6 +213,10 @@ pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> O
 
 /// A command at a terminal, with the end that types into it.
 pub fn terminal(server: &Server, args: &[&str]) -> (Child, File) {
+    at_terminal(server.cli(args))
+}
+
+pub fn at_terminal(mut command: Command) -> (Child, File) {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use std::os::unix::ffi::OsStrExt;
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
@@ -224,6 +228,6 @@ pub fn terminal(server: &Server, args: &[&str]) -> (Child, File) {
         .write(true)
         .open(OsStr::from_bytes(name.to_bytes()))
         .unwrap();
-    let child = server.cli(args).stdin(slave).spawn().unwrap();
+    let child = command.stdin(slave).spawn().unwrap();
     (child, File::from(master))
 }

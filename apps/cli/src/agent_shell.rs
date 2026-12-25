@@ -27,12 +27,13 @@ use crate::commands::api_path;
 use crate::constants::{
     AGENT_SHELL_ENV, AGENT_SHELLS_DIR, ANTIGRAVITY_SESSION_ENV, CALLER_PERSON_ONLY,
     CLAUDE_SESSION_ENV, CLI_LOGIN_REQUIRED, CODEX_SESSION_ENV, HOME_FOLDER, NAMESPACES,
-    WEB_SURFACE,
+    RUN_CREDENTIAL_ENV, WEB_SURFACE,
 };
 use crate::credentials::{Bases, Credential, Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Discovery, Http, allowed, invalid_response};
 use crate::output::Outcome;
+use crate::unattended_run::{self, Run};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -60,18 +61,32 @@ pub(crate) struct Pointer {
     command: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentShell {
     pub id: Uuid,
-    pub session: String,
     pub pointer_namespace: String,
     pub space: Option<String>,
-    pub tool: Tool,
     pub bases: Bases,
     pub surfaces: Vec<String>,
     pub discovery: Discovery,
-    command: Vec<String>,
+    pub source: Source,
     token_state: Arc<Mutex<AgentTokenState>>,
+}
+
+/// Where the agent's sign-in came from.
+#[derive(Clone, Debug)]
+pub(crate) enum Source {
+    Run(Run),
+    Shell(Shell),
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Shell {
+    pub tool: Tool,
+    session: String,
+    command: Vec<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -83,7 +98,7 @@ pub(crate) struct AgentNames {
 }
 
 #[derive(Debug)]
-struct AgentTokenState {
+pub(crate) struct AgentTokenState {
     token: Secret<String>,
     refreshed: bool,
 }
@@ -141,6 +156,10 @@ pub(crate) fn read_pointer() -> Result<Option<Pointer>> {
 }
 
 pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
+    // A run's credential comes before an agent's shell and every saved sign-in, broken or not.
+    if let Some(credential) = env::var_os(RUN_CREDENTIAL_ENV) {
+        return unattended_run::sign_in(&credential).await.map(Some);
+    }
     let Some(pointer) = read_pointer()? else {
         return Ok(None);
     };
@@ -148,21 +167,23 @@ pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
     let (token, agent_id, space) = read_command_answer(&pointer.command, &pointer.session).await?;
     let discovery = Http::new()?.discover(&pointer.server).await?;
     verify_mcp_base(&discovery.bases.mcp, &pointer_namespace, &pointer.server)?;
-    Ok(Some(AgentShell {
-        id: agent_id,
-        session: pointer.session,
-        pointer_namespace,
-        space,
-        tool: pointer.tool,
-        bases: discovery.bases.clone(),
-        surfaces: discovery.surfaces.clone(),
-        discovery,
-        command: pointer.command,
-        token_state: Arc::new(Mutex::new(AgentTokenState {
-            token,
-            refreshed: false,
-        })),
-    }))
+    let shell = Shell::builder()
+        .tool(pointer.tool)
+        .session(pointer.session)
+        .command(pointer.command)
+        .build();
+    Ok(Some(
+        AgentShell::builder()
+            .id(agent_id)
+            .pointer_namespace(pointer_namespace)
+            .space(space)
+            .bases(discovery.bases.clone())
+            .surfaces(discovery.surfaces.clone())
+            .discovery(discovery)
+            .source(Source::Shell(shell))
+            .token_state(AgentTokenState::shared(token))
+            .build(),
+    ))
 }
 
 impl AgentShell {
@@ -180,26 +201,63 @@ impl AgentShell {
         self.token_state.lock().await.token.clone()
     }
 
+    /// The `Lorebay-Session` header; a run sends none, so its sign-in is its one Session.
+    pub(crate) fn session(&self) -> Option<&str> {
+        match &self.source {
+            Source::Run(_) => None,
+            Source::Shell(shell) => Some(&shell.session),
+        }
+    }
+
+    /// What a command says once a new access token didn't help.
+    pub(crate) fn ended(&self) -> Failure {
+        match &self.source {
+            Source::Run(_) => unattended_run::ended(),
+            Source::Shell(shell) => sentence_a(shell.tool),
+        }
+    }
+
     pub(crate) async fn refresh_token(&self) -> Result<Secret<String>> {
         let mut state = self.token_state.lock().await;
         if state.refreshed {
-            return Err(sentence_a(self.tool));
+            return Err(self.ended());
         }
         state.refreshed = true;
-        let (new_token, new_agent_id, _) =
-            read_command_answer(&self.command, &self.session).await?;
-        if new_agent_id != self.id {
-            return Err(sentence_c());
-        }
-        if new_token.expose() == state.token.expose() {
-            return Err(sentence_a(self.tool));
-        }
+        let new_token = match &self.source {
+            Source::Run(run) => run.grant.access_token(&Http::new()?).await?,
+            Source::Shell(shell) => shell.reread(self.id, &state.token).await?,
+        };
         state.token = new_token.clone();
         Ok(new_token)
     }
 }
 
+impl AgentTokenState {
+    pub(crate) fn shared(token: Secret<String>) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            token,
+            refreshed: false,
+        }))
+    }
+}
+
+impl Shell {
+    async fn reread(&self, agent: Uuid, refused: &Secret<String>) -> Result<Secret<String>> {
+        let (token, agent_id, _) = read_command_answer(&self.command, &self.session).await?;
+        if agent_id != agent {
+            return Err(sentence_c());
+        }
+        if token.expose() == refused.expose() {
+            return Err(sentence_a(self.tool));
+        }
+        Ok(token)
+    }
+}
+
 pub(crate) async fn read_names(store: &Store, agent: &AgentShell) -> Result<AgentNames> {
+    if let Source::Run(run) = &agent.source {
+        return Ok(run.names.clone());
+    }
     let session = Session::builder()
         .store(store.clone())
         .sign_in(agent.sign_in(agent.pointer_namespace.clone()))
@@ -221,13 +279,22 @@ pub(crate) async fn read_names(store: &Store, agent: &AgentShell) -> Result<Agen
 
 pub(crate) async fn refuse_login(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     let names = read_names(store, agent).await?;
-    let (tool_short, tool_long) = agent.tool.names();
-    Err(Failure::local(
-        CALLER_PERSON_ONLY,
-        format!(
-            "This shell runs as {} ({tool_short}) for {}, through {tool_long}'s connection. Agents sign in only as themselves.",
+    let signed_in = match &agent.source {
+        Source::Run(_) => format!(
+            "{} for {}, through an unattended run's sign-in",
             names.agent, names.sponsor_name
         ),
+        Source::Shell(shell) => {
+            let (tool_short, tool_long) = shell.tool.names();
+            format!(
+                "{} ({tool_short}) for {}, through {tool_long}'s connection",
+                names.agent, names.sponsor_name
+            )
+        }
+    };
+    Err(Failure::local(
+        CALLER_PERSON_ONLY,
+        format!("This shell runs as {signed_in}. Agents sign in only as themselves."),
     ))
 }
 

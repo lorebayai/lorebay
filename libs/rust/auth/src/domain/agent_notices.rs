@@ -13,6 +13,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::access::AgentCaller;
+use super::agents::is_unattended_run;
 use super::named_agents::NamedAgentError;
 use super::stored::require_stored_id;
 use crate::entity::agent;
@@ -116,7 +117,7 @@ async fn created_moment(
         (agent.id, agent.name.clone()),
         (person_id, person.name),
         (connection.tenant_id, tenant.name),
-        (connection.id, connection.tool_name.clone()),
+        (connection.id, connection_name(connection)),
     ]);
     Ok((event, notice_names(Some(connection.tenant_id), names)))
 }
@@ -403,7 +404,7 @@ async fn connection_names(
         .iter()
         .map(|agent| (agent.id, agent.name.clone()))
         .collect::<BTreeMap<_, _>>();
-    names.insert(connection.id, connection.tool_name.clone());
+    names.insert(connection.id, connection_name(connection));
     for id in [Some(connection.sponsor_person_id), actor]
         .into_iter()
         .flatten()
@@ -427,6 +428,15 @@ async fn connection_names(
         names.insert(connection.tenant_id, tenant.name);
     }
     Ok(notice_names(Some(connection.tenant_id), names))
+}
+
+// A run copies its tool's name, which alone would read as that tool's own sign-in.
+fn connection_name(connection: &agent_sign_in::Model) -> String {
+    if is_unattended_run(connection) {
+        format!("{} (unattended run)", connection.tool_name)
+    } else {
+        connection.tool_name.clone()
+    }
 }
 
 fn notice_names(
