@@ -8,6 +8,7 @@ import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
 import {
   SpaceAddress,
+  SpaceExportProgress,
   SpaceSettingsView,
   ToolName,
   type SpaceSetting,
@@ -31,6 +32,7 @@ import {
   ArrowUpRight,
   Bot,
   Copy,
+  Download,
   Lock,
   Settings2,
 } from "lucide-react";
@@ -161,6 +163,7 @@ type Confirmation =
   | "archive"
   | "delete"
   | "code"
+  | "export"
   | { kind: "visibility" | "connect"; value: string };
 export type SpaceData = {
   name: string;
@@ -336,6 +339,17 @@ function SpaceSettingsScenario({
         : undefined,
   );
   const [receipt, setReceipt] = useState("");
+  const [exportState, setExportState] = useState<
+    "idle" | "running" | "ready" | "other"
+  >(
+    state === "export-running"
+      ? "running"
+      : state === "export-ready"
+        ? "ready"
+        : state === "export-other"
+          ? "other"
+          : "idle",
+  );
   const [recovered, setRecovered] = useState(false);
   const [shortcuts, setShortcuts] = useState(true);
   const inheritedReader = useSpaceStoryReader();
@@ -608,6 +622,78 @@ function SpaceSettingsScenario({
       </Button>
     );
   }
+  const exportStarter =
+    world.people.find(({ id }) => id === "elena")?.name ?? world.me.name;
+  const exportAction = (
+    <Button
+      variant="secondary"
+      size="page-action"
+      onClick={() => {
+        setConfirmation("export");
+      }}
+    >
+      {englishTranslator("web.spaces.spaceExport.action")}
+    </Button>
+  );
+  const exportRow: SpaceSetting =
+    exportState === "running"
+      ? {
+          id: "export",
+          label: englishTranslator("web.spaces.spaceExport.label"),
+          value: (
+            <SpaceExportProgress
+              done={12}
+              total={40}
+              label={englishTranslator(
+                "web.spaces.spaceExport.runningProgress",
+                { done: 12, total: 40 },
+              )}
+              meterLabel={englishTranslator(
+                "web.spaces.spaceExport.progressLabel",
+              )}
+            />
+          ),
+          hint: englishTranslator("web.spaces.spaceExport.runningHint"),
+        }
+      : exportState === "ready"
+        ? {
+            id: "export",
+            label: englishTranslator("web.spaces.spaceExport.label"),
+            value: englishTranslator(
+              "web.spaces.spaceExport.readyWithSizeUntil",
+              { size: "14.2 MB", expires: "Dec 3, 2:15 PM" },
+            ),
+            hint: englishTranslator("web.spaces.spaceExport.readyHint"),
+            action: (
+              <Button
+                variant="secondary"
+                size="page-action"
+                leadingIcon={Download}
+                render={<a href="#export-download" />}
+              >
+                {englishTranslator("web.spaces.spaceExport.download")}
+              </Button>
+            ),
+          }
+        : exportState === "other"
+          ? {
+              id: "export",
+              label: englishTranslator("web.spaces.spaceExport.label"),
+              value: (
+                <bdi>
+                  {`An export of ${space.name} is already running, started by ${exportStarter} at 10:42 AM.`}
+                </bdi>
+              ),
+              hint: englishTranslator("web.spaces.spaceExport.conflictHint"),
+              action: exportAction,
+            }
+          : {
+              id: "export",
+              label: englishTranslator("web.spaces.spaceExport.label"),
+              value: englishTranslator("web.spaces.spaceExport.idle"),
+              action: exportAction,
+            };
+
   const sections: readonly {
     title: string;
     icon: typeof Settings2;
@@ -780,6 +866,7 @@ function SpaceSettingsScenario({
       title: "Danger zone",
       icon: Archive,
       rows: [
+        ...(owner ? [exportRow] : []),
         {
           id: "archive",
           label: "Archive",
@@ -1036,6 +1123,26 @@ function SpaceSettingsScenario({
         },
       };
     }
+    if (confirmation === "export" && owner)
+      return {
+        kind: "action",
+        intent: "export",
+        title: englishTranslator("web.spaces.spaceExport.dialogTitle", {
+          name: space.name,
+        }),
+        description: englishTranslator(
+          "web.spaces.spaceExport.dialogDescription",
+        ),
+        children: (
+          <p>{englishTranslator("web.spaces.spaceExport.dialogNote")}</p>
+        ),
+        label: englishTranslator("web.spaces.spaceExport.dialogConfirm"),
+        cancelLabel: englishTranslator("web.spaces.spaceExport.dialogCancel"),
+        onConfirm: () => {
+          setExportState("running");
+          closeConfirmation();
+        },
+      };
     if (confirmation === "code" && writable)
       return {
         kind: "action",

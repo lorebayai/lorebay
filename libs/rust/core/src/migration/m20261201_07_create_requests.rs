@@ -810,7 +810,8 @@ fn agent_approval() -> TableCreateStatement {
         .col(uuid(SpaceAgentApproval::PersonId))
         .col(text(SpaceAgentApproval::State))
         .col(text(SpaceAgentApproval::Origin))
-        .col(text_null(SpaceAgentApproval::Line))
+        .col(text_null(SpaceAgentApproval::ReasonCode))
+        .col(json_binary_null(SpaceAgentApproval::ReasonValues))
         .check((
             "space_agent_approval_origin_check",
             Expr::col(SpaceAgentApproval::Origin).is_in(["host", "lead"]),

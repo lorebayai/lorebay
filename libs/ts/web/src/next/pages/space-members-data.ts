@@ -4,6 +4,7 @@ import type { SpaceAdders } from "../../api/space-settings";
 import type {
   SpaceMemberAgent,
   SpaceMemberGroup,
+  SpaceMemberPreview,
   SpaceMemberRole,
 } from "../../api/space-members";
 import {
@@ -17,7 +18,6 @@ import {
 } from "../../views/spaces/spaces/members/members-model";
 import type { MembersAddress } from "../../views/spaces/spaces/members/members-view";
 import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remove-someone-view";
-import type { RemovalPreview, ViewerPreview } from "../actions/space-members";
 import { oneOf, pageNumber, words, type Search } from "./query-values";
 
 export interface MembersQuery {
@@ -415,11 +415,20 @@ function pluralCount(value: number, singular: string, plural: string): string {
 }
 
 function agentEffects(item: {
+  goals_released: number;
   tasks_canceled: number;
   planned_tasks_returned: number;
   requests_withdrawn: number;
 }): { label: string }[] {
   const effects: { label: string }[] = [];
+  if (item.goals_released > 0) {
+    effects.push({
+      label:
+        item.goals_released === 1
+          ? "1 goal loses its agent"
+          : `${String(item.goals_released)} goals lose their agent`,
+    });
+  }
   if (item.tasks_canceled > 0) {
     effects.push({
       label: `${pluralCount(item.tasks_canceled, "task", "tasks")} will be canceled`,
@@ -439,9 +448,8 @@ function agentEffects(item: {
 }
 
 export function buildRemovalData(
-  preview: RemovalPreview,
+  preview: SpaceMemberPreview,
   person: RosterPerson,
-  reader?: string,
 ): RemovalData {
   const agents = preview.agents.map((item) => {
     const known = person.agents.find((agent) => agent.id === item.agent_id);
@@ -454,6 +462,13 @@ export function buildRemovalData(
     };
     return { agent, effects: agentEffects(item) };
   });
+
+  const goals = preview.goals.map((goal) => ({
+    id: goal.goal_id,
+    label: `${goal.key} ${goal.title}`,
+    defaultId: goal.recipient.id,
+    defaultName: goal.recipient.name,
+  }));
 
   const requestGroups = preview.requests
     .filter((group) => group.count > 0)
@@ -471,63 +486,12 @@ export function buildRemovalData(
     });
 
   const singleRequest =
-    requestGroups.length === 1 &&
-    reader &&
-    preview.requests[0]?.recipient.id === reader
-      ? requestGroups[0]
-      : requestGroups.length === 1
-        ? requestGroups[0]
-        : undefined;
+    requestGroups.length === 1 ? requestGroups[0] : undefined;
 
   return {
     agents,
-    goals: [],
+    goals,
     ...(singleRequest ? { requests: singleRequest } : {}),
-    ...(requestGroups.length > 0 ? { requestGroups } : {}),
-  };
-}
-
-export function buildViewerRemovalData(
-  preview: ViewerPreview,
-  person: RosterPerson,
-  rows: readonly RosterPerson[],
-): RemovalData {
-  const countsByAgent = new Map(
-    preview.agents.map((item) => [item.agent_id, item]),
-  );
-  const agents = person.agents.map((agent) => {
-    const counts = countsByAgent.get(agent.id);
-    return {
-      agent,
-      effects: counts ? agentEffects(counts) : [],
-    };
-  });
-
-  const requestGroups =
-    preview.passingRequests > 0
-      ? (() => {
-          const owners = rows.filter(
-            (row) => !row.left && row.id !== person.id && row.role === "Owner",
-          );
-          const targetName =
-            owners.length === 1 && owners[0] ? owners[0].name : "an Owner";
-          const countWord = pluralCount(
-            preview.passingRequests,
-            "open request",
-            "open requests",
-          );
-          return [
-            {
-              id: "requests",
-              label: `${countWord} will pass to ${targetName}`,
-            },
-          ];
-        })()
-      : [];
-
-  return {
-    agents,
-    goals: [],
     ...(requestGroups.length > 0 ? { requestGroups } : {}),
   };
 }

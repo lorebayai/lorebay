@@ -1,12 +1,13 @@
 import "server-only";
 
 import { host } from "@host";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { requireViewer } from "../../server/session";
 import { entryAddress } from "../auth/account-entry";
 import {
@@ -113,6 +114,7 @@ export async function secondStepAction(
         value: { kind: "set_up", secret: answer.secret, uri: answer.uri },
       };
     case "done":
+      (await cookies()).set(clearFreshChallenge());
       if (answer.backupCodes?.length) {
         codeAnswers.add(await headers());
         return {

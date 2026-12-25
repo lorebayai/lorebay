@@ -22,6 +22,7 @@ use lorebay_core::{
     WriteOperation, approve_request_in_namespace, ask_request, remove_person,
 };
 use lorebay_database::begin_read;
+use lorebay_messages::message;
 use lorebay_types::Secret;
 use sea_orm::sea_query::Query;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
@@ -30,8 +31,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, auth_request_with_headers, create_browser_session, response_json, token,
-    wait_for_events, with_database,
+    TestDatabase, auth_request_with_headers, create_browser_session, messages, response_json,
+    token, wait_for_events, with_database,
 };
 use super::driver::IdentityDriver;
 use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_link_rule};
@@ -542,7 +543,7 @@ impl HostRequestKind for InviteKind {
     fn decisions(&self) -> Vec<KindDecision> {
         vec![KindDecision {
             operation: KindOperation::Approve,
-            label: "Invite".into(),
+            label: message!(messages, "test-invite"),
             required_parts: Vec::new(),
         }]
     }

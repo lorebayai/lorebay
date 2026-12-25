@@ -19,7 +19,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub origin: String,
     #[sea_orm(column_type = "Text", nullable)]
-    pub line: Option<String>,
+    pub reason_code: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub reason_values: Option<Json>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
