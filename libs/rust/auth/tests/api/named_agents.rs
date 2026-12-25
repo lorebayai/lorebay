@@ -4983,6 +4983,7 @@ struct RetentionWindowSeed {
     s3: Value,
     s4: Value,
     s5: Value,
+    c4: String,
     sid0: String,
     sid1: String,
     sid2: String,
@@ -5178,7 +5179,7 @@ async fn seed_retention_window_cases(
     let (c1, s1) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
     let (_c2, s2) = connect_client_for_retention(auth, token(person)?, "Ret 2").await?;
     let (c3, s3) = connect_client_for_retention(auth, token(person)?, "Ret 3").await?;
-    let (_c4, s4) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
+    let (c4, s4) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
     let (c5, s5) = connect_client_for_retention(auth, token(person)?, "Ret 5").await?;
     let (sid0, sid1, sid2, sid3, sid4, sid5) = (
         token_sid(&s0)?,
@@ -5204,6 +5205,7 @@ async fn seed_retention_window_cases(
         s3,
         s4,
         s5,
+        c4,
         sid0: sid0.to_string(),
         sid1: sid1.to_string(),
         sid2: sid2.to_string(),
@@ -5408,7 +5410,7 @@ async fn verify_past_window_cutoff(
         vec![seed.sid4.clone(), seed.sid5.clone(), seed.sid2.clone()]
     );
     assert_expired_sign_ins_hidden_and_unauthorized(auth, person, seed).await?;
-    assert_boundary_s5_and_agents(auth, person, seed, beta_visibility).await
+    assert_boundary_s5_and_agents(auth, person, seed, (window, beta_visibility)).await
 }
 
 async fn assert_expired_sign_ins_hidden_and_unauthorized(
@@ -5530,7 +5532,7 @@ async fn assert_boundary_s5_and_agents(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     seed: &RetentionWindowSeed,
-    beta_visibility: BetaAgentVisibility,
+    (window, beta_visibility): (Duration, BetaAgentVisibility),
 ) -> Result<()> {
     let sid5_path = format!("/namespaces/org-a/sign-ins/{}", seed.sid5);
     auth_json(
@@ -5549,15 +5551,19 @@ async fn assert_boundary_s5_and_agents(
         StatusCode::UNAUTHORIZED,
     )
     .await?;
-    assert_eq!(s5_ended["code"], "agent_sign_in.ended");
+    // Past the longest access token, only a refresh gives the live sign-in a usable one.
+    let (ended_code, live) = if window < LONGEST_ACCESS_TOKEN {
+        ("agent_sign_in.ended", seed.s4.clone())
+    } else {
+        (
+            "auth.unauthorized",
+            refreshed(auth, &seed.c4, &seed.s4).await?,
+        )
+    };
+    assert_eq!(s5_ended["code"], ended_code);
     assert_eq!(s5_ended["exit_code"], 3);
     assert_refresh_invalid_grant(auth, &seed.c5, &seed.s5).await?;
-    assert!(
-        start(auth, token(&seed.s4)?, "")
-            .await?
-            .get("agent")
-            .is_some()
-    );
+    assert!(start(auth, token(&live)?, "").await?.get("agent").is_some());
     assert_embedded_agent_sign_ins(auth, token(person)?, &seed.alpha, &[seed.sid4.as_str()])
         .await?;
     assert_eq!(
@@ -5609,6 +5615,24 @@ async fn setup_retention_org_with_window(
     harness.create_org(org_id, slug).await?;
     let (auth, _) = harness.apply_org(org_id, slug, &["alice"]).await?;
     Ok((harness, auth))
+}
+
+async fn refreshed(auth: &lorebay_auth::AuthState, client: &str, tokens: &Value) -> Result<Value> {
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .context("missing refresh_token")?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({"grant_type": "refresh_token", "client_id": client, "refresh_token": refresh}),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await
 }
 
 async fn assert_refresh_invalid_grant(

@@ -4374,6 +4374,8 @@ async fn finish_limit_harness(
     mut harness: AuthHarness,
     (config, limit, rate_limit): LimitConfig,
 ) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
+    // The hourly window scenarios move the clock hours past the sign-in.
+    harness.sign_in.advanced.access_token = Some("24h".into());
     let timers = timers_with_retention(Duration::from_secs(30 * 86_400));
     harness
         .configure_with_timers(config, timers, harness.store.clone(), Vec::new())
