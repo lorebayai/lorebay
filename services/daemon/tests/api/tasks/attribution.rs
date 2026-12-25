@@ -108,10 +108,8 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
-    assert!(
-        canceled["state_changed_at"].as_str().unwrap()
-            >= changed["state_changed_at"].as_str().unwrap()
-    );
+    let canceled_at = canceled["state_changed_at"].as_str().unwrap();
+    assert!(canceled_at >= changed["state_changed_at"].as_str().unwrap());
     let mut fetched = call(
         &server,
         &peer,
