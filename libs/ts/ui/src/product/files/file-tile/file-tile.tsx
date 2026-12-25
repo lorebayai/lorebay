@@ -250,6 +250,7 @@ export function FileTile({
             {t.rich("ui.files.fileTile.pinnedTo", {
               place: pinned.at,
               cue: (chunks) => <span className={styles.cue}>{chunks}</span>,
+              v: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </span>
           {pinned.newer && (

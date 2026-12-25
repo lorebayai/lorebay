@@ -112,7 +112,7 @@ import type {
 import css from "./file-view.module.css";
 
 import { fileRoutes, fileSource, tombstoneText } from "./file-record";
-import { workState } from "./work-state";
+import { fileStateLabel, workState } from "./work-state";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 
 export interface FileViewProps extends SceneNavigation {
@@ -374,7 +374,10 @@ function Confirmation({
                 />
               }
             >
-              {t("web.files.fileView.openTask", { title: file.task.title })}
+              {t.rich("web.files.fileView.openTask", {
+                title: file.task.title,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </Button>
           ) : correcting ? (
             <>
@@ -506,9 +509,10 @@ function Confirmation({
               ?.filter((pin) => pin.version === version)
               .map((pin) => (
                 <li key={pin.place}>
-                  {t("web.files.fileView.removesPin", {
+                  {t.rich("web.files.fileView.removesPin", {
                     place: pin.place,
                     by: pin.by,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
                 </li>
               ))}
@@ -539,8 +543,7 @@ function Confirmation({
       description={
         removing
           ? t("web.files.fileView.removeDescription", {
-              title:
-                file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck"),
+              title: `\u2068${file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck")}\u2069`,
             })
           : restoring
             ? t("web.files.fileView.restoreDescription")
@@ -765,14 +768,14 @@ function FileRecordView({
     target?: string;
     attempt?: object;
     fallback?: string;
-    message?: string;
+    copied?: boolean;
   }>({ generation: 0 });
   const activeView = useContext(FileViewActivity);
   const [source, setSource] = useState(false);
   const [hidden, setHidden] = useState(!!hiddenInitially);
   const [sideBySide, setSideBySide] = useState(false);
   const [flipped, setFlipped] = useState(false);
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<string>();
   const fileId = useId();
   const fileMenu = useRef<HTMLButtonElement>(null);
   const withPinOrigin = usePinUndoOrigin(fileMenu);
@@ -1067,7 +1070,7 @@ function FileRecordView({
           namespaceId: commentNamespace,
           recordId: file.href,
           recordLabel: t("web.files.fileView.commentRecordLabel", {
-            title: file.title,
+            title: `\u2068${file.title}\u2069`,
           }),
           comments: file.comments ?? [],
           viewerId: viewer,
@@ -1300,7 +1303,7 @@ function FileRecordView({
                       : version.state
                         ? t("web.files.fileView.versionWithState", {
                             version: version.number,
-                            state: workState(t, version.state) ?? version.state,
+                            state: fileStateLabel(t, version.state),
                           })
                         : t("web.files.fileView.fileVersion", {
                             version: version.number,
@@ -1311,7 +1314,14 @@ function FileRecordView({
                     {version.tombstone ? (
                       <span>{version.tombstone}</span>
                     ) : version.deleted ? (
-                      <span>{tombstoneText(t, version.deleted)}</span>
+                      <span>
+                        {t.rich("web.files.tombstone.deletedRich", {
+                          by: version.deleted.by,
+                          date: version.deleted.date,
+                          reason: version.deleted.reason,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
+                      </span>
                     ) : (
                       <>
                         <Author actor={version.author} />
@@ -1349,8 +1359,9 @@ function FileRecordView({
             >
               <p>
                 <strong>
-                  {t("web.files.fileView.descriptionBy", {
+                  {t.rich("web.files.fileView.descriptionBy", {
                     name: original.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
                 </strong>{" "}
                 · {originalDescription}
@@ -1361,10 +1372,11 @@ function FileRecordView({
       )}
       {pinned && (
         <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
-          {t("web.files.fileView.pinnedNote", {
+          {t.rich("web.files.fileView.pinnedNote", {
             place: pinned.place,
             by: pinned.by,
             version: copy.number,
+            v: (chunks) => <bdi>{chunks}</bdi>,
           })}
         </p>
       )}
@@ -1438,9 +1450,7 @@ function FileRecordView({
 
   const download = () => {
     onDownload?.(file, copy);
-    setAnnouncement(
-      t("web.files.fileView.downloading", { filename: file.filename }),
-    );
+    setAnnouncement(file.filename);
   };
   const primary = opening && (reviewing || onDownload) && (
     <Button
@@ -1506,7 +1516,9 @@ function FileRecordView({
   }
 
   const textDir =
-    file.kind === "Code" || file.kind === "JSON" || file.kind === "CSV"
+    file.kindCode === "code" ||
+    file.kindCode === "json" ||
+    file.kindCode === "csv"
       ? "ltr"
       : "auto";
   const textPreview = (text: string) => (
@@ -1521,7 +1533,12 @@ function FileRecordView({
         ? t("web.files.fileView.attachmentRemoved")
         : t("web.files.fileView.versionDeleted", { version: copy.number }),
       copy.deleted
-        ? tombstoneText(t, copy.deleted)
+        ? t.rich("web.files.tombstone.deletedRich", {
+            by: copy.deleted.by,
+            date: copy.deleted.date,
+            reason: copy.deleted.reason,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })
         : t("web.files.fileView.removedDescription"),
     );
   } else if (!previews) {
@@ -1691,13 +1708,13 @@ function FileRecordView({
       attempt,
       generation: current.generation + 1,
     }));
-    const finish = (message: string, fallback?: string) => {
+    const finish = (copied: boolean, fallback?: string) => {
       setCopyState((current) =>
         current.target === copyTarget && current.attempt === attempt
           ? {
               target: copyTarget,
               generation: current.generation,
-              message,
+              copied,
               fallback,
             }
           : current,
@@ -1705,10 +1722,10 @@ function FileRecordView({
     };
     void copyText(url.href).then(
       () => {
-        finish(t("web.files.fileView.linkCopied"));
+        finish(true);
       },
       () => {
-        finish("", url.href);
+        finish(false, url.href);
       },
     );
   }
@@ -1902,7 +1919,7 @@ function FileRecordView({
                   />
                 )}
                 {showVersions && !comparing && copy.state && (
-                  <Dot word={workState(t, copy.state) ?? copy.state} />
+                  <Dot word={fileStateLabel(t, copy.state)} />
                 )}
                 {scanNotice}
                 {showLegend && (
@@ -1932,10 +1949,18 @@ function FileRecordView({
           {receipt}
         </Notice>
       )}
-      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {announcement
+          ? t("web.files.fileView.downloading", {
+              filename: `\u2068${announcement}\u2069`,
+            })
+          : ""}
+      </VisuallyHidden>
       {copyTarget === copyState.target && (
         <>
-          <VisuallyHidden role="status">{copyState.message}</VisuallyHidden>
+          <VisuallyHidden role="status">
+            {copyState.copied ? t("web.files.fileView.linkCopied") : ""}
+          </VisuallyHidden>
           {copyState.fallback && (
             <ManualCopy
               key={copyState.generation}
@@ -2075,39 +2100,29 @@ function FileRecordView({
                 {file.correctedDescription ? (
                   <>
                     <Face name={file.correctedDescription.by} size="sm" />
-                    <span>
-                      {t("web.files.fileView.descriptionByComma", {
-                        name: file.correctedDescription.by,
-                      })}
-                    </span>
-                    {original.agent || original.harness ? (
-                      <Agent
-                        {...original}
-                        small
-                        label
-                        prefix={t("web.files.fileView.correcting")}
-                      />
-                    ) : (
-                      <span>
-                        {t("web.files.fileView.correctingName", {
-                          name: original.name,
+                    {original.agent || original.harness
+                      ? t.rich("web.files.fileView.correctedBylineAgent", {
+                          name: file.correctedDescription.by,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                          agent: () => <Agent {...original} small label />,
+                        })
+                      : t.rich("web.files.fileView.correctedBylinePerson", {
+                          name: file.correctedDescription.by,
+                          original: original.name,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
                         })}
-                      </span>
-                    )}
                   </>
                 ) : copy.author.agent || copy.author.harness ? (
-                  <Agent
-                    {...copy.author}
-                    small
-                    label
-                    prefix={t("web.files.fileView.descriptionByPrefix")}
-                  />
+                  t.rich("web.files.fileView.descriptionByAgent", {
+                    agent: () => <Agent {...copy.author} small label />,
+                  })
                 ) : (
                   <>
                     <Face size="sm" name={copy.author.name} />
                     <span>
-                      {t("web.files.fileView.descriptionBy", {
+                      {t.rich("web.files.fileView.descriptionBy", {
                         name: copy.author.name,
+                        v: (chunks) => <bdi>{chunks}</bdi>,
                       })}
                     </span>
                   </>

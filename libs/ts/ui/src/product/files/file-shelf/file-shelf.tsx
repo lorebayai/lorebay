@@ -23,6 +23,7 @@ import {
   FileListRow,
   FileStatus,
   type FileListRowProps,
+  type FileStatusTone,
 } from "../file-list-row/file-list-row";
 import css from "./file-shelf.module.css";
 import { LtrValue } from "../../../primitives/ltr-value";
@@ -33,6 +34,7 @@ export type FileShelfItem = {
   preview: FileThumbnailPreview;
   author?: ReactNode;
   state?: string;
+  stateTone?: FileStatusTone;
   note?: string;
   reviewAge?: string;
   href?: string;
@@ -119,6 +121,7 @@ export function FileShelf({
             preview,
             author,
             state,
+            stateTone,
             note,
             reviewAge,
             href,
@@ -172,7 +175,7 @@ export function FileShelf({
               {(author || state || reviewAge) && (
                 <span className={css.byline}>
                   {author}
-                  {state && <FileStatus>{state}</FileStatus>}
+                  {state && <FileStatus tone={stateTone}>{state}</FileStatus>}
                   {reviewAge && (
                     <small className={css.age}>
                       <bdi>{reviewAge}</bdi>

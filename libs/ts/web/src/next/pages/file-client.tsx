@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
@@ -55,8 +56,6 @@ type FileScene = {
   navigation: RouteNavigation;
 };
 
-import type { Translate } from "@lorebay/ui/messages";
-
 const noop = () => {};
 const refusedAction = (t: Translate): FileActionResult => ({
   kind: "refused",
@@ -81,6 +80,7 @@ function siblingFileRecord(
     kind: sibling.link
       ? t("web.files.fileClient.link")
       : fileKindLabel(t, sibling.kind),
+    kindCode: sibling.link ? "link" : sibling.kind,
     role: spaceFileRoleLabel(t, sibling),
     scanReason:
       !sibling.link && sibling.scanned === false
@@ -294,6 +294,7 @@ function FileDetailView({
     kind: file.link
       ? t("web.files.fileClient.link")
       : fileKindLabel(t, file.kind),
+    kindCode: file.link ? "link" : file.kind,
     role: spaceFileRoleLabel(t, file),
     scanReason:
       !file.link && file.scanned === false

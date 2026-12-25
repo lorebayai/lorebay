@@ -49,18 +49,22 @@ export function LinkReports({
   const format = useFormats();
   const reported = action?.reported;
   const [lastReported, setLastReported] = useState(reported);
-  const [announcement, setAnnouncement] = useState("");
+  const [announcementKind, setAnnouncementKind] = useState<
+    "reported" | "withdrew" | undefined
+  >();
   if (reported !== lastReported) {
     setLastReported(reported);
-    setAnnouncement(
-      reported
-        ? reportedAnnouncement
-        : t("ui.files.linkReports.withdrewReport"),
-    );
+    setAnnouncementKind(reported ? "reported" : "withdrew");
   }
+  const announcement =
+    announcementKind === "reported"
+      ? reportedAnnouncement
+      : announcementKind === "withdrew"
+        ? t("ui.files.linkReports.withdrewReport")
+        : "";
 
   const people = reports?.people ?? [];
-  const names = people.map(({ name }) => name);
+  const names = people.map(({ name }) => `\u2068${name}\u2069`);
   if (reports?.additionalCount)
     names.push(
       t("ui.files.linkReports.more", {
@@ -98,7 +102,10 @@ export function LinkReports({
         : format.list(dates, "comma");
   const faces = [...people.slice(0, 3), ...(viewer ? [viewer] : [])];
 
-  const message = t("ui.files.linkReports.notice", { who, when });
+  const message = t.rich("ui.files.linkReports.notice", {
+    who: () => <bdi>{who}</bdi>,
+    when,
+  });
 
   return (
     <>

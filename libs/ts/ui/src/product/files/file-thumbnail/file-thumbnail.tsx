@@ -260,6 +260,7 @@ function Preview({
             )}
           </span>
           <Text className={cx(styles.count, styles.keep)}>
+            {/* TODO(#1424): take numeric rows/cols and use ICU plurals once a real sheet preview exists. */}
             {t.rich("ui.files.fileThumbnail.sheetSize", {
               rows: preview.rows,
               cols: preview.cols,

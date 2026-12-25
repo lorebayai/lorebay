@@ -16,15 +16,16 @@ export interface FileTombstone {
   reason: string;
 }
 
+// TODO(#1424): move to src/sample/ once sample callers stop importing it from file-record.
 export function tombstoneWords(tombstone: FileTombstone) {
   return `Deleted by ${tombstone.by} · ${tombstone.date} · ${tombstone.reason}`;
 }
 
 export function tombstoneText(t: Translate, tombstone: FileTombstone) {
   return t("web.files.tombstone.deleted", {
-    by: tombstone.by,
+    by: `\u2068${tombstone.by}\u2069`,
     date: tombstone.date,
-    reason: tombstone.reason,
+    reason: `\u2068${tombstone.reason}\u2069`,
   });
 }
 
@@ -78,6 +79,7 @@ export interface FileViewRecord {
   title: string;
   filename: string;
   kind: string;
+  kindCode?: string;
   detail?: string;
   role?: string;
   task?: {

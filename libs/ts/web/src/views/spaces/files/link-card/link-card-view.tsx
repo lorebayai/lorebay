@@ -66,7 +66,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { keepTogether } from "../../space-words";
 import type { FileActor } from "../file-view/file-record";
 import fileStyles from "./link-card-file-context.module.css";
 import css from "./link-card-view.module.css";
@@ -256,8 +255,8 @@ function LinkCard({
     value: string;
   }>();
   const sampleText = record.sampleCopy.join("\n");
-  const [reportStatus, setReportStatus] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
+  const [reportStatus, setReportStatus] = useState<"reported" | "withdrew">();
+  const [copyStatus, setCopyStatus] = useState(false);
   const reported = record.reporters.includes(viewer);
   const size = phone ? "touch" : "lg";
   const actionSize = phone ? "page-action" : size;
@@ -277,12 +276,12 @@ function LinkCard({
     void copyText(href).then(
       () => {
         setManualCopy(false);
-        setCopyStatus(t("web.files.linkCard.linkCopied"));
+        setCopyStatus(true);
       },
       () => {
         setManualLinkAttempt((attempt) => attempt + 1);
         setManualCopy(true);
-        setCopyStatus("");
+        setCopyStatus(false);
       },
     );
   }
@@ -322,14 +321,7 @@ function LinkCard({
               message: result.message,
             };
           if (result) return { kind: result.kind, message: result.message };
-          setReportStatus(
-            reported
-              ? t("web.files.linkCard.withdrewReport")
-              : t("web.files.linkCard.reportedAnnouncement", {
-                  title: `\u2068${record.title}\u2069`,
-                  person: `\u2068${String(record.sponsor.split(" ")[0])}\u2069`,
-                }),
-          );
+          setReportStatus(reported ? "withdrew" : "reported");
         });
       }}
     >
@@ -427,7 +419,9 @@ function LinkCard({
           )}
         </div>
       )}
-      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {copyStatus ? t("web.files.linkCard.linkCopied") : ""}
+      </VisuallyHidden>
       {href && manualCopy && (
         <ManualCopy
           key={manualLinkAttempt}
@@ -480,11 +474,10 @@ function LinkCard({
                 <span className={css.identity}>
                   <Face name={record.sponsor} size="sm" />
                   <span>
-                    {t("web.files.linkCard.forSponsor", {
+                    {t.rich("web.files.linkCard.forSponsorOnDate", {
                       sponsor: record.sponsor,
-                      onDate: keepTogether(
-                        t("web.files.linkCard.onDate", { date: record.date }),
-                      ),
+                      date: record.date,
+                      v: (chunks) => <bdi>{chunks}</bdi>,
                     })}
                   </span>
                 </span>
@@ -493,8 +486,9 @@ function LinkCard({
             {record.summary && (
               <div>
                 <dt>
-                  {t("web.files.linkCard.agentSummary", {
+                  {t.rich("web.files.linkCard.agentSummary", {
                     name: record.author.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
                 </dt>
                 <dd>
@@ -589,7 +583,16 @@ function LinkCard({
               </div>
             )}
           </dl>
-          <VisuallyHidden role="status">{reportStatus}</VisuallyHidden>
+          <VisuallyHidden role="status">
+            {reportStatus === "withdrew"
+              ? t("web.files.linkCard.withdrewReport")
+              : reportStatus === "reported"
+                ? t("web.files.linkCard.reportedAnnouncement", {
+                    title: `\u2068${record.title}\u2069`,
+                    person: `\u2068${String(record.sponsor.split(" ")[0])}\u2069`,
+                  })
+                : ""}
+          </VisuallyHidden>
           <OutcomeLine outcome={submission.outcome} />
           {record.reporters.length > 0 && (
             <div className={css.linkReports}>
@@ -599,11 +602,14 @@ function LinkCard({
                 ))}
               </div>
               <p>
-                {t("web.files.linkCard.cantOpenNotice", {
-                  reporters: format.list(
-                    record.reporters.map((name) => name.split(" ")[0] ?? name),
-                    "and",
-                  ),
+                {t.rich("web.files.linkCard.cantOpenNotice", {
+                  reporters: () =>
+                    format.list(
+                      record.reporters.map((name) => (
+                        <bdi key={name}>{name.split(" ")[0] ?? name}</bdi>
+                      )),
+                      "and",
+                    ),
                   when: record.reportedOn ?? t("web.files.linkCard.today"),
                 })}
               </p>

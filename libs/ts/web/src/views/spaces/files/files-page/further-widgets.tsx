@@ -107,18 +107,21 @@ const sinceKinds = [
   {
     id: "newFiles",
     labelKey: "web.files.furtherWidgets.newFiles",
+    legendKey: "web.files.furtherWidgets.newFilesLegend",
     headingKey: "web.files.furtherWidgets.newFilesHeading",
     tone: "info",
   },
   {
     id: "newVersions",
     labelKey: "web.files.furtherWidgets.newVersions",
+    legendKey: "web.files.furtherWidgets.newVersionsLegend",
     headingKey: "web.files.furtherWidgets.newVersionsHeading",
     tone: "warning",
   },
   {
     id: "verdicts",
     labelKey: "web.files.furtherWidgets.verdicts",
+    legendKey: "web.files.furtherWidgets.verdictsLegend",
     headingKey: "web.files.furtherWidgets.verdictsHeading",
     tone: "success",
   },
@@ -561,8 +564,9 @@ export function AcceptedLately({
                     {acceptedFacts(t, result)}
                   </span>
                   <span className={css.acceptedBy}>
-                    {t("web.files.furtherWidgets.acceptedBy")}
-                    <ActorMark actor={result.accepter} />
+                    {t.rich("web.files.furtherWidgets.acceptedByActor", {
+                      actor: () => <ActorMark actor={result.accepter} />,
+                    })}
                   </span>
                 </span>
               ),
@@ -746,7 +750,7 @@ export function ByGoal({
               className={css.goalPips}
               variant="pips"
               name={t("web.files.furtherWidgets.goalChecks", {
-                name: row.name,
+                name: `\u2068${row.name}\u2069`,
               })}
               items={checks.map((check) => ({
                 key: check.key,
@@ -925,7 +929,10 @@ export function SinceYouLookedWidget({
         return (
           <li key={kind.id}>
             <i data-tone={kind.tone} aria-hidden="true" />
-            <b>{count}</b> {sincePartLabel(t, kind, count)}
+            {t.rich(kind.legendKey, {
+              count,
+              b: (chunks) => <b>{chunks}</b>,
+            })}
           </li>
         );
       })}
@@ -935,7 +942,9 @@ export function SinceYouLookedWidget({
     <li key={goal.id} className={css.sinceRow}>
       <span className={css.sinceGoal}>{goal.name}</span>
       <StackedBar
-        name={t("web.files.furtherWidgets.goalChanges", { name: goal.name })}
+        name={t("web.files.furtherWidgets.goalChanges", {
+          name: `\u2068${goal.name}\u2069`,
+        })}
         variant="state"
         legend={false}
         parts={sinceParts(t, goal)}

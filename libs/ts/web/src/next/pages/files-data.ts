@@ -102,6 +102,7 @@ const fileKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
   link: "web.files.filesData.kindLink",
 };
 
+// TODO(#1424): remove once overview-data.ts switches to fileKindLabel.
 export function spaceFileKindLabel(kind: string): string {
   return fileKindLabels[kind] ?? "Document";
 }

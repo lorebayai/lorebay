@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEventHandler,
+  type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
@@ -121,33 +122,37 @@ export type LinkCardProps = Omit<TrayProps, "children"> & {
 
 function EvidenceLine({ check, copy }: LinkEvidence) {
   const t = useTranslations();
-  const label = (
-    <span className={styles.copyLabel}>
-      {t("ui.files.linkCard.copyAsOf", { date: copy.asOf })}
-      <Icon icon={ChevronRight} className={styles.copyIcon} />
-    </span>
-  );
+  const renderCopy = (chunks: ReactNode) => {
+    const label = (
+      <span className={styles.copyLabel}>
+        {chunks}
+        <Icon icon={ChevronRight} className={styles.copyIcon} />
+      </span>
+    );
+    return copy.href !== undefined ? (
+      <Link className={styles.copy} href={copy.href}>
+        {label}
+      </Link>
+    ) : (
+      <Link
+        className={styles.copy}
+        render={<button type="button" onClick={copy.onOpen} />}
+      >
+        {label}
+      </Link>
+    );
+  };
 
   return (
     <p className={styles.evidence}>
-      <span className={styles.check}>
-        {t.rich("ui.files.linkCard.backs", {
-          pip: () => <CheckPip state="says" />,
-        })}
-      </span>
-      <span>"{check}" ·</span>
-      {copy.href !== undefined ? (
-        <Link className={styles.copy} href={copy.href}>
-          {label}
-        </Link>
-      ) : (
-        <Link
-          className={styles.copy}
-          render={<button type="button" onClick={copy.onOpen} />}
-        >
-          {label}
-        </Link>
-      )}
+      {t.rich("ui.files.linkCard.evidenceLine", {
+        checkText: check,
+        date: copy.asOf,
+        check: (chunks) => <span className={styles.check}>{chunks}</span>,
+        pip: () => <CheckPip state="says" />,
+        quote: (chunks) => <span>{chunks}</span>,
+        copy: renderCopy,
+      })}
     </p>
   );
 }
@@ -275,15 +280,14 @@ export function LinkCard({
           )}
         </h3>
         <div className={styles.byline}>
-          <span>{t("ui.files.linkCard.recordedBy")}</span>
-          <AgentMark {...agent} className={styles.agent} />
-          <span>
-            {t.rich("ui.files.linkCard.forDate", {
-              person: recordedFor,
-              date: recordedAt,
-              v: (value) => <bdi>{value}</bdi>,
-            })}
-          </span>
+          {t.rich("ui.files.linkCard.recordedByLine", {
+            person: recordedFor,
+            date: recordedAt,
+            label: (chunks) => <span>{chunks}</span>,
+            agent: () => <AgentMark {...agent} className={styles.agent} />,
+            for: (chunks) => <span>{chunks}</span>,
+            v: (value) => <bdi>{value}</bdi>,
+          })}
         </div>
         {summary && (
           <p className={styles.summary}>
@@ -299,24 +303,25 @@ export function LinkCard({
         <div className={styles.facts}>
           {version.kind === "live" ? (
             <p className={styles.version}>
-              <span>{t("ui.files.linkCard.liveLink")}</span>{" "}
-              <span>
-                {t("ui.files.linkCard.statusAsOf", {
-                  date: version.statusAsOf,
-                  age: version.statusAge,
-                })}
-              </span>
+              {t.rich("ui.files.linkCard.liveStatus", {
+                date: version.statusAsOf,
+                age: version.statusAge,
+                head: (chunks) => <span>{chunks}</span>,
+                asOf: (chunks) => <span>{chunks}</span>,
+              })}
             </p>
           ) : (
             <p className={styles.version}>
-              <span>{t("ui.files.linkCard.atCommit")}</span>{" "}
-              <span className={styles.commit}>{version.commit}</span>{" "}
-              <span>
-                {t("ui.files.linkCard.commitStatus", {
-                  state: version.state,
-                  date: recordedAt,
-                })}
-              </span>
+              {t.rich("ui.files.linkCard.commitLine", {
+                commitHash: version.commit,
+                state: version.state,
+                date: recordedAt,
+                head: (chunks) => <span>{chunks}</span>,
+                commit: (chunks) => (
+                  <span className={styles.commit}>{chunks}</span>
+                ),
+                asOf: (chunks) => <span>{chunks}</span>,
+              })}
             </p>
           )}
           <p>{t("ui.files.linkCard.access", { access })}</p>
