@@ -70,7 +70,7 @@ always copies all of it, and three short steps.
 
 Copying the message turns on the waiting line, "Waiting for Claude Code…".
 When the tool connects, the line reads "Claude Code is connected. Go back
-and tell it you're signed in." For Codex it reads "Codex is connected. Start
+to it and say what you want to work on." For Codex it reads "Codex is connected. Start
 a new chat in Codex and paste the message again." For Antigravity it reads
 "Antigravity is connected. Go back to agy, press Esc and tell it you're
 signed in." The button becomes Copy the message again. A wait that runs out
