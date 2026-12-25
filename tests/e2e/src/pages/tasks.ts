@@ -56,7 +56,7 @@ export class TaskPage {
   async expectWholeOutline(headlines: readonly string[]): Promise<void> {
     await this.page.getByRole("radio", { name: "Outline" }).click();
     const outline = this.page.getByRole("region", { name: "Task outline" });
-    const more = outline.getByRole("button", { name: /more chapters$/iu });
+    const more = outline.getByRole("button", { name: /more chapters?$/iu });
     for (const headline of headlines) {
       const chapter = outline.getByText(headline, { exact: true }).first();
       await expect(chapter.or(more).first()).toBeVisible();

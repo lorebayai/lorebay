@@ -19,14 +19,13 @@ import {
 } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("sign_in_code");
 

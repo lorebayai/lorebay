@@ -6,15 +6,15 @@ pub use client::*;
 pub use config::*;
 pub use cut::{Cut, CutUnit};
 pub use lines::{
-    Breaks, LINES_MAX_BYTES, Line, LinesText, Mark, PreviewText, SPAN_COST, Span, Token,
-    hidden_parts, lines, merged_runs, runs_over, shown_text,
+    Breaks, LINES_MAX_BYTES, Line, LineLimits, LinesText, Mark, PreviewText, SPAN_COST, Span,
+    Token, hidden_parts, lines, merged_runs, runs_over, shown_text,
 };
 pub use listing::{ArchiveListing, EntryKind, LISTING_PART, ListedEntry};
 pub use markdown::{Block, BlockKind, MarkdownText};
 #[cfg(feature = "sidecar")]
 pub use messages::*;
 pub use pack::*;
-pub use raster::{Encoded, add_still, encode, encode_png};
+pub use raster::{Encoded, JPEG_QUALITY, add_still, encode, encode_png};
 pub use renderer::*;
 pub use rendition::*;
 #[cfg(feature = "sidecar")]
@@ -22,7 +22,7 @@ pub use sidecar::serve_sidecar;
 #[cfg(feature = "sidecar")]
 pub use stdio::convert;
 pub use table::{TABLE_MAX_BYTES, TABLE_MAX_ROWS, TableSheet, TableText, table};
-pub use wire::RENDER_UNAVAILABLE_CODE;
+pub use wire::{REASON_SOURCE_TOO_LARGE, RENDER_UNAVAILABLE_CODE};
 
 #[cfg(feature = "sidecar")]
 mod api;

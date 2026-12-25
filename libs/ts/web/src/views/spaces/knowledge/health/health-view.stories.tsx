@@ -117,7 +117,7 @@ export const MarkReviewDate: Story = {
       await page.findByRole("option", { name: "Review date passed" }),
     );
     const selected = canvas.getByRole("checkbox", {
-      name: "Select Phone support hours to mark up to date",
+      name: "Select \u2068Phone support hours\u2069 to mark up to date",
     });
     await userEvent.click(selected);
     await userEvent.click(
@@ -126,7 +126,7 @@ export const MarkReviewDate: Story = {
     await waitFor(async () => {
       await expect(
         canvas.queryByRole("checkbox", {
-          name: "Select Phone support hours to mark up to date",
+          name: "Select \u2068Phone support hours\u2069 to mark up to date",
         }),
       ).not.toBeInTheDocument();
     });

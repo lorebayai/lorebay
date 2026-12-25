@@ -8,14 +8,13 @@ import { acceptUsernameAction } from "../actions/sign-in-username";
 import { redirectAfterAuth, returnPath } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { SignInUsernameClient } from "./sign-in-username-client";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("sign_in_username");
 

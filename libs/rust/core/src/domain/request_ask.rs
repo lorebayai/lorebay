@@ -1,10 +1,10 @@
-use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::slice::from_ref;
 
 use lorebay_http::{ApiTime, present};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
@@ -20,19 +20,23 @@ use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
 use super::person_requests::{is_asking_agent, person_request_result};
-use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
+use super::request_decide::{
+    is_task_holding_caller, live_database_now, named_request, request_event,
+};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
+use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS,
+    PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
 };
 use crate::entity::{space, space_person_request, space_task};
+use crate::messages;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
@@ -179,18 +183,14 @@ pub async fn ask_request(
         .settings()
         .request_kinds
         .get(&input.kind)
-        .ok_or_else(|| invalid("kind", "This request kind isn't registered."))?
-        .clone();
-    let operation = match (kind.form(), &input.words) {
-        (RequestForm::Question, HostRequestWords::Question { .. }) => WriteOperation::AskQuestion,
-        (RequestForm::Approval, HostRequestWords::Approval { .. }) => WriteOperation::AskApproval,
-        _ => {
-            return Err(invalid(
+        .ok_or_else(|| {
+            invalid(
                 "kind",
-                "The words must match the request kind's form.",
-            ));
-        }
-    };
+                message!(messages, "core-validation-failed-kind-unregistered"),
+            )
+        })?
+        .clone();
+    let operation = asked_operation(kind.form(), &input.words)?;
     check_people_change(kind.as_ref(), input.space.as_deref())?;
     let target = input
         .space
@@ -489,25 +489,22 @@ pub(super) async fn approval_page(
 }
 
 /// Said of a waiting Approval where this server shows no page to approve it on.
-pub(super) fn unapprovable(row: &space_person_request::Model) -> String {
-    let named = request_name(row, "this request");
-    format!(
-        "Nobody can approve {named} now: this Lorebay server shows no page for it. It can still be declined."
-    )
-}
-
-/// The request's key, or `unkeyed` where a sentence names one that has none.
-pub(super) fn request_name(row: &space_person_request::Model, unkeyed: &str) -> String {
-    row.number.map_or_else(
-        || unkeyed.to_owned(),
-        |number| format_key(KeyKind::Request, number),
+pub(super) fn unapprovable(row: &space_person_request::Model) -> Message {
+    message!(
+        messages,
+        "request-approval-unapprovable",
+        request = named_request(row, "this")
     )
 }
 
 /// Where the person who reads this clicks, since no other call of theirs approves.
-pub(super) fn browser_click_words(row: &space_person_request::Model, link: &str) -> String {
-    let named = request_name(row, "this request");
-    format!("Only a click in your browser approves {named}: {link}.")
+pub(super) fn browser_click_words(row: &space_person_request::Model, link: &str) -> Message {
+    message!(
+        messages,
+        "core-caller-browser-only-request-click",
+        request = named_request(row, "this"),
+        link = MessageValue::Text(link.to_owned())
+    )
 }
 
 /// A person's CLI sign-in is told commands and links, never agent tools.
@@ -646,7 +643,7 @@ pub async fn control_wait(
                     .waiting_on(person)
                     .request_id(id)
                     .short_link(request_short_link(state.settings(), &row.link_token))
-                    .detail(detail)
+                    .detail(agent_only(detail))
                     .destination(approval_page(at, &caller.tenant_id, &row).await?)
                     .build())
             },
@@ -654,11 +651,8 @@ pub async fn control_wait(
         .await
 }
 
-pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
-    PersonRequestError::Validation {
-        field,
-        detail: detail.into(),
-    }
+pub(super) fn invalid(field: &'static str, detail: Message) -> PersonRequestError {
+    PersonRequestError::Validation { field, detail }
 }
 
 pub(super) fn clean_text(
@@ -670,10 +664,7 @@ pub(super) fn clean_text(
 ) -> Result<(), PersonRequestError> {
     cleaner.clean(text, location);
     if text.trim().is_empty() || text.contains('\0') {
-        return Err(invalid(
-            field,
-            &format!("{field} must contain text without NUL bytes."),
-        ));
+        return Err(invalid(field, blank_field(field)));
     }
     let actual = text.chars().count();
     if actual > limit {
@@ -684,6 +675,18 @@ pub(super) fn clean_text(
         });
     }
     Ok(())
+}
+
+fn unknown_recipient() -> Message {
+    message!(messages, "core-validation-failed-recipient-namespace")
+}
+
+fn blank_field(field: &str) -> Message {
+    message!(
+        messages,
+        "core-validation-failed-blank-field",
+        field = MessageValue::Text(field.to_owned())
+    )
 }
 
 pub(super) fn clean_optional(
@@ -829,13 +832,13 @@ async fn waiting_approval_words(
         return Ok(None);
     };
     let Some(link) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
-        return Ok(Some(unapprovable(row)));
+        return Ok(Some(unapprovable(row).english()));
     };
     let person = approver_name(transaction, caller, to).await?;
     let mine = Some(to) == stored_id(caller.person_id());
     if !caller.is_agent() {
         return Ok(Some(if mine {
-            browser_click_words(row, &link)
+            browser_click_words(row, &link).english()
         } else {
             format!("Only {person}'s click on Approve at {link} counts.")
         }));
@@ -886,7 +889,7 @@ async fn control_words(
         return Ok(Some(format!("{key} no longer waits: it was {ended}.")));
     };
     let Some(page) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
-        return Ok(Some(unapprovable(row)));
+        return Ok(Some(unapprovable(row).english()));
     };
     let link = request_short_link(state.settings(), &row.link_token).unwrap_or(page);
     let person = approver_name(transaction, caller, to).await?;
@@ -940,8 +943,10 @@ async fn check_approval_page(
         return Ok(());
     };
     let person = approver_name(write.transaction(), caller, recipient).await?;
-    Err(PersonRequestError::NoApprovalPage(format!(
-        "Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell {person} that whoever runs this server has to turn on its web pages first."
+    Err(PersonRequestError::NoApprovalPage(message!(
+        messages,
+        "core-server-feature-unsupported-approval-page",
+        person = MessageValue::Text(person)
     )))
 }
 
@@ -961,12 +966,18 @@ fn clean_options(
             TITLE_MAX_CHARACTERS,
         )?;
         if !labels.insert(option.label.clone()) {
-            return Err(invalid("options", "Option labels must be distinct."));
+            return Err(invalid(
+                "options",
+                message!(messages, "core-validation-failed-distinct-options"),
+            ));
         }
         recommended += usize::from(option.recommended);
     }
     if recommended > 1 {
-        return Err(invalid("options", "Recommend at most one option."));
+        return Err(invalid(
+            "options",
+            message!(messages, "core-validation-failed-one-recommended"),
+        ));
     }
     options.sort_by_key(|option| !option.recommended);
     Ok(options.into_iter().map(|option| serde_json::json!({"id": Uuid::now_v7(), "label": option.label, "recommended": option.recommended})).collect())
@@ -1041,23 +1052,28 @@ async fn resolve_recipient(
     let candidate = match to {
         Some(raw) => stored_id(raw),
         None if caller.is_agent() => stored_id(caller.person_id()),
-        None => return Err(invalid("to", "Name who to ask.")),
+        None => {
+            return Err(invalid(
+                "to",
+                message!(messages, "core-validation-failed-recipient-required"),
+            ));
+        }
     };
     if let Some(id) = candidate.filter(|id| eligible.contains(id)) {
         return Ok(id);
     }
     let detail = eligible_people_detail(transaction, &caller.tenant_id, &eligible).await?;
-    Err(invalid("to", &detail))
+    Err(invalid("to", detail))
 }
 
 async fn eligible_people_detail(
     transaction: &DatabaseTransaction,
     tenant_id: &str,
     eligible: &[Uuid],
-) -> Result<String, PersonRequestError> {
-    const PREFIX: &str = "Ask an active Owner, Admin, or Contributor in this space.";
+) -> Result<Message, PersonRequestError> {
+    let unlisted = message!(messages, "core-validation-failed-recipient");
     if eligible.is_empty() {
-        return Ok(PREFIX.to_owned());
+        return Ok(unlisted);
     }
     let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
     let names = people_names(transaction, tenant_id, &ids).await?;
@@ -1066,22 +1082,31 @@ async fn eligible_people_detail(
         .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
         .collect();
     if entries.is_empty() {
-        return Ok(PREFIX.to_owned());
+        return Ok(unlisted);
     }
     entries.sort_unstable();
     let total = entries.len();
-    let mut formatted: Vec<String> = entries
+    let listed: Vec<String> = entries
         .into_iter()
         .take(MAX_LISTED_PEOPLE)
         .map(|(name, id)| format!("{name} ({id})"))
         .collect();
-    if total > MAX_LISTED_PEOPLE {
-        formatted.push(format!("and {} more", total - MAX_LISTED_PEOPLE));
-    }
-    Ok(format!(
-        "{PREFIX} Eligible people: {}.",
-        formatted.join(", ")
-    ))
+    let people = MessageValue::Text(listed.join(", "));
+    Ok(if total > MAX_LISTED_PEOPLE {
+        message!(
+            messages,
+            "core-validation-failed-recipient-more",
+            people = people,
+            count =
+                MessageValue::Count(i64::try_from(total - MAX_LISTED_PEOPLE).unwrap_or(i64::MAX))
+        )
+    } else {
+        message!(
+            messages,
+            "core-validation-failed-recipient-listed",
+            people = people
+        )
+    })
 }
 
 /// Takes the space's next request number and a new request's link token.
@@ -1120,11 +1145,10 @@ async fn opening_in_tenant(
     if task.is_some() {
         return Err(invalid(
             "task_id",
-            "Requests outside a space cannot hold a task.",
+            message!(messages, "core-validation-failed-task-outside-space"),
         ));
     }
-    let recipient =
-        stored_id(to).ok_or_else(|| invalid("to", "Ask an active person in this workspace."))?;
+    let recipient = stored_id(to).ok_or_else(|| invalid("to", unknown_recipient()))?;
     // Both rows are held to the commit, so removing either person waits and then sees this request.
     let people = PersonRepository::builder()
         .connection(write.transaction())
@@ -1139,7 +1163,7 @@ async fn opening_in_tenant(
         .iter()
         .any(|person| person.id == recipient && person.removed_at.is_none() && !person.left);
     if !active {
-        return Err(invalid("to", "Ask an active person in this workspace."));
+        return Err(invalid("to", unknown_recipient()));
     }
     let link_token = reserve_link_token(write.transaction(), LinkKind::Request).await?;
     let row = new_request(
@@ -1265,12 +1289,43 @@ async fn persist_ask(
     })
 }
 
+fn asked_operation(
+    form: RequestForm,
+    words: &HostRequestWords,
+) -> Result<WriteOperation, PersonRequestError> {
+    match (form, words) {
+        (RequestForm::Question, HostRequestWords::Question { .. }) => {
+            Ok(WriteOperation::AskQuestion)
+        }
+        (RequestForm::Approval, HostRequestWords::Approval { .. }) => {
+            Ok(WriteOperation::AskApproval)
+        }
+        _ => Err(invalid(
+            "kind",
+            message!(messages, "core-validation-failed-kind-form"),
+        )),
+    }
+}
+
+fn check_why_line(why: Option<&str>) -> Result<(), PersonRequestError> {
+    if why.is_some_and(|why| why.contains(['\n', '\r'])) {
+        return Err(invalid(
+            "why",
+            message!(messages, "core-validation-failed-why-line"),
+        ));
+    }
+    Ok(())
+}
+
 fn prepare_question(
     row: &mut space_person_request::Model,
     mut input: AskQuestion,
 ) -> Result<TextSanitizer, PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
-        return Err(invalid("wait", "wait requires task_id."));
+        return Err(invalid(
+            "wait",
+            message!(messages, "core-validation-failed-wait-task"),
+        ));
     }
     let mut cleaner = TextSanitizer::new();
     let label = row.number.map_or_else(
@@ -1299,13 +1354,7 @@ fn prepare_question(
         "meanwhile",
         TITLE_MAX_CHARACTERS,
     )?;
-    if input
-        .why
-        .as_ref()
-        .is_some_and(|why| why.contains(['\n', '\r']))
-    {
-        return Err(invalid("why", "why must be a single line."));
-    }
+    check_why_line(input.why.as_deref())?;
     if let Some(fallback) = &mut input.if_no_answer {
         clean_text(
             &mut cleaner,
@@ -1426,7 +1475,7 @@ fn check_people_change(
     if kind.changes_people() && (kind.form() != RequestForm::Approval || space.is_some()) {
         return Err(invalid(
             "kind",
-            "A kind that changes people asks only for an Approval outside a space.",
+            message!(messages, "core-validation-failed-kind-people"),
         ));
     }
     Ok(())
@@ -1435,10 +1484,7 @@ fn check_people_change(
 fn validate_host_target_kind(kind: &str) -> Result<(), PersonRequestError> {
     const HOST_TARGET_KIND_MAX_CHARACTERS: usize = 64;
     if kind.trim().is_empty() || kind.contains('\0') {
-        return Err(invalid(
-            "target.kind",
-            "target.kind must contain text without NUL bytes.",
-        ));
+        return Err(invalid("target.kind", blank_field("target.kind")));
     }
     let actual = kind.chars().count();
     if actual > HOST_TARGET_KIND_MAX_CHARACTERS {

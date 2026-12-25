@@ -31,6 +31,7 @@ use crate::{
 };
 
 use super::agent_names::{agent_names, agent_names_for_caller};
+use super::agent_only;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
@@ -1777,7 +1778,7 @@ fn parse_seen_uuid(raw: &str) -> Result<Uuid, PersonRequestError> {
         .filter(|id| raw.len() == 36 && id.hyphenated().to_string().eq_ignore_ascii_case(raw));
     parsed.ok_or_else(|| PersonRequestError::Validation {
         field: "seen",
-        detail: "Send an arrival ID this call returned.".into(),
+        detail: agent_only("Send an arrival ID this call returned."),
     })
 }
 

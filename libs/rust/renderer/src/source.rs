@@ -1,11 +1,10 @@
-use std::time::Duration;
-
 use futures_util::{StreamExt, TryStreamExt};
 use lorebay_types::Secret;
 use reqwest::redirect::Policy;
 use reqwest::{Client, Error as HttpError};
 use url::Url;
 
+use crate::config::LimitSettings;
 use crate::runtime::{BoxError, SourceBody};
 
 /// Reads versions from the render source route.
@@ -15,11 +14,11 @@ pub(crate) struct HttpSources {
 }
 
 impl HttpSources {
-    pub(crate) fn new() -> Result<Self, HttpError> {
+    pub(crate) fn new(limits: &LimitSettings) -> Result<Self, HttpError> {
         let http = Client::builder()
             .redirect(Policy::none())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(READ_TIMEOUT)
+            .connect_timeout(limits.source_connect)
+            .read_timeout(limits.source_read)
             .build()?;
         Ok(Self { http })
     }
@@ -49,6 +48,3 @@ impl HttpSources {
         })
     }
 }
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const READ_TIMEOUT: Duration = Duration::from_secs(10);

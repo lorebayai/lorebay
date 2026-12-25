@@ -22,7 +22,7 @@ const labels = {
     description: "Letters and numbers act as shortcuts.",
   },
   digest: {
-    label: "Daily digest",
+    label: "Summary email",
     description: "What waits on you, at 8:00 AM.",
   },
 };
@@ -33,7 +33,7 @@ const longLabels = {
       "Letters and numbers act as shortcuts, except while you type in a field.",
   },
   digest: {
-    label: "Daily digest",
+    label: "Summary email",
     description: "What waits on you, at 8:00 AM Central European Summer Time.",
   },
 };

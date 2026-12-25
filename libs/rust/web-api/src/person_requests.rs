@@ -1,3 +1,4 @@
+use lorebay_core as core_messages;
 use lorebay_http::WriteOutcome;
 use std::collections::BTreeMap;
 
@@ -34,6 +35,7 @@ use lorebay_core::{
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::{Value, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,7 @@ use uuid::Uuid;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
+use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
 use crate::spaces::SpacePath;
@@ -528,7 +531,7 @@ impl From<StepUpWait> for WaitingApprovalResponse {
             waiting_on: wait.waiting_on,
             request_id: wait.request_id,
             short_link: wait.short_link,
-            detail: wait.detail,
+            detail: wait.detail.english(),
             destination: wait.destination,
             request: None,
             removed: Vec::new(),
@@ -867,18 +870,10 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
             },
             "delete" => {
                 if value.name.is_some() {
-                    return Err(ApiProblem::invalid(
-                        "name",
-                        "invalid",
-                        "`name` is not accepted.",
-                    ));
+                    return Err(not_accepted("name"));
                 }
                 if value.rule.is_some() {
-                    return Err(ApiProblem::invalid(
-                        "rule",
-                        "invalid",
-                        "`rule` is not accepted.",
-                    ));
+                    return Err(not_accepted("rule"));
                 }
                 refuse_fields(&[
                     ("path", &value.path),
@@ -897,7 +892,7 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
                 return Err(ApiProblem::invalid(
                     "action",
                     "invalid",
-                    "`action` must be one of `change`, `create`, `delete`.",
+                    message!(messages, "web-api-validation-failed-proposal-action"),
                 ));
             }
         })
@@ -910,18 +905,10 @@ fn create_proposal(value: ProposalRequest) -> Result<PersonRequestContent, ApiPr
         ("target_key", &value.target_key),
     ])?;
     if value.rule.is_some() {
-        return Err(ApiProblem::invalid(
-            "rule",
-            "invalid",
-            "`rule` is not accepted.",
-        ));
+        return Err(not_accepted("rule"));
     }
     if value.version.is_some() {
-        return Err(ApiProblem::invalid(
-            "version",
-            "invalid",
-            "`version` is not accepted.",
-        ));
+        return Err(not_accepted("version"));
     }
     Ok(PersonRequestContent::Create {
         entry: NewKnowledgeEntry::new(
@@ -950,7 +937,8 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
             })
             .transpose()
             .map_err(|_| {
-                ApiProblem::invalid("status", "invalid", "Send `pending` or `resolved`.")
+                let detail = message!(messages, "web-api-validation-failed-request-status");
+                ApiProblem::invalid("status", "invalid", detail)
             })?;
         Ok(Self::new(status, query.keyword)?)
     }
@@ -1085,7 +1073,7 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
                 return Err(ApiProblem::invalid(
                     field,
                     "invalid",
-                    "Must not contain NUL bytes.",
+                    message!(core_messages, "core-validation-failed-nul-byte"),
                 ));
             }
         }
@@ -1094,7 +1082,11 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
                 return Err(ApiProblem::invalid(
                     field,
                     "invalid",
-                    format!("`{field}` is only for the inbox view."),
+                    message!(
+                        messages,
+                        "web-api-validation-failed-inbox-view-only",
+                        field = Value::Text(field.to_owned())
+                    ),
                 ));
             }
         }
@@ -1105,7 +1097,7 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
                 return Err(ApiProblem::invalid(
                     "view",
                     "invalid",
-                    "Send `waiting` or `also_decide`.",
+                    message!(messages, "web-api-validation-failed-waiting-view"),
                 ));
             }
         };
@@ -1118,7 +1110,7 @@ impl TryFrom<WaitingQuery> for WaitingRequestFilters {
                 return Err(ApiProblem::invalid(
                     "order",
                     "invalid",
-                    "Send `due`, `oldest`, `space` or `kind`.",
+                    message!(messages, "web-api-validation-failed-waiting-order"),
                 ));
             }
         };
@@ -1989,7 +1981,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
                 return Err(ApiProblem::invalid(
                     "order",
                     "invalid",
-                    "Send `newest` or `oldest`.",
+                    message!(messages, "web-api-validation-failed-inbox-order"),
                 ));
             }
         };
@@ -1999,7 +1991,10 @@ pub(crate) async fn list_namespace<S: WebApiState>(
             .map(|value| {
                 DateTime::parse_from_rfc3339(value)
                     .map(|time| time.timestamp_millis())
-                    .map_err(|_| ApiProblem::invalid("as_of", "invalid", "Send an RFC 3339 time."))
+                    .map_err(|_| {
+                        let detail = message!(messages, "web-api-validation-failed-as-of-format");
+                        ApiProblem::invalid("as_of", "invalid", detail)
+                    })
             })
             .transpose()?;
         let filters = InboxRequestFilters {
@@ -2280,22 +2275,38 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
 }
 
 fn required_version(value: Option<i64>) -> Result<i64, ApiProblem> {
-    value.ok_or_else(|| ApiProblem::invalid("version", "required", "`version` is required."))
+    value.ok_or_else(|| is_required("version"))
 }
 
 fn required(field: &str, value: Option<String>) -> Result<String, ApiProblem> {
-    value.ok_or_else(|| ApiProblem::invalid(field, "required", format!("`{field}` is required.")))
+    value.ok_or_else(|| is_required(field))
 }
 
 fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiProblem> {
     if let Some((field, _)) = fields.iter().find(|(_, value)| value.is_some()) {
-        return Err(ApiProblem::invalid(
-            field,
-            "invalid",
-            format!("`{field}` is not accepted."),
-        ));
+        return Err(not_accepted(field));
     }
     Ok(())
+}
+
+fn is_required(field: &str) -> ApiProblem {
+    let value = Value::Text(field.to_owned());
+    let detail = message!(
+        messages,
+        "web-api-validation-failed-field-required",
+        field = value
+    );
+    ApiProblem::invalid(field, "required", detail)
+}
+
+fn not_accepted(field: &str) -> ApiProblem {
+    let value = Value::Text(field.to_owned());
+    let detail = message!(
+        messages,
+        "web-api-validation-failed-field-not-accepted",
+        field = value
+    );
+    ApiProblem::invalid(field, "invalid", detail)
 }
 
 async fn static_method_refusal(request: Request) -> Response {
@@ -2397,11 +2408,8 @@ impl RejectRequest {
             .map(DeclineReason::try_from)
             .transpose()?;
         if reason == Some(DeclineReason::Duplicate) && self.duplicate_of.is_none() {
-            return Err(ApiProblem::invalid(
-                "duplicate_of",
-                "required",
-                "Name the duplicate entry.",
-            ));
+            let detail = message!(messages, "web-api-validation-failed-duplicate-of-required");
+            return Err(ApiProblem::invalid("duplicate_of", "required", detail));
         }
         let duplicate = self
             .duplicate_of
