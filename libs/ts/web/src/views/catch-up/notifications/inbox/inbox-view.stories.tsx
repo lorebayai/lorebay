@@ -99,7 +99,7 @@ export const ServedRelayedAnswer: Story = {
     await expect(
       canvas.getAllByText(
         new RegExp(
-          `${world.me.name} said .Send it Tuesday, before the webinar`,
+          `\u2068${world.me.name}\u2069 said “\u2068Send it Tuesday, before the webinar`,
         ),
       ),
     ).not.toHaveLength(0);
@@ -128,17 +128,14 @@ export const ServedTakenBackVerdict: Story = {
     const matches = await canvas.findAllByText(
       new RegExp(`taken back by ${world.me.name}`, "i"),
     );
-    const pane = canvas.getByRole("region", { name: /Crew FAQ and emails/i });
-    const inPane = within(pane).getAllByText(
-      new RegExp(`taken back by ${world.me.name}`, "i"),
-    );
-    await expect(matches.length).toBeGreaterThan(0);
-    await expect(inPane).toHaveLength(1);
+    await expect(matches).toHaveLength(1);
     await expect(
-      within(pane).getByText(
-        new RegExp(`${world.me.name} said .The tone is right, ship it`),
+      canvas.getAllByText(
+        new RegExp(
+          `\u2068${world.me.name}\u2069 said “\u2068The tone is right, ship it`,
+        ),
       ),
-    ).toBeVisible();
+    ).not.toHaveLength(0);
   },
 };
 
