@@ -992,7 +992,11 @@ function MessagePanel({
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "message" }> }) {
   const { target, connection, phone, offline, onCheck, onConnectStart } = props;
   const connectedLine = useRef<HTMLParagraphElement>(null);
-  const plugin = tool.id === "claude-code" ? props.plugin : undefined;
+  const plugin =
+    (tool.id === "claude-code" || tool.id === "codex") &&
+    (props.plugin?.tool ?? "claude-code") === tool.id
+      ? props.plugin
+      : undefined;
   if (connection === "linked")
     return (
       <ConnectedBlock

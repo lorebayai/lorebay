@@ -925,7 +925,7 @@ function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
 }
 
 function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
-  const code = signIn.tool.software_id?.trim().toLowerCase();
+  const code = signIn.tool.software_id;
   if (code === "codex" || code === "claude-code") return code;
   const base = signIn.tool.name
     .trim()
