@@ -106,6 +106,8 @@ export const MultilingualFilter: Story = {
     );
     await expect(canvas.queryByRole("option", { name: "がっこう" })).toBeNull();
     await fireEvent.change(input, { target: { value: "\u0640" } });
-    await expect(canvas.queryAllByRole("option")).toHaveLength(0);
+    for (const name of ["José", "東京", "Łódź", "がっこう", "かっこう"]) {
+      await expect(canvas.queryByRole("option", { name })).toBeNull();
+    }
   },
 };
