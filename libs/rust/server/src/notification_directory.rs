@@ -581,6 +581,9 @@ fn map_request_current(
     }
     let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
     let provenance = request_provenance(&facts, &names, reader_person_id)?;
+    if let Some(agent_id) = facts.asker_agent_id {
+        names.insert(agent_id, provenance.clone());
+    }
     let link = Url::parse(&facts.link).ok()?;
     let request = RequestFacts {
         asker_id,

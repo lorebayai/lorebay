@@ -5,8 +5,8 @@ use uuid::Uuid;
 
 use super::people::people_names;
 use super::stored::stored_id;
-use crate::Caller;
 use crate::repository::MemberRepository;
+use crate::{ActorChannel, Caller};
 
 /// Names an agent to a reader, adding the agent's person when they differ.
 pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {
@@ -14,6 +14,23 @@ pub fn qualified_agent_name(agent: &str, person: Option<&str>) -> String {
         Some(person) => format!("{person}'s {agent}"),
         None => agent.to_owned(),
     }
+}
+
+pub(super) async fn stored_agent_names(
+    connection: &impl ConnectionTrait,
+    tenant: &str,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    agent_names_for(connection, tenant, spaces, "").await
+}
+
+pub(super) fn matches_agent_query(
+    bare: &str,
+    reader_form: Option<&str>,
+    query_lower: &str,
+) -> bool {
+    bare.to_lowercase() == query_lower
+        || reader_form.is_some_and(|form| form.to_lowercase() == query_lower)
 }
 
 pub(super) async fn agent_names(
@@ -67,12 +84,16 @@ pub(super) async fn agent_names_for(
         .collect())
 }
 
+pub(super) fn qualifies_for_caller(caller: &Caller) -> bool {
+    caller.is_agent() || caller.channel == Some(ActorChannel::Cli)
+}
+
 pub(super) async fn agent_names_for_caller(
     connection: &impl ConnectionTrait,
     spaces: &[Uuid],
     caller: &Caller,
 ) -> Result<HashMap<Uuid, String>, DbErr> {
-    if caller.is_agent() {
+    if qualifies_for_caller(caller) {
         agent_names_for(connection, &caller.tenant_id, spaces, caller.person_id()).await
     } else {
         agent_names(connection, spaces).await

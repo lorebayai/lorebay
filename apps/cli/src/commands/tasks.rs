@@ -568,11 +568,10 @@ impl Render for ResultVersions {
 
 fn version_fields(version: &Value) -> (String, Fields) {
     let head = format!(
-        "v{} · {} · {} for {} · {}",
+        "v{} · {} · {} · {}",
         display_field(version, "version"),
         display_field(version, "review_words"),
         display_field(version, "agent_name"),
-        display_field(version, "person"),
         display_field(version, "created_at")
     );
     let mut fields = Vec::new();

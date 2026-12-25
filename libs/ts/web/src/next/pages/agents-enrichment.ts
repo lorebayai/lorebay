@@ -166,20 +166,17 @@ async function runBounded<T, R>(
   return results;
 }
 
-/** Reads task titles, waiting questions, requests, and disconnect actor names for a page of agents. */
-export async function readAgentPageFacts(
+export async function readAgentTasks(
   namespaceSlug: string,
   items: readonly ListedAgent[],
-  viewerPersonId?: string,
-  { requests = false }: { requests?: boolean } = {},
-): Promise<AgentPageFacts> {
-  if (!items.length) return emptyAgentPageFacts();
-
+): Promise<{
+  taskTitles: Record<string, string>;
+  taskHeadlines: Record<string, string>;
+  taskDetails: Map<string, TaskDetail>;
+}> {
   const taskTitles: Record<string, string> = {};
-  const waitingQuestions: Record<string, string> = {};
-  const waitingRequests: Record<string, PersonRequestDetail> = {};
-  const actorNames: Record<string, string> = {};
-
+  const taskHeadlines: Record<string, string> = {};
+  const taskDetails = new Map<string, TaskDetail>();
   const uniqueTasks = new Map<
     string,
     { cacheKey: string; spaceSlug: string; key: string }
@@ -198,6 +195,46 @@ export async function readAgentPageFacts(
       });
     }
   }
+  if (!uniqueTasks.size) return { taskTitles, taskHeadlines, taskDetails };
+  const resolved = await runBounded(
+    [...uniqueTasks.values()],
+    6,
+    async (entry) => {
+      try {
+        const detail = await call(readTask, {
+          namespace: namespaceSlug,
+          space: entry.spaceSlug,
+          task: entry.key,
+        });
+        return { entry, detail };
+      } catch {
+        return undefined;
+      }
+    },
+  );
+  for (const hit of resolved) {
+    if (!hit) continue;
+    const title = trimLine(hit.detail.title);
+    if (title) taskTitles[hit.entry.cacheKey] = title;
+    const headline = trimLine(hit.detail.latest_checkpoint?.headline);
+    if (headline) taskHeadlines[hit.entry.cacheKey] = headline;
+    taskDetails.set(hit.entry.cacheKey, hit.detail);
+  }
+  return { taskTitles, taskHeadlines, taskDetails };
+}
+
+/** Reads task titles, waiting questions, requests, and disconnect actor names for a page of agents. */
+export async function readAgentPageFacts(
+  namespaceSlug: string,
+  items: readonly ListedAgent[],
+  viewerPersonId?: string,
+  { requests = false }: { requests?: boolean } = {},
+): Promise<AgentPageFacts> {
+  if (!items.length) return emptyAgentPageFacts();
+
+  const waitingQuestions: Record<string, string> = {};
+  const waitingRequests: Record<string, PersonRequestDetail> = {};
+  const actorNames: Record<string, string> = {};
 
   const waitingAgents = items.filter(
     (item) =>
@@ -234,34 +271,8 @@ export async function readAgentPageFacts(
     missingActors.delete(id);
   }
 
-  const taskDetails = new Map<string, TaskDetail>();
-
-  await Promise.all([
-    (async () => {
-      if (!uniqueTasks.size) return;
-      const resolved = await runBounded(
-        [...uniqueTasks.values()],
-        6,
-        async (entry) => {
-          try {
-            const detail = await call(readTask, {
-              namespace: namespaceSlug,
-              space: entry.spaceSlug,
-              task: entry.key,
-            });
-            return { entry, detail };
-          } catch {
-            return undefined;
-          }
-        },
-      );
-      for (const hit of resolved) {
-        if (!hit) continue;
-        const title = trimLine(hit.detail.title);
-        if (title) taskTitles[hit.entry.cacheKey] = title;
-        taskDetails.set(hit.entry.cacheKey, hit.detail);
-      }
-    })(),
+  const [{ taskTitles, taskDetails }] = await Promise.all([
+    readAgentTasks(namespaceSlug, items),
     (async () => {
       if (!waitingAgentIds.size) return;
       try {

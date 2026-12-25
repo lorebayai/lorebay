@@ -483,7 +483,7 @@ impl From<TaskError> for ToolError {
                 detail,
             } => {
                 let field = if field == "goal" { "goal_id" } else { field };
-                Self::validation_field(field, code, &detail)
+                Self::validation_field(field, code, &detail.english())
             }
             error => Self::from_operation(error.code(), &error),
         }

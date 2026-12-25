@@ -220,18 +220,17 @@ fn render_proposal(proposal: &Value) -> String {
 }
 
 fn format_proposer(proposer: &Value) -> String {
-    let name = if proposer["kind"].as_str() == Some("lorebay") {
-        "Lorebay".to_owned()
-    } else {
-        output::safe(proposer["name"].as_str().unwrap_or_default())
-    };
     let vendor = proposer["vendor"]["name"]
         .as_str()
         .map(|vendor| format!(" ({})", output::safe(vendor)))
         .unwrap_or_default();
-    let for_name = output::safe(proposer["for"]["name"].as_str().unwrap_or_default());
+    let for_name = proposer["for"]["name"].as_str().unwrap_or_default();
     let at = output::safe(proposer["at"].as_str().unwrap_or_default());
-    format!("{name}{vendor} for {for_name} at {at}")
+    if proposer["kind"].as_str() == Some("lorebay") {
+        return format!("Lorebay{vendor} for {} at {at}", output::safe(for_name));
+    }
+    let agent = output::safe(proposer["name"].as_str().unwrap_or_default());
+    format!("{agent}{vendor} at {at}")
 }
 
 fn render_change(lines: &mut Vec<String>, change: &Value) {

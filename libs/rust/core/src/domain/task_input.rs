@@ -1,3 +1,4 @@
+use lorebay_messages::message;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -7,6 +8,7 @@ use super::{
     ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
+use crate::messages;
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
@@ -147,7 +149,7 @@ impl TaskResultInput {
             return Err(TaskError::Validation {
                 field: "result",
                 code: "required",
-                detail: "Provide at least one result section.".into(),
+                detail: message!(messages, "core-validation-failed-result-section-required"),
             });
         }
         if let Some(headline) = &draft.headline {
@@ -225,7 +227,7 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: "Send if_happens only on watch_for notes.".into(),
+                    detail: message!(messages, "core-validation-failed-if-happens-watch-for"),
                 });
             }
             validate_nonempty_no_nul(if_happens, "result.open")?;
@@ -235,21 +237,21 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: "Send passage only on notes.".into(),
+                    detail: message!(messages, "core-validation-failed-passage-notes-only"),
                 });
             }
             if passage.version < 1 || passage.start < 1 || passage.end < 1 {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: "A passage's version and lines count from 1.".into(),
+                    detail: message!(messages, "core-validation-failed-passage-min"),
                 });
             }
             if passage.start > passage.end {
                 return Err(TaskError::Validation {
                     field: "result.open",
                     code: "invalid",
-                    detail: "A passage's lines.start must not be past its lines.end.".into(),
+                    detail: message!(messages, "core-validation-failed-passage-line-order"),
                 });
             }
             validate_nonempty_no_nul(&passage.file, "result.open")?;
