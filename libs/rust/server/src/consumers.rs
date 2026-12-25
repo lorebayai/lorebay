@@ -64,6 +64,7 @@ pub(crate) fn notification_consumers(
         .bus(bus.clone())
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
+        .host_handler_version(registry.host_handler_version())
         .notifier(notifier.capabilities())
         .clock(clock)
         .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)

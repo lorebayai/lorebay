@@ -216,7 +216,13 @@ const EXPIRE_LIMIT: u64 = 100;
 const JITTER_FRACTION: f64 = 0.2;
 const MAX_RETRY_EXPONENT: i32 = 7;
 
-fn retry_at(
+/// Returns the next attempt time for a delivery retry, clamped to `expires`.
+///
+/// Doubles [`FIRST_BACKOFF`] by `2^(attempts.saturating_sub(1).clamp(0, 7))`, caps the base
+/// backoff at [`MAX_BACKOFF`], multiplies it by `1.0 + retry_jitter()` (plus or minus 20%),
+/// and uses the maximum of that delay and `after`. Returns `expires` if `expires` is not
+/// after `now` or if the computed delay reaches or passes `expires`.
+pub fn retry_at(
     now: DateTime<Utc>,
     expires: DateTime<Utc>,
     attempts: i32,
@@ -240,7 +246,10 @@ fn retry_at(
         .unwrap_or(expires)
 }
 
-fn retry_jitter() -> f64 {
+/// Returns uniform retry jitter in `[-0.2, 0.2]`.
+///
+/// Logs an error and returns `0.0` when the system random source fails.
+pub fn retry_jitter() -> f64 {
     let mut bytes = [0; 4];
     if fill(&mut bytes).is_err() {
         tracing::error!("notification retry jitter is unavailable");

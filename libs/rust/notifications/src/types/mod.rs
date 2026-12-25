@@ -146,6 +146,11 @@ pub struct NotificationType {
     /// For an addressed type, the read that finds the address its event's record holds.
     #[builder(default = None, setter(strip_option))]
     pub address: Option<Arc<dyn AddressRead>>,
+    /// The Host's handler version for this type; negative values are rejected by `TypeRegistry`.
+    /// Once a server with a higher version has started turning events into notifications, one with
+    /// a lower version no longer does.
+    #[builder(default = 0)]
+    pub host_handler_version: i32,
     #[builder(setter(!into))]
     pub handler: Arc<dyn TypeHandler>,
 }
@@ -489,6 +494,7 @@ impl Debug for NotificationType {
             .field("moments", &self.moments)
             .field("surface", &self.surface)
             .field("relay_copy", &self.relay_copy)
+            .field("host_handler_version", &self.host_handler_version)
             .finish_non_exhaustive()
     }
 }

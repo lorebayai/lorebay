@@ -17,6 +17,7 @@ pub struct TypeRegistry {
     types: Vec<NotificationType>,
     by_key: BTreeMap<String, usize>,
     by_kind: BTreeMap<String, Moments>,
+    host_handler_version: i32,
 }
 
 /// An invalid or conflicting declaration in a notification catalog.
@@ -32,6 +33,8 @@ pub enum TypeRegistryError {
     ConflictingHostKind { key: String },
     #[error("type {key} is declared more than once")]
     DuplicateKey { key: String },
+    #[error("type {key} declares host handler version {version}, but versions start at 0")]
+    InvalidHostHandlerVersion { key: String, version: i32 },
     #[error("type {key} claims {kind} schema version {version}, but versions start at 1")]
     InvalidSchemaVersion {
         key: String,
@@ -63,13 +66,14 @@ impl TypeRegistry {
     /// # Errors
     ///
     /// Rejects invalid keys and class/email pairs, duplicate type keys, addressed types with
-    /// an Inbox kind, conflicting batched Activity categories, schema versions below one or
-    /// claimed by multiple types, blank Host kind labels, and conflicting labels or groups for
-    /// the same Host kind.
+    /// an Inbox kind, conflicting batched Activity categories, negative host handler versions,
+    /// schema versions below one or claimed by multiple types, blank Host kind labels, and
+    /// conflicting labels or groups for the same Host kind.
     pub fn new(mut types: Vec<NotificationType>) -> Result<Self, TypeRegistryError> {
         let mut by_key = BTreeMap::new();
         let mut by_kind = BTreeMap::new();
         let mut host_kinds = BTreeMap::new();
+        let mut host_handler_version = 0;
 
         for notice in &mut types {
             for versions in notice.moments.values_mut() {
@@ -84,6 +88,7 @@ impl TypeRegistry {
                     key: notice.key.clone(),
                 });
             }
+            host_handler_version = host_handler_version.max(notice.host_handler_version);
             index_moments(&mut by_kind, &types, index)?;
         }
         for moments in by_kind.values_mut() {
@@ -94,7 +99,13 @@ impl TypeRegistry {
             types,
             by_key,
             by_kind,
+            host_handler_version,
         })
+    }
+
+    /// Returns the highest `host_handler_version` declared among the registered types, or `0`.
+    pub const fn host_handler_version(&self) -> i32 {
+        self.host_handler_version
     }
 
     /// Iterates the checked types in declaration order.
@@ -195,6 +206,12 @@ fn validate_type<'a>(
     if notice.key.starts_with("notifications.") {
         return Err(TypeRegistryError::ReservedKey {
             key: notice.key.clone(),
+        });
+    }
+    if notice.host_handler_version < 0 {
+        return Err(TypeRegistryError::InvalidHostHandlerVersion {
+            key: notice.key.clone(),
+            version: notice.host_handler_version,
         });
     }
 

@@ -19,6 +19,7 @@ use crate::metrics::DeliveryMetrics;
 use crate::{DigestSections, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys};
 
 use self::claim::{Reason, Resolution, claim, record};
+pub use self::claim::{retry_at, retry_jitter};
 use self::read::BatchReads;
 
 pub(crate) mod claim;
