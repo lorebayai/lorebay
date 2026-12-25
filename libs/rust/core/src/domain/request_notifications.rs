@@ -391,27 +391,31 @@ async fn load_identical_counts(
     Ok(counts)
 }
 
+fn open_link(row: &spr::Model, context: &OpenContext<'_>) -> Option<String> {
+    let namespace = context.namespace_slug.as_deref()?;
+    match (row.space_id, row.number) {
+        (Some(space_id), Some(number)) => {
+            let slug = context.space_slugs.get(&space_id)?;
+            Some(format!(
+                "{}/requests/{}",
+                space_address(context.web_base, namespace, slug),
+                format_key(KeyKind::Request, number)
+            ))
+        }
+        (Some(_), None) => None,
+        (None, _) => Some(inbox_with_request(
+            &inbox_destination(context.web_base, &context.tenant_id),
+            row.id,
+        )),
+    }
+}
+
 fn build_open_facts(
     row: &spr::Model,
     context: &OpenContext<'_>,
 ) -> Option<RequestNotificationFacts> {
     let (target_key, target_title) = target(row, context);
-    let namespace = context.namespace_slug.as_deref()?;
-    let link = match (row.space_id, row.number) {
-        (Some(space_id), Some(number)) => {
-            let slug = context.space_slugs.get(&space_id)?;
-            format!(
-                "{}/requests/{}",
-                space_address(context.web_base, namespace, slug),
-                format_key(KeyKind::Request, number)
-            )
-        }
-        (Some(_), None) => return None,
-        (None, _) => inbox_with_request(
-            &inbox_destination(context.web_base, &context.tenant_id),
-            row.id,
-        ),
-    };
+    let link = open_link(row, context)?;
     let (waiting_since, passed_from) = context
         .assignments
         .get(&row.id)
