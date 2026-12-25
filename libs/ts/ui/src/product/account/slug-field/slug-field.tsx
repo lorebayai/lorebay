@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CircleCheck, CircleX, Info } from "lucide-react";
 import {
   useEffect,
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
+import type { Translate } from "../../../../messages";
 import { Button } from "../../../primitives/button";
 import { Input } from "../../../primitives/input";
 import { LtrValue } from "../../../primitives/ltr-value";
@@ -55,13 +57,15 @@ export interface SlugFieldProps {
 }
 
 const checkDelay = 300;
+const isolate = (value: string) => `\u2068${value}\u2069`;
 export const slugShape = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
-function validationMessage(slug: string) {
-  if (!slug) return "Enter an address.";
-  if (slug.length > 63) return "Use 63 characters or fewer.";
-  if (!slugShape.test(slug))
-    return "Use lowercase letters, digits and hyphens, starting and ending with a letter or digit.";
+type SlugInvalidReason = "empty" | "tooLong" | "invalidShape";
+
+function validationReason(slug: string): SlugInvalidReason | undefined {
+  if (!slug) return "empty";
+  if (slug.length > 63) return "tooLong";
+  if (!slugShape.test(slug)) return "invalidShape";
 }
 
 function normalizeSlug(slug: string) {
@@ -75,61 +79,77 @@ type Draft = { slug: string; verified?: true };
 
 type CheckResult =
   | SlugAvailability
-  | { status: "invalid"; message: string; suggestion?: string }
+  | { status: "invalid"; reason: SlugInvalidReason; suggestion?: string }
   | { status: "checking" | "check-error" | "save-error" | "saved" };
 
 function feedback(
+  t: Translate,
   result: CheckResult,
   slug: string,
   prefix: string,
   addressOwner: string,
   hasSuggestions: boolean,
 ) {
-  const address = (
+  const address = () => (
     <LtrValue className={styles.mono}>
       {prefix}
       {slug}
     </LtrValue>
   );
-  const quoted = (
+  const quoted = () => (
     <>
       &quot;<LtrValue className={styles.mono}>{slug}</LtrValue>&quot;
     </>
   );
   switch (result.status) {
     case "checking":
-      return { text: "Checking" };
+      return { text: t("ui.account.slugField.checking") };
     case "free":
-      return { icon: CircleCheck, text: <>{address} is free</> };
+      return {
+        icon: CircleCheck,
+        text: t.rich("ui.account.slugField.free", { address }),
+      };
     case "saved":
       return {
         icon: CircleCheck,
-        text: (
-          <>
-            Saved. {addressOwner} address is {address} now.
-          </>
-        ),
+        text: t.rich("ui.account.slugField.saved", {
+          owner: addressOwner,
+          address,
+        }),
       };
     case "taken":
       return {
         icon: CircleX,
-        text: (
-          <>
-            {quoted} is taken.{hasSuggestions && " These are free:"}
-          </>
+        text: t.rich(
+          hasSuggestions
+            ? "ui.account.slugField.takenSuggestions"
+            : "ui.account.slugField.taken",
+          { quoted },
         ),
       };
     case "reserved":
       return {
         icon: CircleX,
-        text: <>{quoted} is reserved for Lorebay&apos;s own pages.</>,
+        text: t.rich("ui.account.slugField.reserved", {
+          quoted,
+          brand: t("brand"),
+        }),
       };
     case "invalid":
-      return { icon: Info, text: result.message };
+      return {
+        icon: Info,
+        text: t(
+          result.reason === "empty"
+            ? "ui.account.slugField.empty"
+            : result.reason === "tooLong"
+              ? "ui.account.slugField.tooLong"
+              : "ui.account.slugField.invalidShape",
+        ),
+      };
     case "check-error":
-      return { icon: Info, text: "Couldn't check this address." };
+      return { icon: Info, text: t("ui.account.slugField.checkError") };
     case "save-error":
-      return { icon: Info, text: "Couldn't save this address. Try again." };
+      return { icon: Info, text: t("ui.account.slugField.saveError") };
   }
 }
 
@@ -146,6 +166,7 @@ export function SlugField({
   className,
   renderLayout,
 }: SlugFieldProps) {
+  const t = useTranslations();
   const inputId = useId();
   const statusId = useId();
   const hintId = useId();
@@ -193,11 +214,11 @@ export function SlugField({
     async function check() {
       if (signal.aborted || latestDraft.current !== draft) return;
       publish({ status: "checking" });
-      const invalid = validationMessage(draft.slug);
+      const invalid = validationReason(draft.slug);
       if (invalid) {
         const fixed = normalizeSlug(draft.slug);
         let suggestion: string | undefined;
-        if (!validationMessage(fixed)) {
+        if (!validationReason(fixed)) {
           try {
             if (
               (await requestAvailability(fixed, { signal })).status === "free"
@@ -207,7 +228,7 @@ export function SlugField({
             // The original format error is actionable when suggestion checking fails.
           }
         }
-        publish({ status: "invalid", message: invalid, suggestion });
+        publish({ status: "invalid", reason: invalid, suggestion });
         return;
       }
       try {
@@ -275,7 +296,7 @@ export function SlugField({
       ? [...new Set(result.suggestions)]
           .filter(
             (value) =>
-              value !== slug && value !== original && !validationMessage(value),
+              value !== slug && value !== original && !validationReason(value),
           )
           .slice(0, 3)
       : result?.status === "invalid" &&
@@ -284,7 +305,7 @@ export function SlugField({
         ? [result.suggestion]
         : [];
   const message = result
-    ? feedback(result, slug, prefix, addressOwner, suggestions.length > 0)
+    ? feedback(t, result, slug, prefix, addressOwner, suggestions.length > 0)
     : undefined;
   const fixedPrefix = (
     <span className={styles.prefix} dir="ltr" aria-hidden="true">
@@ -312,7 +333,10 @@ export function SlugField({
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="none"
-          aria-label={`${label}, after ${prefix}`}
+          aria-label={t("ui.account.slugField.inputLabel", {
+            label: isolate(label),
+            prefix: isolate(prefix),
+          })}
           aria-describedby={`${statusId} ${hintId}`}
           aria-invalid={
             status === "taken" || status === "reserved" || status === "invalid"
@@ -339,10 +363,19 @@ export function SlugField({
                 changeDraft(suggestion, true);
               }}
             >
-              {status === "invalid" && "Use "}
-              <span className={styles.mono} dir="ltr">
-                {suggestion}
-              </span>
+              {status === "invalid" ? (
+                t.rich("ui.account.slugField.useSuggestion", {
+                  value: () => (
+                    <span className={styles.mono} dir="ltr">
+                      {suggestion}
+                    </span>
+                  ),
+                })
+              ) : (
+                <span className={styles.mono} dir="ltr">
+                  {suggestion}
+                </span>
+              )}
             </Button>
           ))}
         </div>
@@ -356,7 +389,7 @@ export function SlugField({
               changeDraft(slug);
             }}
           >
-            Try again
+            {t("ui.account.slugField.tryAgain")}
           </Button>
         </div>
       )}
@@ -381,10 +414,10 @@ export function SlugField({
       {saving ? (
         <span className={styles.saving}>
           <Spinner />
-          Saving
+          {t("ui.account.slugField.saving")}
         </span>
       ) : (
-        "Save"
+        t("ui.account.slugField.save")
       )}
     </Button>
   ) : null;
