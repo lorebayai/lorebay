@@ -99,7 +99,8 @@
 }
 
 .sessionsFoot p,
-.securityEmails {
+.securityEmails,
+.muted {
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);

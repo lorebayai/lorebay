@@ -83,7 +83,7 @@ export const NativeStates: Story = {
         </Switch>
       </label>
       <label>
-        Daily digest
+        Summary email
         <Switch name="digest">
           <SwitchThumb />
         </Switch>
