@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
@@ -810,12 +810,6 @@ impl TryFrom<SpaceChangeArguments> for SpaceChanges {
 }
 
 // Only `about` takes null, which clears it, as on the person's own change.
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
 fn present_about<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<String>>, D::Error> {

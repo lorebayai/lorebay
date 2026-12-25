@@ -34,7 +34,9 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
+use lorebay_http::{
+    ApiTime, Page, PageQuery, ProblemResponse, malformed, present, validation_failed,
+};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
@@ -2793,7 +2795,7 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task(
@@ -2838,7 +2840,7 @@ pub(crate) async fn read_by_id<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceTaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
@@ -3383,7 +3385,7 @@ fn read_arguments<S: WebApiState>(
     caller: &Caller,
     (page, query): (
         Result<PageQuery, ProblemResponse>,
-        Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+        Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
     ),
 ) -> Result<(Option<TaskInclude>, Option<Uuid>), ApiProblem> {
     let opening = match &query {
@@ -4229,12 +4231,6 @@ fn parse_cancel_duplicate_of(
             "Name another task in this space.",
         )),
     }
-}
-
-pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
 }
 
 fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {

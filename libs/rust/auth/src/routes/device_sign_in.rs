@@ -4,14 +4,13 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::NamespaceIdentity;
 use lorebay_http::WriteOutcome;
-use lorebay_http::{ApiTime, ClientIp, IdempotencyKey};
+use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, present};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Clock, Secret};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::present_field;
 use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::device_sign_in::{
@@ -30,7 +29,7 @@ pub(crate) struct DeviceDecisionRequest {
     decision: Decision,
     /// Target namespace slug or ID; required to confirm when several active namespaces exist.
     #[builder(default = None)]
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false)]
     namespace: Option<Option<String>>,
 }

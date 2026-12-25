@@ -21,10 +21,10 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{ApiTime, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -69,10 +69,10 @@ pub(crate) struct ChangeRequest {
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     summary: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     content: Option<String>,
 }
@@ -974,12 +974,6 @@ pub(super) fn method_refusal(path: &str, method: &Method, allow: &'static str) -
     response
 }
 
-pub(super) fn present_string<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
-}
-
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RestPath {
@@ -1093,7 +1087,9 @@ async fn prepare_input<S: WebApiState>(
         (Some(EntryAction::Read), Some(EntryAction::History))
     ) {
         let (mut parts, _) = request.into_parts();
-        let read_query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, state).await;
+        let read_query = ApiQuery::<ReadQuery>::from_request_parts(&mut parts, state)
+            .await
+            .map_err(ApiProblem::from);
         let has_version = read_query
             .as_ref()
             .ok()

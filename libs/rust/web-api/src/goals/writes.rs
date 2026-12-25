@@ -7,7 +7,7 @@ use lorebay_core::{
     GoalConfirm, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
     PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
+use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,7 +19,6 @@ use super::{BudgetRequest, GOAL_BODY_LIMIT, GateRequest, GoalPath, TargetRequest
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
-use crate::knowledge::present_string;
 use crate::nullable::present_nullable;
 use crate::person_requests::WaitingApprovalResponse;
 use crate::problems::ApiProblem;
@@ -42,22 +41,22 @@ pub(crate) struct ChangeRequest {
     /// The current terms version against which this change was made.
     version: i64,
     /// The new title, at most 200 characters; cannot be null.
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     title: Option<String>,
     /// The new outcome, at most 2,000 characters; cannot be null.
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     outcome: Option<String>,
     /// Omission preserves constraints; null or empty text clears them.
     #[serde(default, deserialize_with = "present_nullable")]
     constraints: Option<Option<String>>,
     /// The deadline in YYYY-MM-DD, today or later in UTC; cannot be null.
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     due: Option<String>,
     /// Daily, weekly, two_weeks or monthly; cannot be null.
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     cadence: Option<String>,
     /// Omission preserves the budget; null clears it.
