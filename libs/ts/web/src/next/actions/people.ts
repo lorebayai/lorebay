@@ -6,7 +6,6 @@ import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 import { getLocale } from "next-intl/server";
 
-import { getNamespace } from "../../api/namespaces";
 import { changePerson, removePerson } from "../../api/people";
 import { isReleased } from "../../capabilities";
 import { releasedRoles, type RoleChange } from "../../host";
@@ -30,9 +29,10 @@ export type RoleActionResult<T> = ActionResult<T> & {
   held?: { key: string; person: string };
 };
 
+const namespaceRef = z.union([liveSlug, z.uuid()]);
+
 const roleSchema = z.strictObject({
-  namespace: liveSlug,
-  namespaceId: z.string().trim().min(1),
+  namespace: namespaceRef,
   viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   role: z.enum(["admin", "member"]),
@@ -40,8 +40,7 @@ const roleSchema = z.strictObject({
 });
 
 const hostRoleSchema = z.strictObject({
-  namespace: liveSlug,
-  namespaceId: z.string().trim().min(1),
+  namespace: namespaceRef,
   viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   role: z.string().trim().min(1),
@@ -56,17 +55,7 @@ const removeSchema = z.strictObject({
 });
 
 async function answerResumable<T>(
-  {
-    viewerId,
-    namespace,
-    namespaceId,
-    idempotencyKey,
-  }: {
-    viewerId: string;
-    namespace: string;
-    namespaceId: string;
-    idempotencyKey: string;
-  },
+  { viewerId, idempotencyKey }: { viewerId: string; idempotencyKey: string },
   run: () => Promise<T>,
 ): Promise<RoleActionResult<T>> {
   const result = await answerAction(
@@ -78,15 +67,6 @@ async function answerResumable<T>(
           "viewer.changed",
           "problem",
           "Your signed-in account changed. Reload the page to continue.",
-        );
-      }
-      const currentNamespace = await call(getNamespace, { namespace });
-      if (currentNamespace.id !== namespaceId) {
-        throw new WebApiError(
-          409,
-          "namespace.changed",
-          "problem",
-          "This organization changed. Reload the page to continue.",
         );
       }
       try {
@@ -125,25 +105,22 @@ export async function changeRoleAction(
 ): Promise<RoleActionResult<{ id: string; role: "admin" | "member" }>> {
   const checked = roleSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, namespaceId, viewerId, ...body } = checked.data;
-  return answerResumable(
-    { viewerId, namespace: body.namespace, namespaceId, idempotencyKey },
-    async () => {
-      if (!isReleased("members", await readReleasedSurfaces())) {
-        throw new WebApiError(
-          403,
-          "access.denied",
-          "problem",
-          "This page is unavailable.",
-        );
-      }
-      const answer = await call(changePerson, body, { idempotencyKey });
-      if (answer.person.role !== "admin" && answer.person.role !== "member") {
-        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-      }
-      return { id: answer.person.id, role: answer.person.role };
-    },
-  );
+  const { idempotencyKey, viewerId, ...body } = checked.data;
+  return answerResumable({ viewerId, idempotencyKey }, async () => {
+    if (!isReleased("members", await readReleasedSurfaces())) {
+      throw new WebApiError(
+        403,
+        "access.denied",
+        "problem",
+        "This page is unavailable.",
+      );
+    }
+    const answer = await call(changePerson, body, { idempotencyKey });
+    if (answer.person.role !== "admin" && answer.person.role !== "member") {
+      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+    }
+    return { id: answer.person.id, role: answer.person.role };
+  });
 }
 
 export async function changeHostRoleAction(
@@ -152,48 +129,32 @@ export async function changeHostRoleAction(
   const checked = hostRoleSchema.safeParse(input);
   const adapter = host.roleAdapter;
   if (!checked.success || !adapter) return { ok: false, code: "rejected" };
-  const {
-    namespace,
-    namespaceId,
-    viewerId,
-    person,
-    role,
-    confirm,
-    idempotencyKey,
-  } = checked.data;
-  return answerResumable(
-    { viewerId, namespace, namespaceId, idempotencyKey },
-    async () => {
-      const released = await readReleasedSurfaces();
-      if (!isReleased("members", released)) {
-        throw new WebApiError(
-          403,
-          "access.denied",
-          "problem",
-          "This page is unavailable.",
-        );
-      }
-      if (
-        !releasedRoles(host.roles(await getLocale()), released).some(
-          ({ id }) => id === role,
-        )
-      ) {
-        throw new WebApiError(
-          422,
-          "validation.failed",
-          "problem",
-          "This role isn’t available.",
-        );
-      }
-      return adapter.changeRole(
-        namespace,
-        person,
-        role,
-        confirm,
-        idempotencyKey,
+  const { namespace, viewerId, person, role, confirm, idempotencyKey } =
+    checked.data;
+  return answerResumable({ viewerId, idempotencyKey }, async () => {
+    const released = await readReleasedSurfaces();
+    if (!isReleased("members", released)) {
+      throw new WebApiError(
+        403,
+        "access.denied",
+        "problem",
+        "This page is unavailable.",
       );
-    },
-  );
+    }
+    if (
+      !releasedRoles(host.roles(await getLocale()), released).some(
+        ({ id }) => id === role,
+      )
+    ) {
+      throw new WebApiError(
+        422,
+        "validation.failed",
+        "problem",
+        "This role isn’t available.",
+      );
+    }
+    return adapter.changeRole(namespace, person, role, confirm, idempotencyKey);
+  });
 }
 
 export async function removePersonAction(

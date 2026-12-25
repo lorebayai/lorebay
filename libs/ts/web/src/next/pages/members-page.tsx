@@ -91,11 +91,15 @@ export async function MembersPageView({
         : Promise.resolve(new Map<string, SponsoredAgent[]>()),
     ]);
 
+    const hasResume =
+      typeof search.resume === "string" && search.resume.length > 0;
     const selectedPerson: RosterPerson | undefined = username
       ? (roster.items.find((person) => person.username === username) ??
         (await readMemberByUsername(namespace.slug, username)))
       : undefined;
-    if (username && !selectedPerson) return { kind: "missing" } as const;
+    if (username && !selectedPerson && !hasResume) {
+      return { kind: "missing" } as const;
+    }
 
     const people = selectedPerson
       ? [...roster.items, selectedPerson]

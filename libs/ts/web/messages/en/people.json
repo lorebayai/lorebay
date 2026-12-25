@@ -12,7 +12,8 @@
     "resumeRoleChanged": "This person’s role changed since you started, so nothing was changed.",
     "resumeAlreadySet": "This person already has that role, so nothing was changed.",
     "resumeFreshSignInFailed": "A fresh sign-in is still required to change this role. Try again.",
-    "resumeNoAnswer": "No answer came back. Reload to see if the role changed."
+    "resumeNoAnswer": "No answer came back. Reload to see if the role changed.",
+    "resumeCheckMember": "The role change may already have gone through. Open the member to check their current role."
   },
   "roles": {
     "adminLabel": "Admin",

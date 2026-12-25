@@ -1,12 +1,18 @@
 "use client";
 
 import type { RoleChange } from "../../host";
-import { routePath } from "../../routes";
-
-const roleResumePrefix = "lorebay:role-resume:";
-const roleResumeMaxAgeMs = 10 * 60 * 1000;
+import {
+  clearResumesWhere,
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  readResume,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
 
 export type RoleResumeEntry = {
+  readonly action: "changeRole";
   readonly kind: "core" | "host";
   readonly key: string;
   readonly viewerId: string;
@@ -16,6 +22,7 @@ export type RoleResumeEntry = {
   readonly from: string;
   readonly confirm: boolean;
   readonly preview?: string;
+  readonly sent?: boolean;
   readonly made: number;
 };
 
@@ -59,14 +66,14 @@ export function previewSignature(change: RoleChange): string {
   });
 }
 
-function isValidEntry(
+function isRoleResumeEntry(
   raw: unknown,
   expectedKey: string,
-  nowMs: number,
 ): raw is RoleResumeEntry {
   if (typeof raw !== "object" || raw === null) return false;
   const entry = raw as Partial<RoleResumeEntry>;
   return (
+    entry.action === "changeRole" &&
     (entry.kind === "core" || entry.kind === "host") &&
     entry.key === expectedKey &&
     typeof entry.viewerId === "string" &&
@@ -81,107 +88,32 @@ function isValidEntry(
     entry.from.length > 0 &&
     typeof entry.confirm === "boolean" &&
     (entry.preview === undefined || typeof entry.preview === "string") &&
-    typeof entry.made === "number" &&
-    nowMs - entry.made < roleResumeMaxAgeMs
+    (entry.sent === undefined || typeof entry.sent === "boolean") &&
+    typeof entry.made === "number"
   );
 }
 
-export function pruneRoleResumes(nowMs = Date.now()) {
-  try {
-    const expired: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i += 1) {
-      const storageKey = window.sessionStorage.key(i);
-      if (!storageKey?.startsWith(roleResumePrefix)) continue;
-      const raw = window.sessionStorage.getItem(storageKey);
-      const parsed: unknown = raw ? JSON.parse(raw) : null;
-      const key = storageKey.slice(roleResumePrefix.length);
-      if (!isValidEntry(parsed, key, nowMs)) expired.push(storageKey);
-    }
-    for (const key of expired) window.sessionStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures.
-  }
-}
+export const pruneRoleResumes = pruneResumes;
+export const saveRoleResume: (entry: RoleResumeEntry) => boolean = saveResume;
+export const dropRoleResume = dropResume;
+export const stripRoleResumeParam = stripResumeParam;
 
-export function saveRoleResume(entry: RoleResumeEntry): boolean {
-  try {
-    window.sessionStorage.setItem(
-      roleResumePrefix + entry.key,
-      JSON.stringify(entry),
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function readRoleResume(
-  key: string,
-  nowMs = Date.now(),
-): RoleResumeEntry | null {
-  try {
-    const raw = window.sessionStorage.getItem(roleResumePrefix + key);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isValidEntry(parsed, key, nowMs)) {
-      window.sessionStorage.removeItem(roleResumePrefix + key);
-      return null;
-    }
-    return parsed;
-  } catch {
-    try {
-      window.sessionStorage.removeItem(roleResumePrefix + key);
-    } catch {
-      // Ignore storage failures.
-    }
-    return null;
-  }
-}
-
-export function dropRoleResume(key: string) {
-  try {
-    window.sessionStorage.removeItem(roleResumePrefix + key);
-  } catch {
-    // Ignore storage failures.
-  }
+export function readRoleResume(key: string): RoleResumeEntry | null {
+  return readResume(key, isRoleResumeEntry);
 }
 
 export function clearRoleResumes() {
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i += 1) {
-      const storageKey = window.sessionStorage.key(i);
-      if (storageKey?.startsWith(roleResumePrefix)) {
-        keys.push(storageKey.slice(roleResumePrefix.length));
-      }
-    }
-    for (const key of keys) {
-      window.sessionStorage.removeItem(roleResumePrefix + key);
-      if (new URL(window.location.href).searchParams.get("resume") === key) {
-        stripResumeParam();
-      }
-    }
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-export function stripResumeParam() {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("resume")) return;
-  url.searchParams.delete("resume");
-  window.history.replaceState(
-    null,
-    "",
-    `${url.pathname}${url.search}${url.hash}`,
+  clearResumesWhere(
+    (raw) =>
+      typeof raw === "object" &&
+      raw !== null &&
+      (raw as { action?: unknown }).action === "changeRole",
   );
 }
 
-export function freshRoleSignInUrl(webBase: string, key: string): string {
-  const returnUrl = new URL(window.location.href);
-  returnUrl.searchParams.set("resume", key);
-  const signIn = new URL(webBase.replace(/\/+$/u, "") + routePath("sign_in"));
-  signIn.searchParams.set("fresh", "1");
-  signIn.searchParams.set("next", `${returnUrl.pathname}${returnUrl.search}`);
-  return signIn.href;
+export function freshRoleSignInUrl(webBase: string, key?: string): string {
+  return freshSignInUrl(
+    webBase,
+    key !== undefined ? { resumeKey: key } : undefined,
+  );
 }

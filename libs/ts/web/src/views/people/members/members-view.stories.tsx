@@ -452,6 +452,12 @@ export const RoleResumedChangedPreview: Story = {
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
 };
+export const RoleResumedChangedPreviewOnAPhone: Story = {
+  ...RoleResumedChangedPreview,
+  name: "A role change whose preview changed after sign-in on a phone",
+  args: { ...RoleResumedChangedPreview.args, phone: true },
+  globals: phone,
+};
 export const RemovalLoading: Story = {
   name: "A removal being checked",
   args: { state: "removal-loading", addressedUsername: "priya" },
