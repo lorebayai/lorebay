@@ -9,7 +9,7 @@ const statusLabels = {
   failed: { object: "agent", state: "failed", label: "Failed" },
   quiet: { object: "agent", state: "quiet", label: "Quiet" },
   waiting_on: { object: "agent", state: "waiting", label: "Waiting" },
-  blocked: { object: "agent", state: "blocked", label: "Blocked" },
+  blocked: { object: "agent", state: "blocked", label: "Blocked by a task" },
   working: { object: "agent", state: "working", label: "Working" },
   idle: { object: "agent", state: "idle", label: "Idle" },
 } as const satisfies Record<string, StatusLabelValue & { label: string }>;

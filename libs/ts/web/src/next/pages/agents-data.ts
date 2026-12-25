@@ -358,7 +358,7 @@ const registryStatusLabels: Record<AgentStatusCode, string> = {
   failed: "Failed",
   quiet: "Quiet",
   waiting_on: "Waiting",
-  blocked: "Blocked",
+  blocked: "Blocked by a task",
   working: "Working",
   idle: "Idle",
 };
