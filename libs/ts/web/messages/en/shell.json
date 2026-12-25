@@ -81,6 +81,16 @@
     "newResults": "New results",
     "waitingAndNew": "Waiting on you, and new results"
   },
+  "feed": {
+    "title": "Feed",
+    "loading": "Loading Feed"
+  },
+  "home": {
+    "title": "Home",
+    "loading": "Loading Home",
+    "loadFailed": "Home couldn’t load.",
+    "tooMany": "Home holds at most {limit} widgets. Remove some, then save."
+  },
   "stateView": {
     "offline": "You’re offline. Your last view is shown here.",
     "away": "{brand} is away for a moment.",

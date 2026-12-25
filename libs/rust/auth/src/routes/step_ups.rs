@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::read_namespace;
-use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, WriteOutcome, malformed};
+use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, WriteOutcome, malformed, present};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,6 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::present_field;
 use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::caller::VerifiedCaller;
@@ -28,19 +27,19 @@ use crate::problem::{
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct CreateStepUpRequest {
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String)]
     request: Option<Value>,
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String)]
     decision: Option<Value>,
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String)]
     proposal: Option<Value>,
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, min_length = 1, max_length = 256)]
     hash: Option<Value>,
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     password: Option<Secret<Value>>,
 }

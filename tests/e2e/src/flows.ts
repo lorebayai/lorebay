@@ -140,7 +140,14 @@ export async function needsWithRefusals(
   if (missing.includes("surface.mcp")) {
     await test.step("the unreleased MCP surface refuses a call", async () => {
       const { slug } = refusalOrg(org, "surface.mcp");
-      expect((await fetch(at(mcp, slug), post)).status).toBe(501);
+      expect(
+        (
+          await fetch(
+            at(mcp, `${slug}/00000000-0000-0000-0000-000000000000`),
+            post,
+          )
+        ).status,
+      ).toBe(501);
     });
   }
   if (missing.includes("surface.web_api")) {

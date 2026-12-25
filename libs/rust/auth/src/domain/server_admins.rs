@@ -242,10 +242,9 @@ async fn give_link(
     let outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {
-            let (id, code) =
-                give_account_link(state, write.transaction(), link, account_id).await?;
-            write.record_setup_link(org_tenant_id, id)?;
-            Ok::<_, anyhow::Error>(Some(code))
+            let given = give_account_link(state, write.transaction(), link, account_id).await?;
+            write.record_setup_link(org_tenant_id, given.id)?;
+            Ok::<_, anyhow::Error>(Some(given.code))
         })
         .await?;
     Ok(PreparedWrite::from(outcome))

@@ -360,7 +360,8 @@ async fn held_write_cases<'a>(
     let task = task_helpers::create(server, agent, "team", "Held claims").await;
     let code = device_sign_in::codes(server).await;
     let client = server.register_client("Held consent").await;
-    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team",server.mcp_resource)},"decision":"connect","posts":false});
+    let team_id = server.team_id().await;
+    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team/{team_id}",server.mcp_resource)},"decision":"connect","posts":false});
     let connection = api_helpers::decode_claims(agent["access_token"].as_str().unwrap())["sid"]
         .as_str()
         .unwrap()

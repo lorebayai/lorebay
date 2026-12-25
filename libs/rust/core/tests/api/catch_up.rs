@@ -930,9 +930,9 @@ async fn check_feed_pages(
     );
     assert_eq!(remote_card.lines[0].records[0].path, None);
     assert!(
-        remote_card.lines[0]
-            .text
-            .contains("Removed Knowledge entry")
+        remote_card.lines[0].text == "Wrote a removed Knowledge entry",
+        "{}",
+        remote_card.lines[0].text
     );
 }
 
@@ -984,15 +984,15 @@ async fn check_result_card(
     };
     let card = read().await;
     assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "person");
-    assert_eq!(card.lines[0].text, "task returned: v1 · Check the totals");
+    assert_eq!(card.lines[0].text, "Returned v1 · Check the totals");
     assert_eq!(card.lines[1].actor.as_ref().unwrap().kind, "agent");
     assert_eq!(card.lines[1].folded[0].changes, [delivered.id]);
     check_replaced_result(fixture, handler, task, delivered, &filters).await;
     remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
     let card = read().await;
     assert_eq!(card.count, 3);
-    assert_eq!(card.lines[0].text, "task returned: Removed");
-    assert_eq!(card.lines[1].text, "result delivered: Removed");
+    assert_eq!(card.lines[0].text, "Returned a removed result");
+    assert_eq!(card.lines[1].text, "Delivered a removed result");
     assert_review_request(fixture, filters, opened).await;
 }
 
@@ -1007,7 +1007,7 @@ async fn assert_review_request(fixture: &Fixture, filters: FeedFilters, opened: 
     )
     .await;
     assert_eq!(answers.items[0].lines[0].changes, [opened]);
-    assert_eq!(answers.items[0].lines[0].text, "request opened: result v1");
+    assert_eq!(answers.items[0].lines[0].text, "Asked for review of v1");
 }
 
 async fn index_result_request(
@@ -1099,7 +1099,7 @@ async fn check_replaced_result(
     let line = &page.items[0].lines[0];
     assert_eq!(
         line.text,
-        "result delivered: Removed · replaced an earlier version"
+        "Delivered a removed result · replaced an earlier version"
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));
@@ -1264,7 +1264,7 @@ async fn check_feed_identities(fixture: &Fixture, handler: &dyn LogHandler) {
     let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
     assert_eq!(
         read().await.items[0].lines[0].text,
-        "request opened: question · Blocking: Which route?"
+        "Asked “Which route?” · Blocking"
     );
     let sponsor = Uuid::parse_str(fixture.agent.person_id()).unwrap();
     remove_feed_words(fixture, &event, ScopeKind::Record, sponsor).await;
@@ -1392,7 +1392,7 @@ async fn check_knowledge_answer(fixture: &Fixture, handler: &dyn LogHandler) {
         },
     )
     .await;
-    assert_eq!(page.items[0].lines[0].text, "answer: Approved");
+    assert_eq!(page.items[0].lines[0].text, "Approved Reviewed entry");
 }
 
 fn refused_read(
@@ -1655,7 +1655,7 @@ async fn check_question_cards(
         page.items[0]
             .lines
             .iter()
-            .any(|line| line.text == "answer: Proceed")
+            .any(|line| line.text == "Answered “Which route?” · Proceed")
     );
     let denied = refused_read(fixture, "get_request", None);
     let page = read(&denied, filters.clone()).await;
@@ -3092,7 +3092,7 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
             .iter()
             .map(|c| c.lines[0].text.as_str())
             .collect();
-        assert_eq!(texts, ["answer: Confirmed", "answer: Not yet"]);
+        assert_eq!(texts, ["Confirmed Launch plan", "Not yet · Launch plan"]);
     })
     .await;
 }
@@ -3220,9 +3220,9 @@ async fn check_joined_agent_line(fixture: &Fixture) {
     let others = feed_texts(fixture, &fixture.person).await;
     let own = feed_texts(fixture, &sam).await;
 
-    let named = "member joined: sam's Harbor".to_owned();
+    let named = "sam's Harbor joined".to_owned();
     assert!(others.contains(&named), "{others:?}");
-    assert!(own.contains(&"member joined: Harbor".to_owned()), "{own:?}");
+    assert!(own.contains(&"Harbor joined".to_owned()), "{own:?}");
 }
 
 #[tokio::test]

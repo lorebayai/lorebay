@@ -6,14 +6,11 @@ use lorebay_core::{
     PersonalContextProposal, PersonalContextVendor, PersonalContextWriter,
     ProposePersonalContextResult, RemovedTextItem, RemovedTextKind, SetPersonalContextResult,
 };
-use lorebay_http::{ApiTime, WriteOutcome};
+use lorebay_http::{ApiTime, WriteOutcome, present};
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
-
-use crate::knowledge::present_string;
-use crate::person_requests::{present_bool, present_i64};
 
 #[derive(Deserialize, ToSchema)]
 pub(crate) struct SetRequest {
@@ -56,19 +53,19 @@ pub(crate) struct DecideRequest {
 pub(crate) struct ProposeKnowledgeRequest {
     #[serde(default)]
     pub(super) revision: Option<String>,
-    #[serde(default, deserialize_with = "present_i64")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     pub(super) first_line: Option<i64>,
-    #[serde(default, deserialize_with = "present_i64")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     pub(super) last_line: Option<i64>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     pub(super) path: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     pub(super) summary: Option<String>,
-    #[serde(default, deserialize_with = "present_bool")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     pub(super) confirm: Option<bool>,
 }

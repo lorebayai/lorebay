@@ -153,8 +153,12 @@ async fn sign_in_requests_give_the_redirect_address_in_the_servers_form() -> Res
         let client = auth_json(&auth, register, metadata, None, StatusCode::CREATED).await?;
         let client = client["client_id"].as_str().context("client id")?;
         let input = json!({"client_id": client, "redirect_uri": redirect, "response_type": "code",
-            "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
-            "resource": format!("{}/org-a", auth.bases.mcp.as_str().trim_end_matches('/'))});
+        "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
+        "resource": format!(
+            "{}/org-a/{}",
+            auth.bases.mcp.as_str().trim_end_matches('/'),
+            auth.org_tenant.get().context("missing org-a tenant")?
+        )});
         let first = read_sign_in_request(&auth, token(&browser)?, &input).await?;
         assert_eq!(first["tool"]["redirect_uri"], shown);
         let name = json!("Workbench");

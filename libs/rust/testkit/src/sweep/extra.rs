@@ -19,7 +19,7 @@ pub async fn consent(
     let foreign_client = register(server).await?;
     let input = json!({"client_id":client, "redirect_uri":REDIRECT, "response_type":"code",
         "code_challenge":CHALLENGE, "code_challenge_method":"S256",
-        "resource":format!("{}/{}", server.mcp, fixture.personal_a.slug)});
+        "resource":format!("{}/{}/{}", server.mcp, fixture.personal_a.slug, fixture.personal_a.id)});
     let url = consent_url(server, &input)?;
     let own = server
         .client
@@ -153,10 +153,10 @@ pub async fn metadata(
             format!("{api_origin}/.well-known/oauth-authorization-server{api_path}"),
         ),
         (
-            format!("/.well-known/oauth-protected-resource{mcp_path}/{{namespace}}"),
+            format!("/.well-known/oauth-protected-resource{mcp_path}/{{namespace}}/{{id}}"),
             format!(
-                "{mcp_origin}/.well-known/oauth-protected-resource{mcp_path}/{}",
-                namespace.slug
+                "{mcp_origin}/.well-known/oauth-protected-resource{mcp_path}/{}/{}",
+                namespace.slug, namespace.id
             ),
         ),
     ] {

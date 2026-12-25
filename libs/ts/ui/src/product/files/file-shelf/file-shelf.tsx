@@ -31,7 +31,7 @@ import { LtrValue } from "../../../primitives/ltr-value";
 export type FileShelfItem = {
   id: string;
   title: string;
-  preview: FileThumbnailPreview;
+  preview?: FileThumbnailPreview;
   author?: ReactNode;
   state?: string;
   stateTone?: FileStatusTone;
@@ -133,39 +133,40 @@ export function FileShelf({
         ) => {
           const words = `${shelfId}-${String(index)}`;
           const [middle, back] = stack?.behind ?? [];
-          const cover = stack ? (
-            <span className={css.cover} data-stacked="">
-              {back && (
-                <span
-                  className={cx(css.stackLayer, css.stackBack)}
-                  aria-hidden="true"
-                >
-                  <FileThumbnail preview={back} fit="wide" />
+          const cover =
+            stack && preview ? (
+              <span className={css.cover} data-stacked="">
+                {back && (
+                  <span
+                    className={cx(css.stackLayer, css.stackBack)}
+                    aria-hidden="true"
+                  >
+                    <FileThumbnail preview={back} fit="wide" />
+                  </span>
+                )}
+                {middle && (
+                  <span
+                    className={cx(css.stackLayer, css.stackMiddle)}
+                    aria-hidden="true"
+                  >
+                    <FileThumbnail preview={middle} fit="wide" />
+                  </span>
+                )}
+                <FileThumbnail
+                  className={css.stackTop}
+                  preview={preview}
+                  fit="wide"
+                  draft={draft}
+                />
+                <span className={css.count}>
+                  <LtrValue>+{format.number(stack.more)}</LtrValue>
                 </span>
-              )}
-              {middle && (
-                <span
-                  className={cx(css.stackLayer, css.stackMiddle)}
-                  aria-hidden="true"
-                >
-                  <FileThumbnail preview={middle} fit="wide" />
-                </span>
-              )}
-              <FileThumbnail
-                className={css.stackTop}
-                preview={preview}
-                fit="wide"
-                draft={draft}
-              />
-              <span className={css.count}>
-                <LtrValue>+{format.number(stack.more)}</LtrValue>
               </span>
-            </span>
-          ) : (
-            <span className={css.cover}>
-              <FileThumbnail preview={preview} fit="wide" draft={draft} />
-            </span>
-          );
+            ) : preview ? (
+              <span className={css.cover}>
+                <FileThumbnail preview={preview} fit="wide" draft={draft} />
+              </span>
+            ) : null;
           const body = (
             <>
               {cover}

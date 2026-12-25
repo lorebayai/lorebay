@@ -1,7 +1,7 @@
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Server, mcp_path};
+use super::Server;
 
 pub const NEWEST_VERSION: &str = "2026-07-28";
 pub const VERSION_HEADER: &str = "mcp-protocol-version";
@@ -25,8 +25,29 @@ pub async fn mcp_call(server: &Server, method: &str, version: &str, token: &str)
     mcp_request(server, method, version, Some(token), None).await
 }
 
+pub async fn mcp_call_at(
+    server: &Server,
+    path: &str,
+    method: &str,
+    version: &str,
+    token: &str,
+) -> Response {
+    mcp_request_at((server, path), method, version, Some(token), None).await
+}
+
 pub async fn mcp_request(
     server: &Server,
+    method: &str,
+    version: &str,
+    token: Option<&str>,
+    uri: Option<&str>,
+) -> Response {
+    let path = server.mcp_path().await;
+    mcp_request_at((server, &path), method, version, token, uri).await
+}
+
+pub async fn mcp_request_at(
+    (server, path): (&Server, &str),
     method: &str,
     version: &str,
     token: Option<&str>,
@@ -35,7 +56,7 @@ pub async fn mcp_request(
     let mut body = request_body(method, version);
     let mut request = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!("http://{}{path}", server.address))
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
         .header("mcp-method", method);
@@ -54,7 +75,11 @@ pub async fn mcp_request(
 pub async fn notify_initialized(server: &Server, version: &str, token: &str) {
     let response = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
         .bearer_auth(token)
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
@@ -105,7 +130,14 @@ pub async fn invoke(
     arguments: Value,
     version: &str,
 ) -> Value {
-    invoke_at((server, &mcp_path()), tokens, name, arguments, version).await
+    invoke_at(
+        (server, &server.mcp_path().await),
+        tokens,
+        name,
+        arguments,
+        version,
+    )
+    .await
 }
 
 pub async fn invoke_at(
@@ -210,7 +242,7 @@ fn assert_attached_delivery(
 }
 
 pub async fn initialize(server: &Server, tokens: &Value, version: &str) {
-    let response = server.client.post(format!("http://{}{}", server.address, mcp_path()))
+    let response = server.client.post(format!("http://{}{}", server.address, server.mcp_path().await))
         .bearer_auth(tokens["access_token"].as_str().unwrap()).header("accept", ACCEPT_TYPES)
         .json(&json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
             "protocolVersion":version, "capabilities":{}, "clientInfo":{"name":"integration", "version":"1"}

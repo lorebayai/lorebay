@@ -1,3 +1,4 @@
+use lorebay_types::is_reserved;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -257,6 +258,17 @@ fn missing(store: &Store, need: String) -> Failure {
     };
     Failure::local(CLI_USAGE, format!("{need} {advice}"))
 }
+
+pub(crate) fn valid_username(value: &str) -> bool {
+    let edge = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    value.len() <= USERNAME_MAX_BYTES
+        && value.bytes().next().is_some_and(edge)
+        && value.bytes().next_back().is_some_and(edge)
+        && value.bytes().all(|byte| edge(byte) || byte == b'-')
+        && !is_reserved(value)
+}
+
+const USERNAME_MAX_BYTES: usize = 63;
 
 pub(crate) fn is_knowledge_key(entry: &str) -> bool {
     entry.strip_prefix("K-").is_some_and(|number| {

@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::TaskState;
 use super::comments::PersonRef;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
@@ -26,7 +27,11 @@ pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
 pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
-pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
+pub(in crate::domain) use plan::{
+    current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
+};
+pub use plan::{read_plan_revision, revise_plan};
+pub use pursuit::{PursuitTarget, pursue_goal, read_pursuit, release_goal};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
@@ -46,6 +51,8 @@ mod health;
 mod health_job;
 mod input;
 mod not_me;
+mod plan;
+mod plan_input;
 mod pursuit;
 mod read;
 mod rounds;
@@ -317,6 +324,10 @@ pub struct RecordedFinding {
 pub struct NewRound {
     /// One line on what this round did, at most 200 characters.
     pub headline: String,
+    /// Optional one-line read-back of the goal's plan after a handover.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub plan_read_back: Option<String>,
     /// Decisions made during this round.
     #[builder(default = Vec::new())]
     #[serde(default)]
@@ -379,6 +390,243 @@ pub struct RecordedRound {
     pub number: i64,
     /// Each finding recorded in this round, in input order.
     pub findings: Vec<RecordedFinding>,
+}
+
+/// A full plan revision submitted by the pursuing agent.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewPlanRevision {
+    /// The current plan revision number, or 0 for a first plan.
+    pub base: i64,
+    /// One line on why this plan was made or changed.
+    pub reason: String,
+    /// Optional round cap, 1 or more.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub round_cap: Option<i64>,
+    /// Ordered milestones, up to 50 unless the server sets a lower number.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub milestones: Vec<NewPlanMilestone>,
+    /// Ordered plan items, up to 200 unless the server sets a lower number.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub items: Vec<NewPlanItem>,
+}
+
+/// One milestone in a plan revision.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewPlanMilestone {
+    /// An existing `M<n>` milestone key, or omitted for a new milestone.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub key: Option<String>,
+    /// One-line name of the milestone.
+    pub name: String,
+    /// Checks in the goal's current terms this milestone groups.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub serves: Vec<String>,
+}
+
+/// One item in a plan revision, naming an existing task or creating a new Planned task.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewPlanItem {
+    /// Existing task key or ID under this goal; omit to create a new Planned task.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub task: Option<String>,
+    /// One-line title for a new task; refused on an existing task.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub title: Option<String>,
+    /// One-line brief, at most 4,000 characters.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub brief: Option<String>,
+    /// Blockers on a new item, by task key/ID or `#<n>` for an earlier item.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub blocked_by: Vec<String>,
+    /// Checks in the goal's current terms this item serves.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub serves: Vec<String>,
+    /// Checks in the goal's current terms this item verifies.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub verifies: Vec<String>,
+    /// Earlier task in this space that a new repair item follows up.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub follows_up: Option<String>,
+    /// Active space member this item is for.
+    #[builder(default = None)]
+    #[serde(default, rename = "for")]
+    pub for_person: Option<String>,
+    /// Milestone key `M<n>` or `#<n>` in this revision's milestones.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub milestone: Option<String>,
+}
+
+/// A check reference inside a plan.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPlanCheckRef {
+    /// The check's stable identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The goal-local C key.
+    pub key: String,
+}
+
+/// A task summary inside a plan revision answer.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPlanTaskRef {
+    /// The public task ID.
+    pub task_id: String,
+    /// The space-local T key.
+    pub key: String,
+    /// The task's title.
+    pub title: String,
+}
+
+/// One milestone in a recorded goal plan.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPlanMilestone {
+    /// The milestone number within the goal.
+    pub number: i64,
+    /// The milestone key, such as `M1`.
+    pub key: String,
+    /// The milestone's name.
+    pub name: String,
+    /// Checks grouped under this milestone.
+    pub serves: Vec<GoalPlanCheckRef>,
+}
+
+/// One item in a recorded goal plan.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPlanItem {
+    /// The public task ID.
+    pub task_id: String,
+    /// The space-local T key.
+    pub key: String,
+    /// The task's title.
+    pub title: String,
+    /// The task's brief, or the brief stored on the plan item.
+    #[schema(required = true)]
+    pub brief: Option<String>,
+    /// Milestone key `M<n>` when grouped under one, or null.
+    #[schema(required = true)]
+    pub milestone: Option<String>,
+    /// Who the plan item is for.
+    #[serde(rename = "for")]
+    pub for_person: PersonRef,
+    /// Earlier task this repair item follows up, or null.
+    #[schema(required = true)]
+    pub follows_up: Option<GoalPlanTaskRef>,
+    /// Origin text such as `from T-58`, or null.
+    #[schema(required = true)]
+    pub follows_up_words: Option<String>,
+    /// The agent that planned this item.
+    pub planned_by: GoalAgent,
+    /// The person on whose behalf the planning agent acts.
+    pub planned_by_sponsor: PersonRef,
+    /// Attribution words such as `Planned by Quill`.
+    pub planned_by_words: String,
+    /// Checks this item serves.
+    pub serves: Vec<GoalPlanCheckRef>,
+    /// Checks this item verifies.
+    pub verifies: Vec<GoalPlanCheckRef>,
+    /// Whether this item counts as done in the plan.
+    pub done: bool,
+    /// The task's current state.
+    pub state: TaskState,
+    /// Display words for the item in the plan.
+    pub words: String,
+}
+
+/// The current plan of a goal.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalPlan {
+    /// The stable identifier of this revision.
+    #[schema(value_type = String, format = "uuid")]
+    pub id: Uuid,
+    /// The plan revision number, numbered from 1.
+    pub number: i64,
+    /// The base plan revision number this revision replaced.
+    pub base: i64,
+    /// Why this plan revision was made.
+    pub reason: String,
+    /// The stated round cap, or null when omitted.
+    #[schema(required = true)]
+    pub round_cap: Option<i64>,
+    /// Milestones in revision order.
+    pub milestones: Vec<GoalPlanMilestone>,
+    /// Items in revision order.
+    pub items: Vec<GoalPlanItem>,
+    /// Count of items currently done.
+    pub done_count: usize,
+    /// Total count of items in this revision.
+    pub total_count: usize,
+    /// Count of items added since rev 1.
+    pub discovered_count: usize,
+    /// Progress line such as `Plan rev 4 · 8 of 14 items done · 5 discovered since rev 1`.
+    pub progress_words: String,
+}
+
+/// Difference between a plan revision and its base.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PlanRevisionDiff {
+    /// Items added relative to the base revision.
+    pub added: usize,
+    /// Items moved across milestones or order relative to the base revision.
+    pub moved: usize,
+    /// Items dropped from the base revision.
+    pub dropped: usize,
+    /// Summary words such as `+1 · 1 moved · 1 dropped`.
+    pub words: String,
+}
+
+/// The answer to `revise_plan`.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordedPlanRevision {
+    /// The recorded plan revision.
+    pub plan: GoalPlan,
+    /// Tasks newly created in this revision.
+    pub created: Vec<GoalPlanTaskRef>,
+    /// Planned tasks canceled by dropping them in this revision.
+    pub canceled: Vec<GoalPlanTaskRef>,
+    /// Working or waiting tasks left out and flagged in this revision.
+    pub flagged: Vec<GoalPlanTaskRef>,
+    /// Difference against the base revision.
+    pub diff: PlanRevisionDiff,
+    /// Summary sentence for this revision.
+    pub say: String,
+}
+
+/// The answer to `pursue_goal`, carrying the goal, its plan and any handover instruction.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PursuedGoal {
+    /// The goal record as it stands now.
+    #[serde(flatten)]
+    pub goal: Goal,
+    /// The goal's current plan, or null while none exists.
+    #[schema(required = true)]
+    pub plan: Option<GoalPlan>,
+    /// Handover read-back instruction when taking over with a plan, or null.
+    #[schema(required = true)]
+    pub say: Option<String>,
 }
 
 /// A finding author and sponsor.
@@ -1189,6 +1437,12 @@ pub enum GoalError {
     NotReady(String),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
+    #[error("{}", self.message().english())]
+    PlanChanged {
+        goal: String,
+        current: i64,
+        given: i64,
+    },
     #[error("{0}")]
     Pursued(String),
     #[error("{}", self.message().english())]
@@ -1273,6 +1527,11 @@ impl GoalError {
             | Self::RoleHeld(_)
             | Self::RoleNotAllowed(_) => self.to_string().into(),
             Self::NotTargetCheck { check } => not_target_msg(*check),
+            Self::PlanChanged {
+                goal,
+                current,
+                given,
+            } => plan_changed_msg(goal, *current, *given),
             Self::ReadingUnit {
                 check,
                 given,
@@ -1435,6 +1694,16 @@ fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
     message!(
         messages,
         "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
+}
+
+fn plan_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-plan-changed",
         goal = MessageValue::Text(goal.to_owned()),
         current = MessageValue::Count(current),
         given = MessageValue::Count(given)

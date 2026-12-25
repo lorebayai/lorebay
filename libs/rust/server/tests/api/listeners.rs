@@ -771,6 +771,7 @@ async fn assert_unassigned_missing(address: SocketAddr) {
         ("POST", "/oauth/token"),
         ("GET", "/.well-known/oauth-authorization-server"),
         ("POST", "/mcp/team"),
+        ("POST", "/mcp/team/00000000-0000-7000-8000-000000000001"),
         ("GET", "/oauth/authorize"),
     ] {
         assert_not_found(address, method, path).await;

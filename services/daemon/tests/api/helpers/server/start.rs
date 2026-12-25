@@ -274,7 +274,10 @@ impl FixtureHost for DaemonHost {
                         .server
                         .register_client(&format!("sweep-{}", Uuid::now_v7()))
                         .await;
-                    let resource = format!("{}/{}", self.server.mcp_resource, namespace.slug);
+                    let resource = format!(
+                        "{}/{}/{}",
+                        self.server.mcp_resource, namespace.slug, namespace.id
+                    );
                     let code = self
                         .server
                         .approve_code_for(&client, &person.browser.bearer, Some(&resource))

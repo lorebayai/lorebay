@@ -643,12 +643,15 @@ fn oauth(state: &AppState) -> Router<AppState> {
     )
 }
 fn transport(state: &AppState) -> Router<AppState> {
-    apply_deadlines(gate(
-        lorebay_mcp::transport_routes(),
-        state,
-        MCP_SURFACE,
-        Some(MCP_SURFACE),
-    ))
+    apply_deadlines(
+        gate(
+            lorebay_mcp::transport_routes(),
+            state,
+            MCP_SURFACE,
+            Some(MCP_SURFACE),
+        )
+        .merge(lorebay_mcp::slug_routes()),
+    )
 }
 
 fn private_headers(router: Router) -> Router {

@@ -18,6 +18,8 @@ pub struct Model {
     pub text: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub if_happens: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text_folded: Option<String>,
     pub passage_file_id: Option<Uuid>,
     pub passage_version: Option<i64>,
     pub passage_start: Option<i64>,

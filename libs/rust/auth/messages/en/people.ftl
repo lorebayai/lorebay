@@ -1,4 +1,4 @@
-# People and setup-link refusals lorebay-auth words.
+# People and setup-link refusals and notices lorebay-auth words.
 
 auth-access-role-not-allowed-add = Only admins of { $tenant_name } can add people.
 auth-access-role-not-allowed-change = Only { $tenant_name }'s admins change its people.
@@ -46,3 +46,4 @@ setup-link-ended-link = This setup link was used or has expired. Ask for a new o
 setup-link-not-offered = { $org }'s people come from its Users file, so Lorebay gives no setup links here.
     .title = Setup links not offered
 setup-link-not-offered-server = This server's people come from its Users file, so Lorebay gives no setup links here.
+setup-link-not-shown-again = The setup link for { $username } can't be shown again, so make another.
