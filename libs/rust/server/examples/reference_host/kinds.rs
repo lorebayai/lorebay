@@ -3,8 +3,20 @@ use lorebay_core::{
     HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, Refusal, RequestForm, RouteAsk,
     Write,
 };
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
+
+mod messages {
+    use lorebay_messages::{Catalog, File};
+
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "decisions",
+        "ref-decision-approve = Approve\nref-decision-decline = Decline\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
 
 pub struct VendorCheck;
 
@@ -19,12 +31,12 @@ impl HostRequestKind for VendorCheck {
         vec![
             KindDecision {
                 operation: KindOperation::Approve,
-                label: "Approve".into(),
+                label: message!(messages, "ref-decision-approve"),
                 required_parts: Vec::new(),
             },
             KindDecision {
                 operation: KindOperation::Decline,
-                label: "Decline".into(),
+                label: message!(messages, "ref-decision-decline"),
                 required_parts: Vec::new(),
             },
         ]

@@ -935,7 +935,7 @@ impl FeedAccess<'_> {
         let task = task_in_space(handle, self.caller, &space_id.to_string(), key)
             .await
             .map_err(task_error)?;
-        if matches!(handle, OperationHandle::Write(_))
+        if matches!(handle, OperationHandle::Write(..))
             && TaskRepository::builder()
                 .connection(self.tx)
                 .build()

@@ -48,7 +48,8 @@
     "tryAgain": "Try again",
     "dismiss": "Dismiss",
     "noMatches": "No matches",
-    "clear": "Clear"
+    "clear": "Clear",
+    "deleted": "<v>{name}</v> is deleted."
   },
   "dialogParts": {
     "noMatches": "No matches",

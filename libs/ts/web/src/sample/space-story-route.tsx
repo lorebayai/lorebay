@@ -2272,7 +2272,13 @@ function linkedRequestAssignments(
           outcome,
         );
         history.push(
-          outcome ? activity : { ...activity, state: `Waiting on ${assigned}` },
+          outcome
+            ? activity
+            : {
+                ...activity,
+                waiting: undefined,
+                state: `Waiting on ${assigned}`,
+              },
         );
       }
       if (!own && record !== addressed && !former) return [];
@@ -2295,6 +2301,7 @@ function linkedRequestAssignments(
     if (!own && writable && lead && !outcome) {
       addressedActivity = {
         ...requestActivity(queuedRequest(addressed, assigned)),
+        waiting: undefined,
         state: `Waiting on ${assigned}`,
       };
     }

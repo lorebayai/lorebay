@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -195,6 +197,8 @@ function LinkCard({
   webBase: string;
   submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const check = record.check;
   const onNavigate = navigation.onNavigate ?? navigate;
   const canWrite =
@@ -252,8 +256,8 @@ function LinkCard({
     value: string;
   }>();
   const sampleText = record.sampleCopy.join("\n");
-  const [reportStatus, setReportStatus] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
+  const [reportStatus, setReportStatus] = useState<"reported" | "withdrew">();
+  const [copyStatus, setCopyStatus] = useState(false);
   const reported = record.reporters.includes(viewer);
   const size = phone ? "touch" : "lg";
   const actionSize = phone ? "page-action" : size;
@@ -261,7 +265,11 @@ function LinkCard({
   const moreButton = useRef<HTMLButtonElement>(null);
   const withPinOrigin = usePinUndoOrigin(moreButton);
   const moreTrigger = (
-    <IconButton ref={moreButton} icon={Ellipsis} label="More link actions" />
+    <IconButton
+      ref={moreButton}
+      icon={Ellipsis}
+      label={t("web.files.linkCard.moreLinkActions")}
+    />
   );
 
   function copyLink() {
@@ -269,12 +277,12 @@ function LinkCard({
     void copyText(href).then(
       () => {
         setManualCopy(false);
-        setCopyStatus("Link copied");
+        setCopyStatus(true);
       },
       () => {
         setManualLinkAttempt((attempt) => attempt + 1);
         setManualCopy(true);
-        setCopyStatus("");
+        setCopyStatus(false);
       },
     );
   }
@@ -287,8 +295,10 @@ function LinkCard({
       trailingIcon={ExternalLink}
       render={<a href={href} target="_blank" rel="noopener noreferrer" />}
     >
-      {record.source ? `Open in ${record.source}` : "Open link"}
-      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+      {record.source
+        ? t("web.files.linkCard.openIn", { source: record.source })
+        : t("web.files.linkCard.openLink")}
+      <VisuallyHidden> {t("web.files.linkCard.opensNewTab")}</VisuallyHidden>
     </Button>
   );
   const report = mayReport && !offline && (
@@ -312,15 +322,13 @@ function LinkCard({
               message: result.message,
             };
           if (result) return { kind: result.kind, message: result.message };
-          setReportStatus(
-            reported
-              ? "Withdrew your report."
-              : `Reported that you can’t open ${record.title}. ${String(record.sponsor.split(" ")[0])} is told.`,
-          );
+          setReportStatus(reported ? "withdrew" : "reported");
         });
       }}
     >
-      {reported ? "Withdraw my report" : "I can't open this"}
+      {reported
+        ? t("web.files.linkCard.withdrawReport")
+        : t("web.files.linkCard.cantOpen")}
     </Button>
   );
   const changePin = pinMore?.onTargetChange;
@@ -337,7 +345,7 @@ function LinkCard({
       actions={
         href ? (
           <PhoneSheetAction icon={Copy} onClick={copyLink}>
-            Copy link
+            {t("web.files.linkCard.copyLink")}
           </PhoneSheetAction>
         ) : null
       }
@@ -345,9 +353,9 @@ function LinkCard({
   ) : href ? (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger render={moreTrigger} />
-      <MenuContent aria-label="Link actions">
+      <MenuContent aria-label={t("web.files.linkCard.linkActions")}>
         <MenuItem value="copy" onSelect={copyLink}>
-          Copy link
+          {t("web.files.linkCard.copyLink")}
         </MenuItem>
       </MenuContent>
     </Menu>
@@ -403,7 +411,7 @@ function LinkCard({
               onClick={fileContext?.onBack}
             >
               {fileContext
-                ? (fileContext.backLabel ?? "Back to Files")
+                ? (fileContext.backLabel ?? t("web.files.linkCard.backToFiles"))
                 : record.task.title}
             </Button>
           )}
@@ -412,12 +420,14 @@ function LinkCard({
           )}
         </div>
       )}
-      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {copyStatus ? t("web.files.linkCard.linkCopied") : ""}
+      </VisuallyHidden>
       {href && manualCopy && (
         <ManualCopy
           key={manualLinkAttempt}
           value={href}
-          label="Recorded link to copy by hand"
+          label={t("web.files.linkCard.manualCopyLabel")}
         />
       )}
       {isReleased("previews", navigation.released) && fileContext?.preview && (
@@ -428,11 +438,14 @@ function LinkCard({
           {record.source && <strong>{record.source}</strong>}
           {record.access && <span>{record.access}</span>}
           <CapabilityLine cause="unsupported">
-            Lorebay does not preview links.
+            {t("web.files.linkCard.noPreview", { brand: t("brand") })}
           </CapabilityLine>
         </Card>
       )}
-      <Tray className={css.link} aria-label="Recorded link">
+      <Tray
+        className={css.link}
+        aria-label={t("web.files.linkCard.recordedLink")}
+      >
         <TrayHeader
           mark={<LinkGlyph href={record.href} />}
           heading={
@@ -456,20 +469,29 @@ function LinkCard({
         <Card>
           <dl className={css.linkFacts}>
             <div>
-              <dt>Recorded by</dt>
+              <dt>{t("web.files.linkCard.recordedBy")}</dt>
               <dd className={css.recordedBy}>
                 <Agent {...record.author} small label />
                 <span className={css.identity}>
                   <Face name={record.sponsor} size="sm" />
                   <span>
-                    for {record.sponsor} {keepTogether(`on ${record.date}`)}
+                    {t.rich("web.files.linkCard.forSponsorOnDate", {
+                      sponsor: record.sponsor,
+                      date: keepTogether(record.date),
+                      v: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
                   </span>
                 </span>
               </dd>
             </div>
             {record.summary && (
               <div>
-                <dt>{record.author.name}’s summary</dt>
+                <dt>
+                  {t.rich("web.files.linkCard.agentSummary", {
+                    name: record.author.name,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </dt>
                 <dd>
                   <blockquote>
                     “<bdi>{record.summary}</bdi>”
@@ -481,10 +503,10 @@ function LinkCard({
               record.versionLabel ||
               record.sampleCopy.length > 0) && (
               <div>
-                <dt>Version</dt>
+                <dt>{t("web.files.linkCard.version")}</dt>
                 <dd>
                   {record.live ? (
-                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
+                    <span>{t("web.files.linkCard.liveLink")}</span>
                   ) : record.versionLabel ? (
                     <span>{record.versionLabel}</span>
                   ) : null}
@@ -496,7 +518,7 @@ function LinkCard({
                         setShowCopy(true);
                       }}
                     >
-                      Copy as of {record.date}
+                      {t("web.files.linkCard.copyAsOf", { date: record.date })}
                       <Icon icon={ChevronRight} />
                     </Link>
                   )}
@@ -505,7 +527,7 @@ function LinkCard({
             )}
             {record.status && (
               <div>
-                <dt>Status</dt>
+                <dt>{t("web.files.linkCard.status")}</dt>
                 <dd>
                   {record.status}
                   {record.statusAge && (
@@ -516,31 +538,31 @@ function LinkCard({
             )}
             {record.access && (
               <div>
-                <dt>Who can open it</dt>
+                <dt>{t("web.files.linkCard.access")}</dt>
                 <dd>{record.access}</dd>
               </div>
             )}
             {fileContext?.role && (
               <div>
-                <dt>Role</dt>
+                <dt>{t("web.files.linkCard.role")}</dt>
                 <dd>{fileContext.role}</dd>
               </div>
             )}
             {fileContext?.goal && (
               <div>
-                <dt>Goal</dt>
+                <dt>{t("web.files.linkCard.goal")}</dt>
                 <dd>{asLink(goalHref, fileContext.goal.title)}</dd>
               </div>
             )}
             {fileContext && (
               <div>
-                <dt>Task</dt>
+                <dt>{t("web.files.linkCard.task")}</dt>
                 <dd>{asLink(taskHref, record.task.title)}</dd>
               </div>
             )}
             {fileContext && fileContext.versions.length > 0 && (
               <div>
-                <dt>Versions</dt>
+                <dt>{t("web.files.linkCard.versions")}</dt>
                 <dd>
                   {fileContext.versions.map(({ number, label, onOpen }) => (
                     <Button
@@ -557,12 +579,21 @@ function LinkCard({
             )}
             {check && (
               <div>
-                <dt>Backs</dt>
+                <dt>{t("web.files.linkCard.backs")}</dt>
                 <dd>{asLink(checkHref, check.title)}</dd>
               </div>
             )}
           </dl>
-          <VisuallyHidden role="status">{reportStatus}</VisuallyHidden>
+          <VisuallyHidden role="status">
+            {reportStatus === "withdrew"
+              ? t("web.files.linkCard.withdrewReport")
+              : reportStatus === "reported"
+                ? t("web.files.linkCard.reportedAnnouncement", {
+                    title: `\u2068${record.title}\u2069`,
+                    person: `\u2068${String(record.sponsor.split(" ")[0])}\u2069`,
+                  })
+                : ""}
+          </VisuallyHidden>
           <OutcomeLine outcome={submission.outcome} />
           {record.reporters.length > 0 && (
             <div className={css.linkReports}>
@@ -572,18 +603,27 @@ function LinkCard({
                 ))}
               </div>
               <p>
-                {new Intl.ListFormat("en-US").format(
-                  record.reporters.map((name) => name.split(" ")[0] ?? name),
-                )}{" "}
-                can’t open this · {record.reportedOn ?? "today"}
+                {t.rich("web.files.linkCard.cantOpenNotice", {
+                  reporters: () =>
+                    format.list(
+                      record.reporters.map((name) => (
+                        <bdi key={name}>{name.split(" ")[0] ?? name}</bdi>
+                      )),
+                      "and",
+                    ),
+                  when: record.reportedOn ?? t("web.files.linkCard.today"),
+                })}
               </p>
             </div>
           )}
           {!fileContext?.preview && (
             <CapabilityLine cause="unsupported" className={css.linkLocation}>
               {record.source
-                ? `Lives in ${record.source}. Lorebay does not preview it.`
-                : "Lorebay does not preview links."}
+                ? t("web.files.linkCard.livesIn", {
+                    source: record.source,
+                    brand: t("brand"),
+                  })
+                : t("web.files.linkCard.noPreview", { brand: t("brand") })}
             </CapabilityLine>
           )}
           {!phone && (
@@ -607,7 +647,7 @@ function LinkCard({
           phone={phone}
           scrollBody
           title={record.title}
-          description={`Copy as of ${record.date}`}
+          description={t("web.files.linkCard.copyAsOf", { date: record.date })}
           onClose={() => {
             setShowCopy(false);
             setManualText(undefined);
@@ -617,8 +657,8 @@ function LinkCard({
               <CopyButton
                 size={size}
                 text={sampleText}
-                label="Copy text"
-                failedLabel="Try again"
+                label={t("web.files.linkCard.copyText")}
+                failedLabel={t("web.files.linkCard.tryAgain")}
                 failureAnnouncement=""
                 onResult={(result) => {
                   if (result === "failed")
@@ -641,7 +681,7 @@ function LinkCard({
                   setManualText(undefined);
                 }}
               >
-                Done
+                {t("web.files.linkCard.done")}
               </Button>
             </>
           }
@@ -652,7 +692,7 @@ function LinkCard({
               <ManualCopy
                 key={manualTextAttempt}
                 value={manualText.value}
-                label="Recorded text to copy by hand"
+                label={t("web.files.linkCard.manualTextLabel")}
               />
             )}
           <ul className={css.deleteFacts}>

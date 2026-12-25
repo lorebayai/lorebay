@@ -1,9 +1,12 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { Seal } from "@lorebay/ui/seal";
+import { useTranslations } from "#translator";
 import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
+  AccountFocused,
   AccountLink,
   AccountPasswordField,
   useRefusablePassword,
@@ -86,6 +89,10 @@ export type SignInViewProps = {
   entry?: AccountEntry;
   /** An export asked for this sign-in: a fresh one, or one to download it. */
   forExport?: "again" | "download";
+  /** An action asked for a fresh sign-in. */
+  fresh?: boolean;
+  /** The browser's sign-in ended before arriving here. */
+  ended?: boolean;
   providers: readonly AccountProvider[];
   methods: AccountMethods;
   /** The account store takes no username with a password. */
@@ -120,15 +127,21 @@ export type SignInViewProps = {
 function signInTitle(
   entry: AccountEntry | undefined,
   forExport: SignInViewProps["forExport"],
+  fresh: boolean | undefined,
+  ended: boolean,
 ): string {
   if (forExport === "again") return "Sign in again to export";
   if (forExport === "download") return "Sign in to download this export";
+  if (fresh) return "Sign in again to do this.";
+  if (ended) return "Sign in to Lorebay";
   return entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay";
 }
 
 export function SignInView({
   entry,
   forExport,
+  fresh,
+  ended = false,
   providers,
   methods,
   emailOnly,
@@ -214,7 +227,12 @@ export function SignInView({
 
   return (
     <AccountAuthPanel
-      title={signInTitle(entry, forExport)}
+      title={signInTitle(
+        entry,
+        forExport,
+        fresh,
+        ended || refusal?.kind === "ended",
+      )}
       notice={refusalNotice ?? notice}
       noticeBeforeProviders={
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
@@ -313,5 +331,44 @@ export function SignInView({
       )}
       {challengeField}
     </AccountAuthPanel>
+  );
+}
+
+export type DownloadStartedViewProps = {
+  downloadHref: string;
+  continueHref: string;
+};
+
+export function DownloadStartedView({
+  downloadHref,
+  continueHref,
+}: DownloadStartedViewProps) {
+  const t = useTranslations();
+  return (
+    <AccountFocused
+      appearance="outcome"
+      title={t("web.account.downloadStarted.title")}
+      trust={<Seal pose="approved" size="moment" />}
+      actionLayout="stack"
+      description={t("web.account.downloadStarted.description")}
+      primaryAction={
+        <Button
+          size="page-action"
+          variant="primary"
+          render={<a href={continueHref} />}
+        >
+          {t("web.account.downloadStarted.continue", { brand: t("brand") })}
+        </Button>
+      }
+      secondaryAction={
+        <Button
+          size="page-action"
+          variant="ghost"
+          render={<a href={downloadHref} />}
+        >
+          {t("web.account.downloadStarted.again")}
+        </Button>
+      }
+    />
   );
 }

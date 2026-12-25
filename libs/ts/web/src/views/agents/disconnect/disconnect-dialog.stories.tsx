@@ -73,6 +73,27 @@ export const DisconnectAllPhone: Story = {
   name: "Disconnect all on a phone",
 };
 
+export const DisconnectPrivateGoal: Story = {
+  ...story("disconnect-private-goal"),
+  name: "Disconnect with a goal in a private space",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const heading = await page.findByText("What stops", { exact: true });
+    const goal = await page.findByText(
+      "1 goal in a private space loses its agent.",
+    );
+    await waitFor(async () => {
+      await expect(heading).toBeVisible();
+      await expect(goal).toBeVisible();
+    });
+  },
+};
+
+export const DisconnectPrivateGoalPhone: Story = {
+  ...story("disconnect-private-goal", true),
+  name: "Disconnect with a goal in a private space on a phone",
+};
+
 export const StopPromptCopyRefused: Story = {
   ...DisconnectAnAgent,
   name: "Disconnect stop prompt copy refused",

@@ -117,5 +117,6 @@ export function relayedAnswerActivity() {
     now,
     true,
     resolutionOutcome(englishTranslator, row, reader.id),
+    englishTranslator,
   );
 }

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
 use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
@@ -34,7 +34,7 @@ use tokio::select;
 use tokio::time::{MissedTickBehavior, interval};
 use uuid::Uuid;
 use zip::write::{SimpleFileOptions, StreamWriter};
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, DateTime as ZipDateTime, ZipWriter};
 
 use super::ApprovalValue;
 use super::agent_file_stores::{content_bytes, version_location, version_scopes};
@@ -343,7 +343,14 @@ async fn write_archive(
     key: ScopeKey,
     (source, progress): (Source, Progress),
 ) -> Result<Option<u64>> {
-    let mut archive = Archive::start(context, streams, &attempt.location, key).await?;
+    let mut archive = Archive::start(
+        context,
+        streams,
+        &attempt.location,
+        key,
+        zip_time(attempt.row.started_at.with_timezone(&Utc)),
+    )
+    .await?;
     let upload = archive.parts.upload.clone();
     let result = async {
         populate(&mut archive, state, attempt, source, progress).await?;
@@ -701,6 +708,19 @@ struct Archive<'a> {
     zip: ZipWriter<StreamWriter<PartSink>>,
     sink: PartSink,
     parts: PartUpload<'a>,
+    modified: ZipDateTime,
+}
+
+fn zip_time(at: DateTime<Utc>) -> ZipDateTime {
+    ZipDateTime::from_date_and_time(
+        at.year().clamp(1980, 2107) as u16,
+        at.month() as u8,
+        at.day() as u8,
+        at.hour() as u8,
+        at.minute() as u8,
+        at.second() as u8,
+    )
+    .unwrap_or_default()
 }
 
 impl<'a> Archive<'a> {
@@ -709,6 +729,7 @@ impl<'a> Archive<'a> {
         streams: &'a FileStreams,
         location: &'a Location,
         key: ScopeKey,
+        modified: ZipDateTime,
     ) -> Result<Self> {
         let header = ObjectHeader::new()?;
         let upload = context
@@ -728,6 +749,7 @@ impl<'a> Archive<'a> {
                 receipts: Vec::new(),
                 offset: 0,
             },
+            modified,
         })
     }
 
@@ -736,7 +758,8 @@ impl<'a> Archive<'a> {
             path,
             SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Deflated)
-                .large_file(data.len() as u64 >= u64::from(u32::MAX)),
+                .large_file(data.len() as u64 >= u64::from(u32::MAX))
+                .last_modified_time(self.modified),
         )?;
         for chunk in data.chunks(64 * 1024) {
             self.zip.write_all(chunk)?;
@@ -752,7 +775,8 @@ impl<'a> Archive<'a> {
             path,
             SimpleFileOptions::default()
                 .compression_method(CompressionMethod::Stored)
-                .large_file(size >= u64::from(u32::MAX)),
+                .large_file(size >= u64::from(u32::MAX))
+                .last_modified_time(self.modified),
         )?;
         let mut remaining = size;
         while !self
@@ -896,6 +920,8 @@ struct ManifestItem {
     key: String,
     token: Option<String>,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     markdown_path: Option<String>,
@@ -1323,30 +1349,40 @@ async fn read_knowledge(
         .into_iter()
         .filter_map(|row| {
             row.content
-                .map(|content| (row.knowledge_id, (row.id, content)))
+                .map(|content| (row.knowledge_id, (row.id, content, row.summary)))
         })
         .collect::<HashMap<_, _>>();
-    let erased =
-        erased_export_ids(tx, ScopeKind::Version, versions.values().map(|(id, _)| *id)).await?;
+    let erased = erased_export_ids(
+        tx,
+        ScopeKind::Version,
+        versions.values().map(|(id, _, _)| *id),
+    )
+    .await?;
     let entries = rows
         .into_iter()
         .filter_map(|row| {
-            let (version, content) = versions.get(&row.id)?;
+            let (version, content, summary) = versions.get(&row.id)?;
             if erased.contains(version) {
                 return None;
             }
-            Some(knowledge_entry(&row, *version, content))
+            Some(knowledge_entry(&row, *version, content, summary.as_deref()))
         })
         .collect();
     Ok((entries, next))
 }
 
-fn knowledge_entry(row: &knowledge::Model, version: Uuid, content: &str) -> Entry {
-    let item = manifest_item(
+fn knowledge_entry(
+    row: &knowledge::Model,
+    version: Uuid,
+    content: &str,
+    summary: Option<&str>,
+) -> Entry {
+    let mut item = manifest_item(
         row.id,
         format_key(KeyKind::Knowledge, row.number),
         display_name_or_derived(&row.path, row.display_name.as_deref()),
     );
+    item.summary = summary.map(str::to_owned);
     let parts = once("knowledge")
         .chain(row.path.split('/'))
         .map(str::to_owned)
@@ -1694,6 +1730,7 @@ fn manifest_item(id: Uuid, key: String, title: String) -> ManifestItem {
         key,
         token: None,
         title,
+        summary: None,
         path: String::new(),
         markdown_path: None,
     }

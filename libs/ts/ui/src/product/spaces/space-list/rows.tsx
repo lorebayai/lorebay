@@ -98,11 +98,30 @@ export function Face({
   );
 }
 
+export function AgentName({
+  name,
+  harness,
+  children,
+}: {
+  name: string;
+  harness?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <span className={css.agentName}>
+      <bdi>{children ?? name}</bdi>
+      {harness && (
+        <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+      )}
+    </span>
+  );
+}
+
 export function Agent({
   name,
   label = false,
   small = false,
-  prefix,
+  labelContent,
   suffix,
   harness,
   tint,
@@ -110,7 +129,7 @@ export function Agent({
   name: string;
   label?: boolean;
   small?: boolean;
-  prefix?: ReactNode;
+  labelContent?: ReactNode;
   suffix?: ReactNode;
   harness?: string;
   tint?: 1 | 2 | 3;
@@ -145,22 +164,14 @@ export function Agent({
       </span>
       {label && (
         <span className={css.agentLabel}>
-          {prefix && <>{prefix} </>}
-          {small ? (
-            <span className={css.agentName}>
-              {name}
-              {harness && (
-                <HarnessLogo
-                  harness={harness}
-                  namedBy={name}
-                  presentation="nested"
-                />
-              )}
-            </span>
+          {labelContent !== undefined ? (
+            labelContent
           ) : (
-            name
+            <>
+              {small ? <AgentName name={name} harness={harness} /> : name}
+              {suffix && <> {suffix}</>}
+            </>
           )}
-          {suffix && <> {suffix}</>}
         </span>
       )}
     </span>

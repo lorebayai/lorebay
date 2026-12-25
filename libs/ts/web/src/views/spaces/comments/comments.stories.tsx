@@ -238,7 +238,15 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
 
       if (state === "editing" || state === "edited-mention") {
-        const edit = scope.getAllByRole("button", { name: "Edit" })[0];
+        const panel =
+          canvasElement.ownerDocument.body.querySelector<HTMLElement>(
+            "[data-comments-panel]",
+          );
+        const edit =
+          panel &&
+          within(panel)
+            .getAllByRole("button", { name: "Edit" })
+            .find((button) => !button.closest('[aria-label="Replies"]'));
         if (!edit) throw new Error("Edit action unavailable");
         await userEvent.click(edit);
         const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {

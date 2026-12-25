@@ -13,10 +13,17 @@ export {
 export { safeNext } from "./safe-next";
 export * from "./session-cookie";
 export { requestAddress, webAddress } from "./address";
-export { call, stream, newIdempotencyKey, WebApiError } from "./caller";
+export {
+  call,
+  clientAddress,
+  stream,
+  newIdempotencyKey,
+  WebApiError,
+} from "./caller";
 export { getConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
+export { announceDeleted, type DeletedNotice } from "./deleted-notice";
 export { freshChallengeCookie } from "./fresh-challenge";
 export { coreRoles } from "./core-roles";
 export { readFrame, type FrameData } from "./frame";
