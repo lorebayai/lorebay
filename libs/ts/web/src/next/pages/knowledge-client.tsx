@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -296,6 +297,7 @@ function KnowledgeWorkspace({
   needsTool,
   hostBanner,
 }: WorkspaceProps) {
+  const t = useTranslations();
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone();
@@ -1215,9 +1217,11 @@ function KnowledgeWorkspace({
       {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
-          Version {olderVersion.viewing}.{" "}
+          {t("web.knowledge.viewingVersion", { version: olderVersion.viewing })}{" "}
           {olderVersion.removal ??
-            `Version ${String(olderVersion.latest)} is in force.`}{" "}
+            t("web.knowledge.versionInForce", {
+              version: olderVersion.latest,
+            })}{" "}
           <UiLink
             variant="prose"
             render={<Link href={entryHref} />}
@@ -1225,7 +1229,7 @@ function KnowledgeWorkspace({
               followRouteLink(event, entryHref, navigate);
             }}
           >
-            View current version
+            {t("web.knowledge.viewCurrentVersion")}
           </UiLink>
         </Notice>
       )}
