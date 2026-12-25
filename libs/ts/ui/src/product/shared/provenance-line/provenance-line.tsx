@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -23,6 +24,7 @@ export type ProvenanceLineProps = Omit<PartProps<"span">, "children"> & {
 };
 
 function Segment({ segment }: { segment: ProvenanceSegment }) {
+  const t = useTranslations();
   switch (segment.kind) {
     case "agent":
       return (
@@ -34,16 +36,24 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
               <HarnessLogo {...segment.harness} />
             </>
           )}
-          {segment.forName && ` for ${segment.forName}`}
+          {segment.forName && (
+            <>
+              {" "}
+              {t("ui.shared.provenanceLine.forName", {
+                name: segment.forName,
+              })}
+            </>
+          )}
         </>
       );
     case "action":
-      return (
-        <>
-          {segment.action} by <strong>{segment.actor}</strong>
-          {segment.date && `, ${segment.date}`}
-        </>
-      );
+      return t.rich("ui.shared.provenanceLine.action", {
+        action: segment.action,
+        actor: segment.actor,
+        hasDate: segment.date ? "yes" : "no",
+        date: segment.date ?? "",
+        strong: (chunks) => <strong>{chunks}</strong>,
+      });
     default:
       return segment.text;
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PhoneSheet,
@@ -55,6 +56,7 @@ export function RelayedDecision({
   onTakeBack,
   className,
 }: RelayedDecisionProps) {
+  const t = useTranslations();
   const [phase, setPhase] = useState<"decided" | "held" | "taken">("decided");
   const [announcement, setAnnouncement] = useState("");
   const moveFocus = useRef(false);
@@ -76,13 +78,13 @@ export function RelayedDecision({
   function takeBack() {
     moveFocus.current = true;
     setPhase("held");
-    setAnnouncement("Taken back. Undo for 10 seconds");
+    setAnnouncement(t("ui.shared.relayedDecision.takenBackAnnouncement"));
   }
 
   function undo() {
     moveFocus.current = true;
     setPhase("decided");
-    setAnnouncement("Take back undone");
+    setAnnouncement(t("ui.shared.relayedDecision.undoneAnnouncement"));
   }
 
   function commit() {
@@ -99,7 +101,7 @@ export function RelayedDecision({
       size="sm"
       onClick={effect ? undefined : takeBack}
     >
-      Not me
+      {t("ui.shared.relayedDecision.notMe")}
     </Button>
   );
   const sheet = confirmationPresentation === "sheet";
@@ -119,7 +121,7 @@ export function RelayedDecision({
       variant="danger"
       onClick={takeBack}
     >
-      Take it back
+      {t("ui.shared.relayedDecision.takeItBack")}
     </Button>
   );
   const confirmActions = (close: ReactNode, stacked: boolean) => (
@@ -152,7 +154,7 @@ export function RelayedDecision({
           segments={[
             {
               kind: "action",
-              action: "taken back",
+              action: t("ui.shared.relayedDecision.takenBackAction"),
               actor,
               date: takenBackDate,
             },
@@ -163,7 +165,16 @@ export function RelayedDecision({
         <>
           <ProvenanceLine
             segments={[
-              { kind: "action", action: outcome, actor, date },
+              {
+                kind: "action",
+                action: t(
+                  outcome === "answered"
+                    ? "ui.shared.relayedDecision.answeredAction"
+                    : "ui.shared.relayedDecision.approvedAction",
+                ),
+                actor,
+                date,
+              },
               { kind: "channel", text: channel },
             ]}
           />
@@ -197,7 +208,9 @@ export function RelayedDecision({
                   initialFocus="[data-cancel]"
                 >
                   {confirmActions(
-                    <DrawerClose render={cancel}>Cancel</DrawerClose>,
+                    <DrawerClose render={cancel}>
+                      {t("ui.shared.relayedDecision.cancel")}
+                    </DrawerClose>,
                     true,
                   )}
                 </PhoneSheetContent>
@@ -214,7 +227,9 @@ export function RelayedDecision({
                         {effect.description}
                       </PopoverDescription>
                       {confirmActions(
-                        <PopoverClose render={cancel}>Cancel</PopoverClose>,
+                        <PopoverClose render={cancel}>
+                          {t("ui.shared.relayedDecision.cancel")}
+                        </PopoverClose>,
                         presentation === "sheet",
                       )}
                     </div>

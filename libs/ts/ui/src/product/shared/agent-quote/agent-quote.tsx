@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -46,6 +47,7 @@ function InlineDisclosure({
   full: string;
   defaultExpanded: boolean;
 }) {
+  const t = useTranslations();
   const [expanded, setExpanded] = useState(defaultExpanded);
   const textId = useId();
 
@@ -67,7 +69,9 @@ function InlineDisclosure({
           />
         }
       >
-        {expanded ? "less" : "more"}
+        {expanded
+          ? t("ui.shared.agentQuote.less")
+          : t("ui.shared.agentQuote.more")}
       </Link>
     </>
   );
@@ -83,6 +87,7 @@ export function AgentQuote({
   render,
   ...props
 }: AgentQuoteProps) {
+  const t = useTranslations();
   const hasWords = text.trim().length > 0;
   const full = `“${text}”`;
   const preview = hasWords
@@ -103,7 +108,9 @@ export function AgentQuote({
               {mark}{" "}
               {hasWords ? (
                 <>
-                  <span className={styles.label}>says</span>{" "}
+                  <span className={styles.label}>
+                    {t("ui.shared.agentQuote.says")}
+                  </span>{" "}
                   {preview ? (
                     <InlineDisclosure
                       preview={preview}
@@ -115,7 +122,7 @@ export function AgentQuote({
                   )}
                 </>
               ) : (
-                "left no note."
+                t("ui.shared.agentQuote.noNoteInline")
               )}
             </p>
           ) : (
@@ -136,13 +143,13 @@ export function AgentQuote({
                         <span
                           className={cx(styles.toggleText, styles.collapsed)}
                         >
-                          more
+                          {t("ui.shared.agentQuote.more")}
                         </span>
                         <span className={styles.expanded}>{full}</span>{" "}
                         <span
                           className={cx(styles.toggleText, styles.expanded)}
                         >
-                          less
+                          {t("ui.shared.agentQuote.less")}
                         </span>
                       </summary>
                     </details>
@@ -151,7 +158,9 @@ export function AgentQuote({
                   )}
                 </blockquote>
               ) : (
-                <p className={styles.words}>{agent.name} left no note.</p>
+                <p className={styles.words}>
+                  {t("ui.shared.agentQuote.noNote", { name: agent.name })}
+                </p>
               )}
             </>
           ),

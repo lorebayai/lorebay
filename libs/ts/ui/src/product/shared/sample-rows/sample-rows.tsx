@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -14,11 +15,11 @@ import { cx } from "../../../styles/cx";
 import { ManualCopy } from "../manual-copy";
 import styles from "./sample-rows.module.css";
 
-const descriptions = {
-  tasks: "Sample: what Tasks will hold",
-  files: "Sample: what Files will hold",
-  spend: "Sample: what Spend will hold",
-};
+const descriptionKeys = {
+  tasks: "ui.shared.sampleRows.tasksDescription",
+  files: "ui.shared.sampleRows.filesDescription",
+  spend: "ui.shared.sampleRows.spendDescription",
+} as const;
 const fileIcons = [Presentation, Sheet, Link] as const;
 const taskWidths = ["62%", "44%", "74%"];
 const barHeights = ["40%", "62%", "50%", "78%", "58%", "90%", "68%"];
@@ -37,7 +38,7 @@ export type SampleRowsProps = Omit<
   "children" | "className"
 > & {
   className?: string;
-  variant?: keyof typeof descriptions;
+  variant?: keyof typeof descriptionKeys;
   labels?: Partial<SampleRowsLabels>;
 };
 
@@ -49,11 +50,16 @@ export function SampleRows({
   render,
   ...props
 }: SampleRowsProps) {
+  const t = useTranslations();
   const labels: SampleRowsLabels = {
-    sample: "Sample",
-    description: descriptions[variant],
-    fileTypes: ["Deck", "Sheet", "Link"],
-    filesNote: "Your agents' results show here",
+    sample: t("ui.shared.sampleRows.sample"),
+    description: t(descriptionKeys[variant]),
+    fileTypes: [
+      t("ui.shared.sampleRows.deck"),
+      t("ui.shared.sampleRows.sheet"),
+      t("ui.shared.sampleRows.link"),
+    ],
+    filesNote: t("ui.shared.sampleRows.filesNote"),
     ...customLabels,
   };
   return renderElement(
@@ -135,14 +141,6 @@ export interface SamplePromptActionLabels {
   manual: string;
 }
 
-const defaultPromptLabels: SamplePromptActionLabels = {
-  copy: (agentName) => `Copy a prompt for ${agentName ?? "your agent"}`,
-  copied: "Copied",
-  retry: "Try again",
-  copiedAnnouncement: "Prompt copied",
-  manual: "Prompt to copy by hand",
-};
-
 export type SamplePromptActionProps = {
   prompt: string;
   agentName?: string;
@@ -160,7 +158,18 @@ function CopyPrompt({
   size,
   labels: customLabels,
 }: SamplePromptActionProps) {
-  const labels = { ...defaultPromptLabels, ...customLabels };
+  const t = useTranslations();
+  const labels: SamplePromptActionLabels = {
+    copy: (name) =>
+      name
+        ? t("ui.shared.samplePromptAction.copyFor", { agent: name })
+        : t("ui.shared.samplePromptAction.copy"),
+    copied: t("ui.shared.samplePromptAction.copied"),
+    retry: t("ui.shared.samplePromptAction.retry"),
+    copiedAnnouncement: t("ui.shared.samplePromptAction.copiedAnnouncement"),
+    manual: t("ui.shared.samplePromptAction.manual"),
+    ...customLabels,
+  };
   const [feedback, setFeedback] = useState<"copied" | "failed">();
   const [manualAttempt, setManualAttempt] = useState(0);
   const pending = useRef<object | null>(null);

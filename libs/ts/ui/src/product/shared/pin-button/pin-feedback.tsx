@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   createContext,
   useContext,
@@ -51,6 +52,7 @@ export interface PinUndoRegionProps {
 
 /** Place once around the pin controls that share an Undo notice. */
 export function PinUndoRegion({ children }: PinUndoRegionProps) {
+  const t = useTranslations();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
   const [announcement, setAnnouncement] = useState({ text: "", version: 0 });
   const toastRef = useRef<HTMLLIElement>(null);
@@ -79,7 +81,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
     focusUndo.current = Boolean(focus?.keyboard);
     const id = toaster(message, {
       action: {
-        label: "Undo",
+        label: t("ui.shared.pinFeedback.undo"),
         dismiss: false,
         onAction: () => {
           if (current.current?.id !== id) return;
@@ -111,7 +113,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
         <span key={announcement.version}>{announcement.text}</span>
       </VisuallyHidden>
       <ToastRegion
-        aria-label="Pin notifications"
+        aria-label={t("ui.shared.pinFeedback.notifications")}
         className={styles.undoRegion}
         maxVisible={1}
         toaster={toaster}

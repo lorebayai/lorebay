@@ -64,6 +64,7 @@ export function PinButton({
   disabled,
   pending,
 }: PinButtonProps) {
+  const t = useTranslations();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const feedback = usePinFeedback();
@@ -71,13 +72,22 @@ export function PinButton({
   function toggle() {
     if (disabled || pending || onPinnedChange(!pinned) === false) return;
     if (pinned) {
-      feedback?.unpinned(id, `Unpinned ${objectName}`, () => {
-        if (onPinnedChange(true, "undo") === false) return false;
-        button.current?.focus({ preventScroll: true });
-        feedback.announce(`Pinned ${objectName}`);
-      });
+      feedback?.unpinned(
+        id,
+        t("ui.shared.pinButton.unpinnedName", { name: objectName }),
+        () => {
+          if (onPinnedChange(true, "undo") === false) return false;
+          button.current?.focus({ preventScroll: true });
+          feedback.announce(
+            t("ui.shared.pinButton.pinnedName", { name: objectName }),
+          );
+        },
+      );
     } else {
-      feedback?.pinned(id, `Pinned ${objectName}`);
+      feedback?.pinned(
+        id,
+        t("ui.shared.pinButton.pinnedName", { name: objectName }),
+      );
     }
   }
 
@@ -88,13 +98,20 @@ export function PinButton({
         className={styles.pin}
         type="button"
         leadingIcon={Pin}
-        aria-label={`${pinned ? "Pinned" : "Pin"} ${objectName}`}
+        aria-label={t(
+          pinned
+            ? "ui.shared.pinButton.pinnedName"
+            : "ui.shared.pinButton.pinName",
+          { name: objectName },
+        )}
         aria-pressed={pinned}
         disabled={disabled}
         loading={pending}
         onClick={toggle}
       >
-        {pinned ? "Pinned" : "Pin"}
+        {pinned
+          ? t("ui.shared.pinButton.pinned")
+          : t("ui.shared.pinButton.pin")}
       </Button>
     </div>
   );
@@ -129,8 +146,15 @@ function pinnedWords(t: Translate, targets: readonly PinTarget[]) {
     if (pinned) places.set(pinnedBy, [...(places.get(pinnedBy) ?? []), label]);
   return Array.from(places)
     .filter(([, names]) => names.length > 0)
-    .map(([by, names]) => `to ${joinNames(t, names)}${by ? ` by ${by}` : ""}`)
-    .join(", and ");
+    .map(([by, names]) =>
+      by
+        ? t("ui.shared.pinButton.toPlacesBy", {
+            names: joinNames(t, names),
+            by,
+          })
+        : t("ui.shared.pinButton.toPlaces", { names: joinNames(t, names) }),
+    )
+    .join(t("ui.shared.pinButton.placesSeparator"));
 }
 
 /** The pins as a reader sees them: only what is pinned, and by whom, when they can't change it. */
@@ -153,31 +177,39 @@ export function readerPin(
     : undefined;
 }
 
-function targetAction({ label, pinned, disabled }: PinTarget) {
-  if (pinned && disabled) return `Pinned to ${label}`;
-  return pinned ? `Unpin from ${label}` : `Pin to ${label}`;
+function targetAction(t: Translate, { label, pinned, disabled }: PinTarget) {
+  if (pinned && disabled) return t("ui.shared.pinButton.pinnedTo", { label });
+  return t(
+    pinned ? "ui.shared.pinButton.unpinFrom" : "ui.shared.pinButton.pinTo",
+    { label },
+  );
 }
 
 function useTargetChange(
   onTargetChange: RecordPinControls["onTargetChange"],
   trigger: RefObject<HTMLButtonElement | null>,
 ) {
+  const t = useTranslations();
   const id = useId();
   const feedback = usePinFeedback();
 
   return (target: PinTarget, pinned: boolean) => {
     if (!onTargetChange || onTargetChange(target.id, pinned) === false) return;
     const key = `${id}-${target.id}`;
-    const message = `Pinned to ${target.label}`;
+    const message = t("ui.shared.pinButton.pinnedTo", { label: target.label });
     if (pinned) {
       feedback?.pinned(key, message);
       return;
     }
-    feedback?.unpinned(key, `Unpinned from ${target.label}`, () => {
-      if (onTargetChange(target.id, true, "undo") === false) return false;
-      trigger.current?.focus({ preventScroll: true });
-      feedback.announce(message);
-    });
+    feedback?.unpinned(
+      key,
+      t("ui.shared.pinButton.unpinnedFrom", { label: target.label }),
+      () => {
+        if (onTargetChange(target.id, true, "undo") === false) return false;
+        trigger.current?.focus({ preventScroll: true });
+        feedback.announce(message);
+      },
+    );
   };
 }
 
@@ -229,8 +261,13 @@ export function PinIconButton({
   const trigger = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, trigger);
   const words = pinnedWords(t, targets);
-  const tip = words ? `Pinned ${words}` : "Pin";
-  const name = words ? `Pinned ${objectName} ${words}` : `Pin ${objectName}`;
+  const tip = words
+    ? t("ui.shared.pinButton.pinnedWords", { words })
+    : t("ui.shared.pinButton.pin");
+  const name = words
+    ? t("ui.shared.pinButton.pinnedObjectWords", { name: objectName, words })
+    : t("ui.shared.pinButton.pinName", { name: objectName });
+  const pinObjectLabel = t("ui.shared.pinButton.pinName", { name: objectName });
 
   if (!onTargetChange) {
     return <PinTrigger name={name} tip={tip} readOnly data-pinned="" />;
@@ -263,14 +300,14 @@ export function PinIconButton({
           />
         }
       />
-      <MenuContent aria-label={`Pin ${objectName}`}>
+      <MenuContent aria-label={pinObjectLabel}>
         <MenuGroup>
-          <MenuGroupLabel>Pin {objectName}</MenuGroupLabel>
+          <MenuGroupLabel>{pinObjectLabel}</MenuGroupLabel>
           {targets.map((target) => (
             <MenuCheckboxItem
               key={target.id}
               value={target.id}
-              label={targetAction(target)}
+              label={targetAction(t, target)}
               checked={target.pinned}
               disabled={target.disabled}
               closeOnSelect
@@ -280,10 +317,12 @@ export function PinIconButton({
             >
               <Icon icon={Pin} />
               <span className={styles.targetText}>
-                {targetAction(target)}
+                {targetAction(t, target)}
                 {target.pinned && target.pinnedBy && (
                   <small className={styles.pinnedBy}>
-                    Pinned by {target.pinnedBy}
+                    {t("ui.shared.pinButton.pinnedBy", {
+                      name: target.pinnedBy,
+                    })}
                   </small>
                 )}
               </span>
@@ -377,11 +416,17 @@ export function PinnedList({
         pinned[index - 1]?.id,
       ];
     }
-    feedback?.unpinned(`${id}-${item.id}`, `Unpinned ${item.name}`, () => {
-      if (onPinnedChange(item.id, true, "undo") === false) return false;
-      if (heading.current) nextFocus.current = [item.id];
-      feedback.announce(`Pinned ${item.name}`);
-    });
+    feedback?.unpinned(
+      `${id}-${item.id}`,
+      t("ui.shared.pinButton.unpinnedName", { name: item.name }),
+      () => {
+        if (onPinnedChange(item.id, true, "undo") === false) return false;
+        if (heading.current) nextFocus.current = [item.id];
+        feedback.announce(
+          t("ui.shared.pinButton.pinnedName", { name: item.name }),
+        );
+      },
+    );
   }
 
   const rows =
@@ -421,7 +466,9 @@ export function PinnedList({
                   <small className={styles.summary}>
                     {item.kind} · {item.space} ·{" "}
                     {item.pinned
-                      ? `pinned by ${item.pinnedBy}`
+                      ? t("ui.shared.pinnedList.pinnedBy", {
+                          name: item.pinnedBy,
+                        })
                       : t("ui.shared.pinnedList.unpinned")}
                   </small>
                 </span>
@@ -432,13 +479,15 @@ export function PinnedList({
                     type="button"
                     ref={button(item.id)}
                     loading={item.pending}
-                    aria-label={`Unpin ${item.name}`}
+                    aria-label={t("ui.shared.pinnedList.unpinName", {
+                      name: item.name,
+                    })}
                     data-pin-id={item.id}
                     onClick={() => {
                       unpin(item);
                     }}
                   >
-                    Unpin
+                    {t("ui.shared.pinnedList.unpin")}
                   </Button>
                 )}
               </>
@@ -452,9 +501,7 @@ export function PinnedList({
         ))}
       </ul>
     ) : (
-      <p className={styles.empty}>
-        Nothing pinned. Pin a goal, task or Knowledge entry to keep it here.
-      </p>
+      <p className={styles.empty}>{t("ui.shared.pinnedList.empty")}</p>
     );
 
   return (
@@ -467,7 +514,7 @@ export function PinnedList({
         icon={Pin}
         heading={
           <h2 id={id} ref={heading} tabIndex={-1}>
-            Pinned
+            {t("ui.shared.pinButton.pinned")}
           </h2>
         }
         actions={<span className={styles.count}>{pinned.length}</span>}
@@ -510,14 +557,18 @@ export function PinMoreSheet({
   onArchive,
   ...openProps
 }: PinMoreSheetProps) {
+  const t = useTranslations();
   const id = useId();
   const triggerButton = useRef<HTMLButtonElement>(null);
   const changeTarget = useTargetChange(onTargetChange, triggerButton);
+  const moreLabel = t("ui.shared.pinMoreSheet.more");
   const trigger = (
     <PhoneSheetTrigger
       ref={triggerButton}
       render={
-        triggerElement ?? <IconButton icon={Ellipsis} label="More" size="sm" />
+        triggerElement ?? (
+          <IconButton icon={Ellipsis} label={moreLabel} size="sm" />
+        )
       }
     />
   );
@@ -529,7 +580,7 @@ export function PinMoreSheet({
         className={className}
         title={
           <>
-            <VisuallyHidden>More</VisuallyHidden>
+            <VisuallyHidden>{moreLabel}</VisuallyHidden>
             <span className={styles.sheetCaption}>{objectName}</span>
           </>
         }
@@ -538,7 +589,7 @@ export function PinMoreSheet({
       >
         <div role="group" aria-labelledby={id} className={styles.sheetGroup}>
           <span id={id} className={styles.sheetLabel}>
-            Pin
+            {t("ui.shared.pinButton.pin")}
           </span>
           {targets.map((target) => (
             <PhoneSheetAction
@@ -550,10 +601,12 @@ export function PinMoreSheet({
               }}
             >
               <span className={styles.targetText}>
-                {targetAction(target)}
+                {targetAction(t, target)}
                 {target.pinned && target.pinnedBy && (
                   <small className={styles.pinnedBy}>
-                    Pinned by {target.pinnedBy}
+                    {t("ui.shared.pinButton.pinnedBy", {
+                      name: target.pinnedBy,
+                    })}
                   </small>
                 )}
               </span>
@@ -571,7 +624,7 @@ export function PinMoreSheet({
                 else event.preventDefault();
               }}
             >
-              Copy link
+              {t("ui.shared.pinMoreSheet.copyLink")}
             </PhoneSheetAction>
             <hr />
             <PhoneSheetAction
@@ -581,7 +634,7 @@ export function PinMoreSheet({
                 else event.preventDefault();
               }}
             >
-              Archive
+              {t("ui.shared.pinMoreSheet.archive")}
             </PhoneSheetAction>
           </>
         ) : (

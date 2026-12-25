@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -36,11 +37,12 @@ export function Tombstone({
   render,
   ...props
 }: TombstoneProps) {
-  const action = {
-    history: "erased",
-    "file-version": "deleted",
-    proposal: "erased",
-    comment: "removed",
+  const t = useTranslations();
+  const byActor = {
+    history: t("ui.shared.tombstone.erasedBy", { actor }),
+    "file-version": t("ui.shared.tombstone.deletedBy", { actor }),
+    proposal: t("ui.shared.tombstone.erasedBy", { actor }),
+    comment: t("ui.shared.tombstone.removedBy", { actor }),
   }[variant];
   const own = {
     className: partClassName(styles.line, className),
@@ -50,7 +52,7 @@ export function Tombstone({
         {showIcon && <Icon icon={Eraser} className={styles.eraser} />}
         <span className={styles.words}>
           {subject && `${subject}${variant === "history" ? " · " : " "}`}
-          {action} by {actor} ·{" "}
+          {byActor} ·{" "}
           <time className={styles.time} dateTime={date.dateTime}>
             {date.label}
           </time>

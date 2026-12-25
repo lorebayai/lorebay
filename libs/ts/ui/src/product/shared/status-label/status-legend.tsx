@@ -59,7 +59,9 @@ export function StatusLegend({
         <span className={styles.count}>{total.count}</span>
       </div>
       <VisuallyHidden role="status">
-        {display ? `Filtered to ${display.label}` : "Filter cleared"}
+        {display
+          ? t("ui.shared.statusLegend.filteredTo", { label: display.label })
+          : t("ui.shared.statusLegend.cleared")}
       </VisuallyHidden>
     </>
   );

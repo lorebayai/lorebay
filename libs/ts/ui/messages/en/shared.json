@@ -53,12 +53,194 @@
     "reviewDatePassed": "Review date passed",
     "reviewDatePassedOn": "Review date passed · {since}"
   },
+  "statusLegend": {
+    "filteredTo": "Filtered to {label}",
+    "cleared": "Filter cleared"
+  },
+  "statusLine": {
+    "oneMoreReason": "1 more reason",
+    "fewerReasons": "Fewer reasons"
+  },
   "joinNames": {
     "separator": ", ",
     "pair": "{first} and {last}"
   },
+  "actorMark": {
+    "invited": "Invited",
+    "removed": "Removed",
+    "you": "You",
+    "removedNote": "(removed)"
+  },
+  "actorStack": {
+    "extra": "{count} more",
+    "namesAndExtra": "{names} and {count} more"
+  },
+  "agentMark": {
+    "forSponsor": "{self, select, yes {for you} other {for {name}}}"
+  },
+  "agentQuote": {
+    "more": "more",
+    "less": "less",
+    "says": "says",
+    "noNoteInline": "left no note.",
+    "noNote": "{name} left no note."
+  },
+  "dock": {
+    "waitingOnYou": "{count} waiting on you",
+    "copied": "Copied",
+    "manualCopyLabel": "Text to copy by hand"
+  },
+  "halo": {
+    "statusChanged": "{status}, was {previous}, {actor}, {time}.",
+    "statusWas": "was {previous}, {actor}, {time}.",
+    "textChange": "{text}, {actor}, {time}.",
+    "was": "was <strong>{status}</strong>",
+    "fewer": "Fewer",
+    "more": "{count} more",
+    "fewerFor": "Fewer · {name}",
+    "moreFor": "{count} more · {name}"
+  },
+  "manualCopy": {
+    "couldntCopy": "Couldn't copy.",
+    "pressKeys": "Press <kbd>{keys}</kbd> to copy it.",
+    "commandC": "Command C",
+    "controlC": "Control C",
+    "touchHint": "Touch and hold it, then tap Copy.",
+    "announced": "Couldn't copy. The text is selected for copying by hand."
+  },
+  "notMeAction": {
+    "notMe": "Not me",
+    "notMeHistory": "Not me?",
+    "takenBack": "Taken back",
+    "undo": "Undo",
+    "seconds": "{seconds} s",
+    "undoHint": "Undo for 10 seconds.",
+    "reopened": "Back in Waiting on you.",
+    "decision": "Decision",
+    "takenBackOn": "Taken back by you (Not me) · {date}",
+    "takenBackRecord": "taken back by you (Not me)",
+    "confirmTitle": "Take back your approval of the new deadline?",
+    "confirmDescription": "Returns {goal}'s deadline to {previousDueDate} and removes {checkKey} \"{checkTitle}\".",
+    "cancel": "Cancel",
+    "confirm": "Take it back",
+    "confirmFailed": "Couldn’t take back the approval. Try again.",
+    "takeBackFailed": "Couldn’t take back the decision. Try again.",
+    "undoFailed": "Couldn’t undo the take-back."
+  },
+  "objectRef": {
+    "unavailable": "You can't open {key}",
+    "deleted": "<s>{title}</s> Deleted"
+  },
+  "pinButton": {
+    "pin": "Pin",
+    "pinned": "Pinned",
+    "pinName": "Pin {name}",
+    "pinnedName": "Pinned {name}",
+    "unpinnedName": "Unpinned {name}",
+    "pinnedWords": "Pinned {words}",
+    "pinnedObjectWords": "Pinned {name} {words}",
+    "toPlaces": "to {names}",
+    "toPlacesBy": "to {names} by {by}",
+    "placesSeparator": ", and ",
+    "pinnedTo": "Pinned to {label}",
+    "unpinFrom": "Unpin from {label}",
+    "pinTo": "Pin to {label}",
+    "unpinnedFrom": "Unpinned from {label}",
+    "pinnedBy": "Pinned by {name}"
+  },
+  "pinFeedback": {
+    "undo": "Undo",
+    "notifications": "Pin notifications"
+  },
+  "pinMoreSheet": {
+    "more": "More",
+    "copyLink": "Copy link",
+    "archive": "Archive"
+  },
   "pinnedList": {
     "unpinned": "Unpinned",
-    "removed": "Unpinned {name}. Undo for 10 seconds."
+    "removed": "Unpinned {name}. Undo for 10 seconds.",
+    "pinnedBy": "pinned by {name}",
+    "unpin": "Unpin",
+    "unpinName": "Unpin {name}",
+    "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
+  },
+  "promptCopy": {
+    "copyFor": "Copy a prompt for {agent}",
+    "renew": "Get a new prompt",
+    "copied": "Copied",
+    "copyAgain": "Copy again",
+    "expired": "This prompt has expired. Get a new one.",
+    "pasteHint": "Paste it into {agent}'s chat to pick up {task}.",
+    "copiedHint": "<strong>Copied. Next, paste it into {agent}'s chat</strong>",
+    "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into {agent}'s chat."
+  },
+  "provenanceLine": {
+    "forName": "for {name}",
+    "action": "{action} by <strong>{actor}</strong>{hasDate, select, yes {, {date}} other {}}"
+  },
+  "provenanceUndo": {
+    "takenBack": "Taken back",
+    "undo": "Undo"
+  },
+  "relayedDecision": {
+    "takenBackAnnouncement": "Taken back. Undo for 10 seconds",
+    "undoneAnnouncement": "Take back undone",
+    "notMe": "Not me",
+    "takeItBack": "Take it back",
+    "takenBackAction": "taken back",
+    "answeredAction": "answered",
+    "approvedAction": "approved",
+    "cancel": "Cancel"
+  },
+  "readOnlyHold": {
+    "archivedTitle": "{space} is archived · {date}.",
+    "unarchive": "Unarchive",
+    "archivedBody": "You can read everything in it; nothing in it changes."
+  },
+  "sampleRows": {
+    "sample": "Sample",
+    "tasksDescription": "Sample: what Tasks will hold",
+    "filesDescription": "Sample: what Files will hold",
+    "spendDescription": "Sample: what Spend will hold",
+    "deck": "Deck",
+    "sheet": "Sheet",
+    "link": "Link",
+    "filesNote": "Your agents' results show here"
+  },
+  "samplePromptAction": {
+    "copy": "Copy a prompt for your agent",
+    "copyFor": "Copy a prompt for {agent}",
+    "copied": "Copied",
+    "retry": "Try again",
+    "copiedAnnouncement": "Prompt copied",
+    "manual": "Prompt to copy by hand"
+  },
+  "stepUpDecision": {
+    "close": "Close",
+    "decline": "Decline…",
+    "closeTab": "You can close this tab."
+  },
+  "stepUpGate": {
+    "title": "Sign in again to continue",
+    "failed": "That sign-in didn't finish. Try again.",
+    "switchAccount": "Not you? Switch account",
+    "passwordVerify": "Enter your password",
+    "passwordVerifying": "Waiting for your password…",
+    "passwordWaiting": "Enter your password in the sign-in window.",
+    "passkeyVerify": "Use your passkey",
+    "passkeyVerifying": "Waiting for your passkey…",
+    "passkeyWaiting": "Confirm it's you on your device.",
+    "providerVerify": "Continue with {name}",
+    "providerVerifying": "Waiting for {name}…",
+    "providerWaiting": "Finish in the {name} window."
+  },
+  "tombstone": {
+    "erasedBy": "erased by {actor}",
+    "deletedBy": "deleted by {actor}",
+    "removedBy": "removed by {actor}"
+  },
+  "waitingCard": {
+    "undo": "Undo"
   }
 }

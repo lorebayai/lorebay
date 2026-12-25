@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../primitives/button";
@@ -46,6 +47,7 @@ export function PromptCopy({
   expired,
   onRenew,
 }: PromptCopyProps) {
+  const t = useTranslations();
   const identity = [
     taskKey,
     agentName,
@@ -112,14 +114,15 @@ export function PromptCopy({
     });
   }
 
-  let label = `Copy a prompt for ${agentName}`;
-  if (expired) label = "Get a new prompt";
-  else if (copied) label = "Copied";
-  else if (feedback?.kind === "copy-again") label = "Copy again";
+  let label = t("ui.shared.promptCopy.copyFor", { agent: agentName });
+  if (expired) label = t("ui.shared.promptCopy.renew");
+  else if (copied) label = t("ui.shared.promptCopy.copied");
+  else if (feedback?.kind === "copy-again")
+    label = t("ui.shared.promptCopy.copyAgain");
 
   const instruction = expired
-    ? "This prompt has expired. Get a new one."
-    : `Paste it into ${agentName}'s chat to pick up ${taskKey}.`;
+    ? t("ui.shared.promptCopy.expired")
+    : t("ui.shared.promptCopy.pasteHint", { agent: agentName, task: taskKey });
 
   const content = (
     <div className={styles.content} data-layout={layout}>
@@ -135,16 +138,18 @@ export function PromptCopy({
         {label}
       </Button>
       <p className={styles.instruction} role="status">
-        {feedback?.kind === "copied" || feedback?.kind === "copy-again" ? (
-          <strong>Copied. Next, paste it into {agentName}&apos;s chat</strong>
-        ) : feedback?.kind === "refused" ? (
-          <>
-            <strong>Press {feedback.shortcut}</strong> to copy the selected
-            prompt, then paste it into {agentName}&apos;s chat.
-          </>
-        ) : (
-          instruction
-        )}
+        {feedback?.kind === "copied" || feedback?.kind === "copy-again"
+          ? t.rich("ui.shared.promptCopy.copiedHint", {
+              agent: agentName,
+              strong: (chunks) => <strong>{chunks}</strong>,
+            })
+          : feedback?.kind === "refused"
+            ? t.rich("ui.shared.promptCopy.refusedHint", {
+                shortcut: feedback.shortcut,
+                agent: agentName,
+                strong: (chunks) => <strong>{chunks}</strong>,
+              })
+            : instruction}
       </p>
       {refused && (
         <p className={styles.fallback} ref={fallback} tabIndex={-1}>
