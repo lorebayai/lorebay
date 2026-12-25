@@ -1,8 +1,4 @@
 /* Ensure wrapping text and a 44px close target on phones even without coarse pointer media. */
-.banner[data-dismissed] {
-  align-self: start;
-}
-
 .banner[data-dismissed] + * {
   margin-block-start: calc(-1 * var(--lost-access-parent-gap, 0px));
 }

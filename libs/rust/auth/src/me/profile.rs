@@ -303,8 +303,8 @@ fn account_call(caller: &PersonAccount) -> AccountCall {
 }
 
 enum ParseChangeError {
-    Username(AuthProblem, String),
     Other(AuthProblem),
+    Username(AuthProblem, String),
 }
 
 fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, ParseChangeError> {
