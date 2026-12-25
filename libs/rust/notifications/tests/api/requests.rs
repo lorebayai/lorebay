@@ -448,28 +448,6 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
     .await
 }
 
-#[tokio::test]
-async fn batched_summary_links_by_id_when_namespace_slug_is_blank() -> Result<()> {
-    with_database(async |db| {
-        let hours = Hours::new()?;
-        let directory = hours.directory()?;
-        seed_directory(db, Some(TENANT), &directory).await?;
-        let clock = Arc::new(TestClock::new(AT.parse()?));
-        queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
-
-        let emails = deliver_all(db, directory, clock).await?;
-        let summary = by_subject(&emails, "More from Harbor are waiting")?;
-        assert!(
-            summary.text.contains(&format!(
-                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={TENANT}"
-            )),
-            "a link uses the namespace's ID, so a blank slug still links to Waiting on you"
-        );
-        Ok(())
-    })
-    .await
-}
-
 struct Hours {
     harbor: Vec<Event>,
     ledger: Vec<Event>,

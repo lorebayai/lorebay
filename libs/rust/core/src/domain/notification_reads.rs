@@ -273,13 +273,13 @@ pub async fn space_paths_in(
         spslug,
         ids,
         SpaceId,
-        [SpaceId, TenantId, Slug],
-        (Uuid, Uuid, String),
+        [SpaceId, TenantId],
+        (Uuid, Uuid),
         f
     );
     Ok(spaces
         .into_iter()
-        .map(|(space, tenant, _)| (space, format!("{tenant}/{space}")))
+        .map(|(space, tenant)| (space, format!("{tenant}/{space}")))
         .collect())
 }
 

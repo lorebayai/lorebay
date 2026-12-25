@@ -186,7 +186,6 @@ pub(crate) struct RenderedUpdate<'a> {
 
 pub(crate) async fn render_context_for(
     state: &NotificationsState,
-    _scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones(&[account_id]).await?;
@@ -196,7 +195,6 @@ pub(crate) async fn render_context_for(
 pub(crate) async fn render_context_in(
     tx: &DatabaseTransaction,
     state: &NotificationsState,
-    _scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones_in(tx, &[account_id]).await?;

@@ -4,9 +4,7 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
-use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States,
-};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::Message;
 use lorebay_notifications::{
@@ -155,11 +153,7 @@ fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
             .context("no removal type")?;
         let fields = notice.handler.fields(&event).context("no removal fields")?;
         let text = registry
-            .render(
-                &notice.key,
-                &fields,
-                &context(&directory_names(), HashMap::new())?,
-            )
+            .render(&notice.key, &fields, &context(&directory_names())?)
             .context("no removal words")?;
         assert_eq!(text.lines, [words]);
     }
@@ -176,11 +170,7 @@ fn spaces_removed_without_actor_names_no_one() -> Result<()> {
         .context("no removal type")?;
     let fields = notice.handler.fields(&event).context("no removal fields")?;
     let text = registry
-        .render(
-            &notice.key,
-            &fields,
-            &context(&directory_names(), HashMap::new())?,
-        )
+        .render(&notice.key, &fields, &context(&directory_names())?)
         .context("no removal words")?;
     assert_eq!(
         text.lines,
@@ -459,11 +449,7 @@ fn agents_new_sign_in_links_by_id_without_slug() -> Result<()> {
         .context("no sign-in type")?;
     let fields = notice.handler.fields(&event).context("no sign-in fields")?;
     let text = registry
-        .render(
-            &notice.key,
-            &fields,
-            &context(&directory_names(), HashMap::new())?,
-        )
+        .render(&notice.key, &fields, &context(&directory_names())?)
         .context("no sign-in words")?;
     assert_eq!(
         link(&text),
@@ -544,11 +530,7 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
             "disconnects keep the Activity policy without email"
         );
         let text = registry
-            .render(
-                &notice.key,
-                &fields,
-                &context(&directory_names(), HashMap::new())?,
-            )
+            .render(&notice.key, &fields, &context(&directory_names())?)
             .context("no disconnect words")?;
         assert_eq!(text.lines, [words]);
     }
@@ -558,11 +540,7 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
         .fields(&event)
         .context("no disconnect fields")?;
     let text = registry
-        .render(
-            &notice.key,
-            &fields,
-            &context(&BTreeMap::new(), HashMap::new())?,
-        )
+        .render(&notice.key, &fields, &context(&BTreeMap::new())?)
         .context("no disconnect words")?;
     assert_eq!(
         text.lines,
@@ -620,7 +598,6 @@ fn agents_sign_in_unused_names_every_agent() -> Result<()> {
     names.insert(PAT, "Moss".into());
     let mut missing_agent = names.clone();
     missing_agent.remove(&HARBOR);
-    let slugs = HashMap::from([(TENANT, "acme".into())]);
     for (agents, names, expected_agent, owner) in [
         (vec![HARBOR, PAT], &names, None, "Harbor and Moss's sign-in"),
         (vec![], &names, None, "Your sign-in"),
@@ -630,7 +607,7 @@ fn agents_sign_in_unused_names_every_agent() -> Result<()> {
         assert_eq!(notice.handler.agent(&event), expected_agent);
         let fields = notice.handler.fields(&event).context("unused fields")?;
         let text = registry
-            .render(&notice.key, &fields, &context(names, slugs.clone())?)
+            .render(&notice.key, &fields, &context(names)?)
             .context("unused words")?;
         assert_eq!(text.subject, format!("{owner} is unused"));
         assert_eq!(
@@ -687,7 +664,7 @@ async fn agents_sign_in_unused_tells_sponsor_when_it_disconnects() -> Result<()>
             Some(format!("https://lorebay.example.com/team/agents?namespace={TENANT}"))
         );
 
-        let mut ny = context(&directory_names(), HashMap::from([(TENANT, "acme".into())]))?;
+        let mut ny = context(&directory_names())?;
         ny.zone = TimeZone::get("America/New_York")?;
         let ny_text = TypeRegistry::new(core_types())?
             .render(&row.type_key, &row.fields, &ny)
@@ -770,7 +747,6 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
     missing_tool.remove(&SIGN_IN);
     let mut missing_agent = names.clone();
     missing_agent.remove(&HARBOR);
-    let slugs = HashMap::from([(TENANT, "acme".into())]);
     let agents_url = format!("https://lorebay.example.com/team/agents?namespace={TENANT}");
     let harbor_url = format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}");
     for (agents, names, expected_agent, named_for, tool) in [
@@ -801,7 +777,7 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
         assert_eq!(notice.handler.agent(&event), expected_agent);
         let fields = notice.handler.fields(&event).context("cut-off fields")?;
         let text = registry
-            .render(&notice.key, &fields, &context(names, slugs.clone())?)
+            .render(&notice.key, &fields, &context(names)?)
             .context("cut-off words")?;
         let suffix = named_for.map_or_else(String::new, |who| format!(" for {who}"));
         assert_eq!(text.subject, format!("Lorebay disconnected {tool}{suffix}"));
@@ -824,8 +800,7 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
 #[test]
 fn agents_sign_in_links_open_agents_page_when_agent_view_is_off() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let slugs = HashMap::from([(TENANT, "acme".into())]);
-    let mut ctx = context(&directory_names(), slugs)?;
+    let mut ctx = context(&directory_names())?;
     ctx.released = released(&[]);
     for event in [sign_in_event(false)?, cut_off_sign_in_event(&[HARBOR])?] {
         let notice = registry
@@ -970,7 +945,7 @@ fn tokens_stopped_words_each_reason_code() -> Result<()> {
             .context("no token type")?;
         let fields = notice.handler.fields(&event).context("no token fields")?;
         let text = registry
-            .render(&notice.key, &fields, &context(names, HashMap::new())?)
+            .render(&notice.key, &fields, &context(names)?)
             .context("no token words")?;
         assert_eq!(text.lines, [words]);
         let url = text
@@ -1044,7 +1019,7 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
 #[test]
 fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
-    let mut context = context(&directory_names(), HashMap::new())?;
+    let mut context = context(&directory_names())?;
     context.request = Some(Box::new(request_facts()?));
     context
         .names
@@ -1442,15 +1417,11 @@ async fn render(
         names = with_moment_facts(&row.type_key, names, kept.get(&row.event_id));
     }
     TypeRegistry::new(core_types())?
-        .render(
-            &row.type_key,
-            &row.fields,
-            &context(&names, HashMap::new())?,
-        )
+        .render(&row.type_key, &row.fields, &context(&names)?)
         .context("no renderer for the stored update")
 }
 
-fn context(names: &BTreeMap<Uuid, String>, _slugs: HashMap<Uuid, String>) -> Result<RenderContext> {
+fn context(names: &BTreeMap<Uuid, String>) -> Result<RenderContext> {
     let mut context = render_context()?;
     context.released = released(&["agent_view"]);
     context.web_base = Some(Url::parse(PREFIXED_BASE)?);
