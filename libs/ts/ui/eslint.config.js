@@ -8,29 +8,23 @@ import { interfaceText } from "./eslint.interface-text.js";
 const unconverted = [
   //
   //
-  "src/patterns/**",
-  //
-  "src/primitives/**",
+  "src/patterns/{age-histogram,bar-list,bar-series,count-strip,dot-strip,figure,line-chart,map-graph,period-grid,stacked-bar,stat-figure,timeline-chart,widget-frame,widget-gallery,widget-grid}/**",
   //
   //
-  "src/product/widgets/**",
+  //
+  "src/product/widgets/{connected-tools,deadlines,done-lately,evidence-for-checks,feed,get-started,goals,knowledge-health,knowledge-to-review,latest-results,live-now,my-agents,my-goals,pinned,returned-and-failed,since-you-looked,storage,this-week,to-review,waiting-on-people,waiting-on-you}/**",
   //
   "src/product/comments/**",
   //
   "src/product/tasks/**",
   //
-  "src/product/goals/live-view/**",
-  "src/product/goals/target-readings/**",
+  "src/product/goals/live-view/{chapter-strip,chapters-road,goal-outline,goal-road-canvas,live-road-camera,now-chapter-card,overview-layout,overview-road,records,road-parts,station-art,task-road-canvas}.{ts,tsx}",
   //
-  "src/product/knowledge/**",
   //
-  "src/product/requests/**",
   //
-  "src/product/files/**",
   //
   "src/product/spaces/**",
   //
-  "src/product/account/**",
   //
   "src/product/agents/**",
   //

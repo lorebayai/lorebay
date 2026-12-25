@@ -77,11 +77,41 @@ export async function webAdapters(
   const session: WebSessionHarness = {
     adapter: {
       read: (cookies) => inRequest(() => ossSession.read(cookies), cookies),
-      refresh: (cookies) =>
-        inRequest(() => ossSession.refresh(cookies), cookies),
+      refresh: (cookies, requestHeaders) =>
+        ossSession.refresh(cookies, requestHeaders),
       clear: (cookies) => inRequest(() => ossSession.clear(cookies), cookies),
     },
     signedIn,
+    async withRefreshCapture(trustedHops, run) {
+      const originalFetch = globalThis.fetch;
+      const refreshUrl = `${env.WEB__API__URL}/v1/me/sessions/refresh`;
+      let captured: Headers | undefined;
+      globalThis.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        const method =
+          init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method === "POST" && url === refreshUrl) {
+          captured = new Headers(
+            init?.headers ??
+              (input instanceof Request ? input.headers : undefined),
+          );
+        }
+        return originalFetch(input, init);
+      };
+      try {
+        await withRequest({ headers, cookies: {}, trustedHops }, run);
+        if (!captured)
+          throw new Error(
+            "The refresh case needs to reach the refresh request",
+          );
+        return {
+          address: captured.get("lorebay-client-address"),
+          agent: captured.get("lorebay-client-agent"),
+        };
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    },
     async expiring() {
       const cookies = await signedIn();
       const chunks = Object.entries(cookies)

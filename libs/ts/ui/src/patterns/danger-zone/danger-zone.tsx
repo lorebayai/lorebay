@@ -8,6 +8,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
@@ -173,8 +174,6 @@ function PendingLabel({ children }: { children: string }) {
   );
 }
 
-const defaultError = "The change couldn't be made. Try again.";
-
 export type DangerZoneConfirmationProps = ConfirmationProps &
   Pick<ConfirmDialogProps, "tone" | "onOpenChangeComplete">;
 
@@ -190,12 +189,13 @@ function Confirmation({
   confirmLabel,
   cancelLabel,
   pendingLabel,
-  errorMessage = defaultError,
+  errorMessage,
   defaultOpen,
   tone,
   onConfirm,
   onOpenChangeComplete,
 }: DangerZoneConfirmationProps) {
+  const t = useTranslations();
   const action = useConfirmationAction(onConfirm);
   return (
     <ConfirmDialog
@@ -221,7 +221,11 @@ function Confirmation({
       onOpenChangeComplete={onOpenChangeComplete}
     >
       {children}
-      {action.failed && <ConfirmationError>{errorMessage}</ConfirmationError>}
+      {action.failed && (
+        <ConfirmationError>
+          {errorMessage ?? t("ui.patterns.dangerZone.error")}
+        </ConfirmationError>
+      )}
     </ConfirmDialog>
   );
 }
@@ -251,13 +255,14 @@ function TypedConfirmation({
   confirmLabel,
   cancelLabel,
   pendingLabel,
-  errorMessage = defaultError,
+  errorMessage,
   defaultOpen,
   onConfirm,
   confirmationText,
   secondaryAction,
   finalFocus,
 }: DangerZoneTypedConfirmationProps) {
+  const t = useTranslations();
   const id = useId();
   const submit = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState("");
@@ -265,13 +270,20 @@ function TypedConfirmation({
   const value = typed.trim();
   const matches = value.length > 0 && value === confirmationText;
   const lowercase = confirmationText.toLowerCase();
-  const capitalization =
-    confirmationText === lowercase ? "Use lowercase" : "Match capitalization";
+  const textTag = { v: (chunks: ReactNode) => <bdi>{chunks}</bdi> };
   const hint = matches
-    ? "Matches"
+    ? t("ui.patterns.dangerZone.matches")
     : value && value.toLowerCase() === lowercase
-      ? `${capitalization}: ${confirmationText}`
-      : `Type ${confirmationText} to continue`;
+      ? t.rich(
+          confirmationText === lowercase
+            ? "ui.patterns.dangerZone.useLowercase"
+            : "ui.patterns.dangerZone.matchCapitalization",
+          { text: confirmationText, ...textTag },
+        )
+      : t.rich("ui.patterns.dangerZone.typeToContinue", {
+          text: confirmationText,
+          ...textTag,
+        });
 
   return (
     <Dialog
@@ -308,7 +320,11 @@ function TypedConfirmation({
           )}
           <div className={styles.confirmation}>
             <label htmlFor={id} className={styles.label}>
-              Type <code>{confirmationText}</code> to confirm
+              {t.rich("ui.patterns.dangerZone.typeToConfirm", {
+                text: confirmationText,
+                code: (chunks) => <code>{chunks}</code>,
+                ...textTag,
+              })}
             </label>
             <Input
               id={id}
@@ -344,7 +360,9 @@ function TypedConfirmation({
             </p>
           </div>
           {action.failed && (
-            <ConfirmationError>{errorMessage}</ConfirmationError>
+            <ConfirmationError>
+              {errorMessage ?? t("ui.patterns.dangerZone.error")}
+            </ConfirmationError>
           )}
         </div>
         <div className={styles.dialogActions}>
@@ -392,11 +410,12 @@ function PhoneConfirmation({
   confirmLabel,
   cancelLabel,
   pendingLabel,
-  errorMessage = defaultError,
+  errorMessage,
   defaultOpen,
   onConfirm,
   finalFocus,
 }: DangerZonePhoneConfirmationProps) {
+  const t = useTranslations();
   const action = useConfirmationAction(onConfirm);
   return (
     <PhoneSheet
@@ -421,7 +440,9 @@ function PhoneConfirmation({
             )}
             {children}
             {action.failed && (
-              <ConfirmationError>{errorMessage}</ConfirmationError>
+              <ConfirmationError>
+                {errorMessage ?? t("ui.patterns.dangerZone.error")}
+              </ConfirmationError>
             )}
           </>
         }

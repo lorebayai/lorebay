@@ -14,17 +14,31 @@ import styles from "./request-chip.module.css";
 const kinds = {
   Question: {
     icon: CircleHelp,
+    label: "ui.requests.requestKind.question",
     phrase: "ui.requests.kindPhrase.question",
   },
-  Approval: { icon: Stamp, phrase: "ui.requests.kindPhrase.approval" },
-  Review: { icon: Eye, phrase: "ui.requests.kindPhrase.review" },
+  Approval: {
+    icon: Stamp,
+    label: "ui.requests.requestKind.approval",
+    phrase: "ui.requests.kindPhrase.approval",
+  },
+  Review: {
+    icon: Eye,
+    label: "ui.requests.requestKind.review",
+    phrase: "ui.requests.kindPhrase.review",
+  },
   "Goal decision": {
     icon: Target,
+    label: "ui.requests.requestKind.goalDecision",
     phrase: "ui.requests.kindPhrase.goalDecision",
   },
 } as const;
 
 export type RequestKind = keyof typeof kinds;
+
+export function requestKindLabel(t: Translate, kind: RequestKind) {
+  return t(kinds[kind].label);
+}
 
 export function requestPhrase(t: Translate, kind: RequestKind) {
   return t(kinds[kind].phrase);
@@ -41,13 +55,13 @@ export function RequestChip({
   kind,
   variant = "kind",
   blocking = false,
-  blockingLabel = "Blocking",
+  blockingLabel,
   className,
   render,
   ...props
 }: RequestChipProps) {
   const t = useTranslations();
-  const { icon, phrase } = kinds[kind];
+  const { icon, label, phrase } = kinds[kind];
   return renderElement(
     "span",
     mergeProps(
@@ -60,12 +74,12 @@ export function RequestChip({
               t(phrase)
             ) : (
               <Tag className={styles.kind} icon={icon} truncate={false}>
-                {kind}
+                {t(label)}
               </Tag>
             )}
             {blocking && (
               <StateChip className={styles.blocking} tone="risk">
-                {blockingLabel}
+                {blockingLabel ?? t("ui.requests.requestChip.blocking")}
               </StateChip>
             )}
           </>

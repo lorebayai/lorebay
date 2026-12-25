@@ -815,10 +815,14 @@ impl ServerBuilder {
             .parts
             .get::<lorebay_types::Released>()
             .is_some_and(|released| released.contains(lorebay_core::SHORT_LINKS_SURFACE));
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing message catalogs")?;
         let directory: Arc<dyn RecipientDirectory> = Arc::new(ServerNotificationDirectory::new(
             database.clone(),
             (web_base, short_links_released),
-            policy,
+            (policy, catalogs),
         ));
         self.parts.insert(directory.clone());
         let consumer_jobs = self.register_consumers(&bus, database, &directory).await?;

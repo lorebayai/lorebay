@@ -413,7 +413,6 @@ fn agent_sign_in_model(
         redirect_uri: Set(Some(code.redirect_uri.clone())),
         sponsor_person_id: Set(sponsor_person_id),
         kind: Set(SignInKind::Tool.to_value()),
-        last_refused_name: Set(None),
         first_used_at: Set(None),
         last_used_at: Set(None),
         unused_notified_at: Set(None),

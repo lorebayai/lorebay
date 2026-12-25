@@ -8,6 +8,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { useFormats } from "../../format";
 import { Button } from "../../primitives/button";
 import { partClassName } from "../../styles/part-class-name";
@@ -94,6 +95,7 @@ function Pager({
   onPageChange,
   labels,
 }: ListPagePagination) {
+  const t = useTranslations();
   const { number } = useFormats();
   const lastPage = Math.max(1, Math.ceil(total / pageSize));
   const effectivePage = Math.min(Math.max(page, 1), lastPage);
@@ -104,7 +106,10 @@ function Pager({
     <nav className={styles.pager} aria-label={labels.pages}>
       <span className={styles.range} role="status">
         {total > 0
-          ? labels.range(`${first}–${last}`, number(total))
+          ? labels.range(
+              t("ui.patterns.listPage.range", { from: first, to: last }),
+              number(total),
+            )
           : labels.empty}
       </span>
       <div className={styles.pagerActions}>

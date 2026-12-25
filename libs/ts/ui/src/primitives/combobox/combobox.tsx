@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Combobox as UiCombobox,
   ComboboxChip as UiComboboxChip,
@@ -38,6 +39,7 @@ import {
   type RefObject,
 } from "react";
 import { Icon } from "../../icon";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { partClassName } from "../../styles/part-class-name";
@@ -222,16 +224,23 @@ export type ComboboxActionsProps = Omit<PartProps<"div">, "children"> & {
 };
 
 export function ComboboxActions({
-  cancelLabel = "Cancel",
-  emptyLabel = "Pick someone",
-  addLabel = (count) => `Add ${String(count)}`,
+  cancelLabel,
+  emptyLabel,
+  addLabel,
   className,
   render,
   ...props
 }: ComboboxActionsProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const staged = useContext(StagedSelection);
   const firstAction = useContext(StagedFirstAction);
   if (!staged) return null;
+  const cancelText = cancelLabel ?? t("ui.primitives.combobox.cancel");
+  const emptyText = emptyLabel ?? t("ui.primitives.combobox.empty");
+  const addText = addLabel
+    ? addLabel(staged.count)
+    : t("ui.primitives.combobox.add", { count: formats.number(staged.count) });
 
   return renderElement(
     "div",
@@ -247,7 +256,7 @@ export function ComboboxActions({
                 staged.close(event.nativeEvent, false);
               }}
             >
-              {cancelLabel}
+              {cancelText}
             </Button>
             <Button
               variant="primary"
@@ -257,7 +266,7 @@ export function ComboboxActions({
                 staged.close(event.nativeEvent, true);
               }}
             >
-              {staged.count ? addLabel(staged.count) : emptyLabel}
+              {staged.count ? addText : emptyText}
             </Button>
           </>
         ),

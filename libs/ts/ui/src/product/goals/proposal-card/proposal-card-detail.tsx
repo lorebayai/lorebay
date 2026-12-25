@@ -58,8 +58,10 @@ export function ProposalCardDetail({
           <dt>{t("ui.goals.proposalCard.detailChecks")}</dt>
           <dd>
             <Tag>{t("ui.goals.proposalCard.detailAdds")}</Tag>{" "}
-            <span className={styles.mono}>{change.check.key}</span>{" "}
-            {change.check.text}
+            <span className={styles.mono}>
+              <bdi>{change.check.key}</bdi>
+            </span>{" "}
+            <bdi>{change.check.text}</bdi>
           </dd>
         </div>
       </dl>
@@ -111,8 +113,10 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
         </span>
         <span className={styles.fieldValue} role="cell">
           <ins>
-            <span className={styles.mono}>{change.check.key}</span>{" "}
-            {change.check.text}
+            <span className={styles.mono}>
+              <bdi>{change.check.key}</bdi>
+            </span>{" "}
+            <bdi>{change.check.text}</bdi>
           </ins>
         </span>
         <FieldImpact impact={change.check.impact} />

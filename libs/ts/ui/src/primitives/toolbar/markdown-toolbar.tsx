@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Bold,
   Code,
@@ -64,22 +65,25 @@ export interface MarkdownToolbarLabels
   linkText: string;
 }
 
-const defaultLabels: MarkdownToolbarLabels = {
-  heading: "Heading",
-  bold: "Bold",
-  italic: "Italic",
-  link: "Link",
-  bulletedList: "Bulleted list",
-  numberedList: "Numbered list",
-  quote: "Quote",
-  code: "Code",
-  moreFormats: "More formats",
-  command: "Command",
-  linkText: "link text",
-  view: "View",
-  write: "Write",
-  preview: "Preview",
-};
+function useMarkdownToolbarLabels(): MarkdownToolbarLabels {
+  const t = useTranslations();
+  return {
+    heading: t("ui.primitives.markdownToolbar.heading"),
+    bold: t("ui.primitives.markdownToolbar.bold"),
+    italic: t("ui.primitives.markdownToolbar.italic"),
+    link: t("ui.primitives.markdownToolbar.link"),
+    bulletedList: t("ui.primitives.markdownToolbar.bulletedList"),
+    numberedList: t("ui.primitives.markdownToolbar.numberedList"),
+    quote: t("ui.primitives.markdownToolbar.quote"),
+    code: t("ui.primitives.markdownToolbar.code"),
+    moreFormats: t("ui.primitives.markdownToolbar.moreFormats"),
+    command: t("ui.primitives.markdownToolbar.command"),
+    linkText: t("ui.primitives.markdownToolbar.linkText"),
+    view: t("ui.primitives.markdownToolbar.view"),
+    write: t("ui.primitives.markdownToolbar.write"),
+    preview: t("ui.primitives.markdownToolbar.preview"),
+  };
+}
 
 const textFormats = ["heading", "bold", "italic", "link"] as const;
 const secondaryFormats = ["numberedList", "quote", "code"] as const;
@@ -203,7 +207,7 @@ function ViewOptions({
 
 /** The phone's separate, full-width Write and Preview control. */
 export function ToolbarView({ className, labels, ...props }: ToolbarViewProps) {
-  const text = { ...defaultLabels, ...labels };
+  const text = { ...useMarkdownToolbarLabels(), ...labels };
   return (
     <Toolbar
       aria-label={text.view}
@@ -238,12 +242,15 @@ export function MarkdownToolbar({
   onModeChange,
   readOnly = false,
   disabled = false,
-  "aria-label": label = "Formatting",
+  "aria-label": label,
   "aria-controls": controls,
   labels,
   ...props
 }: MarkdownToolbarProps) {
+  const t = useTranslations();
+  const defaultLabels = useMarkdownToolbarLabels();
   const text = { ...defaultLabels, ...labels };
+  const resolvedLabel = label ?? t("ui.primitives.markdownToolbar.formatting");
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   const [narrow, setNarrow] = useState(false);
   const [pressed, setPressed] = useState<ToolbarFormat[]>([]);
@@ -339,7 +346,7 @@ export function MarkdownToolbar({
       ref={setBar}
       variant={variant}
       disabled={disabled}
-      aria-label={label}
+      aria-label={resolvedLabel}
       aria-controls={controls}
     >
       {textFormats.map(button)}

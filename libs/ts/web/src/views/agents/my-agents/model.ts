@@ -2,13 +2,14 @@ import type { AgentActivity, AgentIdentity } from "@lorebay/ui/at-work-now";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { TrackRecordProps } from "@lorebay/ui/track-record";
 import type { Outcome, Request } from "../../spaces/requests/request";
+import type { PluginTool } from "../join-prompt/join-view";
 
 export const groups = [
   { key: "Waiting on you", statuses: ["Waiting on you"] },
-  { key: "Quiet", statuses: ["Quiet"] },
+  { key: "Failed or quiet", statuses: ["Failed", "Quiet"] },
   {
     key: "Working",
-    statuses: ["Waiting on another person", "Working"],
+    statuses: ["Waiting on another person", "Blocked by a task", "Working"],
   },
   { key: "Idle", statuses: ["Idle"] },
 ] as const;
@@ -50,8 +51,9 @@ export interface AgentRecord extends AgentIdentity {
   line: string;
   outcome?: string;
   signsIn: readonly AgentSignIn[];
-  /** Present while a connected Claude Code hasn’t run the plugin. */
+  /** Present while a connected Claude Code or Codex hasn’t run the plugin. */
   pluginRequest?: string;
+  pluginTool?: PluginTool;
   disconnectedTools?: readonly (AgentSignIn & { disconnected: string })[];
   activity?: AgentActivity;
   trackRecord?: Omit<

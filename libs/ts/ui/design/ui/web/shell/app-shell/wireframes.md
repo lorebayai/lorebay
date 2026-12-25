@@ -100,3 +100,13 @@ person's mail app with that address and nothing else filled in. The address
 follows it with a small copy icon.
 
 Stories: Help and shortcuts · Help and shortcuts on a phone.
+
+## After a deletion
+
+After the person deletes a space, the page they land on shows a neutral
+one-line banner above its content naming what was deleted, such as
+“Fall webinars is deleted.” It shows once to the person who deleted it, is
+gone after a reload or after moving to another page, and is set by no URL
+parameter or address.
+
+Stories: After a deletion · After a deletion on a phone.

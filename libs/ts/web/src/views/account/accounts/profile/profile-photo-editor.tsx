@@ -1,6 +1,6 @@
 "use client";
 
-import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -23,27 +23,12 @@ import {
   type ImageCropperFrame,
 } from "@lorebay/ui/image-cropper";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import type { ProfileSave } from "./model";
 import styles from "./profile-view.module.css";
 
-const photoLabels: FileInputPhotoLabels = {
-  upload: "Choose photo",
-  replace: "Choose another photo",
-  remove: "Clear selected photo",
-  hint: "PNG, JPEG or WebP up to 5 MB.",
-  dropHint: "Drop your photo here.",
-  uploading: "Opening photo",
-  uploadingFile: (name) => `Opening ${name}`,
-  progress: "Photo upload",
-  errors: {
-    tooLarge: ({ name }) => `${name} is larger than 5 MB.`,
-    notImage: ({ name }) =>
-      `${name} is not an image. Choose a PNG, JPEG or WebP.`,
-    wrongType: ({ name }) => `Choose a PNG, JPEG or WebP for ${name}.`,
-    unreadable: ({ name }) => `Couldn’t open ${name}. Try another photo.`,
-  },
-};
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 export function ProfilePhotoEditor({
   lifecycle,
@@ -66,8 +51,49 @@ export function ProfilePhotoEditor({
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
+  const t = useTranslations();
+  const photoLabels: FileInputPhotoLabels = useMemo(
+    () => ({
+      upload: t("web.account.profile.photo.upload"),
+      replace: t("web.account.profile.photo.replace"),
+      remove: t("web.account.profile.photo.clear"),
+      hint: t("web.account.profile.photo.hint"),
+      dropHint: t("web.account.profile.photo.dropHint"),
+      uploading: t("web.account.profile.photo.opening"),
+      uploadingFile: (fileName) =>
+        t("web.account.profile.photo.openingFile", {
+          name: isolate(fileName),
+        }),
+      progress: t("web.account.profile.photo.progress"),
+      errors: {
+        tooLarge: ({ name: fileName }) =>
+          t("web.account.profile.photo.errorTooLarge", {
+            name: isolate(fileName),
+          }),
+        notImage: ({ name: fileName }) =>
+          t("web.account.profile.photo.errorNotImage", {
+            name: isolate(fileName),
+          }),
+        wrongType: ({ name: fileName }) =>
+          t("web.account.profile.photo.errorWrongType", {
+            name: isolate(fileName),
+          }),
+        unreadable: ({ name: fileName }) =>
+          t("web.account.profile.photo.errorUnreadable", {
+            name: isolate(fileName),
+          }),
+      },
+    }),
+    [t],
+  );
   const [selected, setSelected] = useState<FileInputImage | null>(
-    photo ? { src: photo, name: "Profile photo", size: 0 } : null,
+    photo
+      ? {
+          src: photo,
+          name: t("web.account.profile.photo.profilePhoto"),
+          size: 0,
+        }
+      : null,
   );
   const [crop, setCrop] = useState<{ src: string; objectUrl: boolean }>();
   const [cropFrame, setCropFrame] = useState<ImageCropperFrame>();
@@ -115,7 +141,7 @@ export function ProfilePhotoEditor({
         finalFocus={finalFocus}
       >
         <DialogHeader>
-          <DialogTitle>Photo</DialogTitle>
+          <DialogTitle>{t("web.account.profile.photo.title")}</DialogTitle>
           <DialogClose disabled={saving} />
         </DialogHeader>
         <DialogBody>
@@ -123,7 +149,7 @@ export function ProfilePhotoEditor({
             <div ref={cropBody} tabIndex={-1} className={styles.cropBody}>
               <ImageCropper
                 src={crop.src}
-                label="Crop your photo"
+                label={t("web.account.profile.photo.cropLabel")}
                 variant="round"
                 size={compact ? "phone" : "desktop"}
                 initialFrame={cropFrame}
@@ -162,14 +188,14 @@ export function ProfilePhotoEditor({
                     beginCrop(preview);
                   }}
                 >
-                  Crop photo
+                  {t("web.account.profile.photo.cropAction")}
                 </Button>
               )}
             />
           )}
           {saving && (
             <p className={styles.saveMessage} role="status">
-              Saving photo…
+              {t("web.account.profile.photo.saving")}
             </p>
           )}
           {crop && message && (
@@ -190,7 +216,7 @@ export function ProfilePhotoEditor({
                   onSave(null);
                 }}
               >
-                Remove photo
+                {t("web.account.profile.photo.remove")}
               </Button>
             )}
             <Button
@@ -199,7 +225,7 @@ export function ProfilePhotoEditor({
               disabled={saving}
               onClick={onClose}
             >
-              Cancel
+              {t("web.account.profile.photo.cancel")}
             </Button>
           </DialogFooter>
         )}

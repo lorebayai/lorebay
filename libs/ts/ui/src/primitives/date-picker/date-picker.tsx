@@ -1,6 +1,12 @@
 "use client";
 
-import { startOfMonth, todayDate, type ISODate } from "@ui-sdk/core/date";
+import { useTranslations } from "#translator";
+import {
+  addDays,
+  startOfMonth,
+  todayDate,
+  type ISODate,
+} from "@ui-sdk/core/date";
 import {
   DatePicker as UiDatePicker,
   DatePickerContent,
@@ -58,8 +64,7 @@ type OpenChangeDetails = Parameters<
 >[1];
 
 const monthOf = (date: ISODate) => date.slice(0, 7);
-const pastMessage = "That day has passed. Try Dec 12.";
-const invalidMessage = "Not a date. Try Dec 12.";
+const exampleDate = "2026-12-12";
 
 export function DatePicker({
   className,
@@ -84,10 +89,20 @@ export function DatePicker({
     monthOf(applied && applied >= today ? applied : today),
   );
   const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"" | "past" | "invalid">("");
   const [motion, setMotion] = useState<"instant" | "fade">();
   const [controller] = useState(createDatePickerController);
-  const { locale, firstWeekday, dateTime } = useFormats();
+  const t = useTranslations();
+  const { locale, firstWeekday, dateTime, monthDay } = useFormats();
+  const example = locale.startsWith("en")
+    ? monthDay(exampleDate)
+    : addDays(today, 14);
+  const errorMessage =
+    error === "past"
+      ? t("ui.primitives.datePicker.pastDate", { example })
+      : error === "invalid"
+        ? t("ui.primitives.datePicker.invalidDate", { example })
+        : "";
   const errorId = useId();
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -103,7 +118,7 @@ export function DatePicker({
     parsed?.status === "valid" && parsed.date !== selection
       ? parsed.date
       : null;
-  const presets = deadlinePresets(today);
+  const presets = deadlinePresets(t, today);
 
   if (disabled && open) setOpen(false);
   if (applied !== previousApplied) {
@@ -166,9 +181,9 @@ export function DatePicker({
     }
   }
 
-  const word = applied ? deadlineWord(locale, applied, today) : "";
+  const word = applied ? deadlineWord(t, locale, applied, today) : "";
   const label =
-    triggerLabel?.(applied, today) ?? deadlineLabel(locale, applied, today);
+    triggerLabel?.(applied, today) ?? deadlineLabel(t, locale, applied, today);
   const dateName = applied
     ? dateTime(applied, {
         weekday: "long",
@@ -217,7 +232,7 @@ export function DatePicker({
       </DatePickerTrigger>
       <DatePickerContent
         className={cx(styles.popup, styles.deadline)}
-        aria-label="Deadline"
+        aria-label={t("ui.primitives.datePicker.deadline")}
         data-previewing={preview ? "" : undefined}
         data-date-motion={motion}
         data-instant={motion === "instant" ? "" : undefined}
@@ -271,12 +286,14 @@ export function DatePicker({
                     data-empty={draft === null ? "" : undefined}
                     aria-live="polite"
                   >
-                    {draft ? deadlineWord(locale, draft, today) : "No deadline"}
+                    {draft
+                      ? deadlineWord(t, locale, draft, today)
+                      : t("ui.primitives.datePicker.noDeadline")}
                   </strong>
                   {draft !== null && (
                     <IconButton
                       icon={X}
-                      label="Clear the deadline"
+                      label={t("ui.primitives.datePicker.clearDeadline")}
                       className={styles.clearSheet}
                       onClick={() => {
                         choose(null);
@@ -290,10 +307,15 @@ export function DatePicker({
                     className={styles.wordInput}
                     ref={input}
                     value={text ?? word}
-                    aria-label="Deadline: type a date or a word like tomorrow"
+                    aria-label={t("ui.primitives.datePicker.inputLabel")}
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : undefined}
-                    placeholder="Type a date, like Dec 12"
+                    placeholder={t(
+                      "ui.primitives.datePicker.inputPlaceholder",
+                      {
+                        example,
+                      },
+                    )}
                     autoComplete="off"
                     spellCheck={false}
                     enterKeyHint="done"
@@ -331,6 +353,10 @@ export function DatePicker({
                       )
                         return;
                       event.preventDefault();
+                      if (text === null) {
+                        choose(applied, event.nativeEvent);
+                        return;
+                      }
                       const result = parseDateText(
                         event.currentTarget.value,
                         today,
@@ -345,26 +371,24 @@ export function DatePicker({
                           event.nativeEvent,
                         );
                       } else {
-                        setError(
-                          result.status === "past"
-                            ? pastMessage
-                            : invalidMessage,
-                        );
+                        setError(result.status === "past" ? "past" : "invalid");
                         event.currentTarget.select();
                       }
                     }}
                   />
-                  {error && <DateError id={errorId}>{error}</DateError>}
+                  {errorMessage && (
+                    <DateError id={errorId}>{errorMessage}</DateError>
+                  )}
                 </>
               )}
               <div
                 className={styles.quickPicks}
                 role="group"
-                aria-label="Quick picks"
+                aria-label={t("ui.primitives.datePicker.quickPicks")}
               >
-                {presets.map(([label, date]) => (
+                {presets.map(([key, label, date]) => (
                   <DatePickerPreset
-                    key={label}
+                    key={key}
                     value={date}
                     className={styles.quickPick}
                     onClick={(event) => {
@@ -391,7 +415,7 @@ export function DatePicker({
                     apply(draft, event.nativeEvent);
                   }}
                 >
-                  Done
+                  {t("ui.primitives.datePicker.done")}
                 </Button>
               ) : (
                 <div className={styles.deadlineFooter}>
@@ -403,7 +427,7 @@ export function DatePicker({
                       choose(null, event.nativeEvent);
                     }}
                   >
-                    No deadline
+                    {t("ui.primitives.datePicker.noDeadline")}
                   </Button>
                 </div>
               )}

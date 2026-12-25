@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import {
-  ageHistogramWords,
+  ageHistogramParts,
   countWaitAges,
 } from "../../../patterns/age-histogram";
 import {
@@ -25,30 +26,27 @@ export function AgeLine({
   ...props
 }: AgeLineProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const waits = hours.filter((hours) => Number.isFinite(hours) && hours >= 0);
   if (!waits.length) return null;
   const age = waits.reduce((oldest, wait) => Math.max(oldest, wait), 0);
-  const oldest =
-    age < 1
-      ? `${String(Math.max(1, Math.round(age * 60)))} min`
-      : age < 24
-        ? `${String(Math.floor(age))} h`
-        : `${String(Math.floor(age / 24))} d`;
+  const oldest = formats.age(age < 1 ? Math.round(age * 60) : age * 60);
   const counts = countWaitAges(waits.map((wait) => wait * 60));
   const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
-  const [oldestWords, ...bucketWords] = ageHistogramWords(
-    t,
-    counts,
-    oldest,
-  ).split(" · ");
+  const [oldestWords, ...bucketWords] = ageHistogramParts(t, counts, oldest);
   return renderElement(
     "div",
     mergeProps(
       {
         className: partClassName(css.line, className),
         role: "group",
-        "aria-label": ["Age of open changes", oldestWords, ...bucketWords].join(
-          ", ",
+        "aria-label": formats.list(
+          [
+            t("ui.knowledge.ageLine.label"),
+            ...(oldestWords ? [oldestWords] : []),
+            ...bucketWords,
+          ],
+          "comma",
         ),
         children: (
           <>

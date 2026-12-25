@@ -1,33 +1,66 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
+import { Notice } from "@lorebay/ui/notice";
 import { useRouter } from "next/navigation";
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
-import type { HostRole } from "../../host";
+import { releasedRoles, type HostRole, type RoleChange } from "../../host";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { SettingsSection } from "../../shell/settings-section";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { MembersView } from "../../views/people/members/members-view";
-import type {
-  CoreOrgRole,
-  MemberRecord,
-  MembersFilters,
-  MemberTarget,
-  MemberWrite,
-  PeopleNamespace,
+import {
+  memberRole,
+  roleImpact,
+  type CoreOrgRole,
+  type MemberRecord,
+  type MembersFilters,
+  type MemberTarget,
+  type MemberWrite,
+  type PeopleNamespace,
 } from "../../views/people/members/model";
-import { PersonRecordView } from "../../views/people/members/person-record-view";
+import {
+  PersonRecordView,
+  type MemberOperation,
+} from "../../views/people/members/person-record-view";
 import {
   changeHostRoleAction,
   changeRoleAction,
   removePersonAction,
+  type RoleActionResult,
 } from "../actions/people";
 import { membersSearch, type MembersQuery } from "./members-query";
 import { words } from "./query-values";
+import {
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
+import {
+  clearRoleResumes,
+  previewSignature,
+  readRoleResume,
+  type RoleResumeEntry,
+} from "./role-resume";
 import { useAddressQuery } from "./use-address-query";
+
+function isCoreRole(id: string): id is CoreOrgRole {
+  return id === "admin" || id === "member";
+}
 
 let pendingMemberFocus: string | undefined;
 
@@ -48,6 +81,7 @@ function waitForRoleRedirect(error: unknown): Promise<never> {
 
 export function MembersClient({
   namespace,
+  accountId,
   viewerId,
   roles,
   hostRoleChanges,
@@ -65,6 +99,7 @@ export function MembersClient({
   membersFooter,
 }: {
   namespace: PeopleNamespace;
+  accountId: string;
   viewerId: string;
   roles: readonly HostRole[];
   hostRoleChanges: boolean;
@@ -83,6 +118,7 @@ export function MembersClient({
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
 }) {
+  const t = useTranslations();
   const frame = useContext(FrameContext);
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
@@ -128,7 +164,9 @@ export function MembersClient({
               )
             : selectedMember?.username;
           if (!targetUrl.search && window.location.search) {
-            targetUrl.search = window.location.search;
+            const carried = new URLSearchParams(window.location.search);
+            carried.delete("resume");
+            targetUrl.search = carried.toString();
           }
           router.push(targetUrl.href, { scroll: false });
           return;
@@ -140,9 +178,22 @@ export function MembersClient({
   const roleKey = useRef<
     { personId: string; role: CoreOrgRole; key: string } | undefined
   >(undefined);
+  const hostRoleKey = useRef<
+    { personId: string; role: string; key: string } | undefined
+  >(undefined);
+  const hostPreview = useRef<
+    { personId: string; role: string; signature: string } | undefined
+  >(undefined);
   const removeKey = useRef<{ personId: string; key: string } | undefined>(
     undefined,
   );
+  const resumeAttempt = useRef(0);
+  const [resumed, setResumed] = useState<{
+    id: string;
+    personId: string;
+    operation: MemberOperation;
+  }>();
+  const [resumeNotice, setResumeNotice] = useState<string>();
 
   const releasedSet = new Set(released);
   const filters: MembersFilters = {
@@ -161,6 +212,14 @@ export function MembersClient({
   }
 
   function roleRefusal(code: string, detail?: string) {
+    if (code === "viewer.changed") {
+      return { refusal: t("web.people.roleChange.resumeAccountChanged") };
+    }
+    if (code === "session.fresh_sign_in_required") {
+      return {
+        refusal: t("web.people.roleChange.resumeFreshSignInFailed"),
+      };
+    }
     return {
       refusal:
         code === "not_found.generic"
@@ -169,7 +228,33 @@ export function MembersClient({
     };
   }
 
+  function holdForFreshSignIn(
+    result: Extract<RoleActionResult<unknown>, { ok: false }>,
+    entry: Omit<RoleResumeEntry, "action" | "key" | "viewerId" | "made">,
+  ): Promise<never> | undefined {
+    if (result.code !== "session.fresh_sign_in_required" || !result.held) {
+      return undefined;
+    }
+    const held: RoleResumeEntry = {
+      ...entry,
+      action: "changeRole",
+      key: result.held.key,
+      viewerId: result.held.person,
+      made: Date.now(),
+    };
+    const saved = saveResume(held);
+    window.location.assign(
+      freshSignInUrl(
+        webBase,
+        saved ? { resumeKey: result.held.key } : undefined,
+      ),
+    );
+    return new Promise<never>(() => {});
+  }
+
   async function changeCoreRole(target: MemberTarget, role: CoreOrgRole) {
+    clearRoleResumes();
+    setResumeNotice(undefined);
     const idempotencyKey =
       roleKey.current?.personId === target.personId &&
       roleKey.current.role === role
@@ -177,16 +262,27 @@ export function MembersClient({
         : newIdempotencyKey();
     roleKey.current = { personId: target.personId, role, key: idempotencyKey };
     const result = await changeRoleAction({
-      namespace: namespace.slug,
+      namespace: namespace.id,
+      viewerId: accountId,
       person: target.personId,
       role,
       idempotencyKey,
     }).catch(waitForRoleRedirect);
-    if (!result.ok && result.code === "unavailable") {
-      throw new Error("unavailable");
+    if (!result.ok) {
+      const waiting = holdForFreshSignIn(result, {
+        kind: "core",
+        namespaceId: namespace.id,
+        personId: target.personId,
+        role,
+        from: selectedMember ? memberRole(selectedMember, roles) : "",
+        confirm: true,
+      });
+      if (waiting) return waiting;
+      if (result.code === "unavailable") throw new Error("unavailable");
+      roleKey.current = undefined;
+      return roleRefusal(result.code, result.detail);
     }
     roleKey.current = undefined;
-    if (!result.ok) return roleRefusal(result.code, result.detail);
     router.refresh();
     return { outcome: "done" as const, person: result.value };
   }
@@ -195,20 +291,491 @@ export function MembersClient({
     target: MemberTarget,
     role: string,
     confirm: boolean,
-  ) {
+  ): Promise<RoleChange | { refusal: string }> {
+    clearRoleResumes();
+    setResumeNotice(undefined);
+    const idempotencyKey = confirm
+      ? hostRoleKey.current?.personId === target.personId &&
+        hostRoleKey.current.role === role
+        ? hostRoleKey.current.key
+        : newIdempotencyKey()
+      : newIdempotencyKey();
+    if (confirm) {
+      hostRoleKey.current = {
+        personId: target.personId,
+        role,
+        key: idempotencyKey,
+      };
+    }
     const result = await changeHostRoleAction({
-      namespace: namespace.slug,
+      namespace: namespace.id,
+      viewerId: accountId,
       person: target.personId,
       role,
       confirm,
+      idempotencyKey,
     }).catch(waitForRoleRedirect);
     if (!result.ok) {
+      const preview =
+        confirm &&
+        hostPreview.current?.personId === target.personId &&
+        hostPreview.current.role === role
+          ? hostPreview.current.signature
+          : undefined;
+      const waiting = holdForFreshSignIn(result, {
+        kind: "host",
+        namespaceId: namespace.id,
+        personId: target.personId,
+        role,
+        from: selectedMember ? memberRole(selectedMember, roles) : "",
+        confirm,
+        preview,
+      });
+      if (waiting) return waiting;
       if (result.code === "unavailable") throw new Error("unavailable");
+      if (confirm) hostRoleKey.current = undefined;
       return roleRefusal(result.code, result.detail);
     }
-    if (confirm && result.value.applied) router.refresh();
+    if (!confirm) {
+      if (!result.value.applied) {
+        hostPreview.current = {
+          personId: target.personId,
+          role,
+          signature: previewSignature(result.value),
+        };
+        hostRoleKey.current = undefined;
+      }
+      return result.value;
+    }
+    hostRoleKey.current = undefined;
+    if (result.value.applied) {
+      hostPreview.current = undefined;
+      router.refresh();
+    } else {
+      hostPreview.current = {
+        personId: target.personId,
+        role,
+        signature: previewSignature(result.value),
+      };
+    }
     return result.value;
   }
+
+  async function confirmHostRole(target: MemberTarget, role: string) {
+    const receipt = await changeHostRole(target, role, true);
+    if ("refusal" in receipt) return receipt;
+    return receipt.applied ? { role } : { preview: receipt };
+  }
+
+  function showResumeOutcome(
+    id: string,
+    personId: string,
+    intent: { kind: "role"; from: string; to: string },
+    option: HostRole,
+    outcome:
+      | { kind: "unknown"; message: string }
+      | { kind: "failed"; message: string }
+      | { kind: "refused"; message: string },
+    sent?: boolean,
+    retry?: () => void,
+  ) {
+    setResumed({
+      id,
+      personId,
+      operation: { kind: "outcome", intent, option, outcome, sent, retry },
+    });
+  }
+
+  function showResumeReview(
+    key: string,
+    intent: { kind: "role"; from: string; to: string },
+    option: HostRole,
+    member: MemberRecord,
+    target: MemberTarget,
+    change: RoleChange,
+    previewChanged: boolean,
+  ) {
+    hostPreview.current = {
+      personId: target.personId,
+      role: intent.to,
+      signature: previewSignature(change),
+    };
+    hostRoleKey.current = undefined;
+    setResumed({
+      id: `review:${key}`,
+      personId: target.personId,
+      operation: {
+        kind: "role",
+        intent,
+        option,
+        change,
+        impact: roleImpact(member, change),
+        previewChanged,
+        confirm: () => confirmHostRole(target, intent.to),
+      },
+    });
+  }
+
+  async function applyResumedWrite<T>(
+    entry: RoleResumeEntry,
+    intent: { kind: "role"; from: string; to: string },
+    option: HostRole,
+    send: () => Promise<RoleActionResult<T>>,
+    clearKey: () => void,
+  ): Promise<T | undefined> {
+    let result: RoleActionResult<T>;
+    try {
+      result = await send().catch(waitForRoleRedirect);
+    } catch {
+      showResumeOutcome(
+        `unknown:${entry.key}`,
+        entry.personId,
+        intent,
+        option,
+        { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
+        true,
+      );
+      return undefined;
+    }
+    if (!result.ok && result.code === "unavailable") {
+      showResumeOutcome(
+        `unknown:${entry.key}`,
+        entry.personId,
+        intent,
+        option,
+        { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
+        true,
+      );
+      return undefined;
+    }
+    dropResume(entry.key);
+    stripResumeParam();
+    clearKey();
+    if (!result.ok) {
+      showResumeOutcome(
+        `refused:${entry.key}`,
+        entry.personId,
+        intent,
+        option,
+        {
+          kind: "refused",
+          message: roleRefusal(result.code, result.detail).refusal,
+        },
+        true,
+      );
+      return undefined;
+    }
+    return result.value;
+  }
+
+  async function resumeCoreRole(
+    entry: RoleResumeEntry,
+    target: MemberTarget,
+    intent: { kind: "role"; from: string; to: string },
+    option: HostRole,
+  ) {
+    if (!isCoreRole(entry.role)) return;
+    const role = entry.role;
+    roleKey.current = { personId: entry.personId, role, key: entry.key };
+    setResumed({
+      id: `saving:${entry.key}`,
+      personId: target.personId,
+      operation: { kind: "saving", intent, option },
+    });
+    const sentEntry: RoleResumeEntry = { ...entry, sent: true };
+    saveResume(sentEntry);
+    const value = await applyResumedWrite(
+      entry,
+      intent,
+      option,
+      () =>
+        changeRoleAction({
+          namespace: namespace.id,
+          viewerId: accountId,
+          person: target.personId,
+          role,
+          idempotencyKey: entry.key,
+        }),
+      () => {
+        roleKey.current = undefined;
+      },
+    );
+    if (!value) return;
+    if (value.id !== target.personId) {
+      showResumeOutcome(
+        `refused:${entry.key}`,
+        target.personId,
+        intent,
+        option,
+        {
+          kind: "refused",
+          message: t("web.people.roleChange.resumeUnavailable"),
+        },
+        true,
+      );
+      return;
+    }
+    router.refresh();
+    setResumed({
+      id: `done:${entry.key}`,
+      personId: target.personId,
+      operation: { kind: "done", intent, option },
+    });
+  }
+
+  async function resumeHostRole(
+    entry: RoleResumeEntry,
+    target: MemberTarget,
+    intent: { kind: "role"; from: string; to: string },
+    option: HostRole,
+    member: MemberRecord,
+  ) {
+    resumeAttempt.current += 1;
+    const attempt = String(resumeAttempt.current);
+    setResumed({
+      id: `loading:${entry.key}:${attempt}`,
+      personId: target.personId,
+      operation: { kind: "loading", intent, option },
+    });
+    const previewKey = entry.confirm ? newIdempotencyKey() : entry.key;
+    let previewResult: RoleActionResult<RoleChange>;
+    const retryPreview = () => {
+      void resumeHostRole(entry, target, intent, option, member);
+    };
+    try {
+      previewResult = await changeHostRoleAction({
+        namespace: namespace.id,
+        viewerId: accountId,
+        person: target.personId,
+        role: entry.role,
+        confirm: false,
+        idempotencyKey: previewKey,
+      }).catch(waitForRoleRedirect);
+    } catch {
+      showResumeOutcome(
+        `preview-failed:${entry.key}:${attempt}`,
+        target.personId,
+        intent,
+        option,
+        {
+          kind: "failed",
+          message: t("web.people.roleChange.resumePreviewFailed"),
+        },
+        false,
+        retryPreview,
+      );
+      return;
+    }
+    if (!previewResult.ok && previewResult.code === "unavailable") {
+      showResumeOutcome(
+        `preview-failed:${entry.key}:${attempt}`,
+        target.personId,
+        intent,
+        option,
+        {
+          kind: "failed",
+          message: t("web.people.roleChange.resumePreviewFailed"),
+        },
+        false,
+        retryPreview,
+      );
+      return;
+    }
+    if (!previewResult.ok || previewResult.value.applied) {
+      dropResume(entry.key);
+      stripResumeParam();
+      showResumeOutcome(
+        `preview-refused:${entry.key}`,
+        target.personId,
+        intent,
+        option,
+        {
+          kind: "refused",
+          message: !previewResult.ok
+            ? roleRefusal(previewResult.code, previewResult.detail).refusal
+            : t("web.people.roleChange.resumeUnavailable"),
+        },
+      );
+      return;
+    }
+    const freshPreview = previewResult.value;
+    if (!entry.confirm || previewSignature(freshPreview) !== entry.preview) {
+      dropResume(entry.key);
+      stripResumeParam();
+      showResumeReview(
+        entry.key,
+        intent,
+        option,
+        member,
+        target,
+        freshPreview,
+        entry.confirm,
+      );
+      return;
+    }
+    hostRoleKey.current = {
+      personId: entry.personId,
+      role: entry.role,
+      key: entry.key,
+    };
+    setResumed({
+      id: `saving:${entry.key}:${attempt}`,
+      personId: target.personId,
+      operation: { kind: "saving", intent, option },
+    });
+    const sentEntry: RoleResumeEntry = { ...entry, sent: true };
+    saveResume(sentEntry);
+    const applied = await applyResumedWrite(
+      entry,
+      intent,
+      option,
+      () =>
+        changeHostRoleAction({
+          namespace: namespace.id,
+          viewerId: accountId,
+          person: target.personId,
+          role: entry.role,
+          confirm: true,
+          idempotencyKey: entry.key,
+        }),
+      () => {
+        hostRoleKey.current = undefined;
+      },
+    );
+    if (!applied) return;
+    if (!applied.applied) {
+      showResumeReview(
+        entry.key,
+        intent,
+        option,
+        member,
+        target,
+        applied,
+        true,
+      );
+      return;
+    }
+    hostPreview.current = undefined;
+    router.refresh();
+    setResumed({
+      id: `done:${entry.key}`,
+      personId: target.personId,
+      operation: { kind: "done", intent, option },
+    });
+  }
+
+  const runResume = useEffectEvent(() => {
+    pruneResumes();
+    const key = new URL(window.location.href).searchParams.get("resume");
+    if (key === null) return;
+    const entry = readRoleResume(key);
+    if (!entry) {
+      stripResumeParam();
+      return;
+    }
+    const finishWithNotice = (text: string) => {
+      dropResume(key);
+      stripResumeParam();
+      setResumeNotice(text);
+    };
+    if (entry.viewerId !== accountId) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeAccountChanged"),
+      );
+      return;
+    }
+    if (entry.namespaceId !== namespace.id) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeNamespaceChanged"),
+      );
+      return;
+    }
+    if (!selectedMember || selectedMember.id !== entry.personId) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeUnavailable"),
+      );
+      return;
+    }
+    const option = releasedRoles(roles, releasedSet).find(
+      ({ id }) => id === entry.role,
+    );
+    const currentRole = memberRole(selectedMember, roles);
+    const intent = {
+      kind: "role" as const,
+      from: entry.from,
+      to: entry.role,
+    };
+    if (entry.sent && currentRole === entry.role) {
+      dropResume(key);
+      stripResumeParam();
+      setResumed({
+        id: `done:${entry.key}`,
+        personId: selectedMember.id,
+        operation: { kind: "done", intent, ...(option && { option }) },
+      });
+      return;
+    }
+    if (selectedMember.removed_at || !canManage || !option) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeUnavailable"),
+      );
+      return;
+    }
+    if (!entry.sent && currentRole === entry.role) {
+      finishWithNotice(t("web.people.roleChange.resumeAlreadySet"));
+      return;
+    }
+    if (entry.from !== currentRole) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeRoleChanged"),
+      );
+      return;
+    }
+    const target: MemberTarget = {
+      namespaceId: namespace.id,
+      personId: selectedMember.id,
+    };
+    if (entry.kind === "core") {
+      if (!isCoreRole(currentRole) || !isCoreRole(entry.role)) {
+        finishWithNotice(
+          entry.sent
+            ? t("web.people.roleChange.resumeCheckMember")
+            : t("web.people.roleChange.resumeRoleChanged"),
+        );
+        return;
+      }
+      void resumeCoreRole(entry, target, intent, option);
+      return;
+    }
+    if (!hostRoleChanges) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeUnavailable"),
+      );
+      return;
+    }
+    void resumeHostRole(entry, target, intent, option, selectedMember);
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      runResume();
+    });
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
 
   async function confirmRemoval(target: MemberTarget): Promise<MemberWrite> {
     const idempotencyKey =
@@ -250,6 +817,11 @@ export function MembersClient({
       title="Members"
       hideHeading={phone && Boolean(selectedMember)}
     >
+      {resumeNotice && (
+        <Notice role="status" tone="warning">
+          {resumeNotice}
+        </Notice>
+      )}
       <MembersView
         namespace={namespace}
         viewerId={viewerId}
@@ -284,6 +856,9 @@ export function MembersClient({
             phone={phone}
             canManage={canManage}
             canReadRegistry={canReadRegistry}
+            resumed={
+              resumed?.personId === selectedMember.id ? resumed : undefined
+            }
             roleChange={{
               core: changeCoreRole,
               ...(hostRoleChanges && { host: changeHostRole }),

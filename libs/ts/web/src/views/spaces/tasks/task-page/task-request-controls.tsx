@@ -146,7 +146,11 @@ export function TaskQuestionControls({
   const responder = isAskForReader(ask, view.scene.viewer)
     ? "you"
     : ask.answerer || view.scene.viewer;
-  const ownOption = { id: "own", label: "Write my own answer" };
+  const ownOption = {
+    id: "own",
+    label: "Write my own answer",
+    own: true as const,
+  };
   return (
     <div className={css.stack} data-phone={view.phone || undefined}>
       <OutcomeLine

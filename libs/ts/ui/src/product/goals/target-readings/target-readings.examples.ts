@@ -1,3 +1,5 @@
+import { formats } from "../../../format";
+import { englishTranslator } from "../../story-data/translator";
 import { world } from "../../story-data/world";
 import {
   datedReadingWords,
@@ -10,6 +12,8 @@ import {
   type TargetReading,
   type TargetReadingsProps,
 } from "./target-readings";
+
+const englishFormats = formats("en");
 
 type WorldCheck = (typeof world.goals)[number]["checks"][number];
 type TargetCheck = Extract<WorldCheck, { target: unknown }>;
@@ -43,7 +47,8 @@ export function stateLine(
   const setter = readings.find(
     (reading) => reading.setsState && reading.version === terms.version,
   );
-  if (setter) return readingStateWords(setter, terms);
+  if (setter)
+    return readingStateWords(englishTranslator, englishFormats, setter, terms);
   const cleared = readings
     .filter(
       (reading) =>
@@ -53,8 +58,8 @@ export function stateLine(
     )
     .sort(newestFirst)[0];
   return cleared
-    ? `passed ${readingDate(cleared.at)} on version ${String(cleared.version)}`
-    : `No reading yet · ${targetWords(terms.direction, terms.target, terms.unit)}`;
+    ? `passed ${readingDate(englishFormats, cleared.at)} on version ${String(cleared.version)}`
+    : `No reading yet · ${targetWords(englishTranslator, englishFormats, terms.direction, terms.target, terms.unit)}`;
 }
 
 /** Readings on the current version newer than the one that sets the state. */
@@ -68,7 +73,9 @@ export function newerLines(
   const setter = current.findIndex((reading) => reading.setsState);
   return current
     .slice(0, setter === -1 ? 0 : setter)
-    .map((reading) => datedReadingWords(reading));
+    .map((reading) =>
+      datedReadingWords(englishTranslator, englishFormats, reading),
+    );
 }
 
 export function targetReadingsExample(
@@ -92,16 +99,20 @@ export function targetReadingsExample(
     name: `${pricingTarget.key} ${name}`,
     readings,
     lines: [
-      `${pricingGoal.key} ${pricingTarget.key} ${name} · ${targetWords(props.direction, props.target, props.unit)} · baseline ${measure(props.baseline, props.unit)}`,
+      `${pricingGoal.key} ${pricingTarget.key} ${name} · ${targetWords(englishTranslator, englishFormats, props.direction, props.target, props.unit)} · baseline ${measure(englishTranslator, englishFormats, props.baseline, props.unit)}`,
       stateLine(readings, props),
       ...versions.flatMap((version) => [
         ...(version === props.version ? [] : [`Version ${String(version)}`]),
         ...readings
           .filter((reading) => reading.version === version)
           .sort(newestFirst)
-          .map((reading) => datedReadingWords(reading)),
+          .map((reading) =>
+            datedReadingWords(englishTranslator, englishFormats, reading),
+          ),
       ]),
-      ...(props.readingsLeftOut ? [leftOutWords(props.readingsLeftOut)] : []),
+      ...(props.readingsLeftOut
+        ? [leftOutWords(englishTranslator, props.readingsLeftOut)]
+        : []),
     ],
   };
 }

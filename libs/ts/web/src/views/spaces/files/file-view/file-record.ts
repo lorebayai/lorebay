@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { routePath, type RouteId } from "../../../../routes";
 import {
   allowedRouteHref,
@@ -15,8 +16,17 @@ export interface FileTombstone {
   reason: string;
 }
 
+// TODO(#1424): move to src/sample/ once sample callers stop importing it from file-record.
 export function tombstoneWords(tombstone: FileTombstone) {
   return `Deleted by ${tombstone.by} · ${tombstone.date} · ${tombstone.reason}`;
+}
+
+export function tombstoneText(t: Translate, tombstone: FileTombstone) {
+  return t("web.files.tombstone.deleted", {
+    by: `\u2068${tombstone.by}\u2069`,
+    date: tombstone.date,
+    reason: `\u2068${tombstone.reason}\u2069`,
+  });
 }
 
 export type FileRecords = Readonly<Partial<Record<string, FileViewRecord>>>;
@@ -69,6 +79,7 @@ export interface FileViewRecord {
   title: string;
   filename: string;
   kind: string;
+  kindCode?: string;
   detail?: string;
   role?: string;
   task?: {

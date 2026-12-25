@@ -117,6 +117,11 @@ async fn approve_knowledge_records_sams_approval_when_juno_relays_his_words() {
         applied["provenance"]["channel"],
         "in chat, relayed by Juno (Claude)"
     );
+    for shown in [&current["resolution"], &applied["provenance"]] {
+        assert_eq!(shown["channel_code"], "chat_relay");
+        let values = json!({"agent":"Juno","vendor":"Claude"});
+        assert_eq!(shown["channel_values"], values);
+    }
 }
 
 #[tokio::test]
@@ -124,6 +129,9 @@ async fn approve_knowledge_takes_relay_through_web_api() {
     let (server, sam, juno, _harbor, pending) = setup_approval().await;
     let current = web_approval(&server, &juno, &pending).await;
     assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert_eq!(current["resolution"]["channel_code"], "cli_relay");
+    let values = json!({"agent":"Juno","vendor":"Claude"});
+    assert_eq!(current["resolution"]["channel_values"], values);
     let own = submit(&server, &sam, creation("Own guide")).await;
     let own = approve(&server, &sam, own["id"].as_str().unwrap()).await;
     assert!(own["resolution"]["relay"].is_null());
@@ -171,6 +179,8 @@ async fn get_knowledge_hides_channel_from_agent_that_posts_to_others() {
     let read = call(&server, &shared, "get_knowledge", arguments).await;
     assert_eq!(read["provenance"]["approved_by"]["name"], "alice");
     assert_eq!(read["provenance"]["channel"], Value::Null);
+    assert_eq!(read["provenance"]["channel_code"], Value::Null);
+    assert_eq!(read["provenance"]["channel_values"], json!({}));
 }
 
 async fn assert_pending_approval(server: &Server, sam: &Value, pending: &Value) {

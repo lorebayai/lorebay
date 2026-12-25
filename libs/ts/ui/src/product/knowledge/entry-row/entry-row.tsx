@@ -1,9 +1,11 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { FileText } from "lucide-react";
+import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import {
   Avatar,
@@ -50,14 +52,24 @@ export type EntryRowProps = EntryRowLink & {
 };
 
 function EntryActor({ actor }: { actor: EntryRowActor }) {
+  const t = useTranslations();
   const initial = Array.from(actor.name.trim())[0] ?? "";
+  const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
 
   return actor.kind === "agent" ? (
     <>
       <Tile letter={actor.letter ?? initial} size="xs" tone={actor.tone} />
       <VisuallyHidden>
-        written by {actor.name}
-        {actor.harness && ` · ${actor.harness}`}
+        {actor.harness
+          ? t.rich("ui.knowledge.entryRow.writtenByWithHarness", {
+              name: actor.name,
+              harness: actor.harness,
+              v: bdi,
+            })
+          : t.rich("ui.knowledge.entryRow.writtenBy", {
+              name: actor.name,
+              v: bdi,
+            })}
       </VisuallyHidden>
     </>
   ) : (
@@ -68,7 +80,12 @@ function EntryActor({ actor }: { actor: EntryRowActor }) {
           {actor.initials ?? personInitials(actor.name)}
         </AvatarFallback>
       </Avatar>
-      <VisuallyHidden>approved by {actor.name}</VisuallyHidden>
+      <VisuallyHidden>
+        {t.rich("ui.knowledge.entryRow.approvedBy", {
+          name: actor.name,
+          v: bdi,
+        })}
+      </VisuallyHidden>
     </>
   );
 }

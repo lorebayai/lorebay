@@ -162,7 +162,7 @@ pub async fn readable_agent_departure(
                 .map(|item| require_stored_id(&item.space_id))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let roles = super::space_access::roles_in_spaces(
-                handle.transaction(),
+                handle,
                 caller,
                 &spaces.into_iter().collect::<Vec<_>>(),
             )
@@ -1334,7 +1334,7 @@ impl SpaceDeparture {
         Ok(())
     }
 
-    pub async fn preview(&self, write: &Write<'_>) -> anyhow::Result<ArchivePreview> {
+    pub async fn preview(&self, write: &Write<'_>, space: Uuid) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
         let counts = self.rows.counts();
         let mut requests = self
@@ -1365,11 +1365,17 @@ impl SpaceDeparture {
                 }
             }
         }
+        let goals_frozen = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .count_active_in_space(space)
+            .await?;
         Ok(ArchivePreview {
             agents_disconnected: self.rows.members.len() as u64,
             tasks_canceled: counts.working_tasks,
             planned_tasks_returned: counts.planned_assignments,
             requests_withdrawn: requests,
+            goals_frozen,
         })
     }
 

@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Catalogs, Message, Value, message};
 use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
@@ -41,14 +41,14 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::text_safety::{
-    append_warnings, check_personal_context_selection, normalize_line_endings,
-    sanitize_personal_context_summary, split_lines_lf, summary_range_message,
-    summary_removal_warnings,
+    append_warnings, capped_removed, check_personal_context_selection, normalize_line_endings,
+    sanitize_personal_context_summary, sanitize_personal_context_with, split_lines_lf,
+    summary_range_message, summary_removal_warnings,
 };
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
     PersonalContextVendor, PersonalContextWriter, Refusal, RefusalKind, RemovedTextItem,
-    SanitizedPersonalContext, Write, WriteOperation, sanitize_personal_context, space_of_target,
+    SanitizedPersonalContext, Write, WriteOperation, space_of_target,
 };
 
 pub use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
@@ -523,8 +523,15 @@ pub async fn set_personal_context(
     }
     let revision = require_revision(input.revision.as_deref())?;
     check_personal_context_space_state(&authorized.space, caller, PersonalContextAction::Set)?;
+    let limits = &write.state().settings().core;
+    let sanitized = parse_sanitized_text(
+        &input.text,
+        (
+            limits.scan_bytes_per_character.get(),
+            limits.removed_items_named.get(),
+        ),
+    )?;
     let raw_normalized = normalize_line_endings(&input.text);
-    let sanitized = parse_sanitized_text(&input.text)?;
     let locked = lock_personal_context_state(
         write,
         caller,
@@ -559,7 +566,14 @@ pub async fn propose_personal_context(
         (&input.selectors, input.revision.as_deref()),
     )
     .await?;
-    let sanitized = parse_sanitized_text(&input.text)?;
+    let limits = &write.state().settings().core;
+    let sanitized = parse_sanitized_text(
+        &input.text,
+        (
+            limits.scan_bytes_per_character.get(),
+            limits.removed_items_named.get(),
+        ),
+    )?;
     let locked = lock_personal_context_state(
         write,
         caller,
@@ -747,12 +761,17 @@ async fn prepare_personal_context_write(
     Ok((authorized, revision))
 }
 
-fn parse_sanitized_text(text: &str) -> Result<SanitizedPersonalContext, PersonalContextError> {
-    sanitize_personal_context(text).map_err(|error| PersonalContextError::Validation {
-        code: error.field_code(),
-        detail: error.message(),
-        field: "text",
-        removed: error.removed().to_vec(),
+fn parse_sanitized_text(
+    text: &str,
+    (scan_bytes_per_char, removed_items_named): (usize, usize),
+) -> Result<SanitizedPersonalContext, PersonalContextError> {
+    sanitize_personal_context_with(text, scan_bytes_per_char).map_err(|error| {
+        PersonalContextError::Validation {
+            code: error.field_code(),
+            detail: error.message_with_limit(removed_items_named),
+            field: "text",
+            removed: capped_removed(error.removed(), removed_items_named),
+        }
     })
 }
 
@@ -1044,6 +1063,7 @@ async fn apply_set_personal_context(
             caller,
             current_revision,
             (&proposal_id_input, &raw_normalized, &sanitized),
+            write.state().settings().core.removed_items_named.get(),
         )?;
     }
     let active_doc = locked.doc.as_ref().filter(|row| {
@@ -1204,6 +1224,7 @@ fn verify_chat_agreement(
     caller: &Caller,
     current_revision: Uuid,
     (proposal_id_input, raw_normalized, sanitized): (&str, &str, &SanitizedPersonalContext),
+    removed_items_named: usize,
 ) -> Result<(), PersonalContextError> {
     let agent_id = caller
         .agent_id()
@@ -1224,7 +1245,7 @@ fn verify_chat_agreement(
             "text",
             "invalid",
             exact_suggestion_message(&locked.person.name),
-            sanitized.removed.clone(),
+            (sanitized.removed.clone(), removed_items_named),
         ));
     }
     Ok(())
@@ -1260,7 +1281,10 @@ async fn apply_propose_personal_context(
                 messages,
                 "core-validation-failed-personal-context-no-change"
             ),
-            sanitized.removed,
+            (
+                sanitized.removed,
+                write.state().settings().core.removed_items_named.get(),
+            ),
         ));
     }
     let proposal = insert_personal_context_proposal(
@@ -1530,8 +1554,14 @@ async fn lock_personal_context_state(
         .build()
         .lock_personal_context_members(tenant_id, space_id, person_id, agent_id)
         .await?;
-    let (human_member, agent_member) =
-        verify_locked_members(tx, caller, person_id, agent_id, members).await?;
+    let (human_member, agent_member) = verify_locked_members(
+        (tx, write.handle().catalogs()),
+        caller,
+        person_id,
+        agent_id,
+        members,
+    )
+    .await?;
     let repo = PersonalContextRepository::builder().connection(tx).build();
     let doc = repo
         .lock_doc_by_person(tenant_id, space_id, person_id)
@@ -1565,7 +1595,7 @@ async fn lock_personal_context_state(
 }
 
 async fn verify_locked_members(
-    tx: &DatabaseTransaction,
+    (tx, catalogs): (&DatabaseTransaction, &Catalogs),
     caller: &Caller,
     person_id: Uuid,
     agent_id: Option<Uuid>,
@@ -1584,7 +1614,7 @@ async fn verify_locked_members(
     if let Some(agent_row) = &agent
         && agent_row.state != "active"
     {
-        refuse_membership(tx, caller, agent_row).await?;
+        refuse_membership(tx, catalogs, caller, agent_row).await?;
     }
     if agent_id.is_some() && agent.is_none() {
         return Err(PersonalContextError::NotFound);
@@ -2011,18 +2041,25 @@ fn validation_error(
     code: &'static str,
     detail: Message,
 ) -> PersonalContextError {
-    validation_error_with_removed(field, code, detail, Vec::new())
+    PersonalContextError::Validation {
+        code,
+        detail,
+        field,
+        removed: Vec::new(),
+    }
 }
 
 fn validation_error_with_removed(
     field: &'static str,
     code: &'static str,
     detail: Message,
-    removed: Vec<RemovedTextItem>,
+    (removed, limit): (Vec<RemovedTextItem>, usize),
 ) -> PersonalContextError {
+    let detail = append_warnings(detail, &removed, limit);
+    let removed = capped_removed(&removed, limit);
     PersonalContextError::Validation {
         code,
-        detail: append_warnings(detail, &removed),
+        detail,
         field,
         removed,
     }
@@ -2087,7 +2124,9 @@ async fn lock_personal_context_promotion_state(
         .build()
         .lock_space_for_personal_context_promotion(tenant_id, space_id, person_id)
         .await?;
-    let (human_member, _) = verify_locked_members(tx, caller, person_id, None, members).await?;
+    let catalogs = write.handle().catalogs();
+    let (human_member, _) =
+        verify_locked_members((tx, catalogs), caller, person_id, None, members).await?;
     let doc = PersonalContextRepository::builder()
         .connection(tx)
         .build()
@@ -2146,16 +2185,22 @@ async fn apply_propose_knowledge_from_personal_context(
         .ok_or_else(|| validation_error("text", "invalid", no_saved_context_message()))?;
     let (selected, first_line) =
         select_personal_context_lines(&doc_row.text, input.first_line, input.last_line)?;
+    let limits = &write.state().settings().core;
     if let Err(error) = check_personal_context_selection(&selected, first_line) {
+        let cap = limits.removed_items_named.get();
         return Err(PersonalContextError::Validation {
             code: "invalid",
-            detail: error.message(),
+            detail: error.message_with_limit(cap),
             field: "body",
-            removed: error.removed().to_vec(),
+            removed: capped_removed(error.removed(), cap),
         });
     }
     let path = validate_share_path(input.path)?;
-    let (summary, summary_removed) = validate_share_summary(input.summary)?;
+    let (summary, summary_removed) = validate_share_summary(
+        input.summary,
+        limits.scan_bytes_per_character.get(),
+        limits.removed_items_named.get(),
+    )?;
     let space_id_str = locked.space.id.to_string();
     if !input.confirm {
         classify_path_conflict(write.transaction(), &space_id_str, &path).await?;
@@ -2277,6 +2322,8 @@ fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextEr
 
 fn validate_share_summary(
     summary: Option<String>,
+    scan_bytes_per_char: usize,
+    removed_items_named: usize,
 ) -> Result<(String, Vec<RemovedTextItem>), PersonalContextError> {
     let Some(raw) = summary else {
         return Err(validation_error(
@@ -2285,11 +2332,13 @@ fn validate_share_summary(
             summary_range_message(),
         ));
     };
-    sanitize_personal_context_summary(&raw).map_err(|error| PersonalContextError::Validation {
-        code: error.field_code(),
-        detail: error.message(),
-        field: "summary",
-        removed: error.removed().to_vec(),
+    sanitize_personal_context_summary(&raw, scan_bytes_per_char).map_err(|error| {
+        PersonalContextError::Validation {
+            code: error.field_code(),
+            detail: error.message_with_limit(removed_items_named),
+            field: "summary",
+            removed: capped_removed(error.removed(), removed_items_named),
+        }
     })
 }
 
