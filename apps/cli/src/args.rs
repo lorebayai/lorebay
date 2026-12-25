@@ -1635,14 +1635,14 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         filters: TaskFilters,
     },
-    /// Read one page of checkpoints with their writing agents in time order.
+    /// Read a task's outline as text: its records by chapter, and what waits on people.
     Outline {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
         #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[command(flatten)]
-        page: Page,
+        options: OutlineOptions,
     },
     /// Return a finished task's result version for another attempt.
     Return {
@@ -1866,6 +1866,38 @@ pub(crate) struct KnowledgeEdits {
 pub(crate) struct Page {
     #[arg(long, help = "Continue after the cursor from a previous part")]
     pub after: Option<String>,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OutlineOptions {
+    #[arg(long, help = "Read one chapter, by its number")]
+    pub chapter: Option<u64>,
+    #[arg(long, help = "Which part of an outline that comes in parts")]
+    pub part: Option<u64>,
+    #[arg(long, help = "Revision the text gave; part 2 and later need it")]
+    pub revision: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        help = "Order of chapters and records (default oldest)"
+    )]
+    pub order: Option<OutlineOrder>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum OutlineOrder {
+    Newest,
+    Oldest,
+}
+
+impl OutlineOrder {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+        }
+    }
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]
