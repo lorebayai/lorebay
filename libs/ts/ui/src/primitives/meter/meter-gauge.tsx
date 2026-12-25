@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Meter as UiMeter } from "@ui-sdk/react/meter";
 import { useId, type CSSProperties, type ReactNode } from "react";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { MeterMarks, type MeterMark } from "./meter-marks";
 import {
@@ -47,17 +49,13 @@ export interface MeterGaugeProps {
   className?: string;
 }
 
-const formatNumber = new Intl.NumberFormat("en-US");
-const formatPercent = new Intl.NumberFormat("en-US", { style: "percent" });
-const defaultFormat = (value: number) => formatNumber.format(value);
-
 export function MeterGauge({
   name,
   value,
   min = 0,
   max,
-  formatValue = defaultFormat,
-  formatLabel = formatValue,
+  formatValue,
+  formatLabel,
   label,
   context,
   valueText,
@@ -68,13 +66,25 @@ export function MeterGauge({
   segments,
   segmentLabels = true,
   keepLabelCase = false,
-  usedLabel = "Used",
-  restLabel = `Left of ${formatLabel(max)}`,
-  overLabel = `Past ${formatLabel(max)}`,
+  usedLabel,
+  restLabel,
+  overLabel,
   draft = false,
   stale = false,
   className,
 }: MeterGaugeProps) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const formatAmount =
+    formatValue ?? ((amount: number) => formats.number(amount));
+  const formatReading = formatLabel ?? formatAmount;
+  const usedText = usedLabel ?? t("ui.primitives.meterGauge.used");
+  const restText =
+    restLabel ??
+    t("ui.primitives.meterGauge.rest", { max: formatReading(max) });
+  const overText =
+    overLabel ??
+    t("ui.primitives.meterGauge.over", { max: formatReading(max) });
   const descriptionId = useId();
   const reading = draft || !Number.isFinite(value) ? min : value;
   const bounded = Math.min(Math.max(reading, min), max);
@@ -85,24 +95,30 @@ export function MeterGauge({
   const position = (amount: number) =>
     scale > 0 ? (Math.max(0, Math.min(amount, scale)) / scale) * 100 : 0;
   const trackEnd = position(max - min);
-  const endLabel = end ?? (over ? formatLabel(max) : undefined);
+  const endLabel = end ?? (over ? formatReading(max) : undefined);
   const hasEnd = endLabel !== undefined;
-  const amount = formatLabel(reading);
-  const limit = formatLabel(max);
-  const formatted = `${amount} of ${limit}`;
-  const visibleLabel = label ?? (
-    <>
-      <strong>{amount}</strong> of {limit}
-    </>
-  );
+  const amount = formatReading(reading);
+  const limit = formatReading(max);
+  const formatted = t("ui.primitives.meterGauge.of", {
+    value: amount,
+    max: limit,
+  });
+  const visibleLabel =
+    label ??
+    t.rich("ui.primitives.meterGauge.reading", {
+      value: amount,
+      max: limit,
+      strong: (chunks) => <strong>{chunks}</strong>,
+    });
+  const spokenValue = typeof label === "string" ? label : formatted;
   const spoken =
     valueText ??
-    [
-      typeof label === "string" ? label : formatted,
-      typeof context === "string" ? context : null,
-    ]
-      .filter(Boolean)
-      .join(", ");
+    (typeof context === "string"
+      ? t("ui.primitives.meterGauge.spokenWithContext", {
+          value: spokenValue,
+          context,
+        })
+      : spokenValue);
 
   const labels: PositionedTick[] = ticks
     .filter(
@@ -132,7 +148,10 @@ export function MeterGauge({
         label: segment.label,
         detail:
           segment.detail ??
-          `${formatValue(part)} · ${formatPercent.format(part / used)}`,
+          t("ui.primitives.meterGauge.segmentDetail", {
+            value: formatAmount(part),
+            percent: formats.percent(part / used),
+          }),
         start: position(offset),
         end: position(offset + part),
         variant: "used",
@@ -143,8 +162,8 @@ export function MeterGauge({
     if (used - offset > used * 1e-9) {
       marks.push({
         key: "used",
-        label: usedLabel,
-        detail: formatValue(used - offset),
+        label: usedText,
+        detail: formatAmount(used - offset),
         start: position(offset),
         end: position(used),
         variant: "used",
@@ -153,8 +172,8 @@ export function MeterGauge({
     if (bounded < max) {
       marks.push({
         key: "rest",
-        label: restLabel,
-        detail: formatValue(max - bounded),
+        label: restText,
+        detail: formatAmount(max - bounded),
         start: position(used),
         end: trackEnd,
         variant: "rest",
@@ -163,8 +182,8 @@ export function MeterGauge({
     if (over) {
       marks.push({
         key: "over",
-        label: overLabel,
-        detail: formatValue(reading - max),
+        label: overText,
+        detail: formatAmount(reading - max),
         start: trackEnd,
         end: 100,
         variant: "over",
@@ -193,7 +212,11 @@ export function MeterGauge({
     />
   ));
   const bar = marks.length ? (
-    <MeterMarks name={`${name} breakdown`} marks={marks} hasEnd={hasEnd}>
+    <MeterMarks
+      name={t("ui.primitives.meterGauge.breakdown", { name })}
+      marks={marks}
+      hasEnd={hasEnd}
+    >
       {tickMarks}
     </MeterMarks>
   ) : (
@@ -272,7 +295,7 @@ export function MeterGauge({
                   key={`${String(index)}-${segment.label}`}
                   data-zero={!segment.value || undefined}
                 >
-                  <strong>{formatLabel(segment.value)}</strong>{" "}
+                  <strong>{formatReading(segment.value)}</strong>{" "}
                   {!keepLabelCase && /^[A-Z][a-z]/.test(segment.label)
                     ? segment.label.charAt(0).toLowerCase() +
                       segment.label.slice(1)

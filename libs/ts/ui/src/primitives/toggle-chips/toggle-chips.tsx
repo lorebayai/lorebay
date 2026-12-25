@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -13,6 +14,7 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
@@ -97,14 +99,26 @@ export function FilterChip({
   leading,
   size = "default",
   onClear,
-  clearLabel = `Remove the ${label} filter`,
+  clearLabel,
   disabled,
   className,
   render,
   ...props
 }: FilterChipProps) {
+  const t = useTranslations();
   const active = value !== undefined || onClear !== undefined;
-  const name = value === undefined ? label : `${label}: ${value}`;
+  const clearText =
+    clearLabel ??
+    t("ui.primitives.toggleChips.removeFilter", {
+      label: `\u2068${label}\u2069`,
+    });
+  const name =
+    value === undefined
+      ? label
+      : t("ui.primitives.toggleChips.labelValue", {
+          label: `\u2068${label}\u2069`,
+          value: `\u2068${value}\u2069`,
+        });
   return (
     <span
       className={styles.filter}
@@ -119,8 +133,12 @@ export function FilterChip({
             disabled,
             className: partClassName(styles.trigger, className),
             "aria-label": active
-              ? `${name}. Change`
-              : `Filter by ${label.toLowerCase()}`,
+              ? t("ui.primitives.toggleChips.change", {
+                  name: `\u2068${name}\u2069`,
+                })
+              : t("ui.primitives.toggleChips.filterBy", {
+                  label: `\u2068${label.toLowerCase()}\u2069`,
+                }),
             title: active ? name : undefined,
             children: (
               <>
@@ -153,7 +171,7 @@ export function FilterChip({
           type="button"
           disabled={disabled}
           className={styles.remove}
-          aria-label={clearLabel}
+          aria-label={clearText}
           onClick={(event) => {
             const trigger = event.currentTarget.previousElementSibling;
             if (trigger instanceof HTMLElement)
@@ -182,6 +200,7 @@ export function MoreFiltersChip({
   render,
   ...props
 }: MoreFiltersChipProps) {
+  const formats = useFormats();
   return (
     <span className={styles.filter} data-size={size} data-variant="more">
       {renderElement(
@@ -195,7 +214,9 @@ export function MoreFiltersChip({
                 <Icon icon={SlidersHorizontal} />
                 <span className={styles.field}>{label}</span>
                 {count != null && count !== 0 && (
-                  <span className={styles.extra}>{count}</span>
+                  <span className={styles.extra}>
+                    {typeof count === "number" ? formats.number(count) : count}
+                  </span>
                 )}
               </>
             ),
@@ -227,6 +248,7 @@ export function ChoiceChip({
   count,
   ...props
 }: ChoiceChipProps) {
+  const formats = useFormats();
   return (
     <Toggle
       {...mergeProps(nativeFocusOriginProps, props)}
@@ -256,7 +278,7 @@ export function ChoiceChip({
                   undefined
                 }
               >
-                {count}
+                {typeof count === "number" ? formats.number(count) : count}
               </span>
             </>
           )}

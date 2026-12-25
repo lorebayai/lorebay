@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -56,14 +57,17 @@ export function SearchField({
   shortcutScope,
   inputRef,
   onCancel,
-  clearLabel = "Clear search",
-  cancelLabel = "Cancel",
+  clearLabel,
+  cancelLabel,
   disabled,
   name,
   render,
   className,
   ...props
 }: SearchFieldProps) {
+  const t = useTranslations();
+  const clearText = clearLabel ?? t("ui.primitives.searchField.clear");
+  const cancelText = cancelLabel ?? t("ui.primitives.searchField.cancel");
   const localInput = useRef<HTMLInputElement>(null);
   const input = inputRef ?? localInput;
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -193,7 +197,10 @@ export function SearchField({
                       className={styles.remove}
                       type="button"
                       aria-label={
-                        scope.removeLabel ?? `Remove ${scope.label} scope`
+                        scope.removeLabel ??
+                        t("ui.primitives.searchField.removeScope", {
+                          label: `\u2068${scope.label}\u2069`,
+                        })
                       }
                       disabled={disabled}
                       onClick={() => {
@@ -213,7 +220,7 @@ export function SearchField({
                 <button
                   className={styles.clear}
                   type="button"
-                  aria-label={clearLabel}
+                  aria-label={clearText}
                   disabled={disabled}
                   onClick={clear}
                 >
@@ -242,7 +249,7 @@ export function SearchField({
                   onCancel?.();
                 }}
               >
-                {cancelLabel}
+                {cancelText}
               </button>
             )}
           </>

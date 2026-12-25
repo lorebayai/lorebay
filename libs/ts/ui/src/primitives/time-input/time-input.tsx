@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
 import { Input, type InputProps } from "../input";
@@ -35,13 +36,17 @@ const minutesPerDay = 24 * 60;
 const minutesPerPeriod = minutesPerDay / 2;
 const step = 15;
 
-function formatTime(value: number | null, clock: Clock) {
+function formatTime(
+  value: number | null,
+  clock: Clock,
+  periods: { am: string; pm: string },
+) {
   if (value === null) return "";
 
   const hours = Math.floor(value / 60);
   const minutes = String(value % 60).padStart(2, "0");
   if (clock === "24") return `${String(hours).padStart(2, "0")}:${minutes}`;
-  return `${String(hours % 12 || 12)}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+  return `${String(hours % 12 || 12)}:${minutes} ${hours < 12 ? periods.am : periods.pm}`;
 }
 
 function parseTime(raw: string): number | null | undefined {
@@ -85,11 +90,15 @@ export function TimeInput({
   "aria-invalid": ariaInvalid,
   ...props
 }: TimeInputProps) {
+  const t = useTranslations();
   const [localValue, setLocalValue] = useState(defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const committed = value === undefined ? localValue : value;
-  const canonical = formatTime(committed, clock);
+  const canonical = formatTime(committed, clock, {
+    am: t("ui.primitives.timeInput.am"),
+    pm: t("ui.primitives.timeInput.pm"),
+  });
 
   function updateInvalid(next: boolean) {
     if (next === invalid) return;
@@ -116,7 +125,11 @@ export function TimeInput({
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
     onBlur?.(event);
-    if (!event.defaultPrevented && !event.currentTarget.readOnly) {
+    if (
+      !event.defaultPrevented &&
+      !event.currentTarget.readOnly &&
+      draft !== null
+    ) {
       commit(event.currentTarget.value);
     }
   }
@@ -147,7 +160,7 @@ export function TimeInput({
       return;
     }
 
-    const typed = parseTime(input.value);
+    const typed = draft === null ? committed : parseTime(input.value);
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       accept(stepTime(typed ?? committed, event.key === "ArrowUp"));

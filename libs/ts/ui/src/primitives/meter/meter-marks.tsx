@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { createRovingFocus, definePrimitive } from "@ui-sdk/core";
 import { createParts } from "@ui-sdk/react/primitive";
 import {
@@ -9,6 +10,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../format";
 import { Button } from "../button";
 import {
   Popover,
@@ -140,6 +142,8 @@ export function MeterMarks({
   hasEnd: boolean;
   children: ReactNode;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const track = useRef<HTMLDivElement>(null);
   const [touchTrack, setTouchTrack] = useState<TouchTrack>();
 
@@ -208,7 +212,12 @@ export function MeterMarks({
               <Popover>
                 <PopoverTrigger
                   className={styles.groupTrigger}
-                  aria-label={`Show details for ${grouped.map(({ label }) => label).join(", ")}`}
+                  aria-label={t("ui.primitives.meterMarks.showDetails", {
+                    labels: formats.list(
+                      grouped.map(({ label }) => `\u2068${label}\u2069`),
+                      "comma",
+                    ),
+                  })}
                   style={
                     {
                       "--meter-touch-start": `${String(touch.start)}px`,
@@ -230,7 +239,7 @@ export function MeterMarks({
                   <PopoverClose
                     render={<Button size="touch" variant="ghost" />}
                   >
-                    Close
+                    {t("ui.primitives.meterMarks.close")}
                   </PopoverClose>
                 </PopoverContent>
               </Popover>
@@ -251,7 +260,10 @@ export function MeterMarks({
           <Tooltip key={mark.key} toggleable delay={0} closeDelay={0}>
             <TooltipTrigger
               {...graphics}
-              aria-label={`${mark.label}: ${mark.detail}`}
+              aria-label={t("ui.primitives.meterMarks.markLabel", {
+                label: mark.label,
+                detail: mark.detail,
+              })}
               style={
                 {
                   ...graphics.style,

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   addDays,
   addMonths,
@@ -26,21 +27,24 @@ import { IconButton } from "../icon-button";
 import styles from "./date-picker.module.css";
 
 export function MonthNavigation() {
+  const t = useTranslations();
+  const previousLabel = t("ui.primitives.datePicker.previousMonth");
+  const nextLabel = t("ui.primitives.datePicker.nextMonth");
   return (
     <>
       <CalendarPrevious
-        aria-label="Previous month"
+        aria-label={previousLabel}
         className={cx(styles.monthStep, styles.previous)}
         render={
-          <IconButton icon={ChevronLeft} label="Previous month" size="sm" />
+          <IconButton icon={ChevronLeft} label={previousLabel} size="sm" />
         }
       >
         <Icon icon={ChevronLeft} />
       </CalendarPrevious>
       <CalendarNext
-        aria-label="Next month"
+        aria-label={nextLabel}
         className={cx(styles.monthStep, styles.next)}
-        render={<IconButton icon={ChevronRight} label="Next month" size="sm" />}
+        render={<IconButton icon={ChevronRight} label={nextLabel} size="sm" />}
       >
         <Icon icon={ChevronRight} />
       </CalendarNext>

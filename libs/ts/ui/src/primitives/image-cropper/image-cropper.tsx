@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -22,6 +23,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
+import { useFormats } from "../../format";
 import { partClassName } from "../../styles/part-class-name";
 import { Button } from "../button";
 import { IconButton } from "../icon-button";
@@ -51,17 +53,6 @@ export interface ImageCropperLabels {
   openFailed: string;
   saveFailed: string;
 }
-
-const defaultLabels: ImageCropperLabels = {
-  cancel: "Cancel",
-  save: "Save",
-  zoom: "Zoom",
-  zoomIn: "Zoom in",
-  zoomOut: "Zoom out",
-  cropArea: "crop area",
-  openFailed: "Couldn't open the image. Choose another file.",
-  saveFailed: "Couldn't save the crop. Try again or choose another file.",
-};
 
 export interface ImageCropperProps extends Omit<
   PartProps<"div">,
@@ -146,6 +137,18 @@ function ImageCropperEditor({
   className,
   ...props
 }: ImageCropperProps) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const defaultLabels: ImageCropperLabels = {
+    cancel: t("ui.primitives.imageCropper.cancel"),
+    save: t("ui.primitives.imageCropper.save"),
+    zoom: t("ui.primitives.imageCropper.zoom"),
+    zoomIn: t("ui.primitives.imageCropper.zoomIn"),
+    zoomOut: t("ui.primitives.imageCropper.zoomOut"),
+    cropArea: t("ui.primitives.imageCropper.cropArea"),
+    openFailed: t("ui.primitives.imageCropper.openFailed"),
+    saveFailed: t("ui.primitives.imageCropper.saveFailed"),
+  };
   const text = { ...defaultLabels, ...labels };
   const view = useRef<HTMLDivElement>(null);
   const mask = useRef<HTMLDivElement>(null);
@@ -492,7 +495,7 @@ function ImageCropperEditor({
                 min={1}
                 max={maxZoom}
                 step={0.02}
-                format={() => `${String(Math.round(zoom * 100))}%`}
+                format={() => formats.percent(zoom)}
                 disabled={locked}
                 className={styles.slider}
                 data-zoomed={zoom > 1 || undefined}

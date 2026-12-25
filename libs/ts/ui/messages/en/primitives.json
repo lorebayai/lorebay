@@ -1,12 +1,205 @@
 {
+  "alertDialog": {
+    "close": "Close"
+  },
+  "avatarStack": {
+    "people": "People",
+    "summaryLabel": "{summary}, {label}"
+  },
+  "backupCodeInput": {
+    "wrong": "That code didn't work. Check it and try again.",
+    "done": "Signed in.",
+    "incomplete": "A backup code has 8 characters.",
+    "verify": "Verify"
+  },
+  "codeBlock": {
+    "copy": "Copy",
+    "copyCommand": "Copy the command",
+    "copySecret": "Copy the code",
+    "copyJson": "Copy the JSON",
+    "copyAll": "Copy all"
+  },
+  "combobox": {
+    "cancel": "Cancel",
+    "empty": "Pick someone",
+    "add": "Add {count}"
+  },
+  "commandPalette": {
+    "search": "Search",
+    "recentlyVisited": "Recently visited",
+    "cancel": "Cancel",
+    "tryAgain": "Try again",
+    "results": "Results",
+    "resultCount": "{count, plural, one {{formatted} result} other {{formatted} results}}",
+    "groupResults": "{label}, {count}",
+    "archived": "Archived",
+    "move": "move",
+    "open": "open",
+    "close": "close",
+    "escapeKey": "esc"
+  },
+  "copyButton": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "failed": "Couldn't copy",
+    "failedAnnouncement": "Couldn't copy.",
+    "failedSelect": "Couldn't copy. Select it and copy by hand."
+  },
+  "datePicker": {
+    "previousMonth": "Previous month",
+    "nextMonth": "Next month",
+    "deadline": "Deadline",
+    "noDeadline": "No deadline",
+    "clearDeadline": "Clear the deadline",
+    "addDeadline": "Add deadline",
+    "dueToday": "Due today",
+    "dueTomorrow": "Due tomorrow",
+    "dueDate": "Due {date}",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "nextMonday": "Next Monday",
+    "inTwoWeeks": "In 2 weeks",
+    "inputLabel": "Deadline: type a date or a word like tomorrow",
+    "inputPlaceholder": "Type a date, like {example}",
+    "pastDate": "That day has passed. Try {example}.",
+    "invalidDate": "Not a date. Try {example}.",
+    "quickPicks": "Quick picks",
+    "done": "Done"
+  },
   "dateRangePicker": {
     "last7Days": "Last 7 days",
     "last30Days": "Last 30 days",
     "last90Days": "Last 90 days",
     "thisMonth": "This month",
-    "allTime": "All time"
+    "allTime": "All time",
+    "range": "{from} – {to}",
+    "through": "Through {end}",
+    "pickLastDay": "Pick the last day",
+    "days": "{count, plural, one {{formatted} day} other {{formatted} days}}",
+    "everything": "Everything",
+    "futureError": "Exports end today.",
+    "invalidError": "Not a date. Try {example}.",
+    "from": "From",
+    "to": "To",
+    "firstDay": "First day",
+    "title": "Date range",
+    "presets": "Presets",
+    "cancel": "Cancel",
+    "apply": "Apply"
+  },
+  "dialog": {
+    "close": "Close"
+  },
+  "drawer": {
+    "close": "Close"
+  },
+  "imageCropper": {
+    "cancel": "Cancel",
+    "save": "Save",
+    "zoom": "Zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "cropArea": "crop area",
+    "openFailed": "Couldn't open the image. Choose another file.",
+    "saveFailed": "Couldn't save the crop. Try again or choose another file."
+  },
+  "markdownToolbar": {
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "bold": "Bold",
+    "italic": "Italic",
+    "link": "Link",
+    "bulletedList": "Bulleted list",
+    "numberedList": "Numbered list",
+    "quote": "Quote",
+    "code": "Code",
+    "moreFormats": "More formats",
+    "command": "Command",
+    "linkText": "link text",
+    "view": "View",
+    "write": "Write",
+    "preview": "Preview"
+  },
+  "meterGauge": {
+    "used": "Used",
+    "rest": "Left of {max}",
+    "over": "Past {max}",
+    "of": "{value} of {max}",
+    "reading": "<strong>{value}</strong> of {max}",
+    "spokenWithContext": "{value}, {context}",
+    "breakdown": "{name} breakdown",
+    "segmentDetail": "{value} · {percent}"
+  },
+  "meterMarks": {
+    "showDetails": "Show details for {labels}",
+    "markLabel": "{label}: {detail}",
+    "close": "Close"
+  },
+  "meterValue": {
+    "warning": "Usage warning",
+    "critical": "Critical usage"
+  },
+  "numberInput": {
+    "decrease": "Decrease value",
+    "increase": "Increase value"
+  },
+  "otpInput": {
+    "verifying": "Checking…",
+    "wrong": "That code didn't work. Check your app and try again.",
+    "locked": "Too many tries. Try again later.",
+    "done": "Two-step sign-in is on"
+  },
+  "passwordInput": {
+    "show": "Show password",
+    "hide": "Hide password"
+  },
+  "qrCode": {
+    "label": "QR code"
+  },
+  "qrCodeSetup": {
+    "title": "Set up two-step sign-in",
+    "openApp": "Open your authenticator app",
+    "scan": "Scan this code",
+    "enterCode": "Enter the 6-digit code",
+    "addToApp": "Add {brand} to your authenticator app",
+    "openInApp": "Open in your authenticator",
+    "showCode": "Show the QR code",
+    "scanFromAnotherDevice": "Scan it from another device.",
+    "cantScan": "Can't scan? Enter this key",
+    "enterKey": "Or enter this key",
+    "copyKey": "Copy the key",
+    "symbol": "QR code for two-step sign-in"
   },
   "relativeTime": {
     "exact": "{date} at {time}"
+  },
+  "scrollArea": {
+    "previous": "Scroll back",
+    "next": "Scroll on"
+  },
+  "searchField": {
+    "clear": "Clear search",
+    "cancel": "Cancel",
+    "removeScope": "Remove {label} scope"
+  },
+  "table": {
+    "label": "Table"
+  },
+  "timeInput": {
+    "am": "AM",
+    "pm": "PM"
+  },
+  "timeline": {
+    "showOlder": "Show {count} older"
+  },
+  "toast": {
+    "dismiss": "Dismiss",
+    "close": "Close"
+  },
+  "toggleChips": {
+    "removeFilter": "Remove the {label} filter",
+    "labelValue": "{label}: {value}",
+    "change": "{name}. Change",
+    "filterBy": "Filter by {label}"
   }
 }
