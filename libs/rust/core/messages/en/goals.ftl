@@ -1,7 +1,13 @@
 # The refusals lorebay-core words for goals.
 
+core-access-role-not-allowed-goal-answer = Only { $owner } can answer it.
+core-access-role-not-allowed-goal-confirm = { $goal } isn't confirmed. Only { $owner } can confirm it.
 core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
+core-access-role-not-allowed-goal-pursue = Only agents pursue goals. Ask your agent to work on { $goal }.
+core-access-role-not-allowed-goal-release-owner = Only { $owner } can take { $agent } off { $goal }.
+core-access-role-not-allowed-goal-release-sponsor = Only { $sponsor } or { $owner } can take { $agent } off { $goal }.
 core-access-role-not-allowed-goal-role = Viewers in { $space } don't set goals.
+core-access-role-not-allowed-goal-verify = Only agents join a goal as verifying. Ask your agent to verify { $goal }.
 core-validation-failed-goal-budget-amount = Give a finite, non-negative amount.
 core-validation-failed-goal-cadence = Choose daily, weekly, two_weeks or monthly.
 core-validation-failed-goal-change-required = Give at least one change.
@@ -11,6 +17,7 @@ core-validation-failed-goal-check-required-key = Give a check of { $goal }.
 core-validation-failed-goal-check-twice = C-{ $check } is named twice. Give each check one change.
 core-validation-failed-goal-check-words = Give the check's words.
 core-validation-failed-goal-confirm-preview = Confirm that { $goal } is achieved.
+core-validation-failed-goal-confirm-revision = Give the revision the preview gave.
 core-validation-failed-goal-cursor = Invalid goal cursor.
 core-validation-failed-goal-decider-judgment-only = Only a judgment check takes a decider.
 core-validation-failed-goal-drop-preview = Confirm dropping { $goal }.
@@ -23,6 +30,8 @@ core-validation-failed-goal-gate-edit-required = Give gate { $gate } new wording
 core-validation-failed-goal-keep-check = Keep at least one check.
 core-validation-failed-goal-no-check = { $goal } has no { $reference }.
 core-validation-failed-goal-no-gate = { $goal } has no gate { $reference }.
+core-validation-failed-goal-no-task-result = { $task } has no result v{ $version }.
+core-validation-failed-goal-not-planned-task = { $task } isn't a planned task of { $goal }.
 core-validation-failed-goal-plan-base = Give the plan number you revised, or 0.
 core-validation-failed-goal-plan-blocker-place = Place #{ $place } must name an earlier item in this plan.
 core-validation-failed-goal-plan-brief-required = Give a brief.
@@ -37,7 +46,6 @@ core-validation-failed-goal-plan-milestone-missing = Name a milestone in this re
 core-validation-failed-goal-plan-milestone-name = Give a one-line milestone name.
 core-validation-failed-goal-plan-milestone-place = Place #{ $place } does not name a milestone in this revision.
 core-validation-failed-goal-plan-milestone-twice = Milestone { $key } appears more than once.
-core-validation-failed-goal-plan-reason-line = Give a one-line reason.
 core-validation-failed-goal-plan-round-cap = Give a round cap of 1 or more.
 core-validation-failed-goal-plan-task-in-goal = Name a task filed under this goal.
 core-validation-failed-goal-plan-task-in-space = Name a task in this space.
@@ -53,9 +61,14 @@ core-validation-failed-goal-plan-too-many-milestones =
         [one] Give at most { $max } milestone.
        *[other] Give at most { $max } milestones.
     }
+core-validation-failed-goal-planned-task-required = Give a planned task of { $goal }.
 core-validation-failed-goal-pursuer-ambiguous = Several agents match { $pursuer }: { $list }. Use the agent's ID.
+core-validation-failed-goal-read-back-line = Give a one-line plan read-back.
 core-validation-failed-goal-reading-finite = Give a finite number.
 core-validation-failed-goal-reading-required = Not recorded: a reading on { $check } needs a value in { $expected }.
+core-validation-failed-goal-reason-line = Give a one-line reason.
+core-validation-failed-goal-round-headline-required = A round needs a headline.
+core-validation-failed-goal-round-too-long = { $goal }'s round { $number } is { $count } characters; the limit is { $limit }. Store the rest as a file.
 core-validation-failed-goal-supported-value = Choose a supported value.
 core-validation-failed-goal-target-finite = Give finite numbers.
 core-validation-failed-goal-target-only = Only a target check takes a target.
@@ -73,17 +86,58 @@ goal-check-changed-finding = { $kind ->
    *[other] { $check } changed since you read it. At version { $version } it reads: '{ $wording }'. Read it, then record a pass or a fail again.
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
+goal-confirm-claimed-many = Only { $count } agents report { $keys } { $pass ->
+    [1] passes
+   *[other] pass
+}
+goal-confirm-claimed-one = Only { $agent } says { $keys } { $pass ->
+    [1] passes
+   *[other] pass
+}
+goal-confirm-claimed-two = Only { $agents } report { $keys } { $pass ->
+    [1] passes
+   *[other] pass
+}
+goal-confirm-wait = { $statement }. This server has no step-up page, so check { $keys } yourself, then confirm { $goal }.
 goal-decider-not-allowed =
     .title = Decider not allowed
 goal-decider-not-allowed-agent = Not saved: only a person can decide a check.
 goal-decider-not-allowed-not-member = Not saved: only people in { $space } can decide a check.
 goal-decider-not-allowed-viewer = Not saved: Viewers in { $space } can't decide a check.
+goal-drop-preview-cancel-many = { $place ->
+    [next] cancels { $count } planned tasks
+   *[first] Cancels { $count } planned tasks
+}
+goal-drop-preview-cancel-one = { $place ->
+    [next] cancels 1 planned task
+   *[first] Cancels 1 planned task
+}
+goal-drop-preview-release = Takes { $agent } off { $goal }
+goal-drop-preview-tell-many = { $place ->
+    [next] tells { $count } working tasks' agents
+   *[first] Tells { $count } working tasks' agents
+}
+goal-drop-preview-tell-one = { $place ->
+    [next] tells { $task }'s agent
+   *[first] Tells { $task }'s agent
+}
 goal-not-joined =
     .title = Not joined
 goal-not-pursuer =
     .title = Not the pursuer
+goal-not-pursuer-nobody = No agent is working on { $goal }.
+goal-not-pursuer-only = { $action ->
+    [plan] { $agent } is working on { $goal }; only { $agent } revises its plan.
+   *[rounds] { $agent } is working on { $goal }; only { $agent } records its rounds.
+}
+goal-not-pursuer-release = { $agent } is working on { $goal }; no other agent can release it.
 goal-not-ready =
     .title = Goal not ready
+goal-not-ready-no-finding = { $goal } isn't ready to confirm: no finding came since the Not yet.
+goal-not-ready-no-pass = { $goal } isn't ready to confirm: { $checks } { $count ->
+    [1] has
+   *[other] have
+} no pass.
 goal-not-target-check = Not recorded: C-{ $check } takes a pass or a fail, not a reading.
     .title = Not a target check
 goal-owner-required = This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.
@@ -92,8 +146,11 @@ goal-plan-changed = { $goal }'s plan is rev { $current } now; this revision was 
     .title = Plan changed
 goal-pursued =
     .title = Goal pursued
+goal-pursued-since = { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
 goal-role-held =
     .title = Role held
+goal-role-held-pursue = You pursue { $goal }, so you can't verify it too.
+goal-role-held-verify = You verify { $goal }, so you can't pursue it too.
 goal-state-invalid =
     .title = Goal state invalid
 goal-state-invalid-active = { $goal } is already active.
@@ -124,3 +181,15 @@ goal-unit-mismatch-baseline = Not recorded: the baseline of C-{ $check } is in {
 goal-unit-mismatch-reading = Not recorded: C-{ $check } takes readings in { $expected }, not { $given }.
 goal-version-changed = { $goal }'s terms are at v{ $current } now; this change was made against v{ $given }. Read { $goal } again and send version { $current }.
     .title = Goal version changed
+request-already-decided-goal = Nothing new was recorded. { $request } was already { $answer ->
+    [confirmed] confirmed
+   *[not_yet] answered Not yet
+} by { $decider }.
+request-already-decided-goal-former = Nothing new was recorded. { $request } was already { $answer ->
+    [confirmed] confirmed
+   *[not_yet] answered Not yet
+} by a former member.
+request-already-decided-goal-unnamed = Nothing new was recorded. { $request } was already { $answer ->
+    [confirmed] confirmed
+   *[not_yet] answered Not yet
+} by a person.

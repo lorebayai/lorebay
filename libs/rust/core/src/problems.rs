@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, PreviewWords, Problem, Redacted};
 use serde_json::{Value, json};
 
 use crate::{
@@ -12,6 +12,14 @@ use crate::{
     RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
     SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
+
+/// Marks the general `access.role_not_allowed` refusal so clients do not match its sentence.
+pub const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
+
+/// Marks `problem` as the general `access.role_not_allowed` refusal.
+pub fn mark_general_role_refusal(problem: &mut Problem) {
+    problem.message_code = Some(GENERAL_ROLE_REFUSAL_CODE.into());
+}
 
 impl crate::ExportError {
     /// Maps export refusals for Hosts. Storage failures remain typed.
@@ -148,7 +156,7 @@ impl Refusal {
                 Value::Object(self.members.as_map().clone()),
             );
         }
-        let words = BTreeMap::from([("sentence", self.sentence.clone())]);
+        let words = BTreeMap::from([("sentence", PreviewWords::Line(self.sentence.clone()))]);
         PreviewItem::Worded { record, words }
     }
 }
@@ -389,7 +397,11 @@ impl SpaceAccessError {
             }
             _ => return None,
         };
-        Some(refusal(code, status, title, exit_code, self.message()))
+        let mut problem = refusal(code, status, title, exit_code, self.message());
+        if matches!(self, Self::PermissionRequired) {
+            mark_general_role_refusal(&mut problem);
+        }
+        Some(problem)
     }
 }
 
@@ -438,6 +450,7 @@ impl AgentMembershipError {
                     .problem()
                     .map(|mut problem| {
                         problem.detail = self.message();
+                        problem.message_code = None;
                         problem
                     })
             }
@@ -492,7 +505,7 @@ impl PersonalContextError {
                 let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(vec![PreviewItem::Worded {
                     record: BTreeMap::from([("space".to_owned(), json!(preview.space))]),
-                    words: BTreeMap::from([("effect", preview.effect.clone())]),
+                    words: BTreeMap::from([("effect", PreviewWords::Line(preview.effect.clone()))]),
                 }]);
                 return Some(problem);
             }
@@ -566,7 +579,7 @@ fn share_confirm_preview_problem(
             ("body".to_owned(), json!(preview.body)),
             ("removed".to_owned(), json!(preview.removed)),
         ]),
-        words: BTreeMap::from([("audience", preview.audience.clone())]),
+        words: BTreeMap::from([("audience", PreviewWords::Line(preview.audience.clone()))]),
     }]);
     problem
 }
@@ -688,6 +701,13 @@ fn withdrawn_request(detail: impl Into<Message>) -> Problem {
     )
 }
 
+fn goal_preview_item(preview: &BTreeMap<String, Value>, effects: &[Message]) -> PreviewItem {
+    PreviewItem::Worded {
+        record: preview.clone(),
+        words: BTreeMap::from([("effects", PreviewWords::Lines(effects.to_vec()))]),
+    }
+}
+
 impl crate::GoalError {
     /// Maps goal refusals while leaving internal failures to the Host.
     pub fn problem(&self) -> Option<Problem> {
@@ -706,7 +726,7 @@ impl crate::GoalError {
                         .detail(self.message())
                         .build(),
                 ]);
-                let lines = preview.iter().map(|line| PreviewItem::Line(line.into()));
+                let lines = preview.iter().cloned().map(PreviewItem::Line);
                 problem.preview = Some(lines.collect());
                 problem
             }
@@ -717,15 +737,19 @@ impl crate::GoalError {
                     .detail(detail.clone())
                     .build(),
             ]),
-            Self::ConfirmPreview { preview, .. } => {
+            Self::ConfirmPreview {
+                preview, effects, ..
+            } => {
                 let mut problem = join_validation("confirm", "required", self.message());
-                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem.preview = Some(vec![goal_preview_item(preview, effects)]);
                 problem
             }
-            Self::ChecksChanged { preview, .. } => {
+            Self::ChecksChanged {
+                preview, effects, ..
+            } => {
                 let (code, status, title) = self.conflict()?;
                 let mut problem = refusal(code, status, title, 1, self.message());
-                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem.preview = Some(vec![goal_preview_item(preview, effects)]);
                 problem
             }
             Self::RoundFinding { index, source } => {

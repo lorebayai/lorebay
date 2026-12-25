@@ -38,6 +38,13 @@ impl fmt::Debug for Redacted {
     }
 }
 
+/// One or more preview sentences in a record, worded per language.
+#[derive(Clone, Debug)]
+pub enum PreviewWords {
+    Line(Message),
+    Lines(Vec<Message>),
+}
+
 /// One confirmation preview item before a language words it.
 #[derive(Clone, Debug)]
 pub enum PreviewItem {
@@ -46,7 +53,7 @@ pub enum PreviewItem {
     /// A record whose `words` join it as members of their names.
     Worded {
         record: BTreeMap<String, Value>,
-        words: BTreeMap<&'static str, Message>,
+        words: BTreeMap<&'static str, PreviewWords>,
     },
 }
 
@@ -138,7 +145,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
     type Error = ReservedProblemMember;
 
     fn try_from(members: Map<String, Value>) -> Result<Self, Self::Error> {
-        const RESERVED: [&str; 15] = [
+        const RESERVED: [&str; 16] = [
             "type",
             "title",
             "code",
@@ -154,6 +161,7 @@ impl TryFrom<Map<String, Value>> for ProblemMembers {
             "removed",
             "preview",
             "retiring",
+            "message_code",
         ];
         for name in RESERVED {
             if members.contains_key(name) {
@@ -191,6 +199,9 @@ pub struct Problem {
     pub challenge: Option<Redacted>,
     #[builder(default = None)]
     pub reason: Option<Box<str>>,
+    /// Marks a specific refusal variant when one `code` serves several sentences.
+    #[builder(default = None)]
+    pub message_code: Option<Box<str>>,
 }
 
 /// The JSON body of a problem response.
@@ -243,6 +254,11 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reason: Option<Box<str>>,
+    /// Marks a specific refusal variant when one `code` serves several sentences.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub message_code: Option<Box<str>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -266,8 +282,17 @@ impl PreviewItem {
             Self::Record(record) => PreviewDocumentItem::Record(record.clone()),
             Self::Worded { record, words } => {
                 let mut record = record.clone();
-                for (name, message) in words {
-                    record.insert((*name).to_owned(), Value::String(render(message)));
+                for (name, value) in words {
+                    let rendered = match value {
+                        PreviewWords::Line(message) => Value::String(render(message)),
+                        PreviewWords::Lines(lines) => Value::Array(
+                            lines
+                                .iter()
+                                .map(|line| Value::String(render(line)))
+                                .collect(),
+                        ),
+                    };
+                    record.insert((*name).to_owned(), rendered);
                 }
                 PreviewDocumentItem::Record(record)
             }
@@ -337,6 +362,7 @@ impl Problem {
             removed: self.removed.clone(),
             challenge: self.challenge.clone(),
             reason: self.reason.clone(),
+            message_code: self.message_code.clone(),
             errors: self
                 .errors
                 .iter()

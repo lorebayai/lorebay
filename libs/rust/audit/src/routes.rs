@@ -599,6 +599,7 @@ pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
         return match error {
             SpaceAccessError::PermissionRequired => {
                 problem.detail = message!(messages, "audit-access-role-not-allowed");
+                problem.message_code = None;
                 problem.into()
             }
             SpaceAccessError::Tenant(TenantError::NotFound) | SpaceAccessError::NotFound => {

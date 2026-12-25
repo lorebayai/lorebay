@@ -6,7 +6,7 @@ use aho_corasick::Anchored;
 use aho_corasick::automaton::Automaton;
 use aho_corasick::nfa::contiguous::NFA;
 use futures_util::TryStreamExt;
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::StorageError;
 use lorebay_types::TextHiddenRun;
 use sea_orm::DatabaseTransaction;
@@ -35,38 +35,30 @@ use crate::{
 };
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 pub enum TaskPassageError {
-    #[error(
-        "Nothing was recorded. Note {note}'s quote is on {count} lines of {file} v{version} ({lines}). Quote more words to pick one, or give version and lines."
-    )]
     Ambiguous {
         note: usize,
         file: String,
         version: u64,
         count: usize,
         lines: String,
+        more: usize,
     },
-    #[error(
-        "Nothing was recorded. Note {note}'s passage names a file {task} didn't store. Name one of {task}'s own files."
-    )]
-    NotDeliverable { note: usize, task: String },
-    #[error(
-        "Nothing was recorded. Note {note}'s quote doesn't appear in {file} v{version}. Copy an exact line or phrase from the file, or give version and lines."
-    )]
+    NotDeliverable {
+        note: usize,
+        task: String,
+    },
     NotFound {
         note: usize,
         file: String,
         version: u64,
     },
-    #[error(
-        "Nothing was recorded. {file} is {label}, so note {note}'s passage can't name its lines. Say where to look in the note instead."
-    )]
     NotText {
         note: usize,
         file: String,
-        label: &'static str,
+        kind: &'static str,
     },
-    #[error("{}", out_of_range_sentence((*note, file, *version, *lines, *start, *end)))]
     OutOfRange {
         note: usize,
         file: String,
@@ -75,9 +67,6 @@ pub enum TaskPassageError {
         start: i64,
         end: i64,
     },
-    #[error(
-        "Nothing was recorded. {task}'s result has {file} at v{holds}, and note {note}'s passage names v{given}. Name lines of v{holds}."
-    )]
     VersionMismatch {
         note: usize,
         task: String,
@@ -96,6 +85,79 @@ impl TaskPassageError {
             Self::NotText { .. } => "task.passage_not_text",
             Self::VersionMismatch { .. } => "task.passage_version_mismatch",
             Self::OutOfRange { .. } => "task.passage_out_of_range",
+        }
+    }
+
+    /// The refusal's words.
+    pub fn message(&self) -> Message {
+        let count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        let ucount = |value: u64| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        let text = |value: &str| MessageValue::Text(value.to_owned());
+        match self {
+            Self::Ambiguous {
+                note,
+                file,
+                version,
+                count: matching,
+                lines,
+                more,
+            } => message!(
+                messages,
+                "task-passage-ambiguous-lines",
+                note = count(*note),
+                file = text(file),
+                version = ucount(*version),
+                count = count(*matching),
+                lines = text(lines),
+                more = count(*more),
+            ),
+            Self::NotDeliverable { note, task } => message!(
+                messages,
+                "task-passage-not-deliverable-file",
+                note = count(*note),
+                task = text(task),
+            ),
+            Self::NotFound {
+                note,
+                file,
+                version,
+            } => message!(
+                messages,
+                "task-passage-quote-missing-file",
+                note = count(*note),
+                file = text(file),
+                version = ucount(*version),
+            ),
+            Self::NotText { note, file, kind } => message!(
+                messages,
+                "task-passage-not-text-file",
+                note = count(*note),
+                file = text(file),
+                kind = text(kind),
+            ),
+            Self::OutOfRange {
+                note,
+                file,
+                version,
+                lines,
+                start,
+                end,
+            } => out_of_range_message((*note, file, *version, *lines, *start, *end)),
+            Self::VersionMismatch {
+                note,
+                task,
+                file,
+                holds,
+                given,
+            } => message!(
+                messages,
+                "task-passage-version-mismatch-result",
+                note = count(*note),
+                task = text(task),
+                file = text(file),
+                holds = ucount(*holds),
+                given = MessageValue::Count(*given),
+            ),
         }
     }
 }
@@ -384,12 +446,19 @@ fn resolve_pattern_lines(
             }
             1 => pattern.lines[0],
             count => {
+                let shown = pattern
+                    .lines
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 return Err(TaskPassageError::Ambiguous {
                     note: item.note_index + 1,
                     file: file.file_key.clone(),
                     version: file.version as u64,
                     count,
-                    lines: format_line_list(&pattern.lines, count),
+                    lines: shown,
+                    more: count.saturating_sub(pattern.lines.len()),
                 }
                 .into());
             }
@@ -532,19 +601,6 @@ fn mark_matches(scan: &mut ScanContext<'_>, text: &str) -> Result<(), StorageErr
     Ok(())
 }
 
-fn format_line_list(lines: &[i64], matching_lines: usize) -> String {
-    let shown = lines
-        .iter()
-        .map(i64::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if matching_lines > lines.len() {
-        format!("lines {shown}, and {} more", matching_lines - lines.len())
-    } else {
-        format!("lines {shown}")
-    }
-}
-
 fn validate_passage_file<'a>(
     files: &'a [space_agent_file::Model],
     versions: &'a FileVisibility,
@@ -568,21 +624,21 @@ fn validate_passage_file<'a>(
         task: task_key.to_owned(),
     })?;
     let file_key = format_key(KeyKind::File, file.number);
-    let label = if file.link_address.is_some() {
-        Some("a link")
+    let kind = if file.link_address.is_some() {
+        Some("link")
     } else {
         let file_name = file
             .file_name
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("Missing file name for {}", file.id))?;
         let kind = classify_file_kind(file_name);
-        (!is_own_text(kind)).then(|| kind_label(kind))
+        (!is_own_text(kind)).then_some(kind)
     };
-    if let Some(label) = label {
+    if let Some(kind) = kind {
         return Err(TaskPassageError::NotText {
             note: note_number,
             file: file_key,
-            label,
+            kind,
         }
         .into());
     }
@@ -645,42 +701,32 @@ fn check_note_passage(
     })
 }
 
-fn kind_label(kind: &str) -> &'static str {
-    match kind {
-        "pdf" => "a PDF",
-        "image" => "an image",
-        "svg" => "an SVG image",
-        "document" => "a document",
-        "slides" => "a slide deck",
-        "spreadsheet" => "a spreadsheet",
-        "video" => "a video",
-        "audio" => "an audio file",
-        "page" => "a web page",
-        "archive" => "an archive",
-        _ => "a file with no text",
-    }
-}
-
-fn out_of_range_sentence(
+fn out_of_range_message(
     (note, file, version, lines, start, end): (usize, &str, u64, i64, i64, i64),
-) -> String {
+) -> Message {
+    let note = MessageValue::Count(i64::try_from(note).unwrap_or(i64::MAX));
+    let file = MessageValue::Text(file.to_owned());
+    let version = MessageValue::Count(i64::try_from(version).unwrap_or(i64::MAX));
     if lines == 0 {
-        return format!(
-            "Nothing was recorded. {file} v{version} is empty, so note {note}'s passage can't name its lines. Say where to look in the note instead."
+        return message!(
+            messages,
+            "task-passage-out-of-range-empty",
+            note = note,
+            file = file,
+            version = version,
         );
     }
-    let count = if lines == 1 {
-        "1 line".to_owned()
-    } else {
-        format!("{lines} lines")
-    };
-    let span = if start == end {
-        format!("line {start}")
-    } else {
-        format!("lines {start} to {end}")
-    };
-    format!(
-        "Nothing was recorded. {file} v{version} has {count}, and note {note}'s passage names {span}. Name lines from 1 to {lines}."
+    let span = if start == end { "single" } else { "range" };
+    message!(
+        messages,
+        "task-passage-out-of-range-lines",
+        span = MessageValue::Text(span.to_owned()),
+        note = note,
+        file = file,
+        version = version,
+        lines = MessageValue::Count(lines),
+        start = MessageValue::Count(start),
+        end = MessageValue::Count(end),
     )
 }
 

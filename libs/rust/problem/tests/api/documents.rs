@@ -97,7 +97,7 @@ fn problem_document_writes_host_members_beside_its_own() {
 #[test]
 fn problem_refuses_host_member_named_as_its_own() {
     let names = "type title code status detail exit_code errors suggestion challenge reason \
-                 retry_at proposal removed preview retiring";
+                 retry_at proposal removed preview retiring message_code";
     for name in names.split_ascii_whitespace() {
         let error =
             ProblemMembers::try_from(Map::from_iter([(name.to_owned(), json!("host value"))]))
