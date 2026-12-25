@@ -223,8 +223,15 @@ function ConsentParties({
   );
 }
 
-function ToolWarning({ tool }: { tool: ConsentTool }) {
-  if (tool.verified && tool.returnsTo?.kind === "web") return null;
+function ToolWarning({
+  tool,
+  request,
+}: {
+  tool: ConsentTool;
+  request: ConsentRequest;
+}) {
+  const webReturn = tool.returnsTo?.kind === "web";
+  if (request.kind === "connect" && tool.verified && webReturn) return null;
   return (
     <Notice variant="tinted" tone="warning">
       {words.startedIt}
@@ -591,7 +598,7 @@ function Prompt({
           {form.fields}
         </form>
       )}
-      <ToolWarning tool={tool} />
+      <ToolWarning tool={tool} request={request} />
       {request.kind === "add-tool" && org && (
         <FocusedPageLead className={styles.breakable}>
           {words.keeps(request.agent.name, org.name)}
