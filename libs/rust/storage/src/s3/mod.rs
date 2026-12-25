@@ -44,8 +44,7 @@ pub struct S3BlobStore {
 
 impl S3BlobStore {
     /// Builds the client; a bucket name with a dot, or any endpoint, forces path-style
-    /// addressing. Checks the journal bucket's compliance retention (at least 42 days) and notes
-    /// there a lock it has not seen; past 42 days the journal offers only the time since that note.
+    /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
     /// `ObjectLockConfigurationNotFoundError` disables the journal; other failed lock checks error.
     /// With no bucket or half a static key it logs an error for each unset key, and every call
     /// answers `NotConfigured`.

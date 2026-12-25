@@ -21,10 +21,7 @@ named by purge rows or owners. Both jobs use the runner context database, and
 `retention_rules` removes done purge rows at the next retention run.
 `journal_entry`, `reapply_journal` and the purge job keep the erasure
 journal on a store that offers it: `reapply_journal` refuses a mark older than
-the store's `erasure_journal` time less a day. S3 entries keep the lock they
-were written under, so the S3 store answers 42 days, and more only for as long
-as its bucket's present lock has been noted in the journal bucket, in objects
-named `!lock-<unix seconds>-<days>`. The purge job logs late deletions by
+the store's lock less a day. The purge job logs late deletions by
 `DeletionLate`.
 Journal listings read each name's oldest version, including across delete
 markers and replacement writes.
@@ -52,7 +49,7 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 | `storage.key_file` | unset | Master-key JSON file; created 0600 on first use; unset, the provider refuses calls |
 | `storage.root` | `lorebay` | Object-key root passed to `Root::new`; `ext` is reserved for the Host |
 | `storage.s3.bucket` | unset | The bucket `S3BlobStore` writes; unset, every call fails with `NotConfigured` |
-| `storage.s3.journal_bucket` | unset | The erasure journal's bucket, under Object Lock in compliance mode with at least 42 days of default retention. Restart after each change to its default retention: a change back and forth between two starts goes unseen. An unset bucket, absent lock configuration (`ObjectLockConfigurationNotFoundError`), wrong mode or short retention disables the journal; every other failed check request, including `NoSuchBucket`, refuses startup. Each lock check, lock note listing and write, journal page request and entry read (response body included) fails after five seconds, naming the timed-out step; startup stays unready. The key needs `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions` and `s3:GetObjectVersion` on it |
+| `storage.s3.journal_bucket` | unset | The erasure journal's bucket, under Object Lock in compliance mode with at least 42 days of default retention. An unset bucket, absent lock configuration (`ObjectLockConfigurationNotFoundError`), wrong mode or short retention disables the journal; every other failed check request, including `NoSuchBucket`, refuses startup. Each lock check, journal page request and entry read (response body included) fails after five seconds, naming the timed-out step; startup stays unready. The key needs `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions` and `s3:GetObjectVersion` on it |
 | `storage.s3.endpoint` | unset | An S3-compatible service's URL; set, requests use path-style addressing |
 | `storage.s3.region` | the environment's | The bucket's region |
 | `storage.s3.access_key_id` | unset | A static key's ID; set with `secret_access_key`, or neither for the environment's credential chain. Half a key starts with an error logged and refuses store calls |
