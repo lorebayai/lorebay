@@ -1730,7 +1730,7 @@ fn test_web_api_router(
 #[tokio::test]
 async fn web_api_internal_failures_return_sanitized_problems_without_committing() {
     let mut fixture = Fixture::new().await;
-    let router = signed_in_server(&mut fixture).await;
+    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
@@ -1744,7 +1744,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         StatusCode::OK,
     )
     .await;
-    drop(router);
+    close_server(router, database).await;
 
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = Database::connect(&options).await.unwrap();

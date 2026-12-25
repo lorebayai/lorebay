@@ -9,7 +9,7 @@ use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{TestHostJoinKind, promote_admin, signed_in_server};
+use super::{TestHostJoinKind, closable_server, close_server, promote_admin, signed_in_builder};
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection, sign_in_config,
     users_file_builder,
@@ -30,7 +30,8 @@ struct T12Setup {
 #[tokio::test]
 async fn space_less_ask_request_answers_its_id_and_inbox_over_namespace_routes() {
     let mut fixture = Fixture::new().await;
-    drop(signed_in_server(&mut fixture).await);
+    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
+    close_server(router, database).await;
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();

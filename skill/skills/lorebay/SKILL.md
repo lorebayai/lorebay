@@ -47,7 +47,9 @@ requests, Rules and map directly instead of calling `get_session_start` again.
 Otherwise, call `get_session_start` first and use its identity, binding, held
 tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
-Lorebay call; without a `session_id` the connection is the session.
+Lorebay call; without a `session_id` the connection is the session. After a
+compaction, call `get_session_start` again unless a hook has delivered that
+context since.
 
 If asked whether Lorebay's hooks are on, say they are on when this chat
 received a `Lorebay session_id` line from the plugin (and mention it if that
@@ -153,9 +155,9 @@ means with `claim_task`, even when another person or agent planned it. For a
 `claim_task` (returning `attempt` and `return_reason`). If none matches, or
 several look alike, ask the person; don't guess. Before continuing any task,
 read its result and checkpoints with `get_task`, and older ones with
-`get_task_history`. Read your own task with `get_task` too before you say
-where things stand or what is left, or repeat a date, price or decision others
-can change.
+`get_task_history`. Read your own task with `get_task` and your requests with
+`list_requests` too, not the chat, before you say where things stand or what is
+left, or repeat a date, price or decision others can change.
 
 - **A task you hold:** continue while it is `working` or `waiting`; resume
   from `waiting` when the person answers.
