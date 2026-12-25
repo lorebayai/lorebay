@@ -198,6 +198,7 @@ function startingSelection(
 function startingDisconnect(mode: string): DisconnectPick | undefined {
   switch (mode) {
     case "disconnect-one":
+    case "disconnect-private-goal":
       return { kind: "agent", recordId: moss.id };
     case "disconnect-space":
       return { kind: "space", recordId: moss.id, itemId: agentSpaces[0].id };
@@ -254,6 +255,7 @@ function disconnectSubject(
   records: readonly AgentRecord[],
   namespaceId: string,
   sponsorId: string,
+  privateGoalOnly = false,
 ): DisconnectSubject | undefined {
   if (pick.kind === "all")
     return {
@@ -313,7 +315,7 @@ function disconnectSubject(
     namespace,
     name: record.name,
     stopPrompt: stopPrompt(record),
-    work: activeWork([record]),
+    work: privateGoalOnly ? { goals: [], goalsCount: 1 } : activeWork([record]),
     remaining: record.signsIn.flatMap(
       (item) =>
         item.sharedWith?.map((name) => `${name} keeps its shared sign-in.`) ??
@@ -668,6 +670,7 @@ export function PeopleAgentsStory({
           records,
           world.org.slug,
           signedIn?.access.id ?? world.me.person,
+          mode === "disconnect-private-goal",
         )
       : undefined;
 

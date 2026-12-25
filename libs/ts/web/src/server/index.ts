@@ -13,7 +13,13 @@ export {
 export { safeNext } from "./safe-next";
 export * from "./session-cookie";
 export { requestAddress, webAddress } from "./address";
-export { call, stream, newIdempotencyKey, WebApiError } from "./caller";
+export {
+  call,
+  clientAddress,
+  stream,
+  newIdempotencyKey,
+  WebApiError,
+} from "./caller";
 export { getConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";

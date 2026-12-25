@@ -15,6 +15,7 @@ import {
 } from "../../api/agents";
 import type { Surface } from "../../api/discovery";
 import { getNamespace } from "../../api/namespaces";
+import { getGoal } from "../../api/objects";
 import { isMemberSpace, listSpaces } from "../../api/spaces";
 import { readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
@@ -37,8 +38,15 @@ export type DisconnectTaskDetail = {
   spaceName: string;
 };
 
+export type DisconnectGoalDetail = {
+  title: string;
+  spaceId: string;
+  spaceName: string;
+};
+
 export type DisconnectActionValue = DisconnectedAgentResponse & {
   taskDetails?: Readonly<Record<string, DisconnectTaskDetail>>;
+  goalDetails?: Readonly<Record<string, DisconnectGoalDetail>>;
   stopPrompt?: string;
 };
 
@@ -48,29 +56,42 @@ export type DisconnectSignInActionValue = AgentControlResponse & {
   >;
 };
 
-async function resolvePreviewTaskDetails<
+async function resolvePreviewDetails<
   Preview extends Pick<DisconnectedAgentResponse, "effects">,
 >(
   namespace: string,
   response: Preview,
+  resolveTasks: boolean,
 ): Promise<
   Preview & {
     taskDetails?: Readonly<Record<string, DisconnectTaskDetail>>;
+    goalDetails?: Readonly<Record<string, DisconnectGoalDetail>>;
   }
 > {
   if (!response.effects) return response;
-  const previewRefs = [
-    ...response.effects.canceled_task_keys.slice(0, 5),
-    ...response.effects.returned_task_keys.slice(0, 5),
-  ];
-  if (!previewRefs.length) return response;
+  const taskRefs = resolveTasks
+    ? [
+        ...response.effects.canceled_task_keys.slice(0, 5),
+        ...response.effects.returned_task_keys.slice(0, 5),
+      ]
+    : [];
+  const goalRefs = response.effects.released_goal_keys.slice(0, 5);
+  if (!taskRefs.length && !goalRefs.length) return response;
 
-  const uniqueRefs = new Map<string, { spaceId: string; key: string }>();
+  const uniqueTasks = new Map<string, { spaceId: string; key: string }>();
+  const uniqueGoals = new Map<string, { spaceId: string; key: string }>();
   const neededSpaces = new Set<string>();
-  for (const entry of previewRefs) {
+  for (const entry of taskRefs) {
     const cacheKey = taskTitleKey(entry.space_id, entry.key);
-    if (!uniqueRefs.has(cacheKey)) {
-      uniqueRefs.set(cacheKey, { spaceId: entry.space_id, key: entry.key });
+    if (!uniqueTasks.has(cacheKey)) {
+      uniqueTasks.set(cacheKey, { spaceId: entry.space_id, key: entry.key });
+      neededSpaces.add(entry.space_id);
+    }
+  }
+  for (const entry of goalRefs) {
+    const cacheKey = taskTitleKey(entry.space_id, entry.key);
+    if (!uniqueGoals.has(cacheKey)) {
+      uniqueGoals.set(cacheKey, { spaceId: entry.space_id, key: entry.key });
       neededSpaces.add(entry.space_id);
     }
   }
@@ -97,8 +118,9 @@ async function resolvePreviewTaskDetails<
   }
 
   const taskDetails: Record<string, DisconnectTaskDetail> = {};
-  await Promise.all(
-    [...uniqueRefs.entries()].map(async ([cacheKey, ref]) => {
+  const goalDetails: Record<string, DisconnectGoalDetail> = {};
+  await Promise.all([
+    ...[...uniqueTasks.entries()].map(async ([cacheKey, ref]) => {
       const space = spacesById.get(ref.spaceId);
       if (!space) return;
       try {
@@ -119,11 +141,34 @@ async function resolvePreviewTaskDetails<
         // Ignore unavailable task reads during preview.
       }
     }),
-  );
+    ...[...uniqueGoals.entries()].map(async ([cacheKey, ref]) => {
+      const space = spacesById.get(ref.spaceId);
+      if (!space) return;
+      try {
+        const detail = await call(getGoal, {
+          namespace,
+          space: ref.spaceId,
+          goal: ref.key,
+        });
+        const title = detail.title.trim();
+        if (title) {
+          goalDetails[cacheKey] = {
+            title,
+            spaceId: ref.spaceId,
+            spaceName: space.name,
+          };
+        }
+      } catch {
+        // Ignore unavailable goal reads during preview.
+      }
+    }),
+  ]);
 
-  return Object.keys(taskDetails).length
-    ? { ...response, taskDetails }
-    : response;
+  return {
+    ...response,
+    ...(Object.keys(taskDetails).length ? { taskDetails } : {}),
+    ...(Object.keys(goalDetails).length ? { goalDetails } : {}),
+  };
 }
 
 const disconnectSchema = z.strictObject({
@@ -217,10 +262,11 @@ export async function disconnectAgentAction(
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
       if (payload.confirm) return response;
-      const detailed =
-        payload.sponsor !== undefined
-          ? response
-          : await resolvePreviewTaskDetails(payload.namespace, response);
+      const detailed = await resolvePreviewDetails(
+        payload.namespace,
+        response,
+        payload.sponsor === undefined,
+      );
       if (!wantStopPrompt) return detailed;
       try {
         const prompt = await call(getAgentPrompt, {
@@ -262,7 +308,7 @@ export async function removeAgentFromSpaceAction(
       });
       return payload.confirm
         ? response
-        : resolvePreviewTaskDetails(payload.namespace, response);
+        : resolvePreviewDetails(payload.namespace, response, true);
     },
   );
 }

@@ -31,6 +31,7 @@ export interface MemberHandoff {
   label: string;
   defaultId?: string;
   defaultName?: string;
+  note?: string;
   records?: readonly { id: string; title: string }[];
   recipients?: readonly { id: string; name: string }[];
 }
@@ -277,18 +278,39 @@ export function RemoveSomeoneView({
           )}
           {!!goals.length && (
             <section className={css.consequences} aria-label="Goals passing on">
-              <ConsequenceGroup
-                label={`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
-              >
-                <dl>
-                  {goals.map((goal) => (
-                    <div key={goal.id}>
-                      <dt>{goal.label}</dt>
-                      <dd>{recipient(goal)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </ConsequenceGroup>
+              {goals.some(
+                (goal) =>
+                  Boolean(goal.records?.length) ||
+                  Boolean(goal.recipients?.length),
+              ) ? (
+                <ConsequenceGroup
+                  label={`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
+                >
+                  <dl>
+                    {goals.map((goal) => (
+                      <div key={goal.id}>
+                        <dt>{goal.label}</dt>
+                        <dd>{recipient(goal)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </ConsequenceGroup>
+              ) : (
+                <>
+                  <h3>
+                    {`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
+                  </h3>
+                  <ul className={css.requestLines}>
+                    {goals.map((goal) => (
+                      <li key={goal.id}>
+                        {goal.defaultName
+                          ? `${goal.label} · Pass to ${goal.defaultName}`
+                          : goal.label}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
           )}
           {requestList.length > 0 && (
@@ -311,6 +333,7 @@ export function RemoveSomeoneView({
                       </ul>
                     )}
                     {recipient(handoff)}
+                    {handoff.note && <p>{handoff.note}</p>}
                   </ConsequenceGroup>
                 ))
               ) : (
