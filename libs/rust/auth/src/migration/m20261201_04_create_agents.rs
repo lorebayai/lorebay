@@ -699,7 +699,8 @@ fn space_agent_delivery() -> TableCreateStatement {
 }
 
 fn consent_hand_off() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create();
+    table
         .table(ConsentHandOff::Table)
         .col(uuid(ConsentHandOff::Id).primary_key())
         .col(text_uniq(ConsentHandOff::Token))
@@ -711,17 +712,7 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(text_null(ConsentHandOff::JoinCode))
         .check((
             "consent_hand_off_space_join_code_check",
-            Cond::any()
-                .add(
-                    Expr::col(ConsentHandOff::SpaceId)
-                        .is_null()
-                        .and(Expr::col(ConsentHandOff::JoinCode).is_null()),
-                )
-                .add(
-                    Expr::col(ConsentHandOff::SpaceId)
-                        .is_not_null()
-                        .and(Expr::col(ConsentHandOff::JoinCode).is_not_null()),
-                ),
+            consent_hand_off_space_join_code(),
         ))
         .col(text(ConsentHandOff::Name))
         .check((
@@ -741,7 +732,13 @@ fn consent_hand_off() -> TableCreateStatement {
         .check((
             "consent_hand_off_decision_check",
             Expr::col(ConsentHandOff::Decision).is_in(["connect", "cancel"]),
-        ))
+        ));
+    add_consent_hand_off_foreign_keys(&mut table);
+    table
+}
+
+fn add_consent_hand_off_foreign_keys(table: &mut TableCreateStatement) {
+    table
         .foreign_key(
             ForeignKey::create()
                 .name("consent_hand_off_tenant_id_agent_sign_in_id_fkey")
@@ -771,6 +768,19 @@ fn consent_hand_off() -> TableCreateStatement {
                 )
                 .to(Space::Table, (Space::TenantId, Space::Id))
                 .on_delete(ForeignKeyAction::NoAction),
+        );
+}
+
+fn consent_hand_off_space_join_code() -> Cond {
+    Cond::any()
+        .add(
+            Expr::col(ConsentHandOff::SpaceId)
+                .is_null()
+                .and(Expr::col(ConsentHandOff::JoinCode).is_null()),
         )
-        .to_owned()
+        .add(
+            Expr::col(ConsentHandOff::SpaceId)
+                .is_not_null()
+                .and(Expr::col(ConsentHandOff::JoinCode).is_not_null()),
+        )
 }

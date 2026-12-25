@@ -75,19 +75,26 @@ impl<C: ConnectionTrait> ConsentHandOffRepository<'_, C> {
             .await
     }
 
-    pub async fn open_second_sign_in(
+    pub async fn open_hand_off(
         &self,
-        (tenant, sign_in, agent): (Uuid, Uuid, Uuid),
+        (tenant, sign_in): (Uuid, Uuid),
+        (agent, name, kind): (Option<Uuid>, &str, &str),
         space: Option<(Uuid, &str)>,
         now: i64,
     ) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(sign_in))
-            .filter(Column::AgentId.eq(agent))
-            .filter(Column::Kind.eq("second_sign_in"))
+            .filter(Column::Kind.eq(kind))
             .filter(Column::TakenAt.is_null())
             .filter(Column::ExpiresAt.gt(stored_time(now)?));
+        query = match agent {
+            Some(agent_id) => query.filter(Column::AgentId.eq(agent_id)),
+            None => query.filter(Column::AgentId.is_null()),
+        };
+        if kind != "second_sign_in" {
+            query = query.filter(Column::Name.eq(name));
+        }
         query = match space {
             Some((space_id, join_code)) => query
                 .filter(Column::SpaceId.eq(space_id))

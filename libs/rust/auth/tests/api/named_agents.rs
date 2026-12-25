@@ -1833,7 +1833,7 @@ async fn create_named(
             space,
             caller,
             notice,
-        } => Ok((*space, caller, notice)),
+        } => Ok((*space, *caller, notice)),
         lorebay_auth::CreateSpaceOutcome::Waiting(waiting) => {
             Err(anyhow::anyhow!("unexpected waiting hand-off: {waiting:?}").into())
         }
@@ -2033,7 +2033,7 @@ async fn create_space_second_sign_in_keyed_repeat_after_lapse_returns_new_link()
             .clock
             .set(auth.clock.now() + Duration::from_secs(601));
         let lorebay_auth::CreateSpaceOutcome::Waiting(renewed) =
-            create_named_outcome(&auth, &unnamed, input, Some(key)).await?
+            create_named_outcome(&auth, &unnamed, input.clone(), Some(key.clone())).await?
         else {
             anyhow::bail!("expected renewed waiting hand-off");
         };
@@ -2043,6 +2043,21 @@ async fn create_space_second_sign_in_keyed_repeat_after_lapse_returns_new_link()
                 .short_link
                 .as_deref()
                 .is_some_and(|l| l.contains("/c/"))
+        );
+        let browser = create_browser_session(&auth, "alice").await?;
+        let token_str = renewed
+            .short_link
+            .as_deref()
+            .and_then(|link| link.rsplit('/').next())
+            .context("token")?;
+        let sponsor = verified(&auth, token(&browser)?).await?;
+        lorebay_auth::decide_hand_off(&auth, &sponsor, token_str, true).await?;
+        let (created, ..) = create_named(&auth, &unnamed, input.clone(), Some(key.clone())).await?;
+        let (replayed, ..) = create_named(&auth, &unnamed, input, Some(key)).await?;
+        assert_eq!(created.space.name, "Second");
+        assert_eq!(
+            (replayed.space.id, replayed.existing),
+            (created.space.id, false)
         );
         Ok(())
     })
@@ -3554,13 +3569,20 @@ async fn concurrent_first_joins_mint_one_identity() -> Result<()> {
         let first = connection(&auth, token(&alice)?, "Workbench").await?;
         let second = connection(&auth, token(&alice)?, "Workbench").await?;
         let (a, b) = raced_joins(db, &auth, &alice, (&first, &second), &prompt).await?;
-        let (winner, loser, joined, refused) = if a.is_ok() {
+        let (a, b) = (a?, b?);
+        let (winner, loser, joined, waiting) = if a.join.as_deref() == Some("joined") {
             (&first, &second, a, b)
         } else {
             (&second, &first, b, a)
         };
-        let agent = joined?.agent.context("winning identity")?;
-        assert_eq!(problem_code(refused.unwrap_err()), "agent.name_taken");
+        let agent = joined.agent.context("winning identity")?;
+        assert_eq!(waiting.join.as_deref(), Some("waiting"));
+        assert!(
+            waiting
+                .short_link
+                .as_deref()
+                .is_some_and(|l| l.contains("/c/"))
+        );
         assert_eq!(
             start(&auth, token(winner)?, "").await?["agent"]["id"],
             agent.id
