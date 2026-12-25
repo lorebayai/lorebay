@@ -119,7 +119,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       "Moved the guides",
     ]);
     const outline = cliItems<{ agent: { name: string }; headline: string }>(
-      await session.cli.run("task", "outline", key, "--space", space.slug),
+      await session.cli.run("task", "history", key, "--space", space.slug),
     );
     expect(
       outline.map(({ agent, headline }) => [agent.name, headline]),
@@ -135,6 +135,23 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     expect(
       shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
     ).toEqual([["progress.md", "Laptop agent"]]);
+  });
+
+  await test.step("the agent picks the work up from its outline", async () => {
+    const { text } = toolRecord<{ text: string }>(
+      await laptop.call("get_task_outline", { task_id }),
+    );
+    expect(text).toContain("Moved the reference");
+    const printed = await session.cli.runPlain(
+      "task",
+      "outline",
+      key,
+      "--space",
+      space.slug,
+    );
+    expect(printed.exitCode).toBe(0);
+    // Only the reading agent's own marks differ between the two readers.
+    expect(printed.stdout.trimEnd()).toBe(text.replaceAll(" (you)", ""));
   });
 
   const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);

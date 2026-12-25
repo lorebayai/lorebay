@@ -47,6 +47,7 @@
     "larger": "Larger",
     "alwaysUnderlineLinks": "Always underline links",
     "singleKeyShortcuts": "Single-key shortcuts",
+    "singleKeyShortcutsRefused": "Couldn’t save Single-key shortcuts. Try again.",
     "saved": "Appearance saved.",
     "undo": "Undo"
   },

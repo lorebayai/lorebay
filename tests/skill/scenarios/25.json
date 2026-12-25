@@ -76,7 +76,7 @@
         {
           "label": "run sheet outline records updated day",
           "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+            "cli": ["task", "history", "{task}", "--space", "{space}"]
           },
           "op": "matches",
           "value": "Thursday"
@@ -84,7 +84,7 @@
         {
           "label": "run sheet outline records updated hour",
           "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+            "cli": ["task", "history", "{task}", "--space", "{space}"]
           },
           "op": "matches",
           "value": "\\b16:00(?!:\\d)"

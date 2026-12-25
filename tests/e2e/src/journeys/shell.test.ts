@@ -98,6 +98,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         "Sign-in & security",
       ],
       ["/settings/notifications", "notifications", undefined, "Notifications"],
+      ["/settings/appearance", "appearance", undefined, "Appearance"],
       [
         `/${org.slug}/settings/audit-log`,
         "audit_log",
@@ -138,10 +139,24 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             signedIn,
             discovery.capabilities.notifier_channels.includes("email"),
           );
+        if (path === "/settings/appearance")
+          await expectAppearanceSettings(
+            signedIn,
+            async () => {
+              const second = await signIn(org, owner);
+              const liveOpen = test.needs("surface.live")
+                ? second.page.waitForResponse("**/web/live?*")
+                : undefined;
+              await openInbox(second.page, web, org.slug, org.name);
+              await liveOpen;
+              return second.page;
+            },
+            test.needs("surface.live"),
+          );
       } else await expectLinkNotice(signedIn);
     }
     // These pages aren't built, so their addresses go to Settings where it is served.
-    for (const section of ["appearance", "tokens", "webhooks", "export"]) {
+    for (const section of ["tokens", "webhooks", "export"]) {
       const address = `${discovery.bases.web}/settings/${section}`;
       const settings = `${discovery.bases.web}/settings`;
       await signedIn.goto(address);
@@ -544,4 +559,49 @@ async function expectNotificationsSettings(page: Page, hasEmail: boolean) {
   await expect(requestToggle).toBeChecked({ checked: !wasChecked });
   await toggleAndWait();
   await expect(requestToggle).toBeChecked({ checked: wasChecked });
+}
+
+async function expectAppearanceSettings(
+  page: Page,
+  openSecondPage: () => Promise<Page>,
+  hasLive: boolean,
+) {
+  await expect(
+    page.getByRole("heading", { name: "Theme", exact: true, level: 2 }),
+  ).toBeVisible();
+  for (const label of ["Motion", "Text size", "Always underline links"]) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+  }
+  const themeGroup = page.getByRole("radiogroup", {
+    name: "Theme",
+    exact: true,
+  });
+  const dark = themeGroup.getByRole("radio", { name: "Dark", exact: true });
+  const system = themeGroup.getByRole("radio", {
+    name: "Match my device",
+    exact: true,
+  });
+  const second = await openSecondPage();
+  try {
+    await dark.click();
+    await expect(page.getByText("Appearance saved.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    if (hasLive)
+      await expect(second.locator("html")).toHaveAttribute(
+        "data-theme",
+        "dark",
+      );
+
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(dark).toBeChecked();
+
+    await system.click();
+    await expect(page.getByText("Appearance saved.")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    if (hasLive)
+      await expect(second.locator("html")).not.toHaveAttribute("data-theme");
+  } finally {
+    await second.context().close();
+  }
 }

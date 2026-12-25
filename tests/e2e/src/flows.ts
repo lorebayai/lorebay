@@ -31,12 +31,17 @@ export function cliRecord<T>(result: CliResult): T {
   return record as T;
 }
 
-/** Every item a successful CLI list printed, without its `next` line. */
+/** Every item a successful CLI list printed, without its `next` and `count` lines. */
 export function cliItems<T>(result: CliResult): T[] {
   expect(result.problem).toBeUndefined();
   expect(result.exitCode).toBe(0);
   return result.output.filter(
-    (line) => !(typeof line === "object" && line !== null && "next" in line),
+    (line) =>
+      !(
+        typeof line === "object" &&
+        line !== null &&
+        ("next" in line || Object.keys(line).join() === "count")
+      ),
   ) as T[];
 }
 

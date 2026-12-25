@@ -34,6 +34,10 @@ export type DeleteSessionActionResult = ActionResult<
   z.output<typeof deleteSession.answer>
 >;
 
+export type AppearanceActionResult = ActionResult<
+  z.output<typeof changeAppearance.answer>
+>;
+
 export type NotificationSettingsActionResult = ActionResult<
   z.output<typeof changeNotificationSettings.answer>
 >;
@@ -278,6 +282,91 @@ export async function deleteSessionAction(raw: {
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
     messageKey: result.messageKey,
+  };
+}
+
+const changeAppearanceInput = z
+  .object({
+    viewerId: z.string().min(1),
+    idempotencyKey: z.uuidv7(),
+    returnPath: z.literal(routePath("settings_appearance")),
+    theme: z.enum(["light", "dark", "device"]).optional(),
+    motion: z.enum(["device", "less"]).optional(),
+    text: z.enum(["standard", "larger"]).optional(),
+    underline_links: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    ({ theme, motion, text, underline_links }) =>
+      theme !== undefined ||
+      motion !== undefined ||
+      text !== undefined ||
+      underline_links !== undefined,
+    { error: "No appearance changes were provided." },
+  );
+
+export async function changeAppearanceAction(
+  raw: Omit<
+    z.input<typeof changeAppearance.input>,
+    "single_key_shortcuts" | "time_zone_offered"
+  > & {
+    viewerId: string;
+    idempotencyKey: string;
+    returnPath: string;
+  },
+): Promise<AppearanceActionResult> {
+  const parsed = changeAppearanceInput.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "validation.failed",
+      detail: "Check your changes and try again.",
+    };
+  }
+  const {
+    viewerId,
+    idempotencyKey,
+    returnPath,
+    theme,
+    motion,
+    text,
+    underline_links,
+  } = parsed.data;
+  const result = await answerAction(async () => {
+    const viewer = await requireViewer(returnPath);
+    if (viewer.userId !== viewerId) {
+      throw new WebApiError(
+        409,
+        "viewer.changed",
+        "problem",
+        "Your signed-in account changed. Reload the page to continue.",
+      );
+    }
+    const access = await gate("settings_appearance");
+    if (access.kind !== "open") {
+      throw new WebApiError(
+        501,
+        "server.feature_unsupported",
+        "problem",
+        "Appearance settings aren’t available on this web host.",
+      );
+    }
+    const patch: z.input<typeof changeAppearance.input> = {};
+    if (theme !== undefined) patch.theme = theme;
+    if (motion !== undefined) patch.motion = motion;
+    if (text !== undefined) patch.text = text;
+    if (underline_links !== undefined) patch.underline_links = underline_links;
+    return await call(changeAppearance, patch, { idempotencyKey });
+  }, "Couldn’t save your appearance. Your previous choices still apply.");
+
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail:
+      result.code === "unavailable"
+        ? "Couldn’t save your appearance. Your previous choices still apply."
+        : (result.fieldErrors?.[0]?.detail ?? result.detail),
   };
 }
 

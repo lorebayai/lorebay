@@ -131,7 +131,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       "Counted week 1",
     ]);
     const outline = cliItems<{ headline: string }>(
-      await session.cli.run("task", "outline", key, "--space", space.slug),
+      await session.cli.run("task", "history", key, "--space", space.slug),
     );
     expect(outline.map(({ headline }) => headline)).toEqual([
       "Counted week 1",
