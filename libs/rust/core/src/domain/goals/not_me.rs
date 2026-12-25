@@ -1,6 +1,6 @@
 use std::slice::from_ref;
 
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
 use super::change::goal_key;
@@ -176,34 +176,29 @@ async fn restorable_pursuit(
     };
     let tx = write.transaction();
     let members = MemberRepository::builder().connection(tx).build();
-    let Some(agent) = members.by_agent(goal.space_id, pursuit.agent_id).await? else {
-        return Ok(None);
-    };
-    if agent.state != "active"
-        || agent.account_id != pursuit.sponsor_person_id
-        || agent.role == "viewer"
-    {
-        return Ok(None);
-    }
-    let Some(sponsor) = members
-        .by_space_and_account(
-            &goal.space_id.to_string(),
-            &pursuit.sponsor_person_id.to_string(),
-        )
+    let Some(agent) = members
+        .by_agent(goal.space_id, pursuit.agent_id)
         .await?
+        .filter(|row| {
+            row.state == "active"
+                && row.account_id == pursuit.sponsor_person_id
+                && row.role != "viewer"
+        })
     else {
         return Ok(None);
     };
-    if sponsor.state != "active" || sponsor.role == "viewer" {
-        return Ok(None);
-    }
+    let sponsor_id = pursuit.sponsor_person_id.to_string();
+    let sponsor = members
+        .by_space_and_account(&goal.space_id.to_string(), &sponsor_id)
+        .await?
+        .is_some_and(|row| row.state == "active" && row.role != "viewer");
     let live_sponsor = PersonRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&caller.tenant_id, &pursuit.sponsor_person_id.to_string())
+        .by_id(&caller.tenant_id, &sponsor_id)
         .await?
         .is_some_and(|person| person.removed_at.is_none() && !person.left);
-    if !live_sponsor {
+    if !sponsor || !live_sponsor {
         return Ok(None);
     }
     let agent_name = agent
@@ -281,11 +276,7 @@ async fn apply_plan(
             drop_reason: None,
             ..plan.goal.clone()
         };
-        let mut active = plan.goal.clone().into_active_model();
-        active.state = Set(facts.state.clone());
-        active.finished_at = Set(None);
-        active.finished_by_person_id = Set(None);
-        active.drop_reason = Set(None);
+        let active = facts.clone().into_active_model().reset_all();
         pursuit::apply_health(
             write,
             (&plan.goal, active, &facts),
