@@ -420,30 +420,29 @@ function InboxContent(projection: InboxViewProps) {
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
   const holdMove = useContext(HoldMove);
-  const hasWritten = Object.values(written).some((text) => text !== "");
-  const [expiredAt, setExpiredAt] = useState(0);
-  const nextHeldUntil = Object.values(heldPicks).reduce<number | undefined>(
-    (soonest, held) =>
-      held &&
-      held.until > expiredAt &&
-      (soonest === undefined || held.until < soonest)
-        ? held.until
-        : soonest,
-    undefined,
+  const openAnswerIds = new Set(
+    [
+      ...projection.requests,
+      ...(projection.alsoDecide ?? []),
+      ...projection.updates.flatMap((item) =>
+        item.request && !item.receipt ? [item.request] : [],
+      ),
+      ...(projection.focusedActivity?.request &&
+      !projection.focusedActivity.receipt
+        ? [projection.focusedActivity.request]
+        : []),
+    ]
+      .flatMap((request) => [request, ...(request.fold ?? [])])
+      .filter(
+        (request) =>
+          request.kind === "Question" &&
+          (!outcomes[request.id] || Boolean(heldPicks[request.id])),
+      )
+      .map((request) => request.id),
   );
-  useEffect(() => {
-    if (nextHeldUntil === undefined) return;
-    const timer = setTimeout(
-      () => {
-        setExpiredAt(Math.max(Date.now(), nextHeldUntil));
-      },
-      Math.max(0, nextHeldUntil - Date.now()),
-    );
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [nextHeldUntil]);
-  const holdDraft = hasWritten || nextHeldUntil !== undefined;
+  const holdDraft = Object.entries(written).some(
+    ([id, text]) => text !== "" && openAnswerIds.has(id),
+  );
   useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
   // A recorded answer ends its draft, so a reversed one opens empty.
   const spent = Object.keys(written).filter(

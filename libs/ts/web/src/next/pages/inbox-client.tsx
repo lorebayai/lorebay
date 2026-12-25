@@ -875,11 +875,36 @@ export function InboxClient({
     expiredReversal.deadline === timedReversal.deadline &&
     sameReversal(expiredReversal.target, timedReversal.target);
   const activeReversal = reversalExpired ? undefined : timedReversal;
+  const [expiredHoldAt, setExpiredHoldAt] = useState(0);
+  const holdDeadlines = [
+    ...(clockExpiry !== undefined ? [clockExpiry] : []),
+    ...Object.values(localDecision).flatMap(({ held }) =>
+      held ? [held.until] : [],
+    ),
+    ...(activeReversal ? [activeReversal.until] : []),
+    ...(reversalHold ? [reversalHold.until] : []),
+  ];
+  const nextHoldUntil = holdDeadlines.reduce<number | undefined>(
+    (soonest, until) =>
+      until > expiredHoldAt && (soonest === undefined || until < soonest)
+        ? until
+        : soonest,
+    undefined,
+  );
+  useEffect(() => {
+    if (nextHoldUntil === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setExpiredHoldAt(Math.max(Date.now(), nextHoldUntil));
+      },
+      Math.max(0, nextHoldUntil - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [nextHoldUntil]);
   const holdMove = useContext(HoldMove);
-  const keepingWork =
-    clockExpiry !== undefined ||
-    activeReversal !== undefined ||
-    failedWrites.length > 0;
+  const keepingWork = nextHoldUntil !== undefined || failedWrites.length > 0;
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
     [keepingWork, holdMove],

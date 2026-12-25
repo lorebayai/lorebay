@@ -169,7 +169,12 @@ export function RequestDetail({
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
   const holdMove = useContext(HoldMove);
-  const hasDraft = draft !== "";
+  const hasDraft =
+    draft !== "" &&
+    !stepUp &&
+    request.kind === "Question" &&
+    (waiting || Boolean(held)) &&
+    (Boolean(held) || isDecisionAllowed("Answered"));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation);

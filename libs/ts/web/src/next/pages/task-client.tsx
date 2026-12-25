@@ -550,6 +550,20 @@ export function TaskClient({
         }}
         onVerdict={review.onVerdict}
         answerRecord={decision.answerRecord}
+        openRequestIds={
+          canAct
+            ? readerHolds.flatMap(({ id }) => {
+                const req = waitingRequests?.[id];
+                return req?.kind === "question" &&
+                  req.status === "pending" &&
+                  req.decisions.some(
+                    ({ operation }) => operation === "answer_request",
+                  )
+                  ? [req.id]
+                  : [];
+              })
+            : []
+        }
         requestPager={requestPager}
         onAnswer={decision.onAnswer}
         onApproval={decision.onApproval}
