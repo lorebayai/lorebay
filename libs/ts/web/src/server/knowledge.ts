@@ -1,4 +1,4 @@
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import "server-only";
 
 import { notFound } from "next/navigation";
@@ -12,6 +12,7 @@ import {
   type KnowledgeProvenance,
   type KnowledgeVersionItem,
 } from "../api/knowledge";
+import { removedChange } from "../tables/notice-change";
 import type { ProvenanceFact } from "@lorebay/ui/byline";
 import { formats } from "@lorebay/ui/format";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
@@ -40,7 +41,7 @@ export interface ResolvedKnowledgeEntry {
   entry: Entry;
   key: string;
   version: number | undefined;
-  olderVersion?: { viewing: number; latest: number };
+  olderVersion?: { viewing: number; latest: number; removal?: string };
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -575,9 +576,19 @@ async function resolveEntryAddress(
     }
     const viewing = requestedEntry.version ?? undefined;
     const latest = latestEntry.version ?? undefined;
+    const removal =
+      latestEntry.kind === "deletion" && latestEntry.provenance
+        ? removedChange(
+            await getTranslations(),
+            locale,
+            actedBy(latestEntry.provenance),
+            latestEntry.provenance.at,
+            timeZone,
+          ).detail
+        : undefined;
     const olderVersion =
       viewing !== undefined && latest !== undefined && viewing !== latest
-        ? { viewing, latest }
+        ? { viewing, latest, removal }
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
