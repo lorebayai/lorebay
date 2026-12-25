@@ -30,7 +30,7 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, reserve_link_token};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -1573,7 +1573,7 @@ impl<'a> TaskCreation<'a> {
         self,
         caller: &Caller,
         (space_id, goal_id): (Uuid, Option<Uuid>),
-        (number, title): (i64, TaskTitle),
+        (number, title, link_token): (i64, TaskTitle, String),
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
         let planned = self.is_planned();
@@ -1590,6 +1590,7 @@ impl<'a> TaskCreation<'a> {
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space_id),
             number: Set(number),
+            link_token: Set(link_token),
             random_id: Set(task_id),
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(agent),
@@ -1808,6 +1809,11 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
         return Ok(Vec::new());
     }
     let count = i64::try_from(planned.len()).map_err(anyhow::Error::from)?;
+    // Reserve tokens before take_numbers locks space to keep short_link -> space lock order.
+    let mut tokens = Vec::with_capacity(planned.len());
+    for _ in 0..planned.len() {
+        tokens.push(reserve_link_token(write.transaction(), LinkKind::Task).await?);
+    }
     let first = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1820,11 +1826,11 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     let now = write.now_millis()?;
     let creation = TaskCreation::GoalPlan(goal);
     let mut models = Vec::with_capacity(planned.len());
-    for (number, (title, brief)) in (first..).zip(planned) {
+    for ((number, (title, brief)), token) in (first..).zip(planned).zip(tokens) {
         let content = (title, Some(brief));
         let (title, brief) = clean_text(content, number, &mut TextSanitizer::new())?;
         let ids = (goal.space_id, Some(goal.id));
-        let mut model = creation.model(caller, ids, (number, title), now)?;
+        let mut model = creation.model(caller, ids, (number, title, token), now)?;
         model.brief = Set(brief);
         models.push(model);
     }
@@ -1870,6 +1876,7 @@ async fn create_new_task(
     let reader = (write.state(), caller);
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
     let number = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1881,7 +1888,7 @@ async fn create_new_task(
     let mut model = creation.model(
         caller,
         (space_id, goal.map(|row| row.id)),
-        (number, title),
+        (number, title, link_token),
         now,
     )?;
     model.brief = Set(brief);

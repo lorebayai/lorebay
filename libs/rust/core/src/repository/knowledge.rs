@@ -95,6 +95,13 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_path_keys(&self, space: &str, keys: &[String]) -> Result<Vec<Model>, DbErr> {
         if keys.is_empty() {
             return Ok(Vec::new());

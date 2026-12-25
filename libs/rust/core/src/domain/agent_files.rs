@@ -20,6 +20,7 @@ use super::file_gone::FILE_GONE_DELETED;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::space_state::{SpaceEntry, open_space};
 use super::stored::require_stored_id;
@@ -660,6 +661,7 @@ async fn create_file_parent(
     task: &task::Model,
     name: String,
 ) -> Result<agent_file::Model, AgentFileError> {
+    let link_token = reserve_link_token(transaction, LinkKind::File).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -677,6 +679,7 @@ async fn create_file_parent(
             space_id: Set(task.space_id),
             task_id: Set(task.id),
             number: Set(number),
+            link_token: Set(link_token),
             file_name: Set(Some(name)),
             created_at: Set(stored_time(now_millis()?)?),
             ..Default::default()

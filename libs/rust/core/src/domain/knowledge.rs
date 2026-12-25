@@ -14,6 +14,7 @@ use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenan
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
@@ -609,6 +610,7 @@ pub(super) async fn insert_entry(
     display_name: Option<String>,
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
+    let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -623,6 +625,7 @@ pub(super) async fn insert_entry(
         tenant_id,
         space_id: require_stored_id(space_id)?,
         number,
+        link_token,
         path: path.to_owned(),
         display_name,
         path_key: Some(path.to_lowercase()),

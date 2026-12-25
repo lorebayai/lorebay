@@ -13,6 +13,7 @@ use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::key::{KeyKind, format_key};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::{TaskAction, check_task};
@@ -238,6 +239,12 @@ pub async fn link_agent_file(
     let existing = repo
         .by_task_and_link_address(task.id, input.address.as_str())
         .await?;
+    // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
+    let link_token = if existing.is_none() {
+        Some(reserve_link_token(write.transaction(), LinkKind::File).await?)
+    } else {
+        None
+    };
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
     let cleaned = clean_link_input(input, &format_key(KeyKind::File, number))?;
@@ -253,6 +260,7 @@ pub async fn link_agent_file(
             agent_id,
             sponsor_id,
             number,
+            link_token,
             now: now_stored,
             fields: cleaned.fields,
         },
@@ -377,6 +385,7 @@ struct LinkPersist {
     agent_id: Uuid,
     sponsor_id: Uuid,
     number: i64,
+    link_token: Option<String>,
     now: DateTimeWithTimeZone,
     fields: CleanedLinkFields,
 }
@@ -494,6 +503,9 @@ async fn persist_link(
         active.link_audience_people = Set(fields.audience_people);
         return Ok((repo.update(active).await?, false));
     }
+    let link_token = persist
+        .link_token
+        .ok_or_else(|| DbErr::Custom("Missing link token for new file link".into()))?;
     let active = agent_file::ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(persist.tenant_id),
@@ -502,6 +514,7 @@ async fn persist_link(
         agent_id: Set(Some(persist.agent_id)),
         recorded_for_person_id: Set(Some(persist.sponsor_id)),
         number: Set(persist.number),
+        link_token: Set(link_token),
         file_name: Set(None),
         summary: Set(fields.summary),
         role: Set(fields.role),
