@@ -194,6 +194,16 @@
   margin: 0;
 }
 
+.approvalNote {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.actions > .approvalNote {
+  flex-basis: 100%;
+}
+
 .page[data-workflow="history"][data-phone] .historyPaper {
   padding: var(--space-md);
 }
