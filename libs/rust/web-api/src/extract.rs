@@ -1,19 +1,15 @@
 use std::collections::HashMap;
 
-use axum::Json;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request};
-use axum::http::header::CONTENT_TYPE;
+use axum::extract::{FromRequestParts, Path};
+use axum::http::Method;
 use axum::http::request::Parts;
-use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     Caller, OPENED_SIGNAL_SURFACE, WriteOperation, check_comment_namespace, check_pin_call,
     require_space_layouts, resolve_caller_namespace as read_namespace,
 };
-use lorebay_http::{
-    DEFAULT_BODY_LIMIT, malformed, missing_content_type, payload_too_large, unsupported_media_type,
-};
+use lorebay_http::malformed;
+pub(crate) use lorebay_http::{ApiJson, ApiQuery};
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
@@ -39,14 +35,6 @@ pub(crate) struct PinCaller(pub Caller);
 /// A path whose segments don't parse is 404 `not_found.generic`.
 #[derive(Clone, Debug)]
 pub(crate) struct ApiPath<T>(pub T);
-
-/// A query that doesn't deserialize is 400 `validation.malformed`.
-#[derive(Clone, Debug)]
-pub(crate) struct ApiQuery<T>(pub T);
-
-/// A JSON body of at most `LIMIT` bytes; 415 without a JSON content type, 413 past the limit, 400 when it doesn't deserialize.
-#[derive(Clone, Debug)]
-pub(crate) struct ApiJson<T, const LIMIT: usize = DEFAULT_BODY_LIMIT>(pub T);
 
 impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
     type Rejection = Response;
@@ -131,48 +119,6 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath
             .await
             .map(|Path(value)| Self(value))
             .map_err(|_| ApiProblem::not_found())
-    }
-}
-
-impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
-    type Rejection = ApiProblem;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
-        Query::<T>::from_request_parts(parts, state)
-            .await
-            .map(|Query(value)| Self(value))
-            .map_err(|_| malformed().into())
-    }
-}
-
-impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for ApiJson<T, LIMIT> {
-    type Rejection = ApiProblem;
-
-    async fn from_request(mut request: Request, state: &S) -> Result<Self, ApiProblem> {
-        let content_type = request
-            .headers()
-            .get(CONTENT_TYPE)
-            .map(|value| {
-                String::from_utf8_lossy(value.as_bytes())
-                    .split(';')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_ascii_lowercase()
-            })
-            .filter(|value| !value.is_empty());
-        DefaultBodyLimit::max(LIMIT).apply(&mut request);
-        match Json::<T>::from_request(request, state).await {
-            Ok(Json(value)) => Ok(Self(value)),
-            Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
-                .as_deref()
-                .map_or_else(missing_content_type, unsupported_media_type)
-                .into()),
-            Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-                Err(payload_too_large(LIMIT).into())
-            }
-            Err(_) => Err(malformed().into()),
-        }
     }
 }
 

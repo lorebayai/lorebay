@@ -1,4 +1,4 @@
-use axum::extract::{FromRequestParts, Query};
+use axum::extract::FromRequestParts;
 use http::request::Parts;
 use lorebay_messages::message;
 use lorebay_problem::InvalidField;
@@ -7,7 +7,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{ProblemResponse, malformed, validation_failed};
+use super::{ApiQuery, ProblemResponse, validation_failed};
 use crate::messages;
 
 /// The number of items requested when a list caller omits its limit.
@@ -78,9 +78,8 @@ impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
     type Rejection = ProblemResponse;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         let mut limit = None;
         let mut cursor = None;
         for (name, value) in values {

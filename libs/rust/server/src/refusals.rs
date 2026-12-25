@@ -48,6 +48,8 @@ pub enum ServerError {
     HostRouteCollidesWithOssRoute { path: String, oss_route: String },
     #[error("host route {path} is outside the reserved roots")]
     HostRouteOutsideReservedRoots { path: String },
+    #[error("invalid notification handler version {version}; versions start at 0")]
+    InvalidNotificationHandlerVersion { version: i32 },
     #[error("invalid host route path {path:?}")]
     InvalidRoutePath { path: String },
     #[error(

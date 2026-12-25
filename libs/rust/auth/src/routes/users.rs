@@ -2,14 +2,14 @@ use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, Path, State};
 use axum::http::request::Parts;
 use lorebay_core::{
     ListedDirectoryPerson, MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions,
     PeopleSort, SpaceRoleCap, SpaceRoleCaps, read_namespace,
 };
 use lorebay_http::{
-    ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
+    ApiQuery, ApiTime, PageQuery, ProblemResponse, server_internal, validation_failed,
 };
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
@@ -257,9 +257,8 @@ impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let page = PageQuery::from_request_parts(parts, state).await?;
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         let mut builder = PeopleQueryBuilder::builder().build();
         for (name, value) in values {
             builder.push(&name, value);

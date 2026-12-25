@@ -1,10 +1,6 @@
 use std::error::Error;
 
-use axum::Json;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, Request};
-use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::extract::{FromRequest, Request};
 use chrono::DateTime;
 use jiff::tz::TimeZone;
 use lorebay_auth::{
@@ -17,10 +13,9 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
-    Claim, DEFAULT_BODY_LIMIT, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
+    ApiJson, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     NOT_FOUND_GENERIC, RecordedOutcome, RequestDigest, RouteCall, claim_write, feature_unsupported,
-    malformed, missing_content_type, payload_too_large, server_internal, server_timeout,
-    unsupported_media_type, validation_failed,
+    server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
@@ -302,29 +297,11 @@ pub(crate) async fn unsubscribe_with_token(
     Ok(category)
 }
 
-pub(crate) async fn read_json_map(mut request: Request) -> Result<Map<String, Value>, AuthProblem> {
-    let media = request
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|v| {
-            String::from_utf8_lossy(v.as_bytes())
-                .split(';')
-                .next()
-                .map(|s| s.trim().to_ascii_lowercase())
-        })
-        .filter(|s| !s.is_empty());
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
-    match Json::<Map<String, Value>>::from_request(request, &()).await {
-        Ok(Json(value)) => Ok(value),
-        Err(JsonRejection::MissingJsonContentType(_)) => Err(media
-            .as_deref()
-            .map_or_else(missing_content_type, unsupported_media_type)
-            .into()),
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
-        }
-        Err(_) => Err(malformed().into()),
-    }
+pub(crate) async fn read_json_map(request: Request) -> Result<Map<String, Value>, AuthProblem> {
+    ApiJson::<Map<String, Value>>::from_request(request, &())
+        .await
+        .map(|ApiJson(value)| value)
+        .map_err(Into::into)
 }
 
 pub(crate) fn parse_signed_change(
