@@ -71,7 +71,7 @@ function OverflowRows({
 }) {
   const t = useTranslations();
   const { number } = useFormats();
-  const count = number(rows.length);
+  const count = number(rows.length, { useGrouping: false });
   const moreText = labels?.more
     ? labels.more(count)
     : t("ui.patterns.groupedList.more", {
@@ -141,7 +141,9 @@ function Group({
         <CollapsibleTrigger className={styles.trigger}>
           <Icon icon={ChevronRight} className={styles.chevron} />
           <span className={styles.title}>{title}</span>
-          <span className={styles.count}>{number(rows.length)}</span>
+          <span className={styles.count}>
+            {number(rows.length, { useGrouping: false })}
+          </span>
           {collapsedSummary && (
             <span className={styles.summary}>{collapsedSummary}</span>
           )}

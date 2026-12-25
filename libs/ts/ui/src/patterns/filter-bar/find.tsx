@@ -113,7 +113,7 @@ export function FindNote({
       <VisuallyHidden>
         {t("ui.patterns.filterBar.results", {
           count,
-          formatted: number(count),
+          formatted: number(count, { useGrouping: false }),
         })}
       </VisuallyHidden>
     )

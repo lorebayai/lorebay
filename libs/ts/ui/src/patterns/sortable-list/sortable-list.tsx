@@ -222,13 +222,13 @@ export function SortableList({
     position: (pos, count, zone) =>
       zone
         ? t("ui.patterns.sortableList.positionIn", {
-            position: number(pos),
-            count: number(count),
+            position: number(pos, { useGrouping: false }),
+            count: number(count, { useGrouping: false }),
             zone,
           })
         : t("ui.patterns.sortableList.position", {
-            position: number(pos),
-            count: number(count),
+            position: number(pos, { useGrouping: false }),
+            count: number(count, { useGrouping: false }),
           }),
     pickedUp: (item, pos) =>
       t("ui.patterns.sortableList.pickedUp", {
@@ -697,8 +697,8 @@ export function SortableMoveList({
           : "ui.patterns.sortableList.movedDown",
         {
           item: `\u2068${item}\u2069`,
-          position: number(pos),
-          count: number(count),
+          position: number(pos, { useGrouping: false }),
+          count: number(count, { useGrouping: false }),
         },
       ),
     movedToTop: (item) =>

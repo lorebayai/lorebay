@@ -622,7 +622,7 @@ export const MembersFilteredByHostRoleOnAPhone: Story = {
     );
     const page = within(canvasElement.ownerDocument.body);
     const remove = await page.findByRole("button", {
-      name: "Remove Role: Reader",
+      name: "Remove Role: \u2068Reader\u2069",
     });
     const chip = await page.findByRole("button", {
       name: "Reader",

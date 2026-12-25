@@ -199,8 +199,9 @@
     "show": "Show {results}",
     "apply": "Apply filters",
     "noMatches": "No results match",
-    "labelValue": "{label}: {value}",
-    "labelValueMore": "{label}: {value} +{count}",
+    "labelValue": "{label}: <v>{value}</v>",
+    "labelValueMore": "{label}: <v>{value}</v> +{count}",
+    "labelValueText": "{label}: {value}",
     "tryAgain": "Try again"
   },
   "groupedList": {

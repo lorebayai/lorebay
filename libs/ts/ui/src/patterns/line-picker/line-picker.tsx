@@ -56,10 +56,12 @@ function guidance(
 ) {
   if (!range) return t("ui.patterns.linePicker.chooseFirst");
   return range.first === range.last
-    ? t("ui.patterns.linePicker.lineSelected", { line: number(range.first) })
+    ? t("ui.patterns.linePicker.lineSelected", {
+        line: number(range.first, { useGrouping: false }),
+      })
     : t("ui.patterns.linePicker.rangeSelected", {
-        first: number(range.first),
-        last: number(range.last),
+        first: number(range.first, { useGrouping: false }),
+        last: number(range.last, { useGrouping: false }),
       });
 }
 
@@ -140,7 +142,9 @@ export function LinePicker({
               label={text}
               className={styles.line}
             >
-              <span className={styles.number}>{number(index + 1)}</span>
+              <span className={styles.number}>
+                {number(index + 1, { useGrouping: false })}
+              </span>
               <span className={styles.text} dir="auto">
                 {text.trim() ? (
                   breakableText(text)

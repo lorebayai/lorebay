@@ -64,7 +64,10 @@ export function SettingsOrganizationIndex({
                     {t("ui.patterns.settingsOrganizationIndex.requestsWaiting")}
                   </span>
                   <span className={styles.indexCount}>
-                    <span> {number(requests.count)}</span>
+                    <span>
+                      {" "}
+                      {number(requests.count, { useGrouping: false })}
+                    </span>
                     <Icon icon={ChevronRight} className={styles.indexChevron} />
                   </span>
                 </Link>

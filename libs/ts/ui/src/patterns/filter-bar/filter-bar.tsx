@@ -163,18 +163,21 @@ function InlineField({
   const trigger = useRef<HTMLButtonElement>(null);
   const active = value.length > 0;
   const first = value[0];
+  const valueTag = { v: (chunks: ReactNode) => <bdi>{chunks}</bdi> };
   const caption =
     first === undefined
       ? (field.triggerLabel ?? field.label)
       : value.length > 1
-        ? t("ui.patterns.filterBar.labelValueMore", {
+        ? t.rich("ui.patterns.filterBar.labelValueMore", {
             label: field.label,
             value: optionLabel(field, first),
-            count: number(value.length - 1),
+            count: number(value.length - 1, { useGrouping: false }),
+            ...valueTag,
           })
-        : t("ui.patterns.filterBar.labelValue", {
+        : t.rich("ui.patterns.filterBar.labelValue", {
             label: field.label,
             value: optionLabel(field, first),
+            ...valueTag,
           });
   const button = (
     <Button
@@ -425,15 +428,24 @@ function StagedFilterBar({
     ...field,
     options: field.optionsFor?.(draft) ?? field.options,
   }));
+  const valueTag = { v: (chunks: ReactNode) => <bdi>{chunks}</bdi> };
   const selected = [...draftFields, ...selectionOnlyFields].flatMap((field) =>
-    (draft[field.id] ?? []).map((option) => ({
-      field,
-      option,
-      caption: t("ui.patterns.filterBar.labelValue", {
-        label: field.label,
-        value: optionLabel(field, option),
-      }),
-    })),
+    (draft[field.id] ?? []).map((option) => {
+      const valueLabel = optionLabel(field, option);
+      return {
+        field,
+        option,
+        caption: t.rich("ui.patterns.filterBar.labelValue", {
+          label: field.label,
+          value: valueLabel,
+          ...valueTag,
+        }),
+        plainCaption: t("ui.patterns.filterBar.labelValueText", {
+          label: field.label,
+          value: `\u2068${valueLabel}\u2069`,
+        }),
+      };
+    }),
   );
 
   return (
@@ -452,7 +464,7 @@ function StagedFilterBar({
           render={<Button size="md" leadingIcon={ListFilter} />}
         >
           {active
-            ? `${resolvedTriggerLabel} · ${number(active)}`
+            ? `${resolvedTriggerLabel} · ${number(active, { useGrouping: false })}`
             : resolvedTriggerLabel}
         </PhoneSheetTrigger>
       ) : (
@@ -465,7 +477,7 @@ function StagedFilterBar({
               size="md"
               label={
                 active
-                  ? `${labels.filters} · ${number(active)}`
+                  ? `${labels.filters} · ${number(active, { useGrouping: false })}`
                   : labels.filters
               }
             />
@@ -483,7 +495,7 @@ function StagedFilterBar({
               <fieldset className={styles.section}>
                 <legend>{labels.selected}</legend>
                 <div className={styles.chips}>
-                  {selected.map(({ field, option, caption }) => (
+                  {selected.map(({ field, option, caption, plainCaption }) => (
                     <span
                       className={styles.chip}
                       key={`${String(field.id.length)}:${field.id}${option}`}
@@ -495,7 +507,7 @@ function StagedFilterBar({
                         size="sm"
                         icon={X}
                         className={styles.remove}
-                        label={labels.removeSelection(caption)}
+                        label={labels.removeSelection(plainCaption)}
                         onClick={(event) => {
                           const chip = event.currentTarget.parentElement;
                           const next =

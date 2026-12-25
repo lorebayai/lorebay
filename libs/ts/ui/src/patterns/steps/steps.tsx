@@ -55,7 +55,7 @@ export function Steps({
               {state === "done" ? (
                 <Icon icon={Check} className={styles.check} />
               ) : (
-                number(index + 1)
+                number(index + 1, { useGrouping: false })
               )}
             </span>
             <div className={styles.heading}>

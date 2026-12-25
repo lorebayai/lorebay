@@ -71,7 +71,7 @@ function changeCount(
     .map((kind) =>
       t(messages[kind], {
         count: counts[kind],
-        formatted: number(counts[kind]),
+        formatted: number(counts[kind], { useGrouping: false }),
       }),
     )
     .join(" · ");
@@ -208,8 +208,8 @@ export function DiffView({
             after: target.version.after,
           })
         : t("ui.patterns.diffView.changeStep", {
-            position: number(next + 1),
-            total: number(changes.length),
+            position: number(next + 1, { useGrouping: false }),
+            total: number(changes.length, { useGrouping: false }),
           }),
     );
     setDistance(changes.length - 1 - next);
@@ -259,7 +259,7 @@ export function DiffView({
                   <span>
                     {version
                       ? `${version.before} → ${version.after}`
-                      : `${number(index + 1)} / ${number(changes.length)}`}
+                      : `${number(index + 1, { useGrouping: false })} / ${number(changes.length, { useGrouping: false })}`}
                   </span>
                   <IconButton
                     ref={later}

@@ -90,7 +90,7 @@ export function NewItemsPill({
     ((count: number) =>
       t("ui.patterns.newItemsPill.new", {
         count,
-        formatted: number(count),
+        formatted: number(count, { useGrouping: false }),
       }));
   const regionId = useId();
   const viewport = useRef<HTMLDivElement>(null);
