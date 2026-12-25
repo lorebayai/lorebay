@@ -1,6 +1,6 @@
 use anyhow::Result;
 use lorebay_core::Write;
-use sea_orm::DatabaseTransaction;
+use sea_orm::ConnectionTrait;
 use uuid::Uuid;
 
 use crate::domain::stored::stored_time;
@@ -14,12 +14,12 @@ const ACCOUNT_STOPPED_REASON: &str = "account_stopped";
 
 /// Reads the account linked to `person_id` in `tenant_id`, if `tenant_id` is an org.
 pub async fn org_person_account(
-    transaction: &DatabaseTransaction,
+    connection: &impl ConnectionTrait,
     tenant_id: Uuid,
     person_id: Uuid,
 ) -> Result<Option<Uuid>> {
     if AccountRepository::builder()
-        .connection(transaction)
+        .connection(connection)
         .build()
         .by_namespace(tenant_id)
         .await?
@@ -28,7 +28,7 @@ pub async fn org_person_account(
         return Ok(None);
     }
     Ok(AccountPersonRepository::builder()
-        .connection(transaction)
+        .connection(connection)
         .build()
         .by_person(tenant_id, person_id)
         .await?

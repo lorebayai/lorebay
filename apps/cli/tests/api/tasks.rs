@@ -1085,7 +1085,7 @@ async fn assert_cli_verify_refusals(server: &Server, space: &str) {
 
 #[tokio::test]
 async fn task_review_opens_request_lists_to_review_and_refuses_open() {
-    let mut server = team().await;
+    let server = team().await;
     let space = super::helpers::create(&server, "Team").await;
     let agent = server.agent("Task agent").await;
     let t1 = create_task(&server, &space, &agent, "CLI review 1").await;
@@ -1119,7 +1119,7 @@ async fn task_review_opens_request_lists_to_review_and_refuses_open() {
     );
     assert_cli_review_asks(&server, &space).await;
     assert_cli_review_list_show_and_refusals(&server, &space, &working).await;
-    assert_cli_solo_no_reviewer(&mut server).await;
+    assert_cli_solo_no_reviewer(&server).await;
 }
 
 #[expect(
@@ -1245,64 +1245,21 @@ async fn assert_cli_review_list_show_and_refusals(server: &Server, space: &str, 
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario asserts No reviewer yet output on CLI show"
+    reason = "scenario asserts No reviewer yet output on CLI show and review"
 )]
-async fn assert_cli_solo_no_reviewer(server: &mut Server) {
+async fn assert_cli_solo_no_reviewer(server: &Server) {
     let solo = super::helpers::create(server, "Solo").await;
     let agent = server.agent("Solo agent").await;
     let task = create_task(server, &solo, &agent, "Solo review task").await;
     finish_task_simple(server, &solo, &task, &agent, true).await;
-    let shown = server
-        .run(&[
-            "task",
-            "show",
-            task["key"].as_str().unwrap(),
-            "--space",
-            &solo,
-        ])
-        .await;
+    let key = task["key"].as_str().unwrap();
+    let shown = server.run(&["task", "show", key, "--space", &solo]).await;
     assert_success(&shown);
     let out = String::from_utf8_lossy(&shown.stdout);
     assert!(out.contains("No reviewer yet"));
     assert!(out.contains("No reviewer besides"));
 
-    let ownerless_out = server
-        .run_as(SECOND_USERNAME, &["space", "create", "Ownerless", "--json"])
-        .await;
-    assert_success(&ownerless_out);
-    let ownerless = body(&ownerless_out)["slug"].as_str().unwrap().to_owned();
-    assert_success(
-        &server
-            .run_as(
-                SECOND_USERNAME,
-                &[
-                    "member",
-                    "add",
-                    &server.username,
-                    "--space",
-                    &ownerless,
-                    "--role",
-                    "contributor",
-                ],
-            )
-            .await,
-    );
-    let ownerless_agent = server.agent("Ownerless agent").await;
-    let ownerless_task =
-        create_task(server, &ownerless, &ownerless_agent, "Ownerless review").await;
-    finish_task_simple(server, &ownerless, &ownerless_task, &ownerless_agent, false).await;
-    server.remove_second_user().await;
-    let asked = server
-        .run(&[
-            "task",
-            "review",
-            ownerless_task["key"].as_str().unwrap(),
-            "--reviewer",
-            &server.username,
-            "--space",
-            &ownerless,
-        ])
-        .await;
+    let asked = server.run(&["task", "review", key, "--space", &solo]).await;
     assert_success(&asked);
     let asked_out = String::from_utf8_lossy(&asked.stdout);
     assert!(asked_out.contains("No reviewer yet"));

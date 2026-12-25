@@ -1,13 +1,14 @@
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
@@ -16,12 +17,14 @@ use super::database_accounts::{
 };
 use crate::health::{executable_config, refused_config};
 use crate::helpers::{
-    DEVICE_A, Directory, STARTUP_TIMEOUT, Server, TEST_USERNAME, assert_problem, list,
-    namespace_path, password_session,
+    DEVICE_A, Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    assert_problem, create_space, list, login, namespace_path, namespace_space_path,
+    password_session,
 };
 
 const ADMIN: &str = "dana";
 const PASSWORD: &str = "a password for dana";
+const TWO_USERS: &[(&str, &str)] = &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
 
 #[tokio::test]
 async fn start_refuses_a_username_another_account_holds() {
@@ -242,6 +245,10 @@ async fn removing_a_server_admin_ends_their_setup_link() {
     let directory = server.stop().await;
     let mut server = restart_on_database_accounts(directory, &[TEST_USERNAME, ADMIN]).await;
     let code = code_for(&mut server, ADMIN);
+    let directory = server.stop().await;
+    // A configured Server admin can't be removed.
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    assert_eq!(read_link(&server, &code).await.status(), StatusCode::OK);
     let people = list(&server, &alice, &namespace_path("/people")).await;
     let id = person(&people, ADMIN)["id"].as_str().unwrap();
 
@@ -260,10 +267,152 @@ async fn removing_a_server_admin_ends_their_setup_link() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn configured_admin_refuses_demotion_removal_and_deletion() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let people = namespace_path("/people");
+    let before = list(&server, &alice, &people).await;
+    let id = person(&before, TEST_USERNAME)["id"].as_str().unwrap();
+    let path = namespace_path(&format!("/people/{id}"));
+    let token = alice["access_token"].as_str();
+
+    let member = json!({"role": "member"});
+    let demoted = server.json(Method::PATCH, &path, member, token).await;
+    let preview = server.json(Method::DELETE, &path, json!({}), token).await;
+    let confirm = json!({"confirm": true});
+    let removed = server.json(Method::DELETE, &path, confirm, token).await;
+
+    let sentence = "alice is named a Server admin in this server's configuration; \
+                    take alice out of it first.";
+    for refused in [demoted, removed] {
+        let problem =
+            assert_problem(refused, StatusCode::CONFLICT, "server.configured_admin").await;
+        assert_eq!(problem["detail"], sentence);
+        assert_eq!(problem["exit_code"], 1);
+    }
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let preview = assert_problem(preview, status, "validation.failed").await;
+    let items = preview["preview"].as_array().unwrap();
+    let refusal = items.iter().find(|item| item["kind"] == "refusal").unwrap();
+    assert_eq!(refusal["code"], "server.configured_admin");
+    assert_eq!(refusal["sentence"], sentence);
+    assert_eq!(list(&server, &alice, &people).await, before);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_person_refuses_a_configured_admin_who_changed_username() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let token = alice["access_token"].as_str().unwrap();
+    let renamed = server
+        .internal(Method::PATCH, "/v1/me/profile", "127.0.0.1")
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .bearer_auth(token)
+        .json(&json!({"username": "alicia"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let id = renamed_person_id(&server, &alice, "alicia").await;
+    let path = namespace_path(&format!("/people/{id}"));
+
+    let member = json!({"role": "member"});
+    let demoted = server.json(Method::PATCH, &path, member, Some(token)).await;
+
+    assert_problem(demoted, StatusCode::CONFLICT, "server.configured_admin").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn server_admin_grants_follow_configuration() {
+    let server = Server::configured_with_users(TWO_USERS, turn_reach_on).await;
+    let alice = server.tokens().await;
+    let admin = (json!(true), json!("first"));
+    let nobody = (json!(false), Value::Null);
+    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, admin);
+    assert_eq!(grants(&server, &alice, "bob").await, nobody);
+    let directory = server.stop().await;
+
+    let server = Server::restart_with_users(directory, TWO_USERS).await;
+
+    let without_reach = (json!(false), json!("first"));
+    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, without_reach);
+    let directory = server.stop().await;
+
+    // On database accounts the start skips an admin who already joined, so no person event fires.
+    let server = Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        turn_reach_on(config);
+    })
+    .await;
+
+    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, admin);
+    assert_eq!(grants(&server, &alice, "bob").await, nobody);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn server_admin_grants_follow_role_change() {
+    let server = Server::configured_with_users(TWO_USERS, turn_reach_on).await;
+    let alice = server.tokens().await;
+    let people = list(&server, &alice, &namespace_path("/people")).await;
+    let id = person(&people, "bob")["id"].as_str().unwrap();
+    let path = namespace_path(&format!("/people/{id}"));
+    let token = alice["access_token"].as_str();
+
+    let admin = json!({"role": "admin"});
+    let promoted = server.json(Method::PATCH, &path, admin, token).await;
+    assert_eq!(promoted.status(), StatusCode::OK);
+    let held = (json!(true), json!("first"));
+    assert_eq!(grants(&server, &alice, "bob").await, held);
+    let member = json!({"role": "member"});
+    let demoted = server.json(Method::PATCH, &path, member, token).await;
+
+    assert_eq!(demoted.status(), StatusCode::OK);
+    let lifted = (json!(false), Value::Null);
+    assert_eq!(grants(&server, &alice, "bob").await, lifted);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn space_without_an_owner_goes_to_the_server_admins() {
+    let server = Server::configured_with_users(TWO_USERS, |_| {}).await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    create_space(&server, &bob, "Harbor").await;
+    let directory = server.stop().await;
+
+    let server = Server::restart_with_users(directory, &TWO_USERS[..1]).await;
+
+    let path = format!("{}/members", namespace_space_path("harbor"));
+    let members = list(&server, &alice, &path).await;
+    let owner = &members.as_array().unwrap()[0];
+    assert_eq!(owner["person"]["username"], TEST_USERNAME);
+    assert_eq!(owner["role"], "owner");
+    server.stop().await;
+}
+
 /// Database accounts with one Server admin who has no account yet.
 fn name_admin(config: &mut Value) {
     config.as_object_mut().unwrap().remove("users_file");
     config["server_admins"] = json!([{"name": "Dana", "username": ADMIN}]);
+}
+
+fn turn_reach_on(config: &mut Value) {
+    config["reach"] = json!(true);
+}
+
+/// The person's `reach` and `takes_ownerless`, which the people list gives an admin.
+async fn grants(server: &Server, admin: &Value, username: &str) -> (Value, Value) {
+    let people = list(server, admin, &namespace_path("/people")).await;
+    let person = person(&people, username);
+    (person["reach"].clone(), person["takes_ownerless"].clone())
 }
 
 fn reset_admin(config: &mut Value) {
@@ -354,6 +503,21 @@ async fn read_link(server: &Server, code: &str) -> Response {
         .send()
         .await
         .unwrap()
+}
+
+/// The person's ID once a job has carried their new username to the org.
+async fn renamed_person_id(server: &Server, admin: &Value, username: &str) -> String {
+    let found = async {
+        loop {
+            let people = list(server, admin, &namespace_path("/people")).await;
+            let mut people = people.as_array().unwrap().iter();
+            if let Some(person) = people.find(|person| person["username"] == username) {
+                break person["id"].as_str().unwrap().to_owned();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(TEST_TIMEOUT, found).await.unwrap()
 }
 
 fn person<'a>(people: &'a Value, username: &str) -> &'a Value {
