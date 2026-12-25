@@ -89,7 +89,7 @@ pub(super) struct CodeQuery {
         ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed, caller.browser_only, caller.person_only, or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including an unknown namespace or person, a link outside the namespace, a revision ahead of the stored revision, or a missing or mismatched code or verified address. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including an unknown namespace or person, a link outside the namespace, a revision ahead of the stored revision, a missing or mismatched code or verified address, or a chosen space that is not one of the org's Open spaces. An unknown, expired, used or unbound confirm code, or one for an ended setup link, also returns this answer.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "person.setup_link_changed, setup_link.ended, person.username_taken, person.users_file, setup_link.not_offered, tenant.personal_namespace, or tenant.slug_taken.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
@@ -491,7 +491,7 @@ struct AcceptResponse {
     #[schema(value_type = String)]
     message_code: &'static str,
     message_values: AcceptMessageValues,
-    /// The link's spaces the person is now in; omitted when there are none.
+    /// The link's spaces the person is now in, then the other chosen ones; omitted when there are none.
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
