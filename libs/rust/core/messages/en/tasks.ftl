@@ -37,6 +37,7 @@ core-validation-failed-live-ids = Supply 1 to { $max } task IDs.
 core-validation-failed-non-negative-revision = Provide a non-negative review revision.
 core-validation-failed-other-task = Name another task in this space.
 core-validation-failed-outline-field = Send a valid outline { $field }.
+core-validation-failed-outline-revision = Send a revision to read part 2 or later.
 core-validation-failed-outline-since = Read the outline again.
 core-validation-failed-parent-goal = A planned task takes its parent's goal.
 core-validation-failed-passage-line-order = A passage's lines.start must not be past its lines.end.

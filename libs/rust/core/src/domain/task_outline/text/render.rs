@@ -10,6 +10,7 @@ use super::{LoadedOutline, TextQuery};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::format_count;
 use crate::domain::person_request_list::RequestWords;
+use crate::domain::stored::stored_id;
 use crate::entity::space_task;
 use crate::repository::OutlineChildRow;
 use crate::{
@@ -23,6 +24,25 @@ const BOUNDED_TITLE_CHARS: usize = 200;
 // Every server must cut and shorten identically so shared revision numbers stay valid.
 const WHOLE_DECISION_MAX_CHARS: usize = 2_000;
 
+#[derive(Clone, Copy)]
+pub(super) struct AgentForms<'a> {
+    pub names: &'a HashMap<Uuid, String>,
+    pub viewer: Option<&'a str>,
+}
+
+impl AgentForms<'_> {
+    /// The shared form of an agent's name; a person keeps the name its record holds.
+    fn name<'a>(&'a self, id: Option<&str>, recorded: &'a str) -> &'a str {
+        id.and_then(stored_id)
+            .and_then(|id| self.names.get(&id))
+            .map_or(recorded, String::as_str)
+    }
+
+    fn is_viewer(&self, id: &str) -> bool {
+        self.viewer == Some(id)
+    }
+}
+
 pub(super) struct RenderedChapter {
     pub number: i64,
     pub name_with_counts: String,
@@ -33,13 +53,13 @@ pub(super) struct RenderedChapter {
 pub(super) fn format_task_line(
     summary: &TaskSummary,
     state: TaskState,
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
     let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
     let state_word = task_state_word(state);
     let sponsor = truncate_chars(&summary.person, BOUNDED_NAME_CHARS);
     let head = Marked::from(format!("{} · {title} · {state_word}", summary.key));
-    match format_holder(summary, viewer, true) {
+    match format_holder(summary, agents, true) {
         Some(agent) => head.then(" · ").then(agent),
         None => head,
     }
@@ -71,7 +91,7 @@ pub(super) fn render_chapters(
     read: &OutlineRead<'_>,
     query: &TextQuery,
     loaded: &LoadedOutline,
-    viewer_agent_id: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Vec<RenderedChapter> {
     let placements = collect_placements(&loaded.records);
     let mut chapters: Vec<&Chapter> = loaded.chapters.iter().collect();
@@ -82,7 +102,7 @@ pub(super) fn render_chapters(
         read,
         query,
         loaded,
-        viewer_agent_id,
+        agents,
         placements: &placements,
     };
     chapters
@@ -95,7 +115,7 @@ struct RenderCtx<'a> {
     read: &'a OutlineRead<'a>,
     query: &'a TextQuery,
     loaded: &'a LoadedOutline,
-    viewer_agent_id: Option<&'a str>,
+    agents: AgentForms<'a>,
     placements: &'a ResultPlacements<'a>,
 }
 
@@ -190,7 +210,7 @@ fn render_one_chapter(ctx: &RenderCtx<'_>, ch: &Chapter) -> RenderedChapter {
     let is_live = ch.heading.state == TaskOutlineChapterState::Live;
     let mut items = Vec::new();
     let has_cp = ctx.loaded.checkpoints.get(&ch.id).is_some_and(|cp| {
-        let r = format_checkpoint(cp, ctx.viewer_agent_id);
+        let r = format_checkpoint(cp, ctx.agents);
         push_item(
             &mut items,
             ch_num,
@@ -275,7 +295,7 @@ fn append_bucket_items(
 
 fn collect_chapter_buckets(ctx: &RenderCtx<'_>, ch: &Chapter) -> ChapterBuckets {
     let ch_num = ch.heading.number;
-    let v = ctx.viewer_agent_id;
+    let v = ctx.agents;
     let mut b = ChapterBuckets::default();
     let mut seen = HashSet::new();
     let range = (ch_num, 0, i64::MIN, Uuid::nil())..=(ch_num, u8::MAX, i64::MAX, Uuid::max());
@@ -347,14 +367,14 @@ fn collect_extra_asked(
             && chapter_for_time(&ctx.loaded.chapters, req.details.created_at)
                 .is_some_and(|c| c.heading.number == ch_num)
         {
-            push_proposal_lines(ctx.viewer_agent_id, req, asked);
+            push_proposal_lines(ctx.agents, req, asked);
         }
     }
 }
 
 fn collect_chapter_results(ctx: &RenderCtx<'_>, ch: &Chapter, b: &mut ChapterBuckets) {
     let ch_num = ch.heading.number;
-    let v = ctx.viewer_agent_id;
+    let v = ctx.agents;
     let whole_outline = ctx.query.chapter.is_none();
     for (&ver, &(res_ch, agent_id, agent_name)) in &ctx.placements.result_chapter {
         if res_ch != ch_num {
@@ -387,9 +407,9 @@ fn collect_chapter_results(ctx: &RenderCtx<'_>, ch: &Chapter, b: &mut ChapterBuc
     }
 }
 
-fn push_proposal_lines(viewer: Option<&str>, req: &PersonRequest, items: &mut Vec<AskedEntry>) {
+fn push_proposal_lines(agents: AgentForms<'_>, req: &PersonRequest, items: &mut Vec<AskedEntry>) {
     for (p_idx, proposal) in req.details.proposals.iter().enumerate() {
-        let rendered = format_proposal_line(req, proposal, viewer);
+        let rendered = format_proposal_line(req, proposal, agents);
         items.push((req.details.created_at, p_idx, false, rendered, None));
     }
 }
@@ -402,9 +422,9 @@ fn push_request_entries(
     items: &mut Vec<AskedEntry>,
 ) {
     if req.details.kind == "proposal" {
-        push_proposal_lines(ctx.viewer_agent_id, req, items);
+        push_proposal_lines(ctx.agents, req, items);
     } else if req.details.status == PersonRequestStatus::Pending {
-        let rendered = format_waiting_request_whole(req, ctx.viewer_agent_id);
+        let rendered = format_waiting_request_whole(req, ctx.agents);
         let meta = ctx.query.chapter.is_none().then(|| {
             (
                 ch.heading.number,
@@ -415,7 +435,7 @@ fn push_request_entries(
         });
         items.push((at, 0, true, rendered, meta));
     } else {
-        let rendered = format_asked_request_line(req, ctx.viewer_agent_id);
+        let rendered = format_asked_request_line(req, ctx.agents);
         items.push((at, 0, false, rendered, None));
     }
 }
@@ -438,14 +458,14 @@ fn collect_live_or_end_tail(ctx: &RenderCtx<'_>, ch: &Chapter) -> Vec<TailEntry>
         let r = format_draft(
             draft,
             (agent_id, agent_name),
-            ctx.viewer_agent_id,
+            ctx.agents,
             (whole_outline, ch.heading.number),
         );
         tail.push((false, r, None));
     }
     if !ctx.loaded.extras.is_shared_channel {
         for req in &ctx.loaded.header.proposals {
-            let r = format_proposal_batch_whole(req, ctx.viewer_agent_id);
+            let r = format_proposal_batch_whole(req, ctx.agents);
             let meta = whole_outline.then(|| {
                 let asked_ch =
                     chapter_for_time(&ctx.loaded.chapters, req.details.created_at).unwrap_or(ch);
@@ -463,7 +483,7 @@ fn collect_live_or_end_tail(ctx: &RenderCtx<'_>, ch: &Chapter) -> Vec<TailEntry>
         }
     }
     for child in &ctx.loaded.header.children {
-        let r = format_waiting_or_failed_child(child, ctx.viewer_agent_id);
+        let r = format_waiting_or_failed_child(child, ctx.agents);
         tail.push((false, r, None));
     }
     tail
@@ -487,8 +507,8 @@ fn meanwhile_block(waits: &[PersonRequest]) -> Option<String> {
     (!lines.is_empty()).then(|| format!("Meanwhile:\n{}", lines.join("\n")))
 }
 
-fn format_checkpoint(cp: &Checkpoint, viewer: Option<&str>) -> Marked {
-    let author = mark_agent(&cp.agent.name, Some(&cp.agent.id), viewer);
+fn format_checkpoint(cp: &Checkpoint, agents: AgentForms<'_>) -> Marked {
+    let author = mark_agent(&cp.agent.name, Some(&cp.agent.id), agents);
     let steps = cp
         .steps
         .as_ref()
@@ -504,18 +524,18 @@ fn format_checkpoint(cp: &Checkpoint, viewer: Option<&str>) -> Marked {
         .then(format!(" · {}{steps}{body}", format_utc_time(cp.at)))
 }
 
-fn format_result_line(res: &TaskResultVersion, viewer: Option<&str>) -> Marked {
-    let author = mark_agent(&res.agent_name, Some(&res.agent_id), viewer);
+fn format_result_line(res: &TaskResultVersion, agents: AgentForms<'_>) -> Marked {
+    let author = mark_agent(&res.agent_name, Some(&res.agent_id), agents);
     let headline = res.result.headline.as_deref().unwrap_or_default();
     Marked::from(format!("Result v{}: {headline} — ", res.version))
         .then(author)
         .then(format!(" · {}", format_utc_time(res.created_at)))
 }
 
-fn format_verdict_line(verdict: &TaskVerdict, viewer: Option<&str>) -> Marked {
+fn format_verdict_line(verdict: &TaskVerdict, agents: AgentForms<'_>) -> Marked {
     let by = match &verdict.relay {
         Some(relay) => Marked::from(format!("{} (relayed by ", verdict.by.name))
-            .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), viewer))
+            .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
             .then(")"),
         None => verdict.by.name.as_str().into(),
     };
@@ -541,11 +561,11 @@ fn format_child_in_chapter(
     ch: &Chapter,
     children_meta: &HashMap<Uuid, OutlineChildRow>,
     child_checkpoints: &HashMap<Uuid, Vec<(String, i64)>>,
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
     let title = truncate_chars(&summary.title, BOUNDED_TITLE_CHARS);
     if ch.heading.state == TaskOutlineChapterState::Live {
-        let agent = format_holder(summary, viewer, false)
+        let agent = format_holder(summary, agents, false)
             .map(|a| Marked::from(" · ").then(a))
             .unwrap_or_default();
         let cp = summary
@@ -595,7 +615,7 @@ fn format_child_in_chapter(
     ))
 }
 
-fn format_waiting_or_failed_child(child: &TaskSummary, viewer: Option<&str>) -> Marked {
+fn format_waiting_or_failed_child(child: &TaskSummary, agents: AgentForms<'_>) -> Marked {
     let detail = child
         .waiting_request
         .as_ref()
@@ -606,7 +626,7 @@ fn format_waiting_or_failed_child(child: &TaskSummary, viewer: Option<&str>) -> 
         })
         .or_else(|| child.state_reason.as_ref().map(|r| format!(" · {r}")))
         .unwrap_or_default();
-    let agent = format_holder(child, viewer, false)
+    let agent = format_holder(child, agents, false)
         .map(|a| Marked::from(" · ").then(a))
         .unwrap_or_default();
     Marked::from(format!(
@@ -619,13 +639,13 @@ fn format_waiting_or_failed_child(child: &TaskSummary, viewer: Option<&str>) -> 
     .then(detail)
 }
 
-fn format_waiting_request_whole(req: &PersonRequest, viewer: Option<&str>) -> Marked {
+fn format_waiting_request_whole(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let author = format_requester(
         req.details.requester_agent_name.as_deref(),
         req.details.requester_agent_id.as_deref(),
         &req.details.requested_by,
-        viewer,
+        agents,
     );
     let waits_on = truncate_chars(
         req.details
@@ -678,13 +698,13 @@ fn format_waiting_request_whole(req: &PersonRequest, viewer: Option<&str>) -> Ma
         .fold(head, |all, line| all.then("\n").then(line))
 }
 
-fn format_asked_request_line(req: &PersonRequest, viewer: Option<&str>) -> Marked {
+fn format_asked_request_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let author = format_requester(
         req.details.requester_agent_name.as_deref(),
         req.details.requester_agent_id.as_deref(),
         &req.details.requested_by,
-        viewer,
+        agents,
     );
     let summary = match req.details.words.as_ref() {
         Some(RequestWords::Question(q)) => format!("Question: {}", q.question),
@@ -697,13 +717,13 @@ fn format_asked_request_line(req: &PersonRequest, viewer: Option<&str>) -> Marke
         .then(format!(" · {}", format_utc_time(req.details.created_at)))
 }
 
-fn format_outcome_line(req: &PersonRequest, viewer: Option<&str>) -> Marked {
+fn format_outcome_line(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let time = req.decided_at.map(format_utc_time).unwrap_or_default();
     if let Some(res) = &req.details.resolution {
         let decider = match &res.relay {
             Some(relay) => Marked::from(format!("{} (relayed by ", res.by.name))
-                .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), viewer))
+                .then(mark_agent(&relay.agent.name, Some(&relay.agent.id), agents))
                 .then(")"),
             None => res.by.name.as_str().into(),
         };
@@ -726,7 +746,7 @@ fn format_outcome_line(req: &PersonRequest, viewer: Option<&str>) -> Marked {
 fn format_proposal_line(
     req: &PersonRequest,
     p: &KnowledgeProposal,
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let target_key = p.target.key.as_deref().unwrap_or(&p.target.id);
@@ -734,7 +754,7 @@ fn format_proposal_line(
         p.requester_agent_name.as_deref(),
         p.requester_agent_id.as_deref(),
         &p.requested_by,
-        viewer,
+        agents,
     );
     Marked::from(format!(
         "- {key} · proposal rev {} on {target_key} ({}) · by ",
@@ -744,7 +764,7 @@ fn format_proposal_line(
     .then(author)
 }
 
-fn format_proposal_batch_whole(req: &PersonRequest, viewer: Option<&str>) -> Marked {
+fn format_proposal_batch_whole(req: &PersonRequest, agents: AgentForms<'_>) -> Marked {
     let key = req.details.key.as_deref().unwrap_or(&req.details.id);
     let waits_on = truncate_chars(
         req.details
@@ -766,7 +786,7 @@ fn format_proposal_batch_whole(req: &PersonRequest, viewer: Option<&str>) -> Mar
     ))];
     for p in &req.details.proposals {
         if p.status != PersonRequestStatus::Pending {
-            lines.push(Marked::from("  ").then(format_proposal_line(req, p, viewer)));
+            lines.push(Marked::from("  ").then(format_proposal_line(req, p, agents)));
             continue;
         }
         let target_key = p.target.key.as_deref().unwrap_or(&p.target.id);
@@ -774,7 +794,7 @@ fn format_proposal_batch_whole(req: &PersonRequest, viewer: Option<&str>) -> Mar
             p.requester_agent_name.as_deref(),
             p.requester_agent_id.as_deref(),
             &p.requested_by,
-            viewer,
+            agents,
         );
         let who = if p.rule_change {
             "Owners or Admins"
@@ -815,10 +835,10 @@ fn format_decision(
     label: &str,
     item: &DecisionItem,
     (agent_id, agent_name): (&str, &str),
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
     (whole_outline, ch_num): (bool, i64),
 ) -> Marked {
-    let author = mark_agent(agent_name, Some(agent_id), viewer);
+    let author = mark_agent(agent_name, Some(agent_id), agents);
     let clean = |s: &str| {
         if whole_outline {
             s.replace("\r\n", " ").replace(['\n', '\r'], " ")
@@ -851,17 +871,18 @@ fn format_check(
     ver: Option<i64>,
     check: &VerifiedItem,
     (agent_id, agent_name): (&str, &str),
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
     let state_line = if check.state_line == format!("{agent_name} says it passes") {
+        let name = agents.name(Some(agent_id), agent_name);
         Marked::mark(
-            check.state_line.as_str(),
+            format!("{name} says it passes"),
             "you say it passes",
-            viewer == Some(agent_id),
+            agents.is_viewer(agent_id),
         )
     } else if check.state_line == format!("failure reported by {agent_name}") {
         let reporter = Marked::from("failure reported by ");
-        reporter.then(mark_agent(agent_name, Some(agent_id), viewer))
+        reporter.then(mark_agent(agent_name, Some(agent_id), agents))
     } else {
         check.state_line.as_str().into()
     };
@@ -872,9 +893,14 @@ fn format_check(
         .then(format!(" · {evidence}"))
 }
 
-fn format_check_outcome(ver: i64, key: &str, o: &VerifiedOutcome, viewer: Option<&str>) -> Marked {
+fn format_check_outcome(
+    ver: i64,
+    key: &str,
+    o: &VerifiedOutcome,
+    agents: AgentForms<'_>,
+) -> Marked {
     let agent_id = (o.by.kind == VerifiedActorKind::Agent).then_some(o.by.id.as_str());
-    let by = mark_agent(&o.by.name, agent_id, viewer);
+    let by = mark_agent(&o.by.name, agent_id, agents);
     let verdict = if o.pass { "pass" } else { "fail" };
     let evidence = o.evidence.as_deref().unwrap_or("no evidence linked");
     let note = o
@@ -887,11 +913,11 @@ fn format_check_outcome(ver: i64, key: &str, o: &VerifiedOutcome, viewer: Option
         .then(format!(" · {evidence}{note} · {}", format_utc_time(o.at)))
 }
 
-fn format_file_line(summary: &SpaceFileSummary, viewer: Option<&str>) -> Marked {
+fn format_file_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
     let author = mark_agent(
         &summary.file.agent_name,
         Some(&summary.file.agent_id),
-        viewer,
+        agents,
     );
     if let Some(link) = &summary.file.link {
         let ver = link
@@ -925,11 +951,11 @@ fn format_file_line(summary: &SpaceFileSummary, viewer: Option<&str>) -> Marked 
     .then(author)
 }
 
-fn format_link_status_line(summary: &SpaceFileSummary, viewer: Option<&str>) -> Marked {
+fn format_link_status_line(summary: &SpaceFileSummary, agents: AgentForms<'_>) -> Marked {
     let author = mark_agent(
         &summary.file.agent_name,
         Some(&summary.file.agent_id),
-        viewer,
+        agents,
     );
     let link = summary.file.link.as_ref();
     let status = link.and_then(|l| l.status.as_deref()).unwrap_or_default();
@@ -949,9 +975,9 @@ fn format_note(
     label: &str,
     note: &OpenNote,
     (agent_id, agent_name): (&str, &str),
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
-    let author = mark_agent(agent_name, Some(agent_id), viewer);
+    let author = mark_agent(agent_name, Some(agent_id), agents);
     let kind = if note.kind == OpenNoteKind::Note {
         "note"
     } else {
@@ -980,10 +1006,10 @@ fn format_note(
 fn format_draft(
     draft: &TaskResult,
     (agent_id, agent_name): (&str, &str),
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
     whole_ch: (bool, i64),
 ) -> Marked {
-    let author = mark_agent(agent_name, Some(agent_id), viewer);
+    let author = mark_agent(agent_name, Some(agent_id), agents);
     let head = Marked::from("Result so far by ").then(author).then(":");
     let mut lines: Vec<Marked> = Vec::new();
     lines.extend(
@@ -994,17 +1020,17 @@ fn format_draft(
     );
     lines.extend(draft.decisions.iter().enumerate().map(|(i, item)| {
         let label = format!("the {} decision so far", ordinal(i + 1));
-        format_decision(&label, item, (agent_id, agent_name), viewer, whole_ch)
+        format_decision(&label, item, (agent_id, agent_name), agents, whole_ch)
     }));
     lines.extend(
         draft
             .verified
             .iter()
-            .map(|c| format_check(None, c, (agent_id, agent_name), viewer)),
+            .map(|c| format_check(None, c, (agent_id, agent_name), agents)),
     );
     lines.extend(draft.open.iter().enumerate().map(|(i, n)| {
         let label = format!("the {} note so far", ordinal(i + 1));
-        format_note(&label, n, (agent_id, agent_name), viewer)
+        format_note(&label, n, (agent_id, agent_name), agents)
     }));
     lines.extend(draft.next.as_ref().map(|n| format!("Next: {n}").into()));
     lines
@@ -1012,36 +1038,41 @@ fn format_draft(
         .fold(head, |all, line| all.then("\n  ").then(line))
 }
 
-fn format_holder(summary: &TaskSummary, viewer: Option<&str>, truncate: bool) -> Option<Marked> {
+fn format_holder(summary: &TaskSummary, agents: AgentForms<'_>, truncate: bool) -> Option<Marked> {
     let name = summary
         .holder
         .as_deref()
         .or(summary.agent_name.as_deref())?;
     let id = summary.holder_id.as_deref().or(summary.agent_id.as_deref());
+    let name = agents.name(id, name);
     let name = if truncate {
         truncate_chars(name, BOUNDED_NAME_CHARS)
     } else {
         name.to_owned()
     };
-    Some(mark_agent(&name, id, viewer))
+    Some(marked_name(&name, id, agents))
 }
 
 fn format_requester(
     agent_name: Option<&str>,
     agent_id: Option<&str>,
     person: &str,
-    viewer: Option<&str>,
+    agents: AgentForms<'_>,
 ) -> Marked {
     match agent_name {
-        Some(agent) => mark_agent(agent, agent_id, viewer).then(format!(" for {person}")),
+        Some(agent) => mark_agent(agent, agent_id, agents),
         None => person.into(),
     }
 }
 
-fn mark_agent(name: &str, agent_id: Option<&str>, viewer: Option<&str>) -> Marked {
+fn mark_agent(recorded: &str, agent_id: Option<&str>, agents: AgentForms<'_>) -> Marked {
+    marked_name(agents.name(agent_id, recorded), agent_id, agents)
+}
+
+fn marked_name(name: &str, agent_id: Option<&str>, agents: AgentForms<'_>) -> Marked {
     let name = Marked::from(name);
     match agent_id {
-        Some(id) => name.then(Marked::mark("", " (you)", viewer == Some(id))),
+        Some(id) => name.then(Marked::mark("", " (you)", agents.is_viewer(id))),
         None => name,
     }
 }

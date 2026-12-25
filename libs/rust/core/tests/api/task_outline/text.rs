@@ -181,7 +181,7 @@ async fn verify_reader_views(fixture: &Fixture, second: &Caller, task: &CreatedT
         .await
         .unwrap();
 
-    let holder_name = &fixture.agent.agent.as_ref().unwrap().name;
+    let holder_name = format!("alice's {}", fixture.agent.agent.as_ref().unwrap().name);
     assert_eq!(person_view.kind, "task");
     assert_eq!(person_view.part, 1);
     assert_eq!(person_view.parts, 1);

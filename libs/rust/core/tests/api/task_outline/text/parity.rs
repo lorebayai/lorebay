@@ -4,7 +4,9 @@ use lorebay_core::{
     VerifiedAgentOutcome, VerifiedItemInput, change_task, finish_task,
 };
 
-use super::super::super::helpers::{Fixture, with_postgres, with_sqlite};
+use super::super::super::helpers::{
+    Fixture, SPACE, TestCallerResolver, org_member, with_postgres, with_sqlite,
+};
 use super::{
     ask_as, create_claimed_task, key_target, propose_as, read_parts_as, rejoin_parts,
     save_checkpoint, wait_kind,
@@ -44,6 +46,10 @@ fn decision(choice: impl Into<String>) -> DecisionInput {
     DecisionInput::builder().choice(choice.into()).build()
 }
 
+fn shared_name(holder: &Caller) -> String {
+    format!("alice's {}", holder.agent.as_ref().unwrap().name)
+}
+
 /// Every reader gets the same parts, each within the cap, that differ only in the holder's marks.
 async fn assert_same_parts(
     fixture: &Fixture,
@@ -51,8 +57,13 @@ async fn assert_same_parts(
     task: &CreatedTask,
     chapter: Option<i64>,
 ) -> Vec<TaskOutlineText> {
-    let name = &holder.agent.as_ref().unwrap().name;
+    let bare = &holder.agent.as_ref().unwrap().name;
+    let name = shared_name(holder);
     let person = read_parts_as(fixture, &fixture.person, task, (chapter, None)).await;
+    for part in &person {
+        let named = part.text.matches(bare).count();
+        assert_eq!(part.text.matches(&name).count(), named, "{}", part.text);
+    }
     for reader in [holder, other] {
         let parts = read_parts_as(fixture, reader, task, (chapter, None)).await;
         assert_eq!(parts.len(), person.len(), "chapter {chapter:?}");
@@ -137,7 +148,7 @@ async fn assert_long_decisions(fixture: &Fixture) {
     fixture.space().await;
     let holder = &fixture.agent;
     let other = fixture.agent_named(&fixture.person, "Second helper").await;
-    let name = &holder.agent.as_ref().unwrap().name;
+    let name = shared_name(holder);
     let prefix = format!("- the 1st decision of v1 by {name}: ")
         .chars()
         .count();
@@ -291,13 +302,13 @@ async fn generate(fixture: &Fixture, random: &mut Seeded, shape: Shape) -> Gener
     }
 }
 
-async fn assert_generated_parity(fixture: &Fixture, generated: &Generated) {
+async fn assert_generated_parity(fixture: &Fixture, other: &Caller, generated: &Generated) {
     let Generated {
         holder,
         task,
         questions,
     } = generated;
-    let readers = (holder, &fixture.agent);
+    let readers = (holder, other);
     let whole = assert_same_parts(fixture, readers, task, None).await;
     let joined = rejoin_parts(&whole);
     for question in questions {
@@ -315,6 +326,9 @@ async fn read_task_outline_text_gives_every_reader_same_parts_for_generated_reco
 
 async fn assert_generated_records(fixture: &Fixture) {
     fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let (bob, _) = org_member(&fixture.state, &resolver, &fixture.person, "bob", &[SPACE]).await;
+    let other = fixture.agent_named(&bob, "Other helper").await;
     let mut random = Seeded(0x1282);
     let mut generated = Vec::new();
     for shape in [Shape::Waiting, Shape::Ended, Shape::Decided] {
@@ -325,6 +339,6 @@ async fn assert_generated_records(fixture: &Fixture) {
     // Postgres shows the last write only after every earlier one.
     wait_kind(fixture, generated.len() + 1, TASK_CHECKPOINT_ADDED.name).await;
     for one in &generated {
-        assert_generated_parity(fixture, one).await;
+        assert_generated_parity(fixture, &other, one).await;
     }
 }

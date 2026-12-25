@@ -1,14 +1,16 @@
 use std::collections::{BTreeSet, HashMap};
 use std::mem::take;
 
+use lorebay_messages::message;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use self::fit::{OutlineMeta, fit_single_chapter, fit_whole_outline};
 use self::marked::Marked;
-use self::render::{format_end_line, format_task_line, render_chapters};
+use self::render::{AgentForms, format_end_line, format_task_line, render_chapters};
 use self::revision::{RebuiltChanges, issue_revision, open_and_read_changes};
+use super::super::agent_names::stored_agent_names;
 use super::super::people::people_names;
 use super::super::spaces::{space_identity, space_namespace};
 use super::super::stored::wire_time;
@@ -22,7 +24,7 @@ use super::{
 };
 use crate::{
     CallTarget, Caller, Checkpoint, KnowledgeProposal, LibraryState, PersonRequestPerson,
-    PersonRequestStatus, TaskState,
+    PersonRequestStatus, TaskState, messages,
 };
 
 mod fit;
@@ -117,7 +119,7 @@ impl TextQuery {
             return Err(TaskError::Validation {
                 field: "revision",
                 code: "required",
-                detail: "Send a revision to read part 2 or later.".into(),
+                detail: message!(messages, "core-validation-failed-outline-revision"),
             });
         }
         Ok(Self {
@@ -137,6 +139,8 @@ struct LoadedOutline {
     checkpoints: HashMap<Uuid, Checkpoint>,
     child_checkpoints: HashMap<Uuid, Vec<(String, i64)>>,
     slugs: (String, String),
+    /// Every agent as `<person>'s <agent>`, so readers' texts differ only in their own marks.
+    agent_names: HashMap<Uuid, String>,
 }
 
 async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError> {
@@ -167,7 +171,14 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
     } else {
         (String::new(), String::new())
     };
+    let agent_names = stored_agent_names(
+        read.handle.transaction(),
+        &read.caller.tenant_id,
+        &[read.task.space_id],
+    )
+    .await?;
     Ok(LoadedOutline {
+        agent_names,
         chapters,
         header,
         records,
@@ -205,7 +216,11 @@ async fn serve_outline_text(
         .is_agent()
         .then(|| read.caller.agent_id().map(|id| id.to_string()))
         .flatten();
-    let task_line = format_task_line(&loaded.header.summary, task_state, viewer_id.as_deref());
+    let agents = AgentForms {
+        names: &loaded.agent_names,
+        viewer: viewer_id.as_deref(),
+    };
+    let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
     let key = format_key(KeyKind::Task, read.task.number);
     if loaded.chapters.is_empty() {
@@ -225,16 +240,16 @@ async fn serve_outline_text(
     build_started_text(
         read,
         query,
-        (rev, task_id, key, task_line, viewer_id),
-        &loaded,
+        (rev, task_id, key, task_line),
+        (&loaded, agents),
     )
 }
 
 fn build_started_text(
     read: &OutlineRead<'_>,
     query: &TextQuery,
-    (rev, task_id, key, task_line, viewer_id): (String, String, String, Marked, Option<String>),
-    loaded: &LoadedOutline,
+    (rev, task_id, key, task_line): (String, String, String, Marked),
+    (loaded, agents): (&LoadedOutline, AgentForms<'_>),
 ) -> Result<TaskOutlineText, TaskError> {
     let end_line = loaded
         .chapters
@@ -242,7 +257,7 @@ fn build_started_text(
         .all(|ch| ch.heading.state == TaskOutlineChapterState::Closed)
         .then(|| format_end_line(&loaded.header.summary, read.task))
         .flatten();
-    let rendered = render_chapters(read, query, loaded, viewer_id.as_deref());
+    let rendered = render_chapters(read, query, loaded, agents);
     let mut chapters: Vec<TaskOutlineTextChapter> = rendered
         .iter()
         .map(|ch| TaskOutlineTextChapter {
