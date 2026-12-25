@@ -50,6 +50,11 @@ export type RuleStepUpDecidedChange = {
 export type RuleStepUpChange =
   RuleStepUpOpenChange | RuleStepUpUnlistedOpenChange | RuleStepUpDecidedChange;
 
+export type RuleStepUpHears =
+  | { kind: "one"; name: string }
+  | { kind: "both"; agent: string; person: string }
+  | null;
+
 export type RuleStepUpModel = {
   token: string;
   namespaceId: string;
@@ -60,6 +65,7 @@ export type RuleStepUpModel = {
   status: PersonRequestDetail["status"];
   age: string;
   asker: RuleStepUpAsker;
+  hears: RuleStepUpHears;
   opener: RuleStepUpOpener;
   waitsOnReader: boolean;
   target: { title: string; href?: string; objectKey?: string; space: string };
@@ -89,11 +95,3 @@ export const initialCardState: RuleStepUpCardState = {
   password: "",
   pending: false,
 };
-
-export const initialsOf = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "?";

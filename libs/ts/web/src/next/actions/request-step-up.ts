@@ -122,6 +122,20 @@ function isChangedOrGone(error: WebApiError): boolean {
   return error.status === 409 || error.code === "not_found.generic";
 }
 
+async function resolveOrNotFound(token: string) {
+  try {
+    return await resolveRuleStepUpLink(token);
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      (error.status === 404 || error.status === 403)
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 export async function approveRuleAction(
   input: z.input<typeof approveSchema>,
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
@@ -131,7 +145,7 @@ export async function approveRuleAction(
     checked.data;
 
   return runStepUpAction(async () => {
-    const link = await resolveRuleStepUpLink(token);
+    const link = await resolveOrNotFound(token);
     if (!link) return { kind: "not_found" };
 
     try {
@@ -226,7 +240,7 @@ export async function declineRuleAction(
     checked.data;
 
   return runStepUpAction(async () => {
-    const link = await resolveRuleStepUpLink(token);
+    const link = await resolveOrNotFound(token);
     if (!link) return { kind: "not_found" };
 
     try {

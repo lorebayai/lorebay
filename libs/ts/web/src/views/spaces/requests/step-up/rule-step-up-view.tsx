@@ -12,6 +12,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { AccountPasswordField } from "../../../account/accounts/sign-up/account-parts";
+import { initials } from "../../../people/members/model";
 import {
   declineKnowledge,
   ReasonForm,
@@ -20,7 +21,6 @@ import { KnowledgeProposal } from "../waiting-on-you/review-evidence";
 import { Provenance } from "./evidence";
 import {
   initialCardState,
-  initialsOf,
   type RuleStepUpCardState,
   type RuleStepUpDecidedChange,
   type RuleStepUpModel,
@@ -210,9 +210,16 @@ export function RuleStepUpView({
         openingLine={openingLine}
         navigation={navigation}
       />
-      <p className={css.next} dir="auto">
-        {t("web.requests.stepUp.hears", { name: askerName })}
-      </p>
+      {model.hears && (
+        <p className={css.next} dir="auto">
+          {model.hears.kind === "both"
+            ? t("web.requests.stepUp.hearsBoth", {
+                agent: model.hears.agent,
+                person: model.hears.person,
+              })
+            : t("web.requests.stepUp.hears", { name: model.hears.name })}
+        </p>
+      )}
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
           {t("web.requests.stepUp.offline")}
@@ -235,7 +242,7 @@ export function RuleStepUpView({
             const actor = change.decidedBy
               ? {
                   name: change.decidedBy,
-                  initials: initialsOf(change.decidedBy),
+                  initials: initials(change.decidedBy),
                 }
               : undefined;
             return (
@@ -358,9 +365,6 @@ export function RuleStepUpView({
                     label: t("web.requests.stepUp.declineNote"),
                     variant: "optional",
                     options: declineKnowledge(t),
-                    duplicatePlaceholder: t(
-                      "web.requests.stepUp.duplicatePlaceholder",
-                    ),
                     submit: t("web.requests.stepUp.declineSubmit"),
                   }}
                   phone={phone}
@@ -454,7 +458,7 @@ export function RuleStepUpView({
                   {change.canDecline && (
                     <Button
                       type="button"
-                      variant="secondary"
+                      variant="ghost"
                       size={actionSize}
                       disabled={disabled}
                       focusableWhenDisabled

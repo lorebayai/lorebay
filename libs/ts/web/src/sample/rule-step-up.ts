@@ -73,6 +73,7 @@ const baseModel: RuleStepUpModel = {
     harness: stepUpRecords.rule.asker.harness,
     tone: stepUpRecords.rule.asker.tone,
   },
+  hears: { kind: "one", name: stepUpRecords.rule.asker.name },
   opener: { kind: "cli" },
   waitsOnReader: true,
   target: {
@@ -110,6 +111,7 @@ export const sampleRuleStepUp = {
   receipt: {
     ...baseModel,
     status: "approved",
+    hears: null,
     waitsOnReader: false,
     changes: [
       {

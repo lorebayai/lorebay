@@ -13,11 +13,12 @@ import {
 import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
-import {
-  initialsOf,
-  type RuleStepUpAsker,
-  type RuleStepUpChange,
-  type RuleStepUpModel,
+import { initials } from "../views/people/members/model";
+import type {
+  RuleStepUpAsker,
+  RuleStepUpChange,
+  RuleStepUpHears,
+  RuleStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { call } from "./caller";
 import { readReleasedSurfaces } from "./discovery";
@@ -76,8 +77,43 @@ function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
   return {
     kind: "person",
     name,
-    initials: initialsOf(name),
+    initials: initials(name),
   };
+}
+
+function hearsOf(
+  request: PersonRequestDetail,
+  asker: RuleStepUpAsker,
+  changes: readonly RuleStepUpChange[],
+  viewerPersonId: string | undefined,
+): RuleStepUpHears {
+  if (request.status === "withdrawn") return null;
+  const open = changes.filter(
+    (change) => change.kind === "open" || change.kind === "unlisted_open",
+  );
+  if (open.length === 0) return null;
+  const openDetailed = open.filter((change) => change.kind === "open");
+  if (
+    openDetailed.length === open.length &&
+    openDetailed.every((change) => change.isReversal)
+  ) {
+    return null;
+  }
+  if (request.asker?.kind === "agent") {
+    if (request.asker.sponsor && request.asker.sponsor !== viewerPersonId) {
+      return {
+        kind: "both",
+        agent: request.asker.name,
+        person: request.requested_by,
+      };
+    }
+    return { kind: "one", name: request.asker.name };
+  }
+  if (asker.kind === "agent") {
+    return { kind: "one", name: asker.name };
+  }
+  if (request.asker?.id && request.asker.id === viewerPersonId) return null;
+  return { kind: "one", name: asker.name };
 }
 
 export type ResolvedRuleStepUpLink = {
@@ -220,7 +256,10 @@ export async function readRuleStepUp(
       id: item.id,
       title: requestAsTitle(item),
       status: item.status,
-      decidedBy: item.status === "stale" ? null : item.decided_by,
+      decidedBy:
+        item.status === "stale" || item.status === "withdrawn"
+          ? null
+          : item.decided_by,
       decidedAt: item.decided_at,
       time: item.decided_at ? fmt.time(item.decided_at) : "",
       ...(channel ? { channel } : {}),
@@ -234,6 +273,7 @@ export async function readRuleStepUp(
       }) + (request.key ? `?request=${encodeURIComponent(request.key)}` : "")
     : undefined;
 
+  const asker = askerOf(request);
   return {
     token,
     namespaceId: resolved.namespaceId,
@@ -243,7 +283,8 @@ export async function readRuleStepUp(
     requestKey: request.key,
     status: request.status,
     age: fmt.age(ageMinutes),
-    asker: askerOf(request),
+    asker,
+    hears: hearsOf(request, asker, changes, viewerPersonId),
     opener: request.step_up?.opener ?? null,
     waitsOnReader:
       request.status === "pending" &&

@@ -187,13 +187,21 @@ export function cliFor(setup: CliSetup): Cli {
       const cleanup = async () => {
         await rm(dir, { recursive: true, force: true });
       };
+      const killChild = () => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill();
+        }
+      };
       const url = await new Promise<string>((resolve, reject) => {
         let done = false;
         const fail = (error: Error) => {
           if (done) return;
           done = true;
           clearInterval(timer);
-          reject(error);
+          killChild();
+          void cleanup().finally(() => {
+            reject(error);
+          });
         };
         const timer = setInterval(() => {
           readFile(marker, "utf8").then(
@@ -201,6 +209,7 @@ export function cliFor(setup: CliSetup): Cli {
               if (text.trim() && !done) {
                 done = true;
                 clearInterval(timer);
+                clearTimeout(deadline);
                 resolve(text.trim());
               }
             },
@@ -229,9 +238,7 @@ export function cliFor(setup: CliSetup): Cli {
           return { exitCode, stdout, stderr };
         },
         kill() {
-          if (child.exitCode === null && child.signalCode === null) {
-            child.kill();
-          }
+          killChild();
           void cleanup();
         },
       };

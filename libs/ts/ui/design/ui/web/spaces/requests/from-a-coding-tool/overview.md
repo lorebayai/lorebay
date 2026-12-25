@@ -13,3 +13,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Your agent's request decided on the step-up page](wireframes.md#your-agents-request-decided-on-the-step-up-page)
 - [Your agent's request offline](wireframes.md#your-agents-request-offline)
 - [Your agent's request read only](wireframes.md#your-agents-request-read-only)
+- [Rule step-up](wireframes.md#rule-step-up)

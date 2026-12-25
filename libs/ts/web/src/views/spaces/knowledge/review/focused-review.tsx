@@ -1058,7 +1058,7 @@ export function FocusedReview({
       </>,
       <div className={css.actions}>
         {first.unapprovable && <UnapprovableRule />}
-        {clean && !first.unapprovable && !first.noApproveDecision && (
+        {clean && !first.unapprovable && (
           <Button
             size={actionSize}
             variant="primary"

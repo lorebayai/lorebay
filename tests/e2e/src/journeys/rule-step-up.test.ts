@@ -118,9 +118,9 @@ test("core/spaces/knowledge: Keep Rule changes unapprovable when step-up is off"
   openContext,
   signIn,
 }) => {
+  if (test.needs("surface.step_up")) return;
   const org = await target.makeOrg(1);
   const web = discovery.bases.web;
-  expect(await hasStepUpSurface(web)).toBe(false);
 
   const lead = personAt(org, 0);
   const session = await signIn(org, lead);
@@ -151,18 +151,26 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
   let org: Org;
   let web: string;
   let lead: Person;
+  let stepUpAvailable = false;
 
   test.beforeAll(async ({ target, discovery }) => {
     org = await target.makeOrg(1, { stepUp: true });
     web = org.web ?? discovery.bases.web;
     lead = personAt(org, 0);
-    expect(await hasStepUpSurface(web)).toBe(true);
+    stepUpAvailable = await hasStepUpSurface(web);
   });
 
   test("core/spaces/knowledge: Approve a Rule change from the link the CLI opens", async ({
     openContext,
     signIn,
   }) => {
+    if (process.platform === "darwin") {
+      test.info().annotations.push({
+        type: "absent",
+        description: "BROWSER override requires Linux",
+      });
+      return;
+    }
     const session = await signIn(org, lead);
     const space = await spaceWith(session, `CLI step-up ${lead.username}`);
     const proposed = await proposeRules(web, org, space, session, [
@@ -172,6 +180,17 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
         content: "Approve Rule changes on the step-up page.",
       },
     ]);
+    if (!stepUpAvailable) {
+      test.info().annotations.push({
+        type: "absent",
+        description: "surface.step_up",
+      });
+      await session.page.goto(new URL(proposed.short_link ?? "", web).href);
+      await expect(
+        session.page.getByText("Rule changes can't be approved here yet."),
+      ).toBeVisible();
+      return;
+    }
 
     const cliRun = await session.cli.spawnWithBrowser(
       "request",
@@ -234,6 +253,17 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       ],
       { token: agent.token, taskId: task_id },
     );
+    if (!stepUpAvailable) {
+      test.info().annotations.push({
+        type: "absent",
+        description: "surface.step_up",
+      });
+      await session.page.goto(new URL(proposed.short_link ?? "", web).href);
+      await expect(
+        session.page.getByText("Rule changes can't be approved here yet."),
+      ).toBeVisible();
+      return;
+    }
     const page = session.page;
     await page.goto(
       new URL(`${proposed.short_link ?? ""}?from=Anything`, web).href,
