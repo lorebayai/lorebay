@@ -13,7 +13,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::poll;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventError, EventLog, EventRetentionJob, EventScopes,
-    EventWake, HandlerVersion, LogConsumerJob, LogHandler, Position, Start, read_events,
+    EventWake, HandlerVersion, LogConsumerJob, LogHandler, Position, Settings, Start, read_events,
     register_positions,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
@@ -574,8 +574,10 @@ async fn run_job_with(
     job: Arc<dyn Job>,
     leases: Arc<dyn JobLeases>,
 ) -> RunningJobs {
+    let mut parts = Parts::default();
+    parts.insert(Settings::default());
     let settings = RunnerSettings::builder()
-        .parts(Arc::default())
+        .parts(Arc::new(parts))
         .database(db.database.clone())
         .leases(leases)
         .roles(vec![ProcessRole::Work])
