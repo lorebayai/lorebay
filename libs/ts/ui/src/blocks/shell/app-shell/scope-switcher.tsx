@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import {
   ArrowDownUp,
@@ -84,6 +85,7 @@ export function AppShellScopeSwitcher({
   currentSpaceFoot,
   onArrange,
 }: AppShellScopeSwitcherProps) {
+  const t = useTranslations();
   const title = useId();
   const ordered = [
     ...scopes.filter(({ pinned }) => pinned),
@@ -171,7 +173,7 @@ export function AppShellScopeSwitcher({
         {onArrange && ordered.length > 0 && (
           <MenuItem value="arrange" onSelect={onArrange}>
             <Icon icon={ArrowDownUp} size="sm" />
-            Arrange spaces
+            {t("ui.blocks.scopeSwitcher.arrangeSpaces")}
           </MenuItem>
         )}
         <MenuItem value="all" onSelect={onAll}>

@@ -81,7 +81,7 @@ Claude Code's home names its server `lorebay-<slug>`, Codex homes `lorebay`.
 | --- | --- |
 | `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI, evidence directory, seconds (default 600) per turn and per `WAITING` link, which the person approves or declines in their browser |
-| `scenarios`, `harnesses` | Scenario numbers 1 to 24; `claude` and/or `codex` |
+| `scenarios`, `harnesses` | Scenario numbers 1 to 25; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
 | `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -115,6 +116,7 @@ function AvailableRef({
 }
 
 export function ObjectRef(props: ObjectRefProps) {
+  const t = useTranslations();
   const { variant = "title", space } = props;
   const crumb = space && (
     <span className={styles.crumb}>
@@ -132,7 +134,8 @@ export function ObjectRef(props: ObjectRefProps) {
         data-variant={variant}
         data-state={props.state}
       >
-        {crumb}You can't open {props.objectKey}
+        {crumb}
+        {t("ui.shared.objectRef.unavailable", { key: props.objectKey })}
       </span>
     );
   }
@@ -148,7 +151,14 @@ export function ObjectRef(props: ObjectRefProps) {
         {props.objectKey && (
           <span className={styles.key}>{props.objectKey} </span>
         )}
-        <s className={styles.deletedTitle}>{props.title}</s> Deleted
+        {t.rich("ui.shared.objectRef.deleted", {
+          title: props.title,
+          s: (chunks) => (
+            <s className={styles.deletedTitle}>
+              <bdi>{chunks}</bdi>
+            </s>
+          ),
+        })}
       </span>
     );
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { renderElement } from "@ui-sdk/react/primitive";
 import {
   Bell,
@@ -599,6 +600,7 @@ export function UserMenuMe({
   summaries,
   ...identity
 }: UserMenuMeProps) {
+  const t = useTranslations();
   const baseSummaryId = useId();
   if (settingsIndex) {
     const rows: {
@@ -760,7 +762,7 @@ export function UserMenuMe({
           <Sidebar
             layout="full"
             appearance="settings-index"
-            aria-label="Help and sign out"
+            aria-label={t("ui.blocks.userMenu.helpAndSignOut")}
           >
             {actions?.help && (
               <SidebarItem

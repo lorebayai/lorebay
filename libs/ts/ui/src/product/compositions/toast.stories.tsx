@@ -76,10 +76,10 @@ function PinnedExample({
   const restoreFocus = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    const name = restoreFocus.current;
-    if (!name) return;
+    const id = restoreFocus.current;
+    if (!id) return;
     const button = [...(list.current?.querySelectorAll("button") ?? [])].find(
-      (element) => element.getAttribute("aria-label") === `Unpin ${name}`,
+      (element) => element.getAttribute("data-pin-id") === id,
     );
     button?.focus({ preventScroll: true });
     restoreFocus.current = null;
@@ -100,7 +100,7 @@ function PinnedExample({
           const item = items.find((entry) => entry.id === id);
           if (!pinned && item) {
             unpin(item.name, () => {
-              restoreFocus.current = item.name;
+              restoreFocus.current = item.id;
               setPinned(id, true);
             });
           }

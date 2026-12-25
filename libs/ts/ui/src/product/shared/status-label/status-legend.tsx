@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Toggle } from "@ui-sdk/react/toggle";
+import { useFormats } from "../../../format";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import {
   resolveStatusLabel,
@@ -33,6 +34,7 @@ export function StatusLegend({
 }: StatusLegendProps) {
   const selected = items.find((item) => item.id === value);
   const t = useTranslations();
+  const formats = useFormats();
   const display = selected && resolveStatusLabel(t, selected.label);
 
   return (
@@ -49,17 +51,19 @@ export function StatusLegend({
           >
             <StatusLabel className={styles.filterLabel} {...item.label} />
             <span className={styles.count} data-zero={item.count === 0}>
-              {item.count}
+              {formats.number(item.count)}
             </span>
           </Toggle>
         ))}
       </div>
       <div className={styles.total}>
         <span>{total.label}</span>
-        <span className={styles.count}>{total.count}</span>
+        <span className={styles.count}>{formats.number(total.count)}</span>
       </div>
       <VisuallyHidden role="status">
-        {display ? `Filtered to ${display.label}` : "Filter cleared"}
+        {display
+          ? t("ui.shared.statusLegend.filteredTo", { label: display.label })
+          : t("ui.shared.statusLegend.cleared")}
       </VisuallyHidden>
     </>
   );

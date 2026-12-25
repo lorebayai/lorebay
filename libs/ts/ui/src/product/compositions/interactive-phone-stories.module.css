@@ -13,7 +13,7 @@
   --app-shell-phone-height: var(--space-breakpoint-sm);
 }
 
-.frame :has(> nav[aria-label="Sections"]) {
+.frame :has(> nav[data-shell-nav="sections"]) {
   block-size: var(--app-shell-phone-height);
 }
 

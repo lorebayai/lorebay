@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import lightAsset from "../../../design/brand/logo/src/lorebay-mark.svg";
 import darkAsset from "../../../design/brand/logo/src/lorebay-mark-dark.svg";
 import { cx } from "../../styles/cx";
@@ -10,19 +11,20 @@ export interface MarkProps {
 }
 
 export function Mark({ size = "md", className }: MarkProps) {
+  const brand = useTranslations()("brand");
   return (
     <>
       <img
         className={cx(styles.mark, styles.light, className)}
         data-size={size}
         src={assetUrl(lightAsset)}
-        alt="Lorebay"
+        alt={brand}
       />
       <img
         className={cx(styles.mark, styles.dark, className)}
         data-size={size}
         src={assetUrl(darkAsset)}
-        alt="Lorebay"
+        alt={brand}
       />
     </>
   );

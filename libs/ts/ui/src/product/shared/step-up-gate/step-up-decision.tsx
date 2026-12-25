@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { X } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Seal } from "../../../brand/seal";
@@ -17,12 +18,6 @@ export interface StepUpDecisionLabels {
   /** Shown once the decision is made. */
   closeTab: string;
 }
-
-const defaultLabels: StepUpDecisionLabels = {
-  close: "Close",
-  decline: "Decline…",
-  closeTab: "You can close this tab.",
-};
 
 export type StepUpDecisionProps = {
   brand: ReactNode;
@@ -51,7 +46,13 @@ export function StepUpDecision({
   onClose,
   labels: customLabels,
 }: StepUpDecisionProps) {
-  const labels = { ...defaultLabels, ...customLabels };
+  const t = useTranslations();
+  const labels: StepUpDecisionLabels = {
+    close: t("ui.shared.stepUpDecision.close"),
+    decline: t("ui.shared.stepUpDecision.decline"),
+    closeTab: t("ui.shared.stepUpDecision.closeTab"),
+    ...customLabels,
+  };
   const phone = useStepUpPhone();
   const outcomeTitle = useRef<HTMLHeadingElement>(null);
   const wasApproved = useRef(approved);

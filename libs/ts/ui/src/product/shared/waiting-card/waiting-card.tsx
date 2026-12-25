@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Check, Hand } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -114,6 +115,7 @@ export function WaitingActions({
 }
 
 export function Receipt({ receipt }: { receipt: DecisionReceipt }) {
+  const t = useTranslations();
   return (
     <div className={styles.receipt}>
       <Icon icon={Check} />
@@ -126,7 +128,7 @@ export function Receipt({ receipt }: { receipt: DecisionReceipt }) {
           render={<button type="button" />}
           onClick={receipt.onUndo}
         >
-          Undo
+          {t("ui.shared.waitingCard.undo")}
         </Link>
       )}
     </div>

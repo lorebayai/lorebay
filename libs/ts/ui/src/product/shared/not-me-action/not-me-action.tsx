@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check } from "lucide-react";
 import { useCallback, useRef, type CSSProperties, type ReactNode } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   ConfirmDialog,
@@ -68,27 +70,6 @@ export interface NotMeActionLabels {
   takeBackFailed: string;
   undoFailed: string;
 }
-
-const defaultLabels: NotMeActionLabels = {
-  notMe: "Not me",
-  notMeHistory: "Not me?",
-  takenBack: "Taken back",
-  undo: "Undo",
-  seconds: (seconds) => `${String(seconds)} s`,
-  undoHint: "Undo for 10 seconds.",
-  reopened: "Back in Waiting on you.",
-  decision: "Decision",
-  takenBackOn: (date) => `Taken back by you (Not me) · ${date}`,
-  takenBackRecord: "taken back by you (Not me)",
-  confirmTitle: "Take back your approval of the new deadline?",
-  confirmDescription: ({ goal, previousDueDate, removedCheck }) =>
-    `Returns ${goal}'s deadline to ${previousDueDate} and removes ${removedCheck.key} "${removedCheck.title}".`,
-  cancel: "Cancel",
-  confirm: "Take it back",
-  confirmFailed: "Couldn’t take back the approval. Try again.",
-  takeBackFailed: "Couldn’t take back the decision. Try again.",
-  undoFailed: "Couldn’t undo the take-back.",
-};
 
 export type NotMeActionProps = NotMeContext & {
   /** A new ID starts a fresh view and invalidates any pending response. */
@@ -161,6 +142,8 @@ export function NotMeAction(props: NotMeActionProps) {
 }
 
 function NotMeActionView(props: NotMeActionProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const {
     className,
     defaultConfirmOpen,
@@ -170,7 +153,33 @@ function NotMeActionView(props: NotMeActionProps) {
     onUndo,
     presentation,
   } = props;
-  const labels = { ...defaultLabels, ...props.labels };
+  const labels: NotMeActionLabels = {
+    notMe: t("ui.shared.notMeAction.notMe"),
+    notMeHistory: t("ui.shared.notMeAction.notMeHistory"),
+    takenBack: t("ui.shared.notMeAction.takenBack"),
+    undo: t("ui.shared.notMeAction.undo"),
+    seconds: (seconds) =>
+      t("ui.shared.notMeAction.seconds", { seconds: formats.number(seconds) }),
+    undoHint: t("ui.shared.notMeAction.undoHint"),
+    reopened: t("ui.shared.notMeAction.reopened"),
+    decision: t("ui.shared.notMeAction.decision"),
+    takenBackOn: (date) => t("ui.shared.notMeAction.takenBackOn", { date }),
+    takenBackRecord: t("ui.shared.notMeAction.takenBackRecord"),
+    confirmTitle: t("ui.shared.notMeAction.confirmTitle"),
+    confirmDescription: ({ goal, previousDueDate, removedCheck }) =>
+      t("ui.shared.notMeAction.confirmDescription", {
+        goal,
+        previousDueDate,
+        checkKey: removedCheck.key,
+        checkTitle: removedCheck.title,
+      }),
+    cancel: t("ui.shared.notMeAction.cancel"),
+    confirm: t("ui.shared.notMeAction.confirm"),
+    confirmFailed: t("ui.shared.notMeAction.confirmFailed"),
+    takeBackFailed: t("ui.shared.notMeAction.takeBackFailed"),
+    undoFailed: t("ui.shared.notMeAction.undoFailed"),
+    ...props.labels,
+  };
   const {
     state,
     remaining,

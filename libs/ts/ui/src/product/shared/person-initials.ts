@@ -11,5 +11,5 @@ function firstGrapheme(value: string): string {
 export function personInitials(name: string, limit = 2): string {
   const words = name.trim().split(/\s+/u).filter(Boolean);
   if (!words.length) return "";
-  return words.slice(0, limit).map(firstGrapheme).join("").toLocaleUpperCase();
+  return words.slice(0, limit).map(firstGrapheme).join("").toUpperCase();
 }

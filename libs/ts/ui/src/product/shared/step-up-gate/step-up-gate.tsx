@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Fingerprint, KeyRound } from "lucide-react";
 import { useEffect, useRef, type ReactElement } from "react";
+import type { Translate } from "../../../../messages";
 import type { SignInProvider } from "../../../blocks/auth/oauth-buttons";
 import { VendorMark } from "../../../brand/vendor-mark";
 import { findProvider } from "../../../brand/vendor-mark/vendors";
@@ -50,20 +52,20 @@ export interface StepUpGateLabels {
   switchAccount: string;
 }
 
-function methodPresentation(method: StepUpMethod) {
+function methodPresentation(t: Translate, method: StepUpMethod) {
   switch (method.kind) {
     case "password":
       return {
-        verify: "Enter your password",
-        verifying: "Waiting for your password…",
-        waiting: "Enter your password in the sign-in window.",
+        verify: t("ui.shared.stepUpGate.passwordVerify"),
+        verifying: t("ui.shared.stepUpGate.passwordVerifying"),
+        waiting: t("ui.shared.stepUpGate.passwordWaiting"),
         mark: <Icon icon={KeyRound} />,
       };
     case "passkey":
       return {
-        verify: "Use your passkey",
-        verifying: "Waiting for your passkey…",
-        waiting: "Confirm it's you on your device.",
+        verify: t("ui.shared.stepUpGate.passkeyVerify"),
+        verifying: t("ui.shared.stepUpGate.passkeyVerifying"),
+        waiting: t("ui.shared.stepUpGate.passkeyWaiting"),
         mark: <Icon icon={Fingerprint} />,
       };
     case "oidc":
@@ -71,9 +73,9 @@ function methodPresentation(method: StepUpMethod) {
       const { name } = method.kind === "oidc" ? method.provider : method;
       const id = method.kind === "oidc" ? method.provider.id : undefined;
       return {
-        verify: `Continue with ${name}`,
-        verifying: `Waiting for ${name}…`,
-        waiting: `Finish in the ${name} window.`,
+        verify: t("ui.shared.stepUpGate.providerVerify", { name }),
+        verifying: t("ui.shared.stepUpGate.providerVerifying", { name }),
+        waiting: t("ui.shared.stepUpGate.providerWaiting", { name }),
         mark: id !== undefined && findProvider(id) && (
           <span className={styles.providerChip}>
             <VendorMark vendor={id} kind="provider" />
@@ -114,11 +116,12 @@ export function StepUpGate({
   onConfirm,
   labels: customLabels,
 }: StepUpGateProps) {
-  const { mark, ...methodLabels } = methodPresentation(method);
+  const t = useTranslations();
+  const { mark, ...methodLabels } = methodPresentation(t, method);
   const labels = {
-    title: "Sign in again to continue",
-    failed: "That sign-in didn't finish. Try again.",
-    switchAccount: "Not you? Switch account",
+    title: t("ui.shared.stepUpGate.title"),
+    failed: t("ui.shared.stepUpGate.failed"),
+    switchAccount: t("ui.shared.stepUpGate.switchAccount"),
     ...methodLabels,
     ...customLabels,
   };
