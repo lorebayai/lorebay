@@ -1,4 +1,4 @@
-import { foldLetters } from "../../format/search-text";
+import { matchesFoldedText } from "../../format/search-text";
 import { Copy, Search } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../icon";
@@ -184,10 +184,9 @@ function filteredTasks(
   filters: FilterSelections,
   query: string,
 ) {
-  const needle = foldLetters(query).trim();
   return source.filter(
     (task) =>
-      foldLetters(`${task.key} ${task.title}`).includes(needle) &&
+      matchesFoldedText(`${task.key} ${task.title}`, query) &&
       definitions.every(({ label, value }) => {
         const selected = filters[label];
         return !selected?.length || selected.includes(value(task) ?? "");
@@ -694,9 +693,8 @@ export function TabbedExample({
     { value: "members", label: "Members", count: 18, people: members },
     { value: "admins", label: "Admins", count: admins.length, people: admins },
   ].map(({ value, label, count, people }) => {
-    const needle = foldLetters(query).trim();
     const rows = people.filter(({ name, email }) =>
-      foldLetters(`${name} ${email}`).includes(needle),
+      matchesFoldedText(`${name} ${email}`, query),
     );
     const content = rows.length ? (
       <>
@@ -714,7 +712,7 @@ export function TabbedExample({
             </li>
           ))}
         </ul>
-        {value === "members" && !needle && (
+        {value === "members" && !query.trim() && (
           <p className={styles.crop}>
             Showing {rows.length} of {count}
           </p>

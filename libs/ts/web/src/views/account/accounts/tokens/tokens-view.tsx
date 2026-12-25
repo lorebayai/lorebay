@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { AccessRecordRow } from "@lorebay/ui/access-record-row";
-import { foldLetters, useFormats } from "@lorebay/ui/format";
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { Button } from "@lorebay/ui/button";
@@ -250,17 +250,15 @@ function TokensBody({
     offline && dialog?.kind !== "receipt" && dialog?.kind !== "reference"
       ? undefined
       : dialog;
-  const hasRawQuery = Boolean(search?.query.trim());
-  const query = search ? foldLetters(search.query).trim() : "";
   const visible = [...tokens]
     .sort((a, b) => format.compare(a.expiry.date, b.expiry.date))
     .filter(
       (record) =>
-        !hasRawQuery ||
-        (Boolean(query) &&
-          foldLetters(
-            `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`,
-          ).includes(query)),
+        !search ||
+        matchesFoldedText(
+          `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`,
+          search.query,
+        ),
     );
   const confirm = visibleDialog?.kind === "end" && selected;
   const closePane = () => {

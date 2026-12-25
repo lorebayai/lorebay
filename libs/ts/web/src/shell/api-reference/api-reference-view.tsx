@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { foldLetters } from "@lorebay/ui/format";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
@@ -103,20 +103,18 @@ function matchesQuery(
   operation: ApiReferenceOperation,
   query: string,
 ): boolean {
-  const haystack = foldLetters(
-    [
-      operation.method,
-      operation.path,
-      operation.summary,
-      operation.operationId ?? "",
-      ...operation.problems.flatMap((problem) => [
-        problem.status,
-        ...problem.codes,
-        problem.detail ?? "",
-      ]),
-    ].join(" "),
-  );
-  return haystack.includes(query);
+  const haystack = [
+    operation.method,
+    operation.path,
+    operation.summary,
+    operation.operationId ?? "",
+    ...operation.problems.flatMap((problem) => [
+      problem.status,
+      ...problem.codes,
+      problem.detail ?? "",
+    ]),
+  ].join(" ");
+  return matchesFoldedText(haystack, query);
 }
 
 function authLabelKey(auth: ApiAuth) {
@@ -551,21 +549,16 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
 
-  const hasRawQuery = Boolean(query.trim());
-  const normalizedQuery = foldLetters(query).trim();
   const groups: readonly ApiReferenceGroup[] = useMemo(() => {
     if (props.state !== "ready") return [];
-    if (!hasRawQuery) return props.document.groups;
-    if (!normalizedQuery) return [];
+    if (!query.trim()) return props.document.groups;
     return props.document.groups
       .map((group) => ({
         ...group,
-        operations: group.operations.filter((op) =>
-          matchesQuery(op, normalizedQuery),
-        ),
+        operations: group.operations.filter((op) => matchesQuery(op, query)),
       }))
       .filter((group) => group.operations.length > 0);
-  }, [hasRawQuery, normalizedQuery, props]);
+  }, [query, props]);
 
   const focusSearch = () => {
     const desktop = searchRef.current;
@@ -601,7 +594,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
         )
       : 0;
   const types =
-    props.state === "ready" && (!normalizedQuery || groups.length > 0)
+    props.state === "ready" && (!query.trim() || groups.length > 0)
       ? props.document.types
       : [];
   const firstOperationId = groups[0]?.operations[0]?.id;
@@ -822,8 +815,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                           key={operation.id}
                           operation={operation}
                           defaultOpen={
-                            !normalizedQuery &&
-                            operation.id === firstOperationId
+                            !query.trim() && operation.id === firstOperationId
                           }
                         />
                       ))}

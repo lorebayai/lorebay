@@ -54,10 +54,12 @@ function Highlight({
       (term) => hasUnspacedScript(term) && folded.includes(term),
     );
     if (!innerMatch) return part;
+    const clusters = /[^\p{M}]\p{M}*/gu;
     const startIndex = Array.from(
-      folded.slice(0, folded.indexOf(innerMatch)),
+      folded.slice(0, folded.indexOf(innerMatch)).matchAll(clusters),
     ).length;
-    const endIndex = startIndex + Array.from(innerMatch).length;
+    const endIndex =
+      startIndex + Array.from(innerMatch.matchAll(clusters)).length;
     const start = characters[startIndex]?.index ?? 0;
     const end = characters[endIndex]?.index ?? part.length;
     return (
@@ -113,7 +115,10 @@ export function GoalSearch({
   }, []);
   const terms = searchWords(value);
   const inScope = goals.filter((goal) => !(scoped || phone) || goal.inOps);
-  const shown = inScope.filter((goal) => matchesSearchWords(goal.title, terms));
+  const shown =
+    value.trim() && !terms.length
+      ? []
+      : inScope.filter((goal) => matchesSearchWords(goal.title, terms));
   const scopeName = scoped ? (worst ? longSpace : ops) : org;
   const count = phone
     ? terms.length && shown.length

@@ -1,6 +1,6 @@
 "use client";
 
-import { foldLetters, useFormats } from "@lorebay/ui/format";
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -474,10 +474,7 @@ function Roster({
       ? rows.find(({ id }) => id === dialog.id)
       : undefined;
   const format = useFormats();
-  const hasRawQuery = Boolean(address.query.trim());
-  const query = foldLetters(address.query).trim();
-  const isMatch = (name: string) =>
-    !hasRawQuery || (Boolean(query) && foldLetters(name).includes(query));
+  const isMatch = (name: string) => matchesFoldedText(name, address.query);
   const pageSize = 20;
 
   function matching(values: FilterSelections) {

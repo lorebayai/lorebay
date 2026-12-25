@@ -85,7 +85,7 @@ function deviceZone() {
 function usernameFromName(name: string) {
   const suggested = slugFromName(name);
   if (!suggested) return name.trim() ? "person" : "";
-  if (suggested.length >= 3 && !isReservedRoot(suggested)) return suggested;
+  if (!isReservedRoot(suggested)) return suggested;
   const stem = suggested.slice(0, 61).replace(/-+$/u, "");
   return `${stem}-2`;
 }

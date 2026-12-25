@@ -1,6 +1,6 @@
 "use client";
 
-import { foldLetters } from "@lorebay/ui/format";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import {
   Menu,
@@ -419,22 +419,16 @@ function matches(
   task: Task,
   filters: FilterSelections,
   search: string,
-  hasRawQuery: boolean,
   goalKeys: ReadonlySet<string>,
 ) {
-  const match =
-    !hasRawQuery ||
-    (Boolean(search) &&
-      [
-        task.key,
-        task.title,
-        task.reason,
-        task.agent,
-        task.sponsor,
-        task.goalLabel,
-      ].some(
-        (text) => text !== undefined && foldLetters(text).includes(search),
-      ));
+  const match = [
+    task.key,
+    task.title,
+    task.reason,
+    task.agent,
+    task.sponsor,
+    task.goalLabel,
+  ].some((text) => text !== undefined && matchesFoldedText(text, search));
   return (
     match &&
     filterKeys.every((key) => {
@@ -457,13 +451,10 @@ export function orderedTasks(
   reader: string,
   readerId?: string,
 ) {
-  const hasRawQuery = Boolean(address.query.trim());
-  const search = foldLetters(address.query).trim();
+  const search = address.query;
   const goalKeys = goalFilterKeys(tasks);
   return tasks
-    .filter((task) =>
-      matches(task, address.filters, search, hasRawQuery, goalKeys),
-    )
+    .filter((task) => matches(task, address.filters, search, goalKeys))
     .sort((a, b) => {
       if (address.sort === "oldest") return (b.minutes ?? 0) - (a.minutes ?? 0);
       if (address.sort === "newest")
@@ -778,8 +769,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   const selected = sidePanel
     ? undefined
     : tasks.find(({ key }) => key === address.record && canOpen(key));
-  const hasRawQuery = Boolean(address.query.trim());
-  const search = foldLetters(address.query).trim();
+  const search = address.query;
   const servedSearch =
     served && /\P{White_Space}/u.test(address.query)
       ? address.query
@@ -941,7 +931,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                     )?.goalLabel
                   : undefined,
               count: tasks.filter((task) =>
-                matches(task, { [id]: [value] }, search, hasRawQuery, goalKeys),
+                matches(task, { [id]: [value] }, search, goalKeys),
               ).length,
             })),
           }))
@@ -1026,9 +1016,8 @@ function ScopedTasksList(props: TasksListViewProps) {
             ) : undefined,
             compactFilters: true,
             getResultCount: (filters) =>
-              tasks.filter((task) =>
-                matches(task, filters, search, hasRawQuery, goalKeys),
-              ).length,
+              tasks.filter((task) => matches(task, filters, search, goalKeys))
+                .length,
           })}
         ></ListToolbar>
         {!phone && changesAction}

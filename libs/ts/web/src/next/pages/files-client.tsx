@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
-import { foldLetters, formats, useFormats } from "@lorebay/ui/format";
+import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
@@ -151,22 +151,20 @@ function filterGroupsBySearch(
   search: string,
 ): readonly FileGroup[] {
   if (!search.trim()) return groups;
-  const needle = foldLetters(search).trim();
-  if (!needle) return [];
   return groups.flatMap((group) => {
     const taskMatches =
-      foldLetters(group.task.title).includes(needle) ||
-      foldLetters(group.task.key).includes(needle);
+      matchesFoldedText(group.task.title, search) ||
+      matchesFoldedText(group.task.key, search);
     const matchingFiles = taskMatches
       ? group.files
       : group.files.filter(
           (file) =>
-            foldLetters(file.title).includes(needle) ||
-            foldLetters(file.name).includes(needle) ||
+            matchesFoldedText(file.title, search) ||
+            matchesFoldedText(file.name, search) ||
             (file.summary !== undefined &&
-              foldLetters(file.summary).includes(needle)) ||
+              matchesFoldedText(file.summary, search)) ||
             (file.link !== undefined &&
-              foldLetters(file.link.address).includes(needle)),
+              matchesFoldedText(file.link.address, search)),
         );
     return matchingFiles.length > 0
       ? [{ task: group.task, files: matchingFiles }]
