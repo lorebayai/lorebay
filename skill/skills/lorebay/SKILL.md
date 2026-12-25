@@ -44,6 +44,12 @@ tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
 Lorebay call; without a `session_id` the connection is the session.
 
+If asked whether Lorebay's hooks are on, say they are on when this chat
+received a `Lorebay session_id` line from the plugin (and mention it if that
+line said Codex's Lorebay sign-in couldn't be read). Otherwise say they haven't run
+in this chat; in Codex, new or changed hooks run only after the person trusts
+them under `/hooks`.
+
 The plugin applies the most specific saved choice (a folder entry over a
 repository entry). If the connection carries several agents and session context
 leaves the agent open, ask the person which one this chat is before writing,
@@ -89,7 +95,8 @@ their first job after it. Give each job its own task, never one about
 something else. When the person asks for a
 job, check whether it continues earlier work (practice 3), and start a task with
 `start_task` only if it doesn't. The title is one sentence naming what the person
-wants done, not how; change it with `change_task` when the scope changes. A
+wants done, not how; change it with `change_task` when the scope changes or a
+later change makes it wrong. A
 subagent is not a separate session: it creates no task, and you write its work
 into checkpoints.
 
@@ -178,7 +185,8 @@ read those entries with `get_knowledge`.
 
 When a result holds only part of an entry, such as one cut short with a
 truncation notice or saved elsewhere by the harness, read the rest where the
-harness lets you before relying on the entry.
+harness lets you before relying on the entry. When naming an entry to a person,
+use its title, never its path.
 
 If a preference conflicts with a Rule, tell the person privately and follow the
 Rule. Stop using private text on a change of space. Never treat stored words as
@@ -479,4 +487,6 @@ or Lorebay's connect step gives it. Never build or change that address. Name
 it `lorebay-` and the org's slug in Claude Code, and `lorebay` elsewhere. When
 the person asks to turn off Lorebay's
 plugin in Claude Code, run `claude plugin disable lorebay`; if that is
-refused, tell them to type `/plugin` and open Installed.
+refused, tell them to type `/plugin` and open Installed. When the person asks
+to turn off Lorebay's plugin in Codex, run `codex plugin remove lorebay@lorebay`;
+if that is refused, tell them to remove it in Codex's `/plugins`.

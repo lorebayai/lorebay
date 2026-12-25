@@ -30,20 +30,33 @@ function nextWeekday(today: ISODate, target: number) {
   return addDays(today, ((target - weekday(today) + 6) % 7) + 1);
 }
 
-export function deadlinePresets(today: ISODate) {
+export function deadlinePresets(t: Translate, today: ISODate) {
   return [
-    ["Today", today],
-    ["Tomorrow", addDays(today, 1)],
-    ["Next Monday", nextWeekday(today, 1)],
-    ["In 2 weeks", addDays(today, 14)],
+    ["today", t("ui.primitives.datePicker.today"), today],
+    ["tomorrow", t("ui.primitives.datePicker.tomorrow"), addDays(today, 1)],
+    [
+      "next-monday",
+      t("ui.primitives.datePicker.nextMonday"),
+      nextWeekday(today, 1),
+    ],
+    [
+      "in-two-weeks",
+      t("ui.primitives.datePicker.inTwoWeeks"),
+      addDays(today, 14),
+    ],
   ] as const;
 }
 
-export function deadlineWord(locale: string, date: ISODate, today: ISODate) {
-  const preset = deadlinePresets(today)
+export function deadlineWord(
+  t: Translate,
+  locale: string,
+  date: ISODate,
+  today: ISODate,
+) {
+  const preset = deadlinePresets(t, today)
     .slice(0, 3)
-    .find(([, day]) => date === day);
-  if (preset) return preset[0];
+    .find(([, , day]) => date === day);
+  if (preset) return preset[1];
   return formats(locale).dateTime(date, {
     weekday: "short",
     month: "short",
@@ -53,14 +66,18 @@ export function deadlineWord(locale: string, date: ISODate, today: ISODate) {
 }
 
 export function deadlineLabel(
+  t: Translate,
   locale: string,
   date: ISODate | null,
   today: ISODate,
 ) {
-  if (!date) return "Add deadline";
-  if (date === today) return "Due today";
-  if (date === addDays(today, 1)) return "Due tomorrow";
-  return `Due ${shortDate(locale, date, today)}`;
+  if (!date) return t("ui.primitives.datePicker.addDeadline");
+  if (date === today) return t("ui.primitives.datePicker.dueToday");
+  if (date === addDays(today, 1))
+    return t("ui.primitives.datePicker.dueTomorrow");
+  return t("ui.primitives.datePicker.dueDate", {
+    date: shortDate(locale, date, today),
+  });
 }
 
 type ParsedDate =
@@ -210,6 +227,9 @@ export function rangeLabel(
   if (preset) return preset[1];
   const end = shortDate(locale, range.to, today);
   return range.from
-    ? `${shortDate(locale, range.from, today)} – ${end}`
-    : `Through ${end}`;
+    ? t("ui.primitives.dateRangePicker.range", {
+        from: shortDate(locale, range.from, today),
+        to: end,
+      })
+    : t("ui.primitives.dateRangePicker.through", { end });
 }

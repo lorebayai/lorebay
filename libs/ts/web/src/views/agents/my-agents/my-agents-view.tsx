@@ -961,6 +961,7 @@ export function MyAgentsView({
             <div className={styles.pluginHint}>
               <PluginHint
                 request={record.pluginRequest}
+                tool={record.pluginTool}
                 phone={phone}
                 offline={offline}
               />

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ArrowLeft, ArrowUpRight, Download } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -50,6 +51,7 @@ export function TaskFilePreview({
   onPrevious,
   onNext,
 }: TaskFilePreviewProps) {
+  const t = useTranslations();
   const heading = useRef<HTMLHeadingElement>(null);
   const surface = useRef<HTMLElement>(null);
   const buttonSize = phone ? "touch" : "lg";
@@ -72,7 +74,9 @@ export function TaskFilePreview({
     <section
       className={styles.file}
       ref={surface}
-      aria-label={`File view · ${title}`}
+      aria-label={t("ui.files.taskFilePreview.regionLabel", {
+        title: `\u2068${title}\u2069`,
+      })}
       data-phone={phone || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape") onClose?.();
@@ -96,7 +100,7 @@ export function TaskFilePreview({
           leadingIcon={ArrowLeft}
           onClick={onClose}
         >
-          All files
+          {t("ui.files.taskFilePreview.allFiles")}
         </Button>
       )}
       <header className={styles.header}>
@@ -136,12 +140,13 @@ export function TaskFilePreview({
           target="_blank"
           rel="noreferrer"
         >
-          Open source <Icon icon={ArrowUpRight} />
+          {t("ui.files.taskFilePreview.openSource")}{" "}
+          <Icon icon={ArrowUpRight} />
         </Link>
       ) : (
         onDownload && (
           <Button size={buttonSize} leadingIcon={Download} onClick={onDownload}>
-            Download
+            {t("ui.files.taskFilePreview.download")}
           </Button>
         )
       )}

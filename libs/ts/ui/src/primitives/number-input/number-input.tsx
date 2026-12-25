@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   NumberInput as UiNumberInput,
   NumberInputGroup as UiNumberInputGroup,
@@ -67,9 +68,10 @@ export function NumberInputDecrement({
   children,
   ...props
 }: NumberInputDecrementProps) {
+  const t = useTranslations();
   return (
     <UiNumberInputDecrement
-      aria-label="Decrease value"
+      aria-label={t("ui.primitives.numberInput.decrease")}
       {...props}
       className={cx(styles.stepper, className)}
     >
@@ -88,9 +90,10 @@ export function NumberInputIncrement({
   children,
   ...props
 }: NumberInputIncrementProps) {
+  const t = useTranslations();
   return (
     <UiNumberInputIncrement
-      aria-label="Increase value"
+      aria-label={t("ui.primitives.numberInput.increase")}
       {...props}
       className={cx(styles.stepper, className)}
     >

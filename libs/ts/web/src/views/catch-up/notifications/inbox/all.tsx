@@ -115,7 +115,7 @@ export function ActivityRow({
   error?: string;
   undo?: () => void;
   readPending: ReadonlySet<string>;
-  mark: (item: Activity, read: boolean) => void;
+  mark?: (item: Activity, read: boolean) => void;
   choose?: (item: Activity, keyboard: boolean) => void;
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
@@ -201,24 +201,26 @@ export function ActivityRow({
         >
           {words}
         </a>
-      ) : (
+      ) : choose ? (
         <button
           className={css.activityTrigger}
           type="button"
           data-all-row={item.id}
           aria-pressed={selected}
           onClick={() => {
-            choose?.(item, false);
+            choose(item, false);
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              choose?.(item, true);
+              choose(item, true);
             }
           }}
         >
           {words}
         </button>
+      ) : (
+        words
       )}
       {undo && (
         <Button
@@ -231,7 +233,7 @@ export function ActivityRow({
           Undo
         </Button>
       )}
-      {item.updateId && !isOpenRequest(item) && (
+      {mark && item.updateId && !isOpenRequest(item) && (
         <IconButton
           icon={unread ? MailOpen : BellRing}
           label={unread ? "Mark as read" : "Mark as unread"}
@@ -259,6 +261,8 @@ export function AllList({
   choose,
   mark,
   readPending,
+  rowHref,
+  onNavigate,
   end,
   undos,
   errors,
@@ -271,10 +275,12 @@ export function AllList({
   readTime: ReadActivityTime;
   selected?: string;
   unread: ReadonlySet<string>;
-  listRef: RefObject<HTMLDivElement | null>;
-  choose: (item: Activity, keyboard: boolean) => void;
-  mark: (item: Activity, read: boolean) => void;
+  listRef?: RefObject<HTMLDivElement | null>;
+  choose?: (item: Activity, keyboard: boolean) => void;
+  mark?: (item: Activity, read: boolean) => void;
   readPending: ReadonlySet<string>;
+  rowHref?: (item: Activity) => string | undefined;
+  onNavigate?: RouteNavigation["onNavigate"];
   end?: ReactNode;
   undos?: Readonly<Record<string, (() => void) | undefined>>;
   errors?: Readonly<Record<string, string | undefined>>;
@@ -311,6 +317,8 @@ export function AllList({
                 readPending={readPending}
                 mark={mark}
                 choose={choose}
+                href={rowHref?.(item)}
+                onNavigate={onNavigate}
               />
             ))}
           </ul>
