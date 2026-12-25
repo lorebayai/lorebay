@@ -518,9 +518,9 @@ impl From<TaskAccessError> for ApiProblem {
             TaskAccessError::NotHolder(_) => Self::new(TASK_NOT_HOLDER, detail),
             TaskAccessError::PermissionRequired => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
             TaskAccessError::Space(error) => error.into(),
-            TaskAccessError::StateInvalid(_) | TaskAccessError::StateOperationInvalid { .. } => {
-                Self::new(TASK_STATE_INVALID, detail)
-            }
+            TaskAccessError::StateInvalid(_)
+            | TaskAccessError::StateOperationInvalid { .. }
+            | TaskAccessError::Waiting { .. } => Self::new(TASK_STATE_INVALID, detail),
             error => Self::internal(&error),
         }
     }
