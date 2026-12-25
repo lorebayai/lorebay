@@ -1,4 +1,4 @@
-import { foldLetters, formats } from "../../format";
+import { foldedWords, foldLetters, formats } from "../../format";
 import { scenarioAgents, scenarioPeople } from "../story-data/scenario-cast";
 import {
   researchListRows,
@@ -119,12 +119,15 @@ function peopleFinder(fails: boolean): FilterFind {
     failed: "Couldn’t load people.",
     load: (query) => {
       if (fails) return Promise.reject(new Error("offline"));
-      const words = foldLetters(query).trim().split(/\s+/u).filter(Boolean);
+      const words = foldedWords(query);
       return Promise.resolve({
-        items: samplePeople.filter(({ label = "" }) => {
-          const folded = foldLetters(label);
-          return words.every((word) => folded.includes(word));
-        }),
+        items:
+          query.trim() && !words.length
+            ? []
+            : samplePeople.filter(({ label = "" }) => {
+                const folded = foldLetters(label);
+                return words.every((word) => folded.includes(word));
+              }),
         hasMore: !query,
       });
     },

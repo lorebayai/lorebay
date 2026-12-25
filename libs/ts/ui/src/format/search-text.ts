@@ -39,13 +39,10 @@ const typedForms: Readonly<Record<string, string>> = {
 
 const typedFormPattern = /[ıیک٠-٩۰-۹]/gu;
 
-// Case-folded letters that carry no accent to remove, typed as plain letters
-// without their keyboard. ß, ς and ſ cover full Unicode case folding that
-// JavaScript's toLowerCase leaves unchanged.
+// ß and ς cover full Unicode case folding that toLowerCase leaves unchanged.
 const plainLetters: Readonly<Record<string, string>> = {
   ß: "ss",
   ς: "σ",
-  ſ: "s",
   æ: "ae",
   ð: "d",
   đ: "d",
@@ -58,7 +55,7 @@ const plainLetters: Readonly<Record<string, string>> = {
   þ: "th",
 };
 
-const plainLetterPattern = /[ßςſæðđħłŋøœŧþ]/gu;
+const plainLetterPattern = /[ßςæðđħłŋøœŧþ]/gu;
 
 const separatorPattern =
   /[\s\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E\u05F3\u05F4\u2010-\u2027\u2030-\u205E。、・،؛؟־]+/gu;
@@ -138,8 +135,10 @@ export function matchesFoldedTerm(
     : words.some((word) => word.startsWith(term));
 }
 
-/** Whether `text` contains the folded, trimmed `query`. */
+/** Whether `text` contains the folded, trimmed `query`; empty after folding matches nothing. */
 export function matchesFoldedText(text: string, query: string): boolean {
+  if (!query.trim()) return true;
   const needle = foldLetters(query).trim();
-  return !needle || foldLetters(text).includes(needle);
+  if (!needle) return false;
+  return foldLetters(text).includes(needle);
 }

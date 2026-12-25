@@ -1,3 +1,4 @@
+import { hasUnspacedScript } from "../../format/search-text";
 import { BookOpen, FileText, ListChecks, Target } from "lucide-react";
 import {
   Fragment,
@@ -35,16 +36,33 @@ function Highlight({
   return text.split(/([^\p{L}\p{N}\p{M}]+)/u).map((part) => {
     const key = offset;
     offset += part.length;
-    const matchingWord = query.find((term) =>
-      foldSearchText(part).startsWith(term),
-    );
-    if (!part || !matchingWord) return part;
+    if (!part) return part;
+    const folded = foldSearchText(part);
+    const prefixMatch = query.find((term) => folded.startsWith(term));
     const characters = Array.from(part.matchAll(/[^\p{M}]\p{M}*/gu));
-    const end =
-      characters[Array.from(matchingWord).length]?.index ?? part.length;
+    if (prefixMatch) {
+      const end =
+        characters[Array.from(prefixMatch).length]?.index ?? part.length;
+      return (
+        <Fragment key={key}>
+          <mark>{part.slice(0, end)}</mark>
+          {part.slice(end)}
+        </Fragment>
+      );
+    }
+    const innerMatch = query.find(
+      (term) => hasUnspacedScript(term) && folded.includes(term),
+    );
+    if (!innerMatch) return part;
+    const startIndex = Array.from(folded.slice(0, folded.indexOf(innerMatch)))
+      .length;
+    const endIndex = startIndex + Array.from(innerMatch).length;
+    const start = characters[startIndex]?.index ?? 0;
+    const end = characters[endIndex]?.index ?? part.length;
     return (
       <Fragment key={key}>
-        <mark>{part.slice(0, end)}</mark>
+        {part.slice(0, start)}
+        <mark>{part.slice(start, end)}</mark>
         {part.slice(end)}
       </Fragment>
     );

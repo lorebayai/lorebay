@@ -4,7 +4,7 @@ export function foldSearchText(value: string) {
   return foldLetters(value);
 }
 
-/** Normalizes the query before both matching and marking its word prefixes. */
+/** Splits folded text into searchable words for matching and highlighting. */
 export function searchWords(value: string): string[] {
   return foldLetters(value).match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) ?? [];
 }

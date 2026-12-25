@@ -58,8 +58,9 @@ const ComboboxTriggerRef =
   createContext<RefObject<HTMLButtonElement | null> | null>(null);
 
 export function matchesComboboxQuery(label: string, query: string) {
+  if (!query.trim()) return true;
   const needle = foldLetters(query).trim();
-  if (!needle) return true;
+  if (!needle) return false;
   const name = foldLetters(label);
   if (name.startsWith(needle)) return true;
   const words = name.split(/[\s.@_-]+/u);

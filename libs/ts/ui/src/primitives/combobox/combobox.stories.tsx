@@ -105,5 +105,7 @@ export const MultilingualFilter: Story = {
       expect(canvas.getByRole("option", { name: "かっこう" })).toBeVisible(),
     );
     await expect(canvas.queryByRole("option", { name: "がっこう" })).toBeNull();
+    await fireEvent.change(input, { target: { value: "\u0640" } });
+    await expect(canvas.queryAllByRole("option")).toHaveLength(0);
   },
 };

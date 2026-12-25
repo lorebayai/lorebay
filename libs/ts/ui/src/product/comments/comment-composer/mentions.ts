@@ -1,5 +1,3 @@
-import { foldLetters } from "../../../format/search-text";
-
 export type CommentComposerMember = {
   id: string;
   name: string;
@@ -128,7 +126,7 @@ export function preserveMentions(
 }
 
 const normalizedLabel = (label: string) =>
-  foldLetters(label).trim().replace(/\s+/gu, " ");
+  label.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
 function sameLabelKey({ name, role }: CommentComposerMember) {
   const label = normalizedLabel(name);

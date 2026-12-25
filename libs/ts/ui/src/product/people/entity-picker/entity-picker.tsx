@@ -26,7 +26,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { foldLetters, matchesFoldedTerm } from "../../../format/search-text";
+import {
+  foldedWords,
+  foldLetters,
+  matchesFoldedTerm,
+} from "../../../format/search-text";
 import { Icon } from "../../../icon";
 import {
   PhoneSheet,
@@ -368,8 +372,10 @@ export function EntityPicker(props: EntityPickerProps) {
           return option ? [option] : [];
         })
       : [];
-  const needles = foldLetters(query).trim().split(/\s+/u).filter(Boolean);
+  const needles = foldedWords(query);
   const matches = (option: EntityPickerOption) => {
+    if (!query.trim()) return true;
+    if (!needles.length) return false;
     const foldedName = foldLetters(option.name);
     const words = foldedName.split(/\s+/u);
     return needles.every((needle) =>

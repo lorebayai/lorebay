@@ -1,5 +1,3 @@
-import { formats } from "../../../format";
-
 export const healthOrder = [
   "off-track",
   "blocked",
@@ -57,12 +55,10 @@ export function healthCounts(goals: readonly Health[]) {
     .filter(({ total }) => total > 0);
 }
 
-const defaultCompare = formats("en").compare;
-
 export function byAttention(
   first: DirectorySpace,
   second: DirectorySpace,
-  compare: (a: string, b: string) => number = defaultCompare,
+  compare: (a: string, b: string) => number,
 ) {
   for (const health of attention) {
     const difference =
