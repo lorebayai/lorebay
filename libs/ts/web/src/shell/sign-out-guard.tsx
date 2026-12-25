@@ -2,9 +2,8 @@
 
 import { Activity, type ReactNode } from "react";
 
-import { ServerAway } from "./offline-retry";
+import { AddressStateView } from "./not-found/address-state-view";
 import type { SignOutState } from "./sign-out-signal";
-import { OfflineNotice } from "./state-view";
 
 export function SignOutGuard({
   state,
@@ -17,9 +16,11 @@ export function SignOutGuard({
   return (
     <>
       {state.restoring && state.offline && (
-        <ServerAway value={state.offline === "away"}>
-          <OfflineNotice onRetry={state.retry} />
-        </ServerAway>
+        <AddressStateView
+          state={state.offline === "away" ? "error" : "offline"}
+          outside="standalone"
+          onRetry={state.retry}
+        />
       )}
       <Activity mode={state.restoring ? "hidden" : "visible"}>
         {children}

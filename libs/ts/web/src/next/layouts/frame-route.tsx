@@ -88,6 +88,7 @@ import {
   FrameOfflineRetry,
   ServerAway,
 } from "../../shell/offline-retry";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OfflineNotice, SignOutFailedNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
@@ -1169,9 +1170,11 @@ export default function FrameRoute({
   return (
     <>
       {restoring && offline && (
-        <ServerAway value={offline === "away"}>
-          <OfflineNotice onRetry={refresh} />
-        </ServerAway>
+        <AddressStateView
+          state={offline === "away" ? "error" : "offline"}
+          outside="standalone"
+          onRetry={refresh}
+        />
       )}
       <Activity mode={restoring ? "hidden" : "visible"}>
         <PageRoutesContext.Provider value={pages}>

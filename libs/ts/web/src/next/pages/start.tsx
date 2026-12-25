@@ -22,13 +22,15 @@ import { routeIsVisible } from "../../shell/route-navigation";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { withAreas } from "../messages";
 import { namespaceNotice } from "./notice-namespace";
+import { StartNoticeClient } from "./start-notice-client";
 
 async function StartPage() {
   const address = await requestAddress();
   const start = webAddress(host.bases, routePath("start"));
   const query = new URL(address, start).searchParams;
+  const viewer = await getAcceptedViewer();
   // A deleted account reads on, and those reads lead to its own page.
-  if (!(await getAcceptedViewer()) && !(await isDeletedSignIn())) {
+  if (!viewer && !(await isDeletedSignIn())) {
     const SignedOutHome = host.signedOutHome;
     if (SignedOutHome === undefined || typeof SignedOutHome === "string")
       redirect(
@@ -89,12 +91,16 @@ async function StartPage() {
         }
       : undefined;
   return (
-    <>
+    <StartNoticeClient
+      webBase={host.bases.web}
+      reader={viewer?.userId}
+      returnPath={address}
+    >
       {host.slots.pageBanner?.(
         slotContext(discovery, null, null, await getLocale()),
       )}
       <LinkNoticeView {...notice} frame="standalone" back={back} />
-    </>
+    </StartNoticeClient>
   );
 }
 
