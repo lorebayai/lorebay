@@ -1,6 +1,7 @@
 use lorebay_core::{
     KEYWORD_MAX_CHARACTERS, KNOWLEDGE_CONTENT_MAX_CHARACTERS, KNOWLEDGE_NAME_MAX_CHARACTERS,
     KNOWLEDGE_SUMMARY_MAX_CHARACTERS, PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestStatus,
+    TITLE_MAX_CHARACTERS,
 };
 use rmcp::model::{MetaObject, Tool};
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
         json!({
             "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "question":{"type":"string"},
             "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
-            "why":{"type":"string"}, "meanwhile":{"type":"string"},
+            "why":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}, "meanwhile":{"type":"string"},
             "if_no_answer":{"type":"object","properties":{"text":{"type":"string"},"by":{"type":"string"}},"required":["text","by"],"additionalProperties":false},
             "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
         }),
@@ -223,11 +224,11 @@ pub(super) fn decline_knowledge() -> (ToolName, Tool) {
 pub(super) fn not_me_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::NotMeRequest,
-        "Take back a decision recorded in your person's name, on their word. For a relayed task verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote.",
-        json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid"},
+        "Take back a decision recorded in your person's name, on their word. Leave out decision to take back the latest one. For a relayed task verdict or goal confirmation, first send without confirm to read the preview (no quote needed), tell your person what voiding does, then send confirm: true, that preview, and their exact words in quote.",
+        json!({"request_id":request_id(), "decision":{"type":"string","format":"uuid","description":"Optional decision ID; defaults to the latest decision recorded in your person's name."},
             "confirm":{"type":"boolean"}, "preview":{"type":"array","items":{"type":"string"}},
             "quote":{"type":"string"}}),
-        &["request_id", "decision"],
+        &["request_id"],
         false,
     ))
 }

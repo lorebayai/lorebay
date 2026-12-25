@@ -511,7 +511,8 @@ async fn not_me_entries(
 #[derive(Clone, Debug, serde::Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotMeRequestInput {
-    pub decision: String,
+    #[serde(default)]
+    pub decision: Option<String>,
     #[serde(default)]
     pub quote: Option<String>,
     /// From the web: count ten seconds down before the decision is taken back.
@@ -549,10 +550,19 @@ pub async fn not_me_request(
         .begin_operation(caller, WriteOperation::NotMeRequest, call)
         .await??;
     let step = not_me_step(caller, &input)?;
-    let decision = Uuid::parse_str(&input.decision)
-        .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))?;
+    let decision = input
+        .decision
+        .as_deref()
+        .map(|value| {
+            Uuid::parse_str(value)
+                .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))
+        })
+        .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
-    let relay = relay_for_void(write, caller, &observed, decision).await?;
+    let relay = match decision {
+        Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
+        None => latest_relay_for_void(write, caller, &observed).await?,
+    };
     if observed.kind == "result" {
         return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
             .await;
@@ -866,8 +876,11 @@ pub(super) async fn finish_preview_not_me(
     caller: &crate::Caller,
     (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
     input: NotMeRequestInput,
-    preview: Vec<String>,
+    mut preview: Vec<String>,
 ) -> Result<Vec<String>, PersonRequestError> {
+    if input.decision.is_none() {
+        preview.push(format!("Decision {}", relay.id));
+    }
     let noun = decision_noun(Some(&relay.operation));
     if input.confirm != Some(true) || input.preview.is_none() {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
@@ -1063,6 +1076,20 @@ pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
         Some("return_task") => "request for changes",
         _ => "decline",
     }
+}
+
+async fn latest_relay_for_void(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    observed: &request::Model,
+) -> Result<relay::Model, PersonRequestError> {
+    let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
+    RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for_person(observed.id, person)
+        .await?
+        .ok_or(PersonRequestError::NotFound)
 }
 
 async fn relay_for_void(

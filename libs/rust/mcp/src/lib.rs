@@ -650,7 +650,7 @@ fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolErro
 fn introduction(state: &LibraryState) -> String {
     let web = state.settings().web_base.trim_end_matches('/');
     format!(
-        "{LOREBAY_INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members."
+        "{LOREBAY_INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members. To disconnect an agent or a tool (such as after a lost laptop), or for a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>."
     )
 }
 

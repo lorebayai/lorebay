@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    IntoActiveModel, QueryFilter, QuerySelect, QueryTrait, Set,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -27,6 +27,21 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
     pub async fn peek(&self, request: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id)
             .filter(Column::RequestId.eq(request))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn latest_for_person(
+        &self,
+        request: Uuid,
+        person: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RequestId.eq(request))
+            .filter(Column::PersonId.eq(person))
+            .filter(Column::VoidedAt.is_null())
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
             .one(self.connection)
             .await
     }

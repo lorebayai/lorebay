@@ -528,7 +528,9 @@ pub(super) fn timeout_response() -> Response {
 
 fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
     let object = match code {
-        "space.not_found" => "space",
+        "space.not_found" => {
+            return "This space doesn't exist or you don't have access. Call list_spaces for the IDs of spaces you can use.".to_owned();
+        }
         "task.not_found" => "task",
         "checkpoint.not_found" => "checkpoint",
         "verified_item.not_found" => "verified item",

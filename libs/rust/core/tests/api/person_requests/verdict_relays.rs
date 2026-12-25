@@ -111,7 +111,7 @@ async fn void_decision(
                 caller,
                 PersonRequestTarget::Id(request_id),
                 NotMeRequestInput {
-                    decision: decision.to_owned(),
+                    decision: Some(decision.to_owned()),
                     quote: None,
                     hold: None,
                     undo: None,
@@ -137,7 +137,7 @@ async fn void_decision(
                 caller,
                 PersonRequestTarget::Id(request_id),
                 NotMeRequestInput {
-                    decision: decision.to_owned(),
+                    decision: Some(decision.to_owned()),
                     quote: None,
                     hold: None,
                     undo: None,
