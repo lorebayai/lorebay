@@ -3,6 +3,7 @@
 import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ChevronDown, ListFilter, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
@@ -77,20 +78,6 @@ export interface FilterBarLabels {
   /** The disabled staged apply button when nothing matches. */
   noMatches: string;
 }
-
-const defaultLabels: Omit<FilterBarLabels, "results"> = {
-  filters: "Filters",
-  shown: (results) => `${results} shown`,
-  changed: "Filters changed",
-  cleared: "Filters cleared",
-  clearAll: "Clear all",
-  removeField: (field) => `Remove ${field} filter`,
-  removeSelection: (caption) => `Remove ${caption}`,
-  selected: "Selected",
-  show: (results) => `Show ${results}`,
-  apply: "Apply filters",
-  noMatches: "No results match",
-};
 
 type SharedProps = {
   className?: string;
@@ -171,6 +158,7 @@ function InlineField({
   removeLabel: string;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const t = useTranslations();
   const { number } = useFormats();
   const trigger = useRef<HTMLButtonElement>(null);
   const active = value.length > 0;
@@ -178,7 +166,16 @@ function InlineField({
   const caption =
     first === undefined
       ? (field.triggerLabel ?? field.label)
-      : `${field.label}: ${optionLabel(field, first)}${value.length > 1 ? ` +${String(value.length - 1)}` : ""}`;
+      : value.length > 1
+        ? t("ui.patterns.filterBar.labelValueMore", {
+            label: field.label,
+            value: optionLabel(field, first),
+            count: number(value.length - 1),
+          })
+        : t("ui.patterns.filterBar.labelValue", {
+            label: field.label,
+            value: optionLabel(field, first),
+          });
   const button = (
     <Button
       ref={trigger}
@@ -260,11 +257,23 @@ function InlineField({
 }
 
 function useLabels(custom?: Partial<FilterBarLabels>): FilterBarLabels {
+  const t = useTranslations();
   const { number } = useFormats();
   return {
-    ...defaultLabels,
+    filters: t("ui.patterns.filterBar.filters"),
     results: (count) =>
-      `${number(count)} ${count === 1 ? "result" : "results"}`,
+      t("ui.patterns.filterBar.results", { count, formatted: number(count) }),
+    shown: (results) => t("ui.patterns.filterBar.shown", { results }),
+    changed: t("ui.patterns.filterBar.changed"),
+    cleared: t("ui.patterns.filterBar.cleared"),
+    clearAll: t("ui.patterns.filterBar.clearAll"),
+    removeField: (field) => t("ui.patterns.filterBar.removeField", { field }),
+    removeSelection: (caption) =>
+      t("ui.patterns.filterBar.removeSelection", { caption }),
+    selected: t("ui.patterns.filterBar.selected"),
+    show: (results) => t("ui.patterns.filterBar.show", { results }),
+    apply: t("ui.patterns.filterBar.apply"),
+    noMatches: t("ui.patterns.filterBar.noMatches"),
     ...custom,
   };
 }
@@ -399,13 +408,15 @@ function StagedFilterBar({
   value,
   onValueChange,
   labels: customLabels,
-  triggerLabel = customLabels?.filters ?? defaultLabels.filters,
+  triggerLabel,
   defaultOpen = false,
   onOpenChange,
   getResultCount,
 }: StagedProps) {
+  const t = useTranslations();
   const labels = useLabels(customLabels);
   const { number } = useFormats();
+  const resolvedTriggerLabel = triggerLabel ?? labels.filters;
   const [open, setOpen] = useState(defaultOpen);
   const [draft, setDraft] = useState(value);
   const matches = getResultCount?.(draft);
@@ -418,7 +429,10 @@ function StagedFilterBar({
     (draft[field.id] ?? []).map((option) => ({
       field,
       option,
-      caption: `${field.label}: ${optionLabel(field, option)}`,
+      caption: t("ui.patterns.filterBar.labelValue", {
+        label: field.label,
+        value: optionLabel(field, option),
+      }),
     })),
   );
 
@@ -431,13 +445,15 @@ function StagedFilterBar({
         onOpenChange?.(next);
       }}
     >
-      {triggerLabel ? (
+      {resolvedTriggerLabel ? (
         <PhoneSheetTrigger
           className={cx(styles.sheetTrigger, className)}
           data-variant="staged"
           render={<Button size="md" leadingIcon={ListFilter} />}
         >
-          {active ? `${triggerLabel} · ${String(active)}` : triggerLabel}
+          {active
+            ? `${resolvedTriggerLabel} · ${number(active)}`
+            : resolvedTriggerLabel}
         </PhoneSheetTrigger>
       ) : (
         <PhoneSheetTrigger
@@ -449,7 +465,7 @@ function StagedFilterBar({
               size="md"
               label={
                 active
-                  ? `${labels.filters} · ${String(active)}`
+                  ? `${labels.filters} · ${number(active)}`
                   : labels.filters
               }
             />

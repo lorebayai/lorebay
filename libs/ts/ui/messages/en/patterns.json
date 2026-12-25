@@ -156,6 +156,35 @@
     "loading": "Loading the entry",
     "moreActions": "More actions"
   },
+  "filterBar": {
+    "filters": "Filters",
+    "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
+    "shown": "{results} shown",
+    "changed": "Filters changed",
+    "cleared": "Filters cleared",
+    "clearAll": "Clear all",
+    "removeField": "Remove {field} filter",
+    "removeSelection": "Remove {caption}",
+    "selected": "Selected",
+    "show": "Show {results}",
+    "apply": "Apply filters",
+    "noMatches": "No results match",
+    "labelValue": "{label}: {value}",
+    "labelValueMore": "{label}: {value} +{count}",
+    "tryAgain": "Try again"
+  },
+  "groupedList": {
+    "more": "{count, plural, one {+ {formatted} more, oldest first} other {+ {formatted} more, oldest first}}",
+    "moreShown": "{count, plural, one {{formatted} more shown, oldest first} other {{formatted} more shown, oldest first}}",
+    "showAll": "Show all",
+    "showFewer": "Show fewer"
+  },
+  "linePicker": {
+    "chooseFirst": "Choose the first line.",
+    "lineSelected": "Line {line} selected. Choose the last line to add more.",
+    "rangeSelected": "Lines {first} to {last} selected.",
+    "blankLine": "Blank line"
+  },
   "listPage": {
     "range": "{from}–{to}"
   },
@@ -193,6 +222,26 @@
   "sortControl": {
     "label": "Sort",
     "triggerLabel": "Sort: {option}"
+  },
+  "sortableList": {
+    "instructions": "Press Space to pick up, arrow keys to move, Space to drop, Escape to cancel.",
+    "reorder": "Reorder {item}",
+    "position": "{position} of {count}",
+    "positionIn": "{position} of {count} in {zone}",
+    "pickedUp": "Picked up {item}. Position {position}.",
+    "moved": "Moved to position {position}.",
+    "dropped": "Dropped {item} in position {position}.",
+    "putBack": "Put {item} back in position {position}.",
+    "move": "Move {item}",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveToTop": "Move to top",
+    "alreadyFirst": "Already first",
+    "alreadyLast": "Already last",
+    "movedUp": "Moved {item} up. Position {position} of {count}.",
+    "movedDown": "Moved {item} down. Position {position} of {count}.",
+    "movedToTop": "Moved {item} to the top.",
+    "saved": "Layout saved"
   },
   "steps": {
     "done": "Done"

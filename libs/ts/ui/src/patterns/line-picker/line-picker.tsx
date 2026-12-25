@@ -8,6 +8,8 @@ import {
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useLayoutEffect, useRef } from "react";
+import { useTranslations } from "#translator";
+import { useFormats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
@@ -46,11 +48,18 @@ function press(range: LineRange | null, line: number): LineRange | null {
   return range.first === line ? null : span([range.first, line]);
 }
 
-function guidance(range: LineRange | null) {
-  if (!range) return "Choose the first line.";
+function guidance(
+  range: LineRange | null,
+  t: ReturnType<typeof useTranslations>,
+  number: Formats["number"],
+) {
+  if (!range) return t("ui.patterns.linePicker.chooseFirst");
   return range.first === range.last
-    ? `Line ${String(range.first)} selected. Choose the last line to add more.`
-    : `Lines ${String(range.first)} to ${String(range.last)} selected.`;
+    ? t("ui.patterns.linePicker.lineSelected", { line: number(range.first) })
+    : t("ui.patterns.linePicker.rangeSelected", {
+        first: number(range.first),
+        last: number(range.last),
+      });
 }
 
 /** Allows long slash-delimited tokens like URLs to wrap cleanly after single slashes. */
@@ -80,6 +89,8 @@ export function LinePicker({
   readOnly,
   className,
 }: LinePickerProps) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const guidanceId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const selected = numbersIn(value);
@@ -93,7 +104,7 @@ export function LinePicker({
   return (
     <div className={cx(styles.picker, className)}>
       <p id={guidanceId} className={styles.guidance} role="status">
-        <bdi dir="auto">{guidance(value)}</bdi>
+        <bdi dir="auto">{guidance(value, t, number)}</bdi>
       </p>
       <div className={styles.linesFrame}>
         <Listbox
@@ -128,12 +139,14 @@ export function LinePicker({
               label={text}
               className={styles.line}
             >
-              <span className={styles.number}>{index + 1}</span>
+              <span className={styles.number}>{number(index + 1)}</span>
               <span className={styles.text} dir="auto">
                 {text.trim() ? (
                   breakableText(text)
                 ) : (
-                  <VisuallyHidden>Blank line</VisuallyHidden>
+                  <VisuallyHidden>
+                    {t("ui.patterns.linePicker.blankLine")}
+                  </VisuallyHidden>
                 )}
               </span>
               <ListboxItemIndicator className={styles.check} keepMounted>
