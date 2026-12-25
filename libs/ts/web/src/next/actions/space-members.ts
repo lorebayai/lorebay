@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   addMember,
   changeMember,
+  leaveSpace,
   listSpaceRequests,
   removeMember,
   spaceRole,
@@ -50,6 +51,15 @@ const changeSchema = z.strictObject({
   idempotencyKey: z.uuidv7(),
 });
 
+const leaveSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  goals: z.record(z.string(), z.string()).optional(),
+  requests: z.string().optional(),
+  confirm: z.literal(true).optional(),
+  idempotencyKey: z.uuidv7(),
+});
+
 const removeSchema = z.strictObject({
   namespace: liveSlug,
   space: liveSlug,
@@ -65,6 +75,19 @@ const previewAgentItem = z.object({
   tasks_canceled: z.number().int().nonnegative(),
   planned_tasks_returned: z.number().int().nonnegative(),
   requests_withdrawn: z.number().int().nonnegative(),
+  goals_released: z.number().int().nonnegative().optional(),
+});
+
+const previewGoalItem = z.object({
+  kind: z.literal("goal"),
+  goal_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  recipient: z.object({
+    id: z.string(),
+    username: z.string(),
+    name: z.string(),
+  }),
 });
 
 const previewRequestsItem = z.object({
@@ -104,13 +127,19 @@ export type ViewerPreview = {
   passingRequests: number;
 };
 
+export type RemovalPreviewGoal = Omit<z.infer<typeof previewGoalItem>, "kind">;
+
 export type RemovalPreview = {
   agents: RemovalPreviewAgent[];
+  goals: RemovalPreviewGoal[];
   requests: RemovalPreviewRequests[];
 };
 
 export type MemberRemovalAnswer =
   { kind: "removed" } | ({ kind: "preview" } & RemovalPreview);
+
+export type LeaveSpaceAnswer =
+  { kind: "left" } | ({ kind: "preview" } & RemovalPreview);
 
 const unavailableMessage =
   "Lorebay couldn’t get the result of this change. Try again.";
@@ -149,6 +178,7 @@ function parseRemovalPreview(preview: unknown): RemovalPreview {
   if (!Array.isArray(preview)) throw invalidPreviewError();
 
   const agents: RemovalPreviewAgent[] = [];
+  const goals: RemovalPreviewGoal[] = [];
   const requests: RemovalPreviewRequests[] = [];
 
   for (const item of preview) {
@@ -168,6 +198,7 @@ function parseRemovalPreview(preview: unknown): RemovalPreview {
         tasks_canceled,
         planned_tasks_returned,
         requests_withdrawn,
+        goals_released,
       } = parsed.data;
       agents.push({
         agent_id,
@@ -175,7 +206,16 @@ function parseRemovalPreview(preview: unknown): RemovalPreview {
         tasks_canceled,
         planned_tasks_returned,
         requests_withdrawn,
+        ...(goals_released === undefined ? {} : { goals_released }),
       });
+      continue;
+    }
+
+    if (kind === "goal") {
+      const parsed = previewGoalItem.safeParse(item);
+      if (!parsed.success) throw invalidPreviewError();
+      const { goal_id, key, title, recipient } = parsed.data;
+      goals.push({ goal_id, key, title, recipient });
       continue;
     }
 
@@ -187,7 +227,7 @@ function parseRemovalPreview(preview: unknown): RemovalPreview {
     }
   }
 
-  return { agents, requests };
+  return { agents, goals, requests };
 }
 
 const activeTaskGroups = new Set<string>([
@@ -449,6 +489,46 @@ export async function changeMemberAction(
   const result = await answerAction(async () => {
     await ensureMembersPageReleased();
     return call(changeMember, payload, { idempotencyKey });
+  }, unavailableMessage);
+  return result.ok ? result : formatActionFailure(result);
+}
+
+export async function leaveSpaceAction(
+  input: z.input<typeof leaveSchema>,
+): Promise<ActionResult<LeaveSpaceAnswer>> {
+  const checked = leaveSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...payload } = checked.data;
+  const result = await answerAction(async (): Promise<LeaveSpaceAnswer> => {
+    await ensureMembersPageReleased();
+    try {
+      await call(
+        leaveSpace,
+        {
+          namespace: payload.namespace,
+          space: payload.space,
+          confirm: payload.confirm ?? false,
+          ...(payload.goals ? { goals: payload.goals } : {}),
+          ...(payload.requests ? { requests: payload.requests } : {}),
+        },
+        { idempotencyKey },
+      );
+      return { kind: "left" };
+    } catch (error) {
+      if (
+        payload.confirm ||
+        !(error instanceof WebApiError) ||
+        error.kind !== "problem" ||
+        error.status !== 422 ||
+        !error.fieldErrors?.some(({ field }) => field === "confirm")
+      ) {
+        throw error;
+      }
+      return {
+        kind: "preview",
+        ...parseRemovalPreview(error.preview),
+      };
+    }
   }, unavailableMessage);
   return result.ok ? result : formatActionFailure(result);
 }

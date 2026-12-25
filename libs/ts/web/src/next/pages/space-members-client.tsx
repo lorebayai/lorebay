@@ -13,6 +13,7 @@ import {
 
 import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext } from "../../shell/frame-context";
+import { routePath } from "../../routes";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import {
   agentAsMember,
@@ -32,11 +33,13 @@ import type { RemovalData } from "../../views/spaces/spaces/remove-someone/remov
 import {
   addMemberAction,
   changeMemberAction,
+  leaveSpaceAction,
   previewViewerRoleAction,
   removeMemberAction,
 } from "../actions/space-members";
 import {
   apiRole,
+  buildLeaveData,
   buildRemovalData,
   buildViewerRemovalData,
   memberActionRefusal,
@@ -85,6 +88,8 @@ export function SpaceMembersClient({
     id: string;
     slug: string;
     name: string;
+    held?: boolean;
+    holdSentence?: string;
     visibility?: "Open" | "Private";
   };
   reader?: string;
@@ -174,6 +179,60 @@ export function SpaceMembersClient({
     setRecord(next.record);
     setAgentOffsets(next.agentOffsets);
     changeQuery(queryPatchFromAddress(next, shownQuery));
+  }
+
+  async function openLeaveDialog(person: RosterPerson) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    confirmKeyRef.current = undefined;
+    setConfirmPending(false);
+    setConfirmError(undefined);
+    setReceipt(undefined);
+    setRefusal(undefined);
+    try {
+      const answer = await leaveSpaceAction({
+        namespace: namespace.slug,
+        space: space.slug,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!answer.ok) {
+        setRemoval({
+          agents: [],
+          goals: [],
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t load the leave details.",
+            {
+              action: "leave",
+              spaceName: space.name,
+            },
+          ),
+        });
+        setDialog({ kind: "leave", id: person.id });
+        return;
+      }
+      if (answer.value.kind === "left") {
+        clearConfirmationState();
+        const base = webBase.replace(/\/+$/u, "");
+        const href = routePath("namespace", { namespace: namespace.slug });
+        router.replace(new URL(base + href).pathname);
+        router.refresh();
+        return;
+      }
+      setRemoval(buildLeaveData(answer.value, person, rows));
+      setDialog({ kind: "leave", id: person.id });
+    } catch (error) {
+      if (isRedirect(error)) return;
+      setRemoval({
+        agents: [],
+        goals: [],
+        refusal: "Lorebay couldn’t load the leave details.",
+      });
+      setDialog({ kind: "leave", id: person.id });
+    } finally {
+      inFlightRef.current = false;
+    }
   }
 
   async function openRemoveDialog(person: RosterPerson) {
@@ -294,6 +353,11 @@ export function SpaceMembersClient({
       const hadUnansweredConfirm = confirmKeyRef.current !== undefined;
       clearConfirmationState();
       if (hadUnansweredConfirm) refresh();
+      return;
+    }
+    if (next.kind === "leave") {
+      const person = rows.find((entry) => entry.id === next.id && !entry.left);
+      if (person) void openLeaveDialog(person);
       return;
     }
     if (next.kind === "remove") {
@@ -420,8 +484,82 @@ export function SpaceMembersClient({
     }
   }
 
-  async function handleConfirmChange(change: MemberChange) {
-    if (inFlightRef.current || change.kind === "leave") return;
+  async function handleConfirmChange(
+    change: MemberChange,
+    recipients: Readonly<Record<string, string>>,
+  ) {
+    if (inFlightRef.current) return;
+    if (change.kind === "leave") {
+      const goals: Record<string, string> = {};
+      for (const [key, value] of Object.entries(recipients)) {
+        if (key.startsWith("goal:") && value) {
+          goals[key.slice("goal:".length)] = value;
+        }
+      }
+      const requests = recipients.requests || undefined;
+      const scope = JSON.stringify({ kind: "leave", goals, requests });
+      const idempotencyKey = confirmKeyFor(scope);
+      inFlightRef.current = true;
+      setConfirmPending(true);
+      setConfirmError(undefined);
+      let redirecting = false;
+      try {
+        const answer = await leaveSpaceAction({
+          namespace: namespace.slug,
+          space: space.slug,
+          confirm: true,
+          idempotencyKey,
+          ...(Object.keys(goals).length > 0 ? { goals } : {}),
+          ...(requests ? { requests } : {}),
+        });
+        if (answer.ok) {
+          redirecting = true;
+          clearConfirmationState();
+          const base = webBase.replace(/\/+$/u, "");
+          const href = routePath("namespace", { namespace: namespace.slug });
+          router.replace(new URL(base + href).pathname);
+          router.refresh();
+          return;
+        }
+        if (answer.code === "unavailable") {
+          setConfirmError(
+            answer.detail ??
+              "Lorebay couldn’t get the result of this change. Try again.",
+          );
+          return;
+        }
+        confirmKeyRef.current = undefined;
+        setConfirmError(undefined);
+        setRemoval((current) => ({
+          agents: current?.agents ?? [],
+          goals: current?.goals ?? [],
+          ...(current?.requestGroups
+            ? { requestGroups: current.requestGroups }
+            : {}),
+          refusal: memberActionRefusal(
+            answer.code,
+            answer.detail,
+            "Lorebay couldn’t leave this space.",
+            {
+              action: "leave",
+              spaceName: space.name,
+            },
+          ),
+        }));
+      } catch (error) {
+        if (isRedirect(error)) {
+          redirecting = true;
+          return;
+        }
+        setConfirmError(
+          "Lorebay couldn’t get the result of this change. Try again.",
+        );
+      } finally {
+        inFlightRef.current = false;
+        if (!redirecting) setConfirmPending(false);
+      }
+      return;
+    }
     const subject = roleSubject(change.id);
     if (!subject) return;
     const { person } = subject;
@@ -554,6 +692,13 @@ export function SpaceMembersClient({
       ? removal.refusal
       : undefined;
 
+  const leaveId =
+    namespace.kind !== "personal" &&
+    reader &&
+    rows.some((entry) => !entry.left && entry.id === reader)
+      ? reader
+      : undefined;
+
   const view = (
     <MembersView
       phone={phone}
@@ -563,6 +708,10 @@ export function SpaceMembersClient({
       spaceId={space.id}
       spaceSlug={space.slug}
       space={space.name}
+      unavailableReason={
+        space.held ? (space.holdSentence ?? "This space is held.") : undefined
+      }
+      leaveId={leaveId}
       visibility={space.visibility}
       organization={namespace.name}
       personal={
@@ -592,8 +741,8 @@ export function SpaceMembersClient({
       onAdd={(person, role) => {
         void handleAdd(person, role);
       }}
-      onChange={(change) => {
-        void handleConfirmChange(change);
+      onChange={(change, recipients) => {
+        void handleConfirmChange(change, recipients);
       }}
       onDecideJoin={noop}
       onAnswer={noop}

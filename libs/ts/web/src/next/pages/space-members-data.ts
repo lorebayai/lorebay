@@ -418,8 +418,14 @@ function agentEffects(item: {
   tasks_canceled: number;
   planned_tasks_returned: number;
   requests_withdrawn: number;
+  goals_released?: number;
 }): { label: string }[] {
   const effects: { label: string }[] = [];
+  if (item.goals_released && item.goals_released > 0) {
+    effects.push({
+      label: `${pluralCount(item.goals_released, "goal", "goals")} will be released`,
+    });
+  }
   if (item.tasks_canceled > 0) {
     effects.push({
       label: `${pluralCount(item.tasks_canceled, "task", "tasks")} will be canceled`,
@@ -487,6 +493,64 @@ export function buildRemovalData(
   };
 }
 
+export function buildLeaveData(
+  preview: RemovalPreview,
+  person: RosterPerson,
+  rows: readonly RosterPerson[],
+): RemovalData {
+  const recipients = rows
+    .filter(
+      (entry) =>
+        !entry.left && entry.id !== person.id && entry.role !== "Viewer",
+    )
+    .map((entry) => ({ id: entry.id, name: entry.name }));
+
+  const agents = preview.agents.map((item) => {
+    const known = person.agents.find((agent) => agent.id === item.agent_id);
+    const agent: RosterAgent = known ?? {
+      id: item.agent_id,
+      name: item.agent_name,
+      role: person.role,
+      status: "Active",
+      reason: "",
+    };
+    return { agent, effects: agentEffects(item) };
+  });
+
+  const goals = preview.goals.map((goal) => ({
+    id: `goal:${goal.goal_id}`,
+    label: `${goal.key} · ${goal.title}`,
+    defaultId: goal.recipient.id,
+    defaultName: goal.recipient.name,
+    recipients,
+  }));
+
+  const positiveRequests = preview.requests.filter((group) => group.count > 0);
+  const totalRequests = positiveRequests.reduce(
+    (sum, group) => sum + group.count,
+    0,
+  );
+  const firstRecipient = positiveRequests[0]?.recipient;
+  const requestGroups =
+    totalRequests > 0 && firstRecipient
+      ? [
+          {
+            id: "requests",
+            label: `${pluralCount(totalRequests, "open request", "open requests")} will pass to ${firstRecipient.name}`,
+            defaultId: firstRecipient.id,
+            defaultName: firstRecipient.name,
+            recipients,
+          },
+        ]
+      : [];
+
+  return {
+    agents,
+    goals,
+    ...(requestGroups.length > 0 ? { requestGroups } : {}),
+  };
+}
+
 export function buildViewerRemovalData(
   preview: ViewerPreview,
   person: RosterPerson,
@@ -540,7 +604,7 @@ export function memberActionRefusal(
   detail: string | undefined,
   fallback: string,
   context: {
-    action: "remove" | "changeRole" | "add";
+    action: "remove" | "changeRole" | "add" | "leave";
     targetName?: string;
     spaceName: string;
     agent?: boolean;
@@ -551,6 +615,9 @@ export function memberActionRefusal(
     const target = context.targetName ?? "this person";
     if (context.action === "remove") {
       return `Your role doesn’t allow removing ${target} from ${context.spaceName}. Ask a space Owner to do it.`;
+    }
+    if (context.action === "leave") {
+      return detail ?? fallback;
     }
     if (context.action === "changeRole") {
       const asked = context.agent ? "Owner or Admin" : "Owner";
