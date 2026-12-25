@@ -71,11 +71,22 @@ fn visible_text(cell: &ShownCell, runs: &[HiddenRun]) -> (String, usize) {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, io};
+
+    use lorebay_config::Checks;
     use serde_json::{Value, json};
+    use uuid::Uuid;
 
     use super::*;
+    use crate::config::{
+        OutputSettings, TABLE_ROWS_RANGE, TABLE_SIZE_RANGE, TEXT_LINES_RANGE, TEXT_SIZE_RANGE,
+    };
+    use crate::job::ConvertLimits;
     use crate::lines::MAX_LINES;
     use crate::odf::TextSink;
+    use crate::pack::{Pack, write_pack};
+    use crate::wire::JSON;
+    use crate::{FileKind, RenditionKind, SidecarConfig, odf};
 
     /// Rationale, the whole text, Core's runs, each line's spans as text and whether hidden, the hidden spans counted
     /// and the JSON's cut.
@@ -104,6 +115,70 @@ mod tests {
             let answered: Value = serde_json::from_slice(&json).expect("lines text is JSON");
             assert_eq!(answered, expected, "{why}");
         }
+    }
+
+    #[test]
+    fn lines_text_stays_within_bound_at_top_of_ranges() {
+        let max_bytes = usize::try_from(*TEXT_SIZE_RANGE.end()).expect("the top fits");
+        let max_lines = *TEXT_LINES_RANGE.end();
+        // Every byte is one JSON doubles, and as many runs as a request can give each split a line in three.
+        let line = format!("{}\n", "\"".repeat(max_bytes / max_lines - 1));
+        let runs: Vec<HiddenRun> = (0..10_000)
+            .map(|number| number * count(line.len()) + 1)
+            .map(|start| run(start, start + 1))
+            .collect();
+        let limits = LineLimits::builder()
+            .max_bytes(max_bytes)
+            .max_lines(max_lines)
+            .build();
+
+        let json = lines_text(&odf_text(&line.repeat(max_lines)), &runs, limits)
+            .expect("the spans stay within the bound");
+
+        assert!(packed_length(json) <= RenditionKind::Text.bound_limit());
+    }
+
+    #[test]
+    fn table_text_stays_within_bound_at_top_of_ranges() -> io::Result<()> {
+        let rows = *TABLE_ROWS_RANGE.end();
+        let columns = usize::try_from(*TABLE_SIZE_RANGE.end()).expect("the top fits") / rows;
+
+        let odf = read_quote_sheet(rows, columns)?;
+        let json = table_text(&odf, &[]).expect("a table serializes");
+
+        let shown = &odf.sheets[0].rows;
+        assert_eq!((shown.len(), shown[rows - 1].len()), (rows, columns));
+        assert!(packed_length(json) <= RenditionKind::Text.bound_limit());
+        Ok(())
+    }
+
+    /// Reads, under the top `output.table_size` and `table_rows`, a sheet whose every cell is one `"`.
+    fn read_quote_sheet(rows: usize, columns: usize) -> io::Result<OdfText> {
+        let mut checks = Checks::new(Vec::new());
+        let mut settings = SidecarConfig::default().check(&mut checks.root());
+        settings.output = OutputSettings::builder()
+            .table_size(*TABLE_SIZE_RANGE.end())
+            .table_rows(*TABLE_ROWS_RANGE.end())
+            .build();
+        let sheet = format!(
+            "<office:document><office:body><office:spreadsheet><table:table>\
+             <table:table-row table:number-rows-repeated=\"{rows}\">\
+             <table:table-cell table:number-columns-repeated=\"{columns}\"><text:p>&quot;</text:p>\
+             </table:table-cell></table:table-row>\
+             </table:table></office:spreadsheet></office:body></office:document>"
+        );
+        let path = env::temp_dir().join(format!("{}.fods", Uuid::now_v7()));
+        fs::write(&path, sheet)?;
+        let limits = ConvertLimits::new(&settings);
+        let read = odf::read_flat(&path, FileKind::Spreadsheet, 0, &limits);
+        fs::remove_file(&path)?;
+        Ok(read.expect("the sheet is flat ODF"))
+    }
+
+    fn packed_length(json: Vec<u8>) -> u64 {
+        let mut pack = Pack::default();
+        pack.part("text", JSON, json);
+        count(write_pack(pack).expect("a pack writes").len())
     }
 
     fn mark_cases() -> Vec<MarkCase> {

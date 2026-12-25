@@ -392,6 +392,8 @@ fn escaped(rest: &[u8]) -> Option<(u8, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::RenditionKind;
+    use crate::config::{LISTING_ENTRIES_RANGE, LISTING_PATHS_RANGE};
 
     type Case = (
         &'static str,
@@ -592,6 +594,37 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    #[test]
+    fn listing_stays_within_bound_at_top_of_ranges() {
+        let entries = *LISTING_ENTRIES_RANGE.end();
+        let path_bytes = usize::try_from(*LISTING_PATHS_RANGE.end()).expect("the top fits");
+        let output = OutputSettings::builder()
+            .listing_entries(entries)
+            .listing_paths(path_bytes)
+            .build();
+        let mut kept = Kept::new(&output);
+        // Paths of control characters, which JSON writes longest, that use up both tops.
+        for index in 0..entries {
+            let length = path_bytes / entries + usize::from(index < path_bytes % entries);
+            let entry = ListedEntry::builder()
+                .path("\u{1}".repeat(length))
+                .size(u64::MAX)
+                .kind(EntryKind::Folder)
+                .build();
+            kept.add(entry);
+        }
+
+        let listing = kept.listing().expect("the counts fit");
+
+        assert_eq!(listing.entries.len(), entries);
+        let mut pack = Pack::default();
+        let json = serde_json::to_vec(&listing).expect("a listing serializes");
+        pack.part(LISTING_PART, JSON, json);
+        let packed = write_pack(pack).expect("a pack writes");
+        let bound = RenditionKind::Listing.bound_limit();
+        assert!(u64::try_from(packed.len()).expect("the length fits") <= bound);
     }
 
     #[test]

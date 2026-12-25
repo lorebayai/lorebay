@@ -12,6 +12,11 @@ pub use limits::LimitsConfig;
 pub use output::OutputConfig;
 #[cfg(feature = "sidecar")]
 pub(crate) use output::OutputSettings;
+#[cfg(all(test, feature = "sidecar"))]
+pub(crate) use output::{
+    LISTING_ENTRIES_RANGE, LISTING_PATHS_RANGE, TABLE_ROWS_RANGE, TABLE_SIZE_RANGE,
+    TEXT_LINES_RANGE, TEXT_SIZE_RANGE,
+};
 #[cfg(feature = "sidecar")]
 pub(crate) use sidecar::SandboxSettings;
 #[cfg(feature = "sidecar")]
