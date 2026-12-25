@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import {
   Drawer as UiDrawer,
@@ -203,10 +204,11 @@ export function DrawerClose({
   children,
   ...props
 }: DrawerCloseProps) {
+  const t = useTranslations();
   const iconOnly = children == null;
   return (
     <UiDrawerClose
-      aria-label={iconOnly ? "Close" : undefined}
+      aria-label={iconOnly ? t("ui.primitives.drawer.close") : undefined}
       {...props}
       className={cx(styles.close, className)}
       data-icon-only={iconOnly ? "" : undefined}

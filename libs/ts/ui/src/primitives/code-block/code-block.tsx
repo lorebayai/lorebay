@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -19,11 +20,11 @@ type CodeBlockLayout =
   | { variant: "json"; label: string; copyPlacement?: never };
 
 const copyLabels = {
-  command: "Copy the command",
-  secret: "Copy the code",
-  json: "Copy the JSON",
-  prompt: "Copy all",
-};
+  command: "ui.primitives.codeBlock.copyCommand",
+  secret: "ui.primitives.codeBlock.copySecret",
+  json: "ui.primitives.codeBlock.copyJson",
+  prompt: "ui.primitives.codeBlock.copyAll",
+} as const;
 
 export type CodeBlockProps = Omit<PartProps<"div">, "children"> &
   CodeBlockLayout & {
@@ -97,11 +98,14 @@ export function CodeBlock({
   variant,
   ...props
 }: CodeBlockProps) {
+  const t = useTranslations();
   const selection = useRef<HTMLElement>(null);
   const commandOverflow = useOverflowProps("inline");
   const below = variant === "prompt" && copyPlacement === "below";
   const corner = variant !== "prompt";
-  const idleLabel = copyLabel ?? (below ? "Copy" : copyLabels[variant]);
+  const idleLabel =
+    copyLabel ??
+    (below ? t("ui.primitives.codeBlock.copy") : t(copyLabels[variant]));
   const copyProps = {
     text,
     type: "button" as const,

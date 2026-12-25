@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Dialog as UiDialog,
   DialogTrigger as UiDialogTrigger,
@@ -133,10 +134,11 @@ export function DialogClose({
   children,
   ...props
 }: DialogCloseProps) {
+  const t = useTranslations();
   const iconOnly = children == null;
   return (
     <UiDialogClose
-      aria-label={iconOnly ? "Close" : undefined}
+      aria-label={iconOnly ? t("ui.primitives.dialog.close") : undefined}
       {...props}
       className={cx(styles.close, className)}
       data-icon-only={iconOnly ? "" : undefined}

@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
 import { Link2Off } from "lucide-react";
 import { useState } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   Avatar,
@@ -45,18 +46,31 @@ export function LinkReports({
   reportedAnnouncement: string;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const reported = action?.reported;
   const [lastReported, setLastReported] = useState(reported);
-  const [announcement, setAnnouncement] = useState("");
+  const [announcementKind, setAnnouncementKind] = useState<
+    "reported" | "withdrew" | undefined
+  >();
   if (reported !== lastReported) {
     setLastReported(reported);
-    setAnnouncement(reported ? reportedAnnouncement : "Withdrew your report.");
+    setAnnouncementKind(reported ? "reported" : "withdrew");
   }
+  const announcement =
+    announcementKind === "reported"
+      ? reportedAnnouncement
+      : announcementKind === "withdrew"
+        ? t("ui.files.linkReports.withdrewReport")
+        : "";
 
   const people = reports?.people ?? [];
-  const names = people.map(({ name }) => name);
+  const names = people.map(({ name }) => `\u2068${name}\u2069`);
   if (reports?.additionalCount)
-    names.push(`${String(reports.additionalCount)} more`);
+    names.push(
+      t("ui.files.linkReports.more", {
+        count: format.number(reports.additionalCount),
+      }),
+    );
   const hasReports = names.length > 0;
   const show = hasReports || Boolean(action?.reported);
   if (!hasReports && !action) return null;
@@ -65,8 +79,10 @@ export function LinkReports({
     action && (action.reported || !hasReports) ? action.viewer : undefined;
   const who = viewer
     ? names.length
-      ? `${names.join(", ")} and you`
-      : "You"
+      ? t("ui.files.linkReports.namesAndYou", {
+          names: format.list(names, "comma"),
+        })
+      : t("ui.files.linkReports.you")
     : joinNames(t, names);
 
   const dates = [
@@ -77,13 +93,19 @@ export function LinkReports({
   const lastDate = dates.at(-1);
   const when =
     reports?.dateRange && firstDate && lastDate && dates.length > 1
-      ? `${firstDate} to ${lastDate}`
+      ? t("ui.files.linkReports.dateRange", {
+          start: firstDate,
+          end: lastDate,
+        })
       : viewer
         ? joinNames(t, dates)
-        : dates.join(", ");
+        : format.list(dates, "comma");
   const faces = [...people.slice(0, 3), ...(viewer ? [viewer] : [])];
 
-  const message = `${who} can't open this · reported ${when}`;
+  const message = t.rich("ui.files.linkReports.notice", {
+    who: () => <bdi>{who}</bdi>,
+    when,
+  });
 
   return (
     <>

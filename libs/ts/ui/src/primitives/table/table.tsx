@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -15,8 +16,12 @@ export function Table({
   className,
   ...props
 }: TableProps) {
+  const t = useTranslations();
   return (
-    <TableScroll label={props["aria-label"] ?? "Table"} variant={variant}>
+    <TableScroll
+      label={props["aria-label"] ?? t("ui.primitives.table.label")}
+      variant={variant}
+    >
       {renderElement(
         "table",
         mergeProps(

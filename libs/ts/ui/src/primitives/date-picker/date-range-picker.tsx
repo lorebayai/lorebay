@@ -72,7 +72,7 @@ const sortRange = (from: ISODate | null, to: ISODate): DateRangeValue =>
 type RangeDraft =
   DateRangeValue | { from: ISODate | null; to: null; preset?: never };
 type Endpoint = "from" | "to";
-type FieldError = { field: Endpoint; message: string };
+type FieldError = { field: Endpoint; code: "future" | "invalid" };
 
 export function DateRangePicker({
   className,
@@ -110,7 +110,7 @@ export function DateRangePicker({
 
   const pending = draft.to === null;
   const t = useTranslations();
-  const { locale, firstWeekday } = useFormats();
+  const { locale, firstWeekday, number } = useFormats();
   // A phone's field can't hold a date spelled out in Chinese; typing reads the ISO one.
   const isoFields = narrowLayout && !locale.startsWith("en");
   const fieldDate = (day: ISODate) => (isoFields ? day : fullDate(locale, day));
@@ -121,11 +121,16 @@ export function DateRangePicker({
   const displayRange = pending && hover ? sortRange(draft.from, hover) : draft;
   const selected: [ISODate, ISODate] | null =
     draft.to && draft.from ? [draft.from, draft.to] : null;
+  const dayCount =
+    draft.to && draft.from ? daysBetween(draft.from, draft.to) + 1 : 0;
   const span = pending
-    ? "Pick the last day"
+    ? t("ui.primitives.dateRangePicker.pickLastDay")
     : draft.from
-      ? `${String(daysBetween(draft.from, draft.to) + 1)} days`
-      : "Everything";
+      ? t("ui.primitives.dateRangePicker.days", {
+          count: dayCount,
+          formatted: number(dayCount),
+        })
+      : t("ui.primitives.dateRangePicker.everything");
   const dirtyField =
     focusedField && text[focusedField] !== undefined ? focusedField : null;
   const liveResult = dirtyField
@@ -173,10 +178,7 @@ export function DateRangePicker({
       const result = parseDateText(raw, today, "range");
       setError({
         field,
-        message:
-          result.status === "future"
-            ? "Exports end today."
-            : `Not a date. Try ${isoFields ? addDays(today, -29) : shortDate(locale, addDays(today, -29), today)}.`,
+        code: result.status === "future" ? "future" : "invalid",
       });
     }
     return next;
@@ -203,13 +205,19 @@ export function DateRangePicker({
     const issue = error?.field === endpoint ? error : null;
     return (
       <label className={styles.rangeField}>
-        {endpoint === "from" ? "From" : "To"}
+        {endpoint === "from"
+          ? t("ui.primitives.dateRangePicker.from")
+          : t("ui.primitives.dateRangePicker.to")}
         <Input
           ref={endpoint === "from" ? fromInput : undefined}
           size="sm"
           className={styles.rangeInput}
           value={text[endpoint] ?? (day ? fieldDate(day) : "")}
-          placeholder={endpoint === "from" ? "First day" : undefined}
+          placeholder={
+            endpoint === "from"
+              ? t("ui.primitives.dateRangePicker.firstDay")
+              : undefined
+          }
           autoComplete="off"
           spellCheck={false}
           aria-invalid={issue ? true : undefined}
@@ -252,7 +260,7 @@ export function DateRangePicker({
       <PopoverContent
         className={cx(styles.popup, styles.range)}
         data-compact={narrowLayout ? "" : undefined}
-        aria-label="Date range"
+        aria-label={t("ui.primitives.dateRangePicker.title")}
         sideOffset={6}
         initialFocus={() =>
           presetGroup.current?.querySelector<HTMLElement>(
@@ -272,12 +280,14 @@ export function DateRangePicker({
           }
         }}
       >
-        <PopoverTitle render={<VisuallyHidden />}>Date range</PopoverTitle>
+        <PopoverTitle render={<VisuallyHidden />}>
+          {t("ui.primitives.dateRangePicker.title")}
+        </PopoverTitle>
         <div
           ref={presetGroup}
           className={styles.rangePresets}
           role="group"
-          aria-label="Presets"
+          aria-label={t("ui.primitives.dateRangePicker.presets")}
         >
           {presetOptions.map(([preset, label, from]) => (
             <Button
@@ -302,7 +312,17 @@ export function DateRangePicker({
             </span>
             {field("to")}
           </div>
-          {error && <DateError id={errorId}>{error.message}</DateError>}
+          {error && (
+            <DateError id={errorId}>
+              {error.code === "future"
+                ? t("ui.primitives.dateRangePicker.futureError")
+                : t("ui.primitives.dateRangePicker.invalidError", {
+                    example: isoFields
+                      ? addDays(today, -29)
+                      : shortDate(locale, addDays(today, -29), today),
+                  })}
+            </DateError>
+          )}
           <Calendar
             key={calendarKey}
             className={styles.rangeMonths}
@@ -370,7 +390,7 @@ export function DateRangePicker({
                 setOpen(false);
               }}
             >
-              Cancel
+              {t("ui.primitives.dateRangePicker.cancel")}
             </Button>
             <Button
               variant="primary"
@@ -379,7 +399,7 @@ export function DateRangePicker({
               )}
               onClick={apply}
             >
-              Apply
+              {t("ui.primitives.dateRangePicker.apply")}
             </Button>
           </div>
         </div>
