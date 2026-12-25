@@ -951,16 +951,22 @@ pub(crate) fn api_url(bases: &Bases, path: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn server_url(text: &str) -> Result<Url> {
+/// The address `text` writes, path included; a bare host is read as HTTPS.
+pub(crate) fn written_url(text: &str) -> Result<Url> {
     let text = if text.contains("://") {
         text.to_owned()
     } else {
         format!("https://{text}")
     };
-    let mut url = Url::parse(&text).map_err(|_| invalid_url())?;
+    let url = Url::parse(&text).map_err(|_| invalid_url())?;
     if !allowed(&url) {
         return Err(invalid_url());
     }
+    Ok(url)
+}
+
+fn server_url(text: &str) -> Result<Url> {
+    let mut url = written_url(text)?;
     url.set_path("/");
     Ok(url)
 }
@@ -969,7 +975,7 @@ pub(crate) fn invalid_response() -> Failure {
     Failure::local(CLI_CONNECTION, "The server returned an invalid response.")
 }
 
-fn invalid_url() -> Failure {
+pub(crate) fn invalid_url() -> Failure {
     Failure::local(
         CLI_USAGE,
         "Name the server by its host, such as lorebay.example.com, or one of its addresses: HTTPS, or HTTP on localhost, 127.0.0.0/8 or ::1, with no credentials, query or fragment.",

@@ -234,8 +234,6 @@ async fn broken_run_variables_stop_command_naming_variable() {
             "LOREBAY_SERVER",
         ),
         (&good, Some("http://127.0.0.1:1"), 8, "LOREBAY_SERVER"),
-        // The two variables set the wrong way round.
-        ("http://127.0.0.1.invalid", Some(&good), 8, "LOREBAY_SERVER"),
     ];
     for (credential, address, exit, variable) in cases {
         let mut command = server.cli(&["status", "--json"]);
@@ -254,6 +252,67 @@ async fn broken_run_variables_stop_command_naming_variable() {
             "{error}"
         );
         assert_no_secret(&refused, secret);
+    }
+}
+
+/// Every HTTP client reads `SSL_CERT_FILE` first, so a command that builds one exits 8, not 2.
+async fn status_without_client(server: &Server, credential: &str, address: &str) -> Output {
+    let mut command = server.cli(&["status", "--json"]);
+    command.env("LOREBAY_RUN_CREDENTIAL", credential);
+    command.env("LOREBAY_SERVER", address);
+    command.env("SSL_CERT_FILE", "missing.pem");
+    timeout(WAIT, command.output()).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn run_refuses_secret_as_server_address_before_any_client() {
+    let server = Server::signed_in().await;
+    // The length of a code or a credential's secret, in characters a host name may hold.
+    let secret = "Ab1c".repeat(11);
+    let credential = format!("{}.{secret}", "Cl1d".repeat(5));
+    let token = format!("eyJhbGci.eyJzdWIi.{secret}{secret}");
+    let mut addresses = vec![
+        format!("https://vendor.example/client.json.{secret}"),
+        format!("https://lorebay.example.com/{token}"),
+        // No address a person writes.
+        "8080".to_owned(),
+        "https:/lorebay.example.com".to_owned(),
+    ];
+    for value in [&credential, &secret, &token] {
+        let forms = ["", "https://", "/", "//"].map(|front| format!("{front}{value}"));
+        addresses.extend(forms);
+    }
+
+    for address in addresses {
+        let refused = status_without_client(&server, &credential, &address).await;
+
+        let error = assert_json_error(&refused, 2, "cli.usage");
+        let detail = error["detail"].as_str().unwrap();
+        assert!(detail.starts_with("LOREBAY_SERVER "), "{address}: {error}");
+        assert_no_secret(&refused, &secret);
+    }
+}
+
+#[tokio::test]
+async fn run_takes_server_address_as_person_writes_it() {
+    let server = Server::signed_in().await;
+
+    for address in [
+        "lorebay.example.com",
+        "https://lorebay.example.com/api/",
+        "lorebay:8443",
+        "http://localhost:1",
+        "http://[::1]:1",
+        "https://10.0.0.7",
+        "lorebay.xn--p1ai",
+    ] {
+        let passed = status_without_client(&server, "client.secret", address).await;
+
+        let error = assert_json_error(&passed, 8, "cli.connection");
+        assert_eq!(
+            error["detail"], "Could not read SSL_CERT_FILE.",
+            "{address}"
+        );
     }
 }
 

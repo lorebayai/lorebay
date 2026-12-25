@@ -57,6 +57,8 @@ pub(crate) const IDEMPOTENCY_IN_PROGRESS: &str = "idempotency.in_progress";
 pub(crate) const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
 pub(crate) const INVALID_GRANT: &str = "invalid_grant";
 pub(crate) const LOGIN_REQUIRED_EXIT: u8 = 3;
+// Shorter than a run's code or a credential's secret, 44 characters each; no top-level domain is longer.
+pub(crate) const LONGEST_ADDRESS_PART: usize = 32;
 pub(crate) const NOT_FOUND_EXIT: u8 = 4;
 pub(crate) const NOT_FOUND_GENERIC: &str = "not_found.generic";
 pub(crate) const OAUTH_SURFACE: &str = "oauth";

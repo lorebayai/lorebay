@@ -6,16 +6,18 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_types::Secret;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
+use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::agent_shell::{AgentNames, AgentShell, AgentTokenState, Source};
 use crate::commands::api_path;
 use crate::constants::{
     CLI_CONNECTION, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, GRANT_TYPE,
-    INVALID_GRANT, NAMESPACES, REFRESH_TOKEN, RESOURCE, RUN_CREDENTIAL_ENV, RUN_SERVER_ENV,
+    INVALID_GRANT, LONGEST_ADDRESS_PART, NAMESPACES, REFRESH_TOKEN, RESOURCE, RUN_CREDENTIAL_ENV,
+    RUN_SERVER_ENV,
 };
 use crate::error::{Failure, Result};
-use crate::http::{Discovery, Http, invalid_response, required_text};
+use crate::http::{Discovery, Http, invalid_response, invalid_url, required_text, written_url};
 
 /// The sign-in `LOREBAY_RUN_CREDENTIAL` holds, for a run with no browser; nothing of it is saved.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -59,15 +61,7 @@ pub(crate) fn ended() -> Failure {
 
 pub(crate) async fn sign_in(value: &OsStr) -> Result<AgentShell> {
     let (client_id, credential) = split_credential(value)?;
-    let server = env::var(RUN_SERVER_ENV)
-        .ok()
-        .filter(|server| !server.trim().is_empty())
-        .ok_or_else(|| {
-            Failure::local(
-                CLI_USAGE,
-                "Set LOREBAY_SERVER to the server's address, beside LOREBAY_RUN_CREDENTIAL.",
-            )
-        })?;
+    let server = run_server()?;
     let http = Http::new()?;
     let discovery = http.discover(&server).await.map_err(name_server)?;
     let grant = Grant::builder()
@@ -129,7 +123,56 @@ fn split_credential(value: &OsStr) -> Result<(String, Secret<String>)> {
         })
 }
 
-// Never echoes the address or its host: the two variables set the wrong way round would print the credential.
+// A secret set here by mistake would leave in a DNS or proxy request, so this runs before any client exists.
+fn run_server() -> Result<String> {
+    let server = env::var(RUN_SERVER_ENV)
+        .ok()
+        .filter(|server| !server.trim().is_empty())
+        .ok_or_else(|| {
+            Failure::local(
+                CLI_USAGE,
+                "Set LOREBAY_SERVER to the server's address, beside LOREBAY_RUN_CREDENTIAL.",
+            )
+        })?;
+    match written_url(&server) {
+        Ok(url) if is_written_address(&server, &url) => Ok(server),
+        _ => Err(name_server(invalid_url())),
+    }
+}
+
+// Stricter than `login --server`, which a person types and sees: no secret may pass for an address.
+fn is_written_address(text: &str, url: &Url) -> bool {
+    let host = match url.host() {
+        Some(Host::Domain(name)) => is_host_name(name.trim_end_matches('.')),
+        // A bare number parses as an IPv4 address that nobody wrote.
+        Some(Host::Ipv4(address)) => text.contains(&address.to_string()),
+        Some(Host::Ipv6(_)) => true,
+        None => false,
+    };
+    host && url
+        .path()
+        .split(['/', '.'])
+        .all(|part| part.len() <= LONGEST_ADDRESS_PART)
+}
+
+fn is_host_name(name: &str) -> bool {
+    let plain = name.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    // A code or a credential's secret ends the name it lands in, so the last label is checked closest.
+    let last = name.rsplit('.').next().unwrap_or_default();
+    let top_level = last.starts_with("xn--") || last.bytes().all(|byte| byte.is_ascii_alphabetic());
+    // `https:/host` and `https//host` read as a host named after the scheme.
+    plain
+        && last.len() <= LONGEST_ADDRESS_PART
+        && (top_level || !name.contains('.'))
+        && !matches!(name, "http" | "https")
+}
+
+// Never echoes the address or its host: a value that passes for an address may still be a secret.
 fn name_server(error: Failure) -> Failure {
     let body = error.body();
     match body[CODE].as_str() {
