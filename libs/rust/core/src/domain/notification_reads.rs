@@ -30,6 +30,7 @@ use crate::entity::{
     space_knowledge_version as skv, space_person as sperson, space_person_request as spr,
     space_slug as spslug, space_task as stask, space_tenant as st, space_tenant_slug as sts,
 };
+use crate::events::tombstone_read_error;
 use crate::{CallTarget, Caller, LibraryState, NamespaceIdentity, TenantError};
 
 /// Current display fact for one record referenced by an Inbox update.
@@ -632,7 +633,7 @@ async fn current_inbox_spaces(
     for chunk in scopes.chunks(TOMBSTONE_BATCH) {
         let erased = covering_tombstones(c, chunk)
             .await
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
+            .map_err(tombstone_read_error)?;
         for tombstone in erased {
             spaces.remove(&tombstone.scope.id);
         }
@@ -823,7 +824,7 @@ async fn record_tombstone_cause(
     let scope = [Scope::builder().kind(Record).id(id).build()];
     let rows = covering_tombstones(c, &scope)
         .await
-        .map_err(|e| DbErr::Custom(e.to_string()))?;
+        .map_err(tombstone_read_error)?;
     if rows.iter().any(|row| row.cause == Erasure) {
         return Ok(Some(Erasure));
     }
@@ -870,7 +871,7 @@ async fn is_tombstoned(c: &impl ConnectionTrait, kind: ScopeKind, id: Uuid) -> R
     let scope = [Scope::builder().kind(kind).id(id).build()];
     let rows = covering_tombstones(c, &scope)
         .await
-        .map_err(|e| DbErr::Custom(e.to_string()))?;
+        .map_err(tombstone_read_error)?;
     Ok(!rows.is_empty())
 }
 
@@ -1098,7 +1099,7 @@ async fn load_tombstones(
     for ch in scopes.chunks(TOMBSTONE_BATCH) {
         let rows = covering_tombstones(c, ch)
             .await
-            .map_err(|e| DbErr::Custom(e.to_string()))?;
+            .map_err(tombstone_read_error)?;
         set.extend(
             rows.into_iter()
                 .map(|r| (r.scope.kind, r.scope.id, r.cause)),

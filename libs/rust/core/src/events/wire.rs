@@ -4,30 +4,52 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
-    ColumnTrait, DatabaseTransaction, EntityTrait, PrimaryKeyTrait, QueryFilter, QuerySelect,
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::facts::READ_CHUNK;
 use super::{
     Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, REQUEST_ASKER,
-    REQUEST_ASKER_AGENT, REQUEST_WAITS_ON_AFTER, TARGET_PUBLIC_ID, keep_moment_facts,
-    keep_moment_facts_batch, target_scope_kind,
+    REQUEST_ASKER_AGENT, REQUEST_WAITS_ON_AFTER, TARGET_PUBLIC_ID, keep_moment_facts_batch,
+    target_scope_kind,
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
-use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
+use crate::domain::{require_live_tenant, role_in_space};
 use crate::entity::{
     member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
 };
-use crate::repository::MemberRepository;
+use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
-    TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
-    WriteOperation, WriteScope, read_role,
+    Caller, LibraryState, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED,
+    TASK_DECLINED, TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED,
+    TASK_REVIEW_ASKED, WriteOperation, WriteScope,
 };
+
+// Rows read once for all of a write's events. Members and roles are keyed by space, then by the
+// agent or person.
+type Members = BTreeMap<(Uuid, Uuid), (Uuid, Option<String>)>;
+type Names = BTreeMap<&'static str, BTreeMap<Uuid, String>>;
+type Roles = BTreeMap<(Uuid, Uuid), SpaceRole>;
+type Tasks = BTreeMap<Uuid, TaskRow>;
+// ID, random ID, agent, planner, person and title.
+type TaskRow = (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Uuid, String);
+// ID, file name, link title and link address.
+type FileRow = (Uuid, Option<String>, Option<String>, Option<String>);
+
+/// Where a drafted event's moment gets its names.
+enum Source<'a> {
+    // A join decision's membership event: its record's names, and nothing to complete.
+    Membership(&'a OperationWriteRecord),
+    // A record's own event, which current rows complete.
+    Record(&'a OperationWriteRecord, EventKind),
+    // A work transition's event, with the names it carries.
+    Transition(&'a BTreeMap<Uuid, FactName>),
+}
 
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
@@ -864,7 +886,7 @@ pub(crate) async fn append_write_events(
     records: &[OperationWriteRecord],
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
-    let mut transition_facts = Vec::new();
+    let mut sources = Vec::with_capacity(records.len());
     for record in records {
         let (operation, default_kind) = wire(record.operation);
         for transition in &record.work_transitions {
@@ -881,7 +903,7 @@ pub(crate) async fn append_write_events(
                 event.recipients = cancellation_recipients(&event, &transition.recipients);
             }
             request_moment(transition.kind, &mut event)?;
-            transition_facts.push((event.clone(), transition.fact_names.clone()));
+            sources.push(Source::Transition(&transition.fact_names));
             events.push(event);
         }
         let Some(kind) = record.event_kind.or(default_kind) else {
@@ -891,10 +913,7 @@ pub(crate) async fn append_write_events(
             continue;
         };
         event.metadata.extend(record.metadata.clone());
-        complete(transaction, record, kind, &mut event).await?;
-        if event.tenant_id.is_some() {
-            keep_names(transaction, &event, &record.fact_names).await?;
-        }
+        sources.push(Source::Record(record, kind));
         events.push(event.clone());
         if let Some(kind) = membership_transition(record) {
             event.id = Uuid::now_v7();
@@ -904,13 +923,57 @@ pub(crate) async fn append_write_events(
             event.metadata = serde_json::from_value(serde_json::json!({
                 "before":{"state":"pending"}, "after":{"state":record.metadata["member_state"]}
             }))?;
-            keep_names(transaction, &event, &record.fact_names).await?;
+            sources.push(Source::Membership(record));
             events.push(event);
         }
     }
-    keep_transition_names(transaction, &transition_facts).await?;
+    let names = complete_events(transaction, &mut events, &sources).await?;
+    let facts = events.iter().zip(&names);
+    let facts: Vec<_> = facts
+        .filter_map(|(event, names)| Some((event, names.as_ref()?)))
+        .collect();
+    keep_moment_facts_batch(transaction, &facts).await?;
     state.events().append(transaction, &events).await?;
     Ok(())
+}
+
+/// Completes each record's own event and returns each moment's names, reading each table once.
+async fn complete_events(
+    transaction: &DatabaseTransaction,
+    events: &mut [Event],
+    sources: &[Source<'_>],
+) -> Result<Vec<Option<BTreeMap<Uuid, FactName>>>> {
+    let tasks = load_tasks(transaction, events).await?;
+    for (event, source) in events.iter_mut().zip(sources) {
+        if let Source::Record(record, _) = source {
+            complete_task_event(&tasks, record.operation, event);
+        }
+    }
+    // A canceled task's event names its agent only from here on.
+    let members = load_agent_members(transaction, events).await?;
+    let roles = load_person_roles(transaction, events, sources).await?;
+    for (event, source) in events.iter_mut().zip(sources) {
+        if let Source::Record(record, kind) = source {
+            let rows = (&members, &roles);
+            complete(transaction, (record, *kind), event, rows).await?;
+        }
+    }
+    let found = load_names(transaction, events, &tasks).await?;
+    let rows = (&found, &members);
+    let moments = events.iter().zip(sources);
+    let names = moments.map(|(event, source)| match source {
+        Source::Record(record, _) => event
+            .tenant_id
+            .map(|_| keep_names(rows, event, &record.fact_names)),
+        Source::Membership(record) => Some(keep_names(rows, event, &record.fact_names)),
+        // A current name replaces the one a transition carries.
+        Source::Transition(carried) => {
+            let mut names = (*carried).clone();
+            keep_scope_names(rows, event, &mut names);
+            Some(names)
+        }
+    });
+    Ok(names.collect())
 }
 
 #[expect(
@@ -1115,11 +1178,10 @@ fn actor(caller: &Caller) -> Result<Actor> {
 
 async fn complete(
     transaction: &DatabaseTransaction,
-    record: &OperationWriteRecord,
-    kind: EventKind,
+    (record, kind): (&OperationWriteRecord, EventKind),
     event: &mut Event,
+    (members, roles): (&Members, &Roles),
 ) -> Result<()> {
-    complete_task_event(transaction, record.operation, event).await?;
     request_moment(kind, event)?;
     match kind {
         COMMENT_ADDED
@@ -1131,7 +1193,8 @@ async fn complete(
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
-            agent_removal_moment(transaction, record.operation, kind, event).await
+            agent_removal_moment(members, record.operation, kind, event);
+            Ok(())
         }
         MEMBER_ADDED | MEMBER_REMOVED => {
             member_moment(event, record.operation);
@@ -1142,7 +1205,10 @@ async fn complete(
         {
             reach_join_moment(transaction, event).await
         }
-        MEMBER_CHANGED => role_moment(transaction, event, record.operation).await,
+        MEMBER_CHANGED => {
+            role_moment(roles, event, record.operation);
+            Ok(())
+        }
         REQUEST_PASSED_ON => {
             if let Some(person) = event
                 .metadata
@@ -1174,12 +1240,12 @@ async fn complete(
     }
 }
 
-async fn agent_removal_moment(
-    transaction: &DatabaseTransaction,
+fn agent_removal_moment(
+    members: &Members,
     operation: WriteOperation,
     kind: EventKind,
     event: &mut Event,
-) -> Result<()> {
+) {
     let declined = kind == AGENT_DECLINED;
     let ok_admitted = kind == AGENT_OK_GIVEN
         && event.metadata.get("member_state").and_then(Value::as_str) == Some("active");
@@ -1187,16 +1253,11 @@ async fn agent_removal_moment(
         && event.metadata.get("cause").and_then(Value::as_str) == Some("agent_removed");
     if (declined || ok_admitted || direct)
         && let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-        && let Some(member) = MemberRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_agent(space, agent)
-            .await?
-        && event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id)
+        && let Some(&(account, _)) = members.get(&(space, agent))
+        && event.actor.as_ref().map(|actor| actor.person_id) != Some(account)
     {
-        event.recipients = vec![member.account_id];
+        event.recipients = vec![account];
     }
-    Ok(())
 }
 
 async fn reach_join_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
@@ -1237,28 +1298,11 @@ async fn space_archive_moment(transaction: &DatabaseTransaction, event: &mut Eve
 }
 
 // Carries the task's Base32 public ID on the event so it survives physical task deletion.
-async fn complete_task_event(
-    transaction: &DatabaseTransaction,
-    operation: WriteOperation,
-    event: &mut Event,
-) -> Result<()> {
-    let Some(record) = event
-        .refs
-        .record
-        .as_ref()
-        .filter(|record| record.kind == "task")
-    else {
-        return Ok(());
-    };
-    if let Some((random_id, agent, planner, person)) = space_task::Entity::find_by_id(record.id)
-        .select_only()
-        .column(space_task::Column::RandomId)
-        .column(space_task::Column::AgentId)
-        .column(space_task::Column::PlannerAgentId)
-        .column(space_task::Column::PersonId)
-        .into_tuple::<(Uuid, Option<Uuid>, Option<Uuid>, Uuid)>()
-        .one(transaction)
-        .await?
+fn complete_task_event(tasks: &Tasks, operation: WriteOperation, event: &mut Event) {
+    let record = event.refs.record.as_ref();
+    let record = record.filter(|record| record.kind == "task");
+    if let Some(&(_, random_id, agent, planner, person, _)) =
+        record.and_then(|record| tasks.get(&record.id))
     {
         event.metadata.insert(
             TARGET_PUBLIC_ID.to_owned(),
@@ -1277,7 +1321,6 @@ async fn complete_task_event(
             }
         }
     }
-    Ok(())
 }
 
 // The audit log keeps a deleted version's entry only when Core authorized the actor as the space's Owner.
@@ -1298,20 +1341,13 @@ async fn mark_owner_authorized(
 }
 
 // A changed member's row still exists, so its role is read after the change.
-async fn role_moment(
-    transaction: &DatabaseTransaction,
-    event: &mut Event,
-    operation: WriteOperation,
-) -> Result<()> {
-    let (Some(space_id), Some(record)) = (event.refs.space_id, &event.refs.record) else {
-        return Ok(());
+fn role_moment(roles: &Roles, event: &mut Event, operation: WriteOperation) {
+    let Some(changed) = changed_person(event) else {
+        return;
     };
-    if record.kind != PERSON {
-        return Ok(());
-    }
     // Read only to pick the recipient, and no part of the event.
     let already_viewer = event.metadata.remove(ALREADY_VIEWER).is_some();
-    match read_role(transaction, &record.id.to_string(), &space_id.to_string()).await? {
+    match roles.get(&changed) {
         Some(SpaceRole::Owner) => member_moment(event, operation),
         Some(SpaceRole::Viewer) if !already_viewer => {
             event.metadata.insert(ROLE.into(), Value::from("viewer"));
@@ -1319,7 +1355,12 @@ async fn role_moment(
         }
         _ => {}
     }
-    Ok(())
+}
+
+/// The space and person of an event about a person's membership.
+fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
+    let record = event.refs.record.as_ref()?;
+    (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
 /// Makes a person member the moment's recipient; an agent member has none.
@@ -1366,35 +1407,25 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
     Ok(())
 }
 
-/// Keeps the tenant's, space's, actor's, and non-erased target names so the moment still renders.
-async fn keep_names(
-    transaction: &DatabaseTransaction,
+/// The names a moment keeps so it still renders: its tenant's, space's, actor's and targets'.
+fn keep_names(
+    rows: (&Names, &Members),
     event: &Event,
     fact_names: &BTreeMap<Uuid, FactName>,
-) -> Result<()> {
+) -> BTreeMap<Uuid, FactName> {
     let mut names = BTreeMap::new();
-    keep_scope_names(transaction, event, &mut names).await?;
+    keep_scope_names(rows, event, &mut names);
     if let Some(outermost) = &event.refs.outermost {
-        keep_reference_name(
-            transaction,
-            outermost,
-            reference_scopes(event, outermost, None),
-            &mut names,
-        )
-        .await?;
+        let scopes = reference_scopes(event, outermost, None);
+        keep_reference_name(rows.0, outermost, scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
     let notice = [KNOWLEDGE_APPROVED.name, KNOWLEDGE_OUT_OF_DATE.name];
     if let Some(record) = &event.refs.record
         && !notice.contains(&event.kind.as_str())
     {
-        keep_reference_name(
-            transaction,
-            record,
-            reference_scopes(event, record, event.refs.outermost.as_ref()),
-            &mut names,
-        )
-        .await?;
+        let scopes = reference_scopes(event, record, event.refs.outermost.as_ref());
+        keep_reference_name(rows.0, record, scopes, &mut names);
     }
     for (id, name) in fact_names {
         let kept = names.entry(*id).or_insert_with(|| name.clone());
@@ -1403,22 +1434,12 @@ async fn keep_names(
             .sort_unstable_by_key(|scope| (scope.kind.as_str(), scope.id));
         kept.scopes.dedup();
     }
-    keep_moment_facts(transaction, event, &names).await?;
-    Ok(())
+    names
 }
 
-async fn keep_scope_names(
-    transaction: &DatabaseTransaction,
-    event: &Event,
-    names: &mut BTreeMap<Uuid, FactName>,
-) -> Result<()> {
+fn keep_scope_names(rows: (&Names, &Members), event: &Event, names: &mut BTreeMap<Uuid, FactName>) {
     if let Some(tenant_id) = event.tenant_id
-        && let Some(name) = space_tenant::Entity::find_by_id(tenant_id)
-            .select_only()
-            .column(space_tenant::Column::Name)
-            .into_tuple::<String>()
-            .one(transaction)
-            .await?
+        && let Some(name) = find_name(rows.0, "tenant", tenant_id)
     {
         names.insert(
             tenant_id,
@@ -1429,12 +1450,7 @@ async fn keep_scope_names(
         );
     }
     if let Some(space_id) = event.refs.space_id
-        && let Some(name) = space::Entity::find_by_id(space_id)
-            .select_only()
-            .column(space::Column::Name)
-            .into_tuple::<String>()
-            .one(transaction)
-            .await?
+        && let Some(name) = find_name(rows.0, "space", space_id)
     {
         names.insert(
             space_id,
@@ -1447,21 +1463,16 @@ async fn keep_scope_names(
             },
         );
     }
-    keep_actor_names(transaction, event, names).await
+    keep_actor_names(rows, event, names);
 }
 
-async fn keep_actor_names(
-    transaction: &DatabaseTransaction,
+fn keep_actor_names(
+    (found, members): (&Names, &Members),
     event: &Event,
     names: &mut BTreeMap<Uuid, FactName>,
-) -> Result<()> {
+) {
     if let Some(actor) = &event.actor
-        && let Some(name) = space_person::Entity::find_by_id(actor.person_id)
-            .select_only()
-            .column(space_person::Column::Name)
-            .into_tuple::<String>()
-            .one(transaction)
-            .await?
+        && let Some(name) = find_name(found, "person", actor.person_id)
     {
         names.insert(
             actor.person_id,
@@ -1475,17 +1486,12 @@ async fn keep_actor_names(
         );
     }
     if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-        && let Some(member) = MemberRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_agent(space, agent)
-            .await?
-        && let Some(name) = member.agent_name
+        && let Some((_, Some(name))) = members.get(&(space, agent))
     {
         names.insert(
             agent,
             FactName {
-                name,
+                name: name.clone(),
                 scopes: vec![
                     Scope {
                         kind: ScopeKind::Space,
@@ -1499,7 +1505,6 @@ async fn keep_actor_names(
             },
         );
     }
-    Ok(())
 }
 
 fn reference_scopes(
@@ -1537,89 +1542,19 @@ fn reference_scopes(
     }
 }
 
-async fn keep_reference_name(
-    transaction: &DatabaseTransaction,
+fn keep_reference_name(
+    found: &Names,
     reference: &super::RecordRef,
     scopes: Vec<Scope>,
     names: &mut BTreeMap<Uuid, FactName>,
-) -> Result<()> {
-    let resolved = match reference.kind.as_str() {
-        "task" => {
-            find_column::<space_task::Entity>(transaction, reference.id, space_task::Column::Title)
-                .await?
-        }
-        "file" => file_name(transaction, reference.id).await?,
-        "knowledge" => knowledge_name(transaction, reference.id).await?,
-        "person" => {
-            find_column::<space_person::Entity>(
-                transaction,
-                reference.id,
-                space_person::Column::Name,
-            )
-            .await?
-        }
-        "space" => {
-            find_column::<space::Entity>(transaction, reference.id, space::Column::Name).await?
-        }
-        "tenant" => {
-            find_column::<space_tenant::Entity>(
-                transaction,
-                reference.id,
-                space_tenant::Column::Name,
-            )
-            .await?
-        }
-        _ => None,
-    };
-    if let Some(name) = resolved {
+) {
+    if let Some(name) = find_name(found, &reference.kind, reference.id) {
         names.insert(reference.id, FactName { name, scopes });
     }
-    Ok(())
 }
 
-async fn find_column<E: EntityTrait>(
-    transaction: &DatabaseTransaction,
-    id: Uuid,
-    column: E::Column,
-) -> Result<Option<String>>
-where
-    <E::PrimaryKey as PrimaryKeyTrait>::ValueType: From<Uuid>,
-{
-    Ok(E::find_by_id(id)
-        .select_only()
-        .column(column)
-        .into_tuple::<String>()
-        .one(transaction)
-        .await?)
-}
-
-async fn file_name(transaction: &DatabaseTransaction, id: Uuid) -> Result<Option<String>> {
-    let row = space_agent_file::Entity::find_by_id(id)
-        .select_only()
-        .columns([
-            space_agent_file::Column::FileName,
-            space_agent_file::Column::LinkTitle,
-            space_agent_file::Column::LinkAddress,
-        ])
-        .into_tuple::<(Option<String>, Option<String>, Option<String>)>()
-        .one(transaction)
-        .await?;
-    Ok(row.and_then(|(file_name, link_title, link_address)| {
-        file_name.or(link_title).or(link_address)
-    }))
-}
-
-async fn knowledge_name(transaction: &DatabaseTransaction, id: Uuid) -> Result<Option<String>> {
-    let row = space_knowledge::Entity::find_by_id(id)
-        .select_only()
-        .columns([
-            space_knowledge::Column::Path,
-            space_knowledge::Column::DisplayName,
-        ])
-        .into_tuple::<(String, Option<String>)>()
-        .one(transaction)
-        .await?;
-    Ok(row.map(|(path, display_name)| display_name_or_derived(&path, display_name.as_deref())))
+fn find_name(names: &Names, kind: &str, id: Uuid) -> Option<String> {
+    names.get(kind)?.get(&id).cloned()
 }
 
 fn agent_subject(event: &Event) -> Option<Uuid> {
@@ -1715,156 +1650,182 @@ fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     Ok(())
 }
 
-async fn keep_transition_names(
-    transaction: &DatabaseTransaction,
-    facts: &[(Event, BTreeMap<Uuid, FactName>)],
-) -> Result<()> {
-    if facts.is_empty() {
-        return Ok(());
-    }
-    let names = transition_scope_names(transaction, facts).await?;
-    let agents = transition_agent_names(transaction, facts).await?;
-    let mut kept = Vec::new();
-    for (event, carried) in facts {
-        let mut selected = carried.clone();
-        for id in [
-            event.tenant_id,
-            event.refs.space_id,
-            event.actor.as_ref().map(|actor| actor.person_id),
-        ]
-        .into_iter()
+async fn load_tasks(transaction: &DatabaseTransaction, events: &[Event]) -> Result<Tasks> {
+    let ids = events
+        .iter()
+        .flat_map(|event| [&event.refs.outermost, &event.refs.record])
         .flatten()
-        {
-            if let Some(name) = names.get(&id) {
-                selected.insert(id, name.clone());
-            }
-        }
-        if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-            && let Some(name) = agents.get(&(space, agent))
-        {
-            selected.insert(
-                agent,
-                FactName {
-                    name: name.clone(),
-                    scopes: vec![
-                        Scope {
-                            kind: ScopeKind::Space,
-                            id: space,
-                        },
-                        Scope {
-                            kind: ScopeKind::Record,
-                            id: agent,
-                        },
-                    ],
-                },
-            );
-        }
-        kept.push((event, selected));
-    }
-    keep_moment_facts_batch(
-        transaction,
-        &kept
-            .iter()
-            .map(|(event, names)| (*event, names))
-            .collect::<Vec<_>>(),
-    )
-    .await?;
-    Ok(())
+        .filter(|target| target.kind == "task")
+        .map(|target| target.id)
+        .collect();
+    use space_task::Column as Task;
+    let columns = [
+        Task::Id,
+        Task::RandomId,
+        Task::AgentId,
+        Task::PlannerAgentId,
+        Task::PersonId,
+        Task::Title,
+    ];
+    let rows: Vec<TaskRow> =
+        find_rows::<space_task::Entity, _, 6>(transaction, Some(&ids), columns).await?;
+    Ok(rows.into_iter().map(|row| (row.0, row)).collect())
 }
 
-async fn transition_scope_names(
+/// The names of everything the events point at, by reference kind.
+async fn load_names(
     transaction: &DatabaseTransaction,
-    facts: &[(Event, BTreeMap<Uuid, FactName>)],
-) -> Result<BTreeMap<Uuid, FactName>> {
-    let tenants = facts
-        .iter()
-        .filter_map(|(event, _)| event.tenant_id)
-        .collect::<BTreeSet<_>>();
-    let spaces = facts
-        .iter()
-        .filter_map(|(event, _)| event.refs.space_id)
-        .collect::<BTreeSet<_>>();
-    let people = facts
-        .iter()
-        .filter_map(|(event, _)| event.actor.as_ref().map(|actor| actor.person_id))
-        .collect::<BTreeSet<_>>();
-    let tenants = find_names::<space_tenant::Entity>(
+    events: &[Event],
+    tasks: &Tasks,
+) -> Result<Names> {
+    let mut ids = BTreeMap::<&str, BTreeSet<Uuid>>::new();
+    for event in events {
+        let actor = event.actor.as_ref().map(|actor| actor.person_id);
+        let scopes = [
+            ("tenant", event.tenant_id),
+            ("space", event.refs.space_id),
+            ("person", actor),
+        ];
+        let targets = [&event.refs.outermost, &event.refs.record];
+        let targets = targets.into_iter().flatten();
+        let targets = targets.map(|target| (target.kind.as_str(), Some(target.id)));
+        for (kind, id) in scopes.into_iter().chain(targets) {
+            ids.entry(kind).or_default().extend(id);
+        }
+    }
+    let tenants: Vec<(Uuid, String)> = find_rows::<space_tenant::Entity, _, 2>(
         transaction,
-        tenants,
+        ids.get("tenant"),
         [space_tenant::Column::Id, space_tenant::Column::Name],
     )
     .await?;
-    let spaces = find_names::<space::Entity>(
+    let spaces: Vec<(Uuid, String)> = find_rows::<space::Entity, _, 2>(
         transaction,
-        spaces,
+        ids.get("space"),
         [space::Column::Id, space::Column::Name],
     )
     .await?;
-    let people = find_names::<space_person::Entity>(
+    let people: Vec<(Uuid, String)> = find_rows::<space_person::Entity, _, 2>(
         transaction,
-        people,
+        ids.get("person"),
         [space_person::Column::Id, space_person::Column::Name],
     )
     .await?;
-    let mut names = BTreeMap::new();
-    for (kind, rows) in [
-        (ScopeKind::Tenant, tenants),
-        (ScopeKind::Space, spaces),
-        (ScopeKind::Record, people),
-    ] {
-        for (id, name) in rows {
-            let scopes = if kind == ScopeKind::Tenant {
-                Vec::new()
-            } else {
-                vec![Scope { kind, id }]
-            };
-            names.insert(id, FactName { name, scopes });
+    use space_agent_file::Column as File;
+    let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
+    let files: Vec<FileRow> =
+        find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
+    use space_knowledge::Column as Entry;
+    let columns = [Entry::Id, Entry::Path, Entry::DisplayName];
+    let entries: Vec<(Uuid, String, Option<String>)> =
+        find_rows::<space_knowledge::Entity, _, 3>(transaction, ids.get("knowledge"), columns)
+            .await?;
+    let files = files
+        .into_iter()
+        .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
+    let entries = entries.into_iter().map(|(id, path, display_name)| {
+        (id, display_name_or_derived(&path, display_name.as_deref()))
+    });
+    let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
+    Ok(BTreeMap::from([
+        ("file", files.collect()),
+        ("knowledge", entries.collect()),
+        ("person", people.into_iter().collect()),
+        ("space", spaces.into_iter().collect()),
+        ("task", tasks.collect()),
+        ("tenant", tenants.into_iter().collect()),
+    ]))
+}
+
+/// The members of the agents the events name, in the spaces they name.
+async fn load_agent_members(
+    transaction: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<Members> {
+    let pairs: BTreeSet<_> = events
+        .iter()
+        .filter_map(|event| Some((event.refs.space_id?, agent_subject(event)?)))
+        .collect();
+    let mut members = Members::new();
+    for chunk in Vec::from_iter(pairs).chunks(READ_CHUNK) {
+        use member::Column as Member;
+        let rows = member::Entity::find()
+            .select_only()
+            .columns([
+                Member::SpaceId,
+                Member::AgentId,
+                Member::AccountId,
+                Member::AgentName,
+            ])
+            .filter(Member::SpaceId.is_in(chunk.iter().map(|pair| pair.0)))
+            .filter(Member::AgentId.is_in(chunk.iter().map(|pair| pair.1)))
+            .into_tuple::<(Uuid, Uuid, Uuid, Option<String>)>()
+            .all(transaction)
+            .await?;
+        let rows = rows.into_iter();
+        members.extend(rows.map(|(space, agent, account, name)| ((space, agent), (account, name))));
+    }
+    Ok(members)
+}
+
+/// Each changed person's role in the space after the change, as `read_role` answers it.
+async fn load_person_roles(
+    transaction: &DatabaseTransaction,
+    events: &[Event],
+    sources: &[Source<'_>],
+) -> Result<Roles> {
+    let changed: BTreeSet<_> = events
+        .iter()
+        .zip(sources)
+        .filter(|(_, source)| matches!(source, Source::Record(_, MEMBER_CHANGED)))
+        .filter(|(event, _)| event.metadata.get("reach") != Some(&Value::Bool(true)))
+        .filter_map(|(event, _)| changed_person(event))
+        .collect();
+    let mut roles = Roles::new();
+    for chunk in Vec::from_iter(changed).chunks(READ_CHUNK) {
+        let spaces = SpaceRepository::builder()
+            .connection(transaction)
+            .build()
+            .live_by_ids(chunk.iter().map(|pair| pair.0.to_string()).collect())
+            .await?;
+        for tenant in BTreeSet::from_iter(spaces.iter().map(|space| space.tenant_id)) {
+            require_live_tenant(transaction, &tenant.to_string())
+                .await
+                .map_err(SpaceAccessError::from)?;
+        }
+        let rows = member::Entity::find()
+            .filter(member::Column::SpaceId.is_in(spaces.iter().map(|space| space.id)))
+            .filter(member::Column::AccountId.is_in(chunk.iter().map(|pair| pair.1)))
+            .filter(member::Column::AgentId.is_null())
+            .filter(member::Column::State.eq("active"))
+            .all(transaction)
+            .await?;
+        for row in rows {
+            let role = SpaceRole::try_from(row.role.as_str())
+                .map_err(|error| DbErr::Type(error.to_string()))?;
+            roles.insert((row.space_id, row.account_id), role);
         }
     }
-    Ok(names)
+    Ok(roles)
 }
 
-async fn transition_agent_names(
+/// The rows of these IDs, with one read for every `READ_CHUNK` of them; the first column is the ID.
+async fn find_rows<E: EntityTrait, R: TryGetableMany, const N: usize>(
     transaction: &DatabaseTransaction,
-    facts: &[(Event, BTreeMap<Uuid, FactName>)],
-) -> Result<BTreeMap<(Uuid, Uuid), String>> {
-    let spaces = facts
-        .iter()
-        .filter_map(|(event, _)| event.refs.space_id)
-        .collect::<BTreeSet<_>>();
-    let agents = facts
-        .iter()
-        .filter_map(|(event, _)| agent_subject(event))
-        .collect::<BTreeSet<_>>();
-    Ok(member::Entity::find()
-        .select_only()
-        .columns([
-            member::Column::SpaceId,
-            member::Column::AgentId,
-            member::Column::AgentName,
-        ])
-        .filter(member::Column::SpaceId.is_in(spaces))
-        .filter(member::Column::AgentId.is_in(agents))
-        .into_tuple::<(Uuid, Uuid, Option<String>)>()
-        .all(transaction)
-        .await?
-        .into_iter()
-        .filter_map(|(space, agent, name)| Some(((space, agent), name?)))
-        .collect())
-}
-
-async fn find_names<E: EntityTrait>(
-    transaction: &DatabaseTransaction,
-    ids: BTreeSet<Uuid>,
-    [id, name]: [E::Column; 2],
-) -> Result<Vec<(Uuid, String)>> {
-    Ok(E::find()
-        .filter(id.is_in(ids))
-        .select_only()
-        .columns([id, name])
-        .into_tuple()
-        .all(transaction)
-        .await?)
+    ids: Option<&BTreeSet<Uuid>>,
+    columns: [E::Column; N],
+) -> Result<Vec<R>> {
+    let ids: Vec<Uuid> = ids.into_iter().flatten().copied().collect();
+    let mut rows = Vec::new();
+    for chunk in ids.chunks(READ_CHUNK) {
+        let found = E::find()
+            .select_only()
+            .columns(columns)
+            .filter(columns[0].is_in(chunk.iter().copied()))
+            .into_tuple::<R>();
+        rows.extend(found.all(transaction).await?);
+    }
+    Ok(rows)
 }
 
 fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {

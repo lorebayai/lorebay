@@ -59,6 +59,7 @@ mod recipients;
 mod registration;
 mod retention_publication;
 mod wake;
+mod writer;
 mod writer_parity;
 
 #[tokio::test]
