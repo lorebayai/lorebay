@@ -6,15 +6,16 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
     ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, Entitlements,
-    EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
-    PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval, RequestDecline,
-    RequestNotificationRead, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
-    SpaceVisibility, StorageOrigin, StoreAsk, TenantKind, WriteAsk, WriteOperation, WriteSubject,
-    agent_join_code, approve_request_in_namespace, archive_space, ask_approval,
-    ask_control_operation, change_agent_member_role, change_space, create_space, decline_request,
-    end_agent_work, list_arrivals, list_person_requests, read_person_request_by_id, read_space,
-    remove_agent, remove_space_member,
+    EntitlementsCapabilities, Event, FreedBytes, HostReason, LibraryState, Limit, LimitSubject,
+    NewSpace, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, Preview, Refusal, RefusalKind, RemovalConfirmation, RequestApproval,
+    RequestDecline, RequestNotificationRead, SpaceChanges, SpaceError, SpaceHoldScope,
+    SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin, StoreAsk, TenantKind, WriteAsk,
+    WriteOperation, WriteSubject, agent_join_code, approve_host_request,
+    approve_request_in_namespace, archive_space, ask_approval, ask_control_operation,
+    change_agent_member_role, change_space, create_space, decline_request, end_agent_work,
+    list_arrivals, list_person_requests, read_person_request_by_id, read_space, remove_agent,
+    remove_space_member,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
@@ -188,6 +189,37 @@ async fn rotates_code(fixture: &Fixture) -> anyhow::Result<()> {
         serde_json::to_string(&arrivals)?
     );
     assert!(!told.contains(&after), "{told}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_host_request_is_refused_for_a_control_approval() {
+    with_postgres(async |fixture| server_refuses_change(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| server_refuses_change(fixture).await.unwrap()).await;
+}
+
+async fn server_refuses_change(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
+    let asked = Uuid::parse_str(&id)?;
+    let tenant = &fixture.person.tenant_id;
+
+    let refused = fixture
+        .state
+        .run_retrying_write(async |write| {
+            let reason = HostReason {
+                code: "plan_covers",
+                words: "Acme covers it.".into(),
+            };
+            approve_host_request(write, tenant, asked, reason).await
+        })
+        .await;
+
+    assert_eq!(refused.unwrap_err().code(), "validation.failed");
+    let after = request(fixture, &id).await?;
+    assert_eq!(after.details.status, PersonRequestStatus::Pending);
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.name, "Team");
     Ok(())
 }
 

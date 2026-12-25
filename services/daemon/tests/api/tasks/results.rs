@@ -8,14 +8,15 @@ use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, call, call_error, create_space,
+    Server, assert_problem, authorize_for, call, call_error, create_space, demote_space_owners,
     list_page, login, millis, namespace_path, namespace_space_path, request, task_key, with_millis,
     without_marks,
 };
 use crate::space_members;
 
 use super::helpers::{
-    SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
+    SPACE, append, assert_task_space, checkpoint_request, create, read, setup, space_member,
+    tasks_path,
 };
 use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
@@ -703,9 +704,7 @@ async fn review_task_web_api_flow() {
     assert_result_request_and_to_review_ordering(&server, (&alice, &bob, &carol), &harbor).await;
     assert_review_refusals(&server, (&alice, &bob, &dave), (&harbor, &scout)).await;
     assert_fallback_no_reviewer_and_withdraw(&server, (&alice, &bob, &carol), &harbor).await;
-    let restarted =
-        assert_review_task_ownerless_no_reviewer_replay(server, &alice, &dave, &harbor).await;
-    restarted.stop().await;
+    server.stop().await;
 }
 
 async fn assert_unreviewed_direct_and_planned(server: &Server, alice: &Value, harbor: &Value) {
@@ -1001,85 +1000,6 @@ async fn assert_fallback_no_reviewer_and_withdraw(
     assert_result_withdraw_refused(server, alice, harbor).await;
 }
 
-async fn assert_review_task_ownerless_no_reviewer_replay(
-    server: Server,
-    alice: &Value,
-    dave: &Value,
-    harbor: &Value,
-) -> Server {
-    let (dave_tasks, key) = setup_dave_ownerless_task(&server, alice, dave, harbor).await;
-    let directory = server.stop().await;
-    let users = [
-        ("alice", TEST_PASSWORD),
-        ("bob", TEST_PASSWORD),
-        ("carol", TEST_PASSWORD),
-    ];
-    let restarted = Server::restart_with_users(directory, &users).await;
-    let alice_re = login(&restarted, "alice").await;
-    let (replayed, _) = idempotency::replay(
-        &restarted,
-        &alice_re,
-        (Method::POST, &format!("{dave_tasks}/{key}/review")),
-        (json!({"reviewer": "alice"}), None),
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(replayed["review"], "unreviewed");
-    assert_eq!(replayed["review_words"], "No reviewer yet");
-    assert_eq!(
-        replayed["review_reason"],
-        "No reviewer besides alice · ask an owner or admin of Dave Space"
-    );
-    assert!(replayed["request"].is_null());
-    let readback = request(
-        &restarted,
-        &alice_re,
-        Method::GET,
-        &format!("{dave_tasks}/{key}"),
-        Value::Null,
-    )
-    .await
-    .json::<Value>()
-    .await
-    .unwrap();
-    assert_eq!(readback["review_words"], "No reviewer yet");
-    restarted
-}
-
-async fn setup_dave_ownerless_task(
-    server: &Server,
-    alice: &Value,
-    dave: &Value,
-    harbor: &Value,
-) -> (String, String) {
-    let dave_space = create_space(server, dave, "Dave Space").await;
-    let dave_slug = dave_space["slug"].as_str().unwrap().to_owned();
-    let dave_id = dave_space["id"].as_str().unwrap().to_owned();
-    let add = request(
-        server,
-        dave,
-        Method::POST,
-        &format!("{}/members", namespace_space_path(&dave_slug)),
-        json!({"person": "alice", "role": "contributor"}),
-    )
-    .await;
-    assert_eq!(add.status(), StatusCode::CREATED);
-    join_agent_in_space(server, alice, harbor, &dave_id, "Harbor").await;
-    let ownerless = create(server, harbor, &dave_slug, "Ownerless review").await;
-    let key = ownerless["key"].as_str().unwrap().to_owned();
-    let dave_tasks = format!("{}/tasks", namespace_space_path(&dave_slug));
-    let finished = request(
-        server,
-        harbor,
-        Method::POST,
-        &format!("{dave_tasks}/{key}/finish"),
-        json!({"state": "done", "result": {"headline": "Ownerless done"}}),
-    )
-    .await;
-    assert_eq!(finished.status(), StatusCode::OK);
-    (dave_tasks, key)
-}
-
 async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value, harbor: &Value) {
     let solo = create_space(server, alice, "Solo").await;
     let solo_slug = solo["slug"].as_str().unwrap();
@@ -1127,6 +1047,46 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     .await
     .unwrap();
     assert_eq!(readback["review_words"], "No reviewer yet");
+    assert_named_reviewer_finds_no_reviewer(server, alice, harbor, &solo).await;
+}
+
+/// Naming the task's own person asks another lead, and there is none.
+async fn assert_named_reviewer_finds_no_reviewer(
+    server: &Server,
+    alice: &Value,
+    harbor: &Value,
+    solo: &Value,
+) {
+    let slug = solo["slug"].as_str().unwrap();
+    let task = create(server, harbor, slug, "Reviewed later").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/tasks/{key}", namespace_space_path(slug));
+    let done = json!({"state": "done", "result": {"headline": "Solo done"}});
+    let finished = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!("{path}/finish"),
+        done,
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    demote_space_owners(server, solo["id"].as_str().unwrap()).await;
+    let (replayed, _) = idempotency::replay(
+        server,
+        alice,
+        (Method::POST, &format!("{path}/review")),
+        (json!({"reviewer": "alice"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replayed["review"], "unreviewed");
+    assert_eq!(replayed["review_words"], "No reviewer yet");
+    assert_eq!(
+        replayed["review_reason"],
+        "No reviewer besides alice · ask an owner or admin of Solo"
+    );
+    assert!(replayed["request"].is_null());
 }
 
 async fn assert_result_withdraw_refused(server: &Server, alice: &Value, harbor: &Value) {
@@ -2612,4 +2572,57 @@ async fn assert_two_attempt_structured_sections(
     assert_eq!(v1["result"]["next"], "Add second citation if returned");
     assert_eq!(v1["result"]["confidence"]["level"], "medium");
     assert_eq!(v1["result"]["empty_sections"], json!([]));
+}
+
+#[tokio::test]
+async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Checkpoint result route").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/{key}", tasks_path());
+    let outline = format!("{path}/outline");
+    let saved = read_settled_outline(&server, &person, &outline).await;
+
+    let response = checkpoint_request(&server, &agent, SPACE, key, "Plan").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    assert!(first["checkpoint"].get("result").is_none());
+    assert_eq!(
+        first["lacks"],
+        json!([
+            {"section": "headline", "name": "Headline"},
+            {"section": "deliverables", "name": "Deliverables"},
+            {"section": "decisions", "name": "Decisions"},
+            {"section": "verified", "name": "Verified"},
+            {"section": "open", "name": "Open"},
+            {"section": "next", "name": "Next"},
+            {"section": "confidence", "name": "Confidence"}
+        ])
+    );
+
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/checkpoints"),
+        json!({"headline": "Step 1", "result": {"headline": "Draft from checkpoint"}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second: Value = response.json().await.unwrap();
+    assert_eq!(
+        second["checkpoint"]["result"]["result"]["headline"],
+        "Draft from checkpoint"
+    );
+    assert_eq!(second["lacks"].as_array().unwrap().len(), 6);
+
+    wait_for_outline_changes(
+        &server,
+        &person,
+        (&outline, saved["revision"].as_str().unwrap()),
+        "checkpoint draft refresh",
+        |page| page["header"]["draft"]["headline"] == "Draft from checkpoint",
+    )
+    .await;
+    server.stop().await;
 }

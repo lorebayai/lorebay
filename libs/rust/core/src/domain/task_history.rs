@@ -3,9 +3,11 @@ use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::task_marks::{add_agent_marks, checkpoint_slot};
+use super::task_results::checkpoint_results;
 use super::tasks::{checkpoint_page, named_checkpoint, readable_task, task_in_space};
 use super::{Checkpoint, PageOptions, PageSizeError, TaskError, TaskTarget};
 use crate::entity::space_task;
@@ -112,7 +114,14 @@ async fn history_page(
         .cursor(page.cursor()?.map(str::to_owned))
         .build();
     let count = u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?;
-    let page = checkpoint_page(transaction, caller, task, options).await?;
+    let mut page = checkpoint_page(transaction, caller, task, options).await?;
+    let refs: Vec<&Checkpoint> = page.items.iter().collect();
+    let mut snapshots = checkpoint_results(transaction, caller, task, &refs, None).await?;
+    for item in &mut page.items {
+        if let Ok(id) = Uuid::parse_str(&item.id) {
+            item.result = snapshots.remove(&id);
+        }
+    }
     Ok(TaskHistory {
         items: page.items,
         count,

@@ -16,9 +16,14 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
         !config.org.bootstrap || !config.server_admins.is_empty(),
         "This Lorebay server needs at least one Server admin in its configuration."
     );
-    let consumer = Arc::new(account_stop::AccountStopConsumer::default());
+    let reach = config.reach;
+    let consumer = Arc::new(people_consumer::PeopleConsumer::new(reach));
     let bound_consumer = Arc::clone(&consumer);
-    let mut builder = Server::builder(config.clone())
+    let entitlements = entitlements::DaemonEntitlements {
+        server_admins: config.server_admins.clone(),
+        unlimited: Unlimited::new(AuditLog::from(config.audit)),
+    };
+    let builder = Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
         // lorebayd sends every page through the web process, so without one it shows none.
@@ -26,12 +31,11 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
         .migrations(HostMigrations::of::<migration::Migrator>())
         .on_change(vec![consumer])
         .on_library(move |library| bound_consumer.bind(library))
-        .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts));
-    if config.users_file.is_none() {
-        builder = builder.entitlements(Arc::new(entitlements::DaemonEntitlements(Unlimited::new(
-            AuditLog::from(config.audit),
-        ))));
-    }
+        .on_accounts(move |auth| {
+            Box::pin(async move { person_grants::set_all_person_grants(&auth, reach).await })
+        })
+        .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts))
+        .entitlements(Arc::new(entitlements));
     builder
         .run()
         .await
@@ -68,7 +72,6 @@ fn earlier_schema_message(config: &ServerConfig) -> String {
     )
 }
 
-mod account_stop;
 mod accounts;
 mod entitlements;
 #[expect(
@@ -77,4 +80,6 @@ mod entitlements;
 )]
 mod entity;
 mod migration;
+mod people_consumer;
+mod person_grants;
 mod repository;

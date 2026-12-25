@@ -798,3 +798,39 @@ async fn finish_task_resolves_non_latin_quote_across_line_flush_boundary() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn add_checkpoint_resolves_passage_from_file_and_quote() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Checkpoint quote passage").await;
+    let content = "<!--note-->\r\nUsers: 25\r\nTeams: 3\n";
+    let file = upload_deliverable(&server, &agent, &task, ("requested", "faq.md", content)).await;
+    let added = call(
+        &server,
+        &agent,
+        "add_checkpoint",
+        json!({
+            "task_id": task["task_id"],
+            "headline": "Checked faq",
+            "result": {
+                "headline": "Quote resolved",
+                "open": [{
+                    "kind": "note",
+                    "text": "Check the user count",
+                    "passage": {"file": file["id"], "quote": "Users: 25"}
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        added["checkpoint"]["result"]["result"]["open"][0]["passage"],
+        json!({
+            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "version": 1,
+            "lines": {"start": 2, "end": 2},
+            "quote": "Users: 25"
+        })
+    );
+    server.stop().await;
+}

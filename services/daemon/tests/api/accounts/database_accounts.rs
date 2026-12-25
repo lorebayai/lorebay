@@ -59,6 +59,8 @@ async fn assert_database_account_removal_preview() {
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
         config.as_object_mut().unwrap().remove("users_file");
+        // A configured Server admin can't be removed, and this removes alice.
+        config["server_admins"] = json!([{"name": "Dana", "username": "dana"}]);
     })
     .await;
     let response = server.json(Method::DELETE, &path, json!({}), bearer).await;

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
+use lorebay_messages::{Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
@@ -13,9 +14,8 @@ use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::{request_name, withdrawal_reason};
 use super::request_ask::{clean_text, invalid};
 use super::request_decide::{
-    HoldAction, admit_unblocked_members, close_sibling_join_requests, event_parts,
-    lock_attached_join_spaces, lock_request_in_tenant, open_request_spaces,
-    recheck_attached_join_spaces, settle_or_take_back,
+    HoldAction, close_sibling_join_requests, event_parts, lock_attached_join_spaces,
+    lock_request_in_tenant, open_request_spaces, recheck_attached_join_spaces, settle_or_take_back,
 };
 use super::request_routing::lock_held_void_entries;
 use super::space_access::{READ_ROLES, check_active_person, check_space_membership, tenant_space};
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::entity::{space_knowledge_proposal as proposal, space_person_request as request};
 use crate::events::{REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_WITHDRAWN};
+use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
@@ -38,10 +39,50 @@ use crate::{
     TextSanitizer, Write, WriteOperation,
 };
 
+/// The member-removed cause of a join a Host held until its request was withdrawn.
+pub(super) const JOIN_WITHDRAWN_CAUSE: &str = "join_withdrawn";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostReason {
     pub code: &'static str,
     pub words: String,
+}
+
+/// What a server does to a Host kind's request.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum HostDecision {
+    Approval,
+    Withdrawal,
+}
+
+impl HostDecision {
+    fn check(self, row: &request::Model) -> Result<(), PersonRequestError> {
+        match self {
+            Self::Approval if !row.opened_for_join => {
+                let detail = message!(messages, "core-request-not-held-join").english();
+                Err(invalid("request", &detail))
+            }
+            Self::Withdrawal if row.host_kind.is_none() => Err(invalid(
+                "request",
+                "Host withdrawal applies only to host request kinds.",
+            )),
+            Self::Approval | Self::Withdrawal => Ok(()),
+        }
+    }
+
+    fn location(self) -> &'static str {
+        match self {
+            Self::Approval => "host approval",
+            Self::Withdrawal => "host withdrawal",
+        }
+    }
+
+    fn operation(self) -> WriteOperation {
+        match self {
+            Self::Approval => WriteOperation::ApproveRequest,
+            Self::Withdrawal => WriteOperation::WithdrawRequest,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,13 +91,15 @@ pub enum PersonRequestTarget<'a> {
     Space { space: &'a str, request: &'a str },
 }
 
+/// Withdraws a Host kind's request and ends any join it holds: the agent is not admitted.
 pub async fn withdraw_host_request(
     write: &mut Write<'_>,
     tenant: &str,
     request: Uuid,
     reason: HostReason,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let (words, mut row) = prepare_host_withdrawal(write, tenant, request, &reason).await?;
+    let decision = HostDecision::Withdrawal;
+    let (words, mut row) = prepare_host_decision(write, tenant, request, &reason, decision).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     if row.status == "pending" {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
@@ -97,13 +140,14 @@ pub async fn withdraw_host_request(
     .await
 }
 
-async fn prepare_host_withdrawal(
+pub(super) async fn prepare_host_decision(
     write: &mut Write<'_>,
     tenant: &str,
     request: Uuid,
     reason: &HostReason,
+    decision: HostDecision,
 ) -> Result<(String, request::Model), PersonRequestError> {
-    write.begin_server_operation_as(WriteOperation::WithdrawRequest)?;
+    write.begin_server_operation_as(decision.operation())?;
     if !valid_host_reason_code(reason.code) {
         return Err(invalid(
             "code",
@@ -115,7 +159,7 @@ async fn prepare_host_withdrawal(
     clean_text(
         &mut sanitizer,
         &mut words,
-        "host withdrawal",
+        decision.location(),
         "words",
         PERSON_REQUEST_REASON_MAX_CHARACTERS,
     )?;
@@ -128,12 +172,7 @@ async fn prepare_host_withdrawal(
         .read_in_tenant(tenant, &request.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if observed.host_kind.is_none() {
-        return Err(invalid(
-            "request",
-            "Host withdrawal applies only to host request kinds.",
-        ));
-    }
+    decision.check(&observed)?;
     if let Some(space_id) = observed.space_id {
         MemberRepository::builder()
             .connection(write.transaction())
@@ -193,7 +232,38 @@ async fn apply_host_withdrawal(
     if attached_members.is_empty() {
         queue_withdrawal(write, &row, fixed_now);
     }
-    admit_unblocked_members(write, tenant, &attached_members).await
+    end_withdrawn_joins(write, (tenant, None), row.id, &attached_members, now).await
+}
+
+/// Ends the pending joins a withdrawn Host request held, and closes each one's lead request.
+async fn end_withdrawn_joins(
+    write: &mut Write<'_>,
+    (tenant, actor): (&str, Option<Uuid>),
+    request_id: Uuid,
+    member_ids: &[Uuid],
+    now: chrono::DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    if member_ids.is_empty() {
+        return Ok(());
+    }
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let pending: Vec<Uuid> = members
+        .by_ids(member_ids)
+        .await?
+        .into_iter()
+        .filter(|member| member.state == "pending")
+        .map(|member| member.id)
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let millis = now.timestamp_millis();
+    members
+        .end_agents_with_cause(&pending, JOIN_WITHDRAWN_CAUSE, None, millis)
+        .await?;
+    close_sibling_join_requests(write, (tenant, actor, None), request_id, &pending, now).await
 }
 
 pub(crate) fn valid_host_reason_code(code: &str) -> bool {
@@ -378,6 +448,17 @@ pub(super) async fn withdrawn_error(
     let detail = if let Some(reason) = withdrawal_reason(parent, task_key) {
         let label = name.as_deref().unwrap_or("The request");
         format!("Nothing was recorded. {label} was withdrawn: {reason}")
+    } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
+        // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
+        let label = name.as_deref().unwrap_or("The request");
+        let time = at.with_timezone(&Utc).format("%H:%M").to_string();
+        message!(
+            messages,
+            "core-request-withdrawn-without-actor",
+            request = Value::Text(label.to_owned()),
+            time = Value::Text(time)
+        )
+        .english()
     } else {
         format!(
             "Nothing was recorded. {actor} withdrew {} at {}.",
@@ -406,7 +487,12 @@ pub(super) async fn check_join_withdrawal_access(
         )
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
-    if member.state == "removed" && member.removed_cause.is_some() {
+    if member.state == "removed"
+        && member
+            .removed_cause
+            .as_deref()
+            .is_some_and(|cause| cause != JOIN_WITHDRAWN_CAUSE)
+    {
         return Err(SpaceAccessError::NotFound);
     }
     let sponsor = Caller {
@@ -671,47 +757,34 @@ async fn withdraw_join_approvals_on_withdraw(
             .filter(|row| row.state == "pending")
         {
             let fixed_now = stored_time(now)?;
-            members.end_agents(&[member.id], now).await?;
             withdraw_request_approvals(write, parent.id, Some(actor), fixed_now).await?;
-            withdraw_member_host_approvals(
+            let held = withdraw_member_host_approvals(
                 write,
                 &caller.tenant_id,
                 member.id,
                 (Some(actor), None, fixed_now),
             )
             .await?;
+            let members = MemberRepository::builder()
+                .connection(write.transaction())
+                .build();
+            if held {
+                members
+                    .end_agents_with_cause(&[member.id], JOIN_WITHDRAWN_CAUSE, None, now)
+                    .await?;
+            } else {
+                members.end_agents(&[member.id], now).await?;
+            }
         }
         return Ok(());
     }
     let fixed_now = stored_time(now)?;
     let attached_members =
         withdraw_request_approvals(write, parent.id, Some(actor), fixed_now).await?;
-    if !attached_members.is_empty() {
-        let members = MemberRepository::builder()
-            .connection(write.transaction())
-            .build();
-        let pending_members: Vec<Uuid> = members
-            .by_ids(&attached_members)
-            .await?
-            .into_iter()
-            .filter(|member| member.state == "pending")
-            .map(|member| member.id)
-            .collect();
-        if !pending_members.is_empty() {
-            members.end_agents(&pending_members, now).await?;
-            let now_utc = chrono::DateTime::from_timestamp_millis(now)
-                .ok_or_else(|| anyhow::anyhow!("Invalid withdrawal timestamp"))?;
-            close_sibling_join_requests(
-                write,
-                (&caller.tenant_id, Some(actor), None),
-                parent.id,
-                &pending_members,
-                now_utc,
-            )
-            .await?;
-        }
-    }
-    Ok(())
+    let now_utc = chrono::DateTime::from_timestamp_millis(now)
+        .ok_or_else(|| anyhow::anyhow!("Invalid withdrawal timestamp"))?;
+    let closer = (caller.tenant_id.as_str(), Some(actor));
+    end_withdrawn_joins(write, closer, parent.id, &attached_members, now_utc).await
 }
 
 async fn withdraw_request_approvals(
@@ -750,7 +823,7 @@ pub(super) async fn withdraw_member_host_approvals(
     tenant: &str,
     member_id: Uuid,
     (actor, cause, now): (Option<Uuid>, Option<&str>, DateTimeWithTimeZone),
-) -> Result<(), PersonRequestError> {
+) -> Result<bool, PersonRequestError> {
     let rows = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -761,7 +834,7 @@ pub(super) async fn withdraw_member_host_approvals(
         .filter(|row| row.origin == "host" && row.state == "pending")
         .collect();
     if pending.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let request_ids: Vec<_> = pending
         .iter()
@@ -787,7 +860,8 @@ pub(super) async fn withdraw_member_host_approvals(
             .await?;
     }
     sync_request_attachments(write, &request_ids).await?;
-    close_empty_host_requests(write, tenant, &request_ids, (actor, cause, now)).await
+    close_empty_host_requests(write, tenant, &request_ids, (actor, cause, now)).await?;
+    Ok(true)
 }
 
 async fn close_empty_host_requests(

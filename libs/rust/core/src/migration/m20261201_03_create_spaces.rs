@@ -14,12 +14,13 @@ const DEPARTURE_CAUSES: [&str; 4] = [
     "sponsor_removed",
     "sponsor_left",
 ];
-const MEMBER_REMOVED_CAUSES: [&str; 5] = [
+const MEMBER_REMOVED_CAUSES: [&str; 6] = [
     DEPARTURE_CAUSES[0],
     DEPARTURE_CAUSES[1],
     DEPARTURE_CAUSES[2],
     DEPARTURE_CAUSES[3],
     "lead_removed",
+    "join_withdrawn",
 ];
 
 #[derive(DeriveMigrationName)]

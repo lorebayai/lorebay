@@ -19,7 +19,7 @@ use crate::entity::{
     member, space, space_agent_file, space_knowledge, space_person_request, space_slug, space_task,
     space_tenant,
 };
-use crate::events::{FactsReader, moment_facts, target_scope_kind};
+use crate::events::{FactsReader, moment_facts, target_scope_kind, tombstone_read_error};
 use crate::repository::PersonRepository;
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, SHORT_LINKS_SURFACE, Tenant,
@@ -353,7 +353,7 @@ async fn read_erased_ids(
     }
     let tombstones = covering_tombstones(connection, &scopes)
         .await
-        .map_err(|error| DbErr::Custom(format!("{error:#}")))?;
+        .map_err(tombstone_read_error)?;
     let mut erased: HashSet<Uuid> = tombstones
         .into_iter()
         .filter(|tombstone| {
