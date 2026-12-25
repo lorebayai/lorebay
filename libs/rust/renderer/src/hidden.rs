@@ -41,7 +41,7 @@ mod tests {
         &'static [(u64, u64, HiddenKind)],
     );
 
-    const CASES: [Case; 38] = [
+    const CASES: [Case; 41] = [
         ("plain text hides nothing", "plain", &[]),
         ("a non-joiner between emoji stays", "👨\u{200C}👩", &[]),
         (
@@ -112,6 +112,21 @@ mod tests {
         (
             "a joiner before a presentation selector stays in the emoji sequence",
             "\u{1F468}\u{200D}\u{FE0F}",
+            &[],
+        ),
+        (
+            "a joiner before a black square keeps the black bird emoji",
+            "\u{1F426}\u{200D}\u{2B1B}",
+            &[],
+        ),
+        (
+            "a joiner before a horizontal arrow keeps the shaking head emoji",
+            "\u{1F642}\u{200D}\u{2194}\u{FE0F}",
+            &[],
+        ),
+        (
+            "a joiner before a vertical arrow keeps the nodding head emoji",
+            "\u{1F642}\u{200D}\u{2195}\u{FE0F}",
             &[],
         ),
         (
