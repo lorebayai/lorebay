@@ -543,7 +543,7 @@ impl From<TaskChangeError> for ApiProblem {
         Self::invalid(
             TaskChangeError::FIELD,
             TaskChangeError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
@@ -553,20 +553,20 @@ impl From<TaskStateError> for ApiProblem {
         Self::invalid(
             TaskStateError::FIELD,
             TaskStateError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
 
 impl From<TaskFilterError> for ApiProblem {
     fn from(error: TaskFilterError) -> Self {
-        Self::invalid(error.field(), "invalid", error.to_string())
+        Self::invalid(error.field(), "invalid", error.message())
     }
 }
 
 impl From<TaskGroupError> for ApiProblem {
     fn from(error: TaskGroupError) -> Self {
-        Self::invalid(TaskGroupError::FIELD, "invalid", error.to_string())
+        Self::invalid(TaskGroupError::FIELD, "invalid", error.message())
     }
 }
 
@@ -733,7 +733,7 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
 
 impl From<CheckpointStepsError> for ApiProblem {
     fn from(error: CheckpointStepsError) -> Self {
-        Self::invalid("steps", "invalid", error.to_string())
+        Self::invalid("steps", "invalid", error.message())
     }
 }
 

@@ -467,12 +467,17 @@ impl TaskInclude {
 }
 
 #[derive(Debug, Error)]
-#[error("Provide a title, state or result.")]
+#[error("{}", self.message().english())]
 pub struct TaskChangeError;
 
 impl TaskChangeError {
     pub const FIELD: &str = "body";
     pub const FIELD_CODE: &str = "required";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-change-required")
+    }
 }
 
 impl TaskChanges {
@@ -747,10 +752,10 @@ impl TaskError {
                 limit = number(*limit)
             ),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::Filter(error) => error.to_string().into(),
+            Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
-            Self::NoChanges(error) => error.to_string().into(),
+            Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.to_string().into(),
             Self::ResultChanged { key, latest, given } => message!(

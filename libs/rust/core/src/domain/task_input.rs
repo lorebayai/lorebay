@@ -121,8 +121,15 @@ pub struct CheckpointSteps {
 }
 
 #[derive(Debug, Error)]
-#[error("Steps must satisfy 0 <= done <= of and of >= 1.")]
+#[error("{}", self.message().english())]
 pub struct CheckpointStepsError;
+
+impl CheckpointStepsError {
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-checkpoint-steps")
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
