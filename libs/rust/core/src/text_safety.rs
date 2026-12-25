@@ -15,6 +15,13 @@ use crate::messages;
 use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length, is_unseen, is_visible};
 
 pub const PERSONAL_CONTEXT_MAX_CHARACTERS: usize = 2_000;
+// UTF-8 uses at most 4 bytes per character; 2 extra bytes leave room for text removed on scan.
+const MAX_SCAN_BYTES_PER_CHARACTER: usize = 6;
+const PERSONAL_CONTEXT_MAX_SCAN_BYTES: usize =
+    PERSONAL_CONTEXT_MAX_CHARACTERS * MAX_SCAN_BYTES_PER_CHARACTER;
+const KNOWLEDGE_SUMMARY_MAX_SCAN_BYTES: usize =
+    KNOWLEDGE_SUMMARY_MAX_CHARACTERS * MAX_SCAN_BYTES_PER_CHARACTER;
+pub(crate) const MAX_REMOVED_WARNING_ITEMS: usize = 10;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -221,6 +228,12 @@ impl TextSanitizer {
 pub fn sanitize_personal_context(
     text: &str,
 ) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
+    if text.len() > PERSONAL_CONTEXT_MAX_SCAN_BYTES {
+        return Err(PersonalContextTextError::TooManyCharacters {
+            actual: text.chars().count(),
+            removed: Vec::new(),
+        });
+    }
     if text.contains('\0') {
         return Err(PersonalContextTextError::NulByte);
     }
@@ -330,6 +343,11 @@ pub(crate) fn check_personal_context_selection(
     selected: &str,
     first_line: usize,
 ) -> Result<(), PersonalContextSelectionError> {
+    if selected.len() > PERSONAL_CONTEXT_MAX_SCAN_BYTES {
+        return Err(PersonalContextSelectionError::NeedsEditing {
+            removed: Vec::new(),
+        });
+    }
     let norm = normalize_line_endings(selected);
     let (cleaned, removed) = scan_text_removals(norm, "body", None, first_line.saturating_sub(1));
     if selected.contains('\0') || !removed.is_empty() || cleaned != selected {
@@ -341,6 +359,11 @@ pub(crate) fn check_personal_context_selection(
 pub(crate) fn sanitize_personal_context_summary(
     raw: &str,
 ) -> Result<(String, Vec<RemovedTextItem>), SummarySanitizeError> {
+    if raw.len() > KNOWLEDGE_SUMMARY_MAX_SCAN_BYTES {
+        return Err(SummarySanitizeError::TooLong {
+            removed: Vec::new(),
+        });
+    }
     if raw.contains('\0') {
         return Err(SummarySanitizeError::NulByte);
     }
@@ -418,15 +441,37 @@ pub fn find_first_secret(text: &str) -> Option<SecretMatch> {
     Some(SecretMatch { range, line })
 }
 
+pub(crate) fn capped_removed(removed: &[RemovedTextItem]) -> Vec<RemovedTextItem> {
+    removed
+        .iter()
+        .take(MAX_REMOVED_WARNING_ITEMS)
+        .cloned()
+        .collect()
+}
+
 pub(crate) fn append_warnings(base: Message, removed: &[RemovedTextItem]) -> Message {
-    append_messages(base, removed.iter().map(RemovedTextItem::warning_message))
+    append_capped_messages(base, removed, RemovedTextItem::warning_message)
 }
 
 pub(crate) fn append_detection_warnings(base: Message, items: &[RemovedTextItem]) -> Message {
-    append_messages(
-        base,
-        items.iter().map(RemovedTextItem::detection_warning_message),
-    )
+    append_capped_messages(base, items, RemovedTextItem::detection_warning_message)
+}
+
+fn append_capped_messages(
+    base: Message,
+    items: &[RemovedTextItem],
+    render: fn(&RemovedTextItem) -> Message,
+) -> Message {
+    let more = items.len().saturating_sub(MAX_REMOVED_WARNING_ITEMS);
+    let shown = items.iter().take(MAX_REMOVED_WARNING_ITEMS).map(render);
+    let tail = (more > 0).then(|| {
+        message!(
+            messages,
+            "knowledge-removed-more",
+            count = Value::Count(i64::try_from(more).unwrap_or(i64::MAX)),
+        )
+    });
+    append_messages(base, shown.chain(tail))
 }
 
 fn append_messages(base: Message, items: impl Iterator<Item = Message>) -> Message {
@@ -1335,13 +1380,33 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_personal_context_joins_many_line_warnings() {
-        let lines = 4_000;
-        let text = "\u{200b}\n".repeat(lines);
+    fn sanitize_personal_context_refuses_far_over_limit_without_scanning() {
+        let text = "\u{200b}\n".repeat(4_000);
+        let err = sanitize_personal_context(&text).unwrap_err();
+        assert_eq!(
+            err,
+            PersonalContextTextError::TooManyCharacters {
+                actual: 8_000,
+                removed: Vec::new(),
+            }
+        );
+        assert_eq!(
+            err.message().english(),
+            "Personal context is 8,000 characters. The limit is 2,000."
+        );
+    }
+
+    #[test]
+    fn sanitize_personal_context_caps_warning_list() {
+        let text = "\u{200b}\n".repeat(MAX_REMOVED_WARNING_ITEMS + 5);
         let err = sanitize_personal_context(&text).unwrap_err();
         assert!(matches!(err, PersonalContextTextError::Blank { .. }));
         let expected = once("Enter some text.".to_owned())
-            .chain((1..=lines).map(|line| format!("1 hidden character removed on line {line}.")))
+            .chain(
+                (1..=MAX_REMOVED_WARNING_ITEMS)
+                    .map(|line| format!("1 hidden character removed on line {line}.")),
+            )
+            .chain(once("And 5 more.".to_owned()))
             .collect::<Vec<_>>()
             .join(" ");
         assert_eq!(err.message().english(), expected);

@@ -41,9 +41,9 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::text_safety::{
-    append_warnings, check_personal_context_selection, normalize_line_endings,
-    sanitize_personal_context_summary, split_lines_lf, summary_range_message,
-    summary_removal_warnings,
+    MAX_REMOVED_WARNING_ITEMS, append_warnings, capped_removed, check_personal_context_selection,
+    normalize_line_endings, sanitize_personal_context_summary, split_lines_lf,
+    summary_range_message, summary_removal_warnings,
 };
 use crate::{
     CallTarget, Caller, IneligibleReason, LibraryState, OperationHandle, PersonalContextAccess,
@@ -752,7 +752,7 @@ fn parse_sanitized_text(text: &str) -> Result<SanitizedPersonalContext, Personal
         code: error.field_code(),
         detail: error.message(),
         field: "text",
-        removed: error.removed().to_vec(),
+        removed: capped_removed(error.removed()),
     })
 }
 
@@ -2018,11 +2018,13 @@ fn validation_error_with_removed(
     field: &'static str,
     code: &'static str,
     detail: Message,
-    removed: Vec<RemovedTextItem>,
+    mut removed: Vec<RemovedTextItem>,
 ) -> PersonalContextError {
+    let detail = append_warnings(detail, &removed);
+    removed.truncate(MAX_REMOVED_WARNING_ITEMS);
     PersonalContextError::Validation {
         code,
-        detail: append_warnings(detail, &removed),
+        detail,
         field,
         removed,
     }
@@ -2151,7 +2153,7 @@ async fn apply_propose_knowledge_from_personal_context(
             code: "invalid",
             detail: error.message(),
             field: "body",
-            removed: error.removed().to_vec(),
+            removed: capped_removed(error.removed()),
         });
     }
     let path = validate_share_path(input.path)?;
@@ -2289,7 +2291,7 @@ fn validate_share_summary(
         code: error.field_code(),
         detail: error.message(),
         field: "summary",
-        removed: error.removed().to_vec(),
+        removed: capped_removed(error.removed()),
     })
 }
 
