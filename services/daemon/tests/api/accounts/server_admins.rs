@@ -343,6 +343,17 @@ async fn server_admin_grants_follow_configuration() {
 
     let without_reach = (json!(false), json!("first"));
     assert_eq!(grants(&server, &alice, TEST_USERNAME).await, without_reach);
+    let directory = server.stop().await;
+
+    // On database accounts the start skips an admin who already joined, so no person event fires.
+    let server = Server::restart_configured(directory, |config| {
+        config.as_object_mut().unwrap().remove("users_file");
+        turn_reach_on(config);
+    })
+    .await;
+
+    assert_eq!(grants(&server, &alice, TEST_USERNAME).await, admin);
+    assert_eq!(grants(&server, &alice, "bob").await, nobody);
     server.stop().await;
 }
 
