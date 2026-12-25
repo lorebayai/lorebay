@@ -432,11 +432,12 @@ impl FileVersion {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
         if let Some((code, erased_at)) = tombstone {
+            let tombstone_values = erased_values(erased_at);
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
-                tombstone: gone_line(code, &Map::new()).english(),
+                tombstone: gone_line(code, &tombstone_values).english(),
                 tombstone_code: code.to_owned(),
-                tombstone_values: erased_values(erased_at),
+                tombstone_values,
             }));
         }
         let agent = file_agent(row.agent_id)?;
@@ -745,21 +746,28 @@ impl FileVisibility {
     }
 
     pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {
-        Self::tombstone_at(file, self.version(file.id), &self.covered)
+        Self::tombstone_at(file, self.version(file.id), &self.covered).map(|(code, _)| code)
     }
 
     pub(super) fn tombstone_at<'a>(
         file: &space_agent_file::Model,
         version: Option<&'a space_agent_file_version::Model>,
         covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
-    ) -> Option<&'a str> {
+    ) -> Option<(&'a str, Option<DateTime<FixedOffset>>)> {
         let scopes = version.map_or_else(|| file_scopes(file.tenant_id, file), version_scopes);
         version
-            .and_then(|row| row.tombstone_code.as_deref())
+            .and_then(|row| {
+                row.tombstone_code
+                    .as_deref()
+                    .map(|code| (code, row.erased_at))
+            })
             .or_else(|| {
-                scopes
-                    .iter()
-                    .find_map(|scope| covered.get(scope).map(|(code, _)| *code))
+                scopes.iter().find_map(|scope| {
+                    covered
+                        .get(scope)
+                        .copied()
+                        .map(|(code, at)| (code, Some(at)))
+                })
             })
     }
 

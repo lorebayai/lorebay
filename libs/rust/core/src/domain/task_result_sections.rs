@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::agent_file_stores::file_scopes;
 use super::agent_files::link_person_names;
 use super::agent_names::agent_names_for_reader;
-use super::file_gone::{FILE_GONE_DELETED, gone_line};
+use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
@@ -1006,10 +1006,10 @@ async fn snapshot_tombstones<'a>(
 
 fn covered_deliverable(
     row: &space_task_result_deliverable::Model,
-    code: Option<&str>,
+    tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
 ) -> Result<ResultDeliverable, TaskError> {
-    let code = code.unwrap_or(FILE_GONE_DELETED);
-    let values = Map::new();
+    let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
+    let values = erased_values(erased_at);
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         name: "File".to_owned(),

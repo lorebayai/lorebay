@@ -27,7 +27,6 @@ core-validation-failed-file-text-too-many-people = Must list at most { $max } pe
 core-validation-failed-sent-below-received = The reported size is below the received bytes
 core-validation-payload-too-large-part = The part exceeds the size limit
 file-gone-deleted = File version deleted.
-file-gone-deleted-at = deleted by a former member · { $at }
 file-gone-deleted-by = deleted by { $by } · { $at }
 file-gone-erased = File version erased.
 file-gone-removed = File version removed.

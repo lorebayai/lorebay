@@ -63,16 +63,7 @@ fn deleted_line(code: &str, values: &Map<String, JsonValue>) -> Message {
                 style: TimeStyle::Date,
             },
         ),
-        (Some(at), None) => message!(
-            messages,
-            "file-gone-deleted-at",
-            at = Value::Time {
-                at,
-                zone: None,
-                style: TimeStyle::Date,
-            },
-        ),
-        (None, None) => message!(messages, "file-gone-deleted"),
+        (Some(_), None) | (None, None) => message!(messages, "file-gone-deleted"),
         (None, Some(_)) => stored_unknown(code),
     }
 }

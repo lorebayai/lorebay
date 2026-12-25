@@ -76,8 +76,13 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn tombstone_ids(&self, ids: &[Uuid], tombstone_code: &str) -> Result<(), DbErr> {
-        tombstone_update(tombstone_code, None, None)
+    pub async fn tombstone_ids(
+        &self,
+        ids: &[Uuid],
+        tombstone_code: &str,
+        tombstone_values: Option<Value>,
+    ) -> Result<(), DbErr> {
+        tombstone_update(tombstone_code, tombstone_values, None)
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;

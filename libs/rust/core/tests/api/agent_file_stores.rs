@@ -952,8 +952,11 @@ async fn assert_version_history(store: &StoreFixture, state: &LibraryState, file
     assert_eq!(versions[1]["number"], 1);
     assert_eq!(versions[1]["tombstone"], "File version deleted.");
     assert_eq!(versions[1]["tombstone_code"], "file_gone.deleted");
-    let values = versions[1]["tombstone_values"].as_object().unwrap();
-    assert!(values.keys().all(|key| key == "at"));
+    assert!(versions[1]["tombstone_values"]["at"].is_string());
+    assert_eq!(
+        versions[1]["tombstone_values"].as_object().unwrap().len(),
+        1
+    );
     assert!(matches!(read(Some(3)).await, Err(AgentFileError::NotFound)));
 }
 

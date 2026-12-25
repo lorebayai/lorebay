@@ -954,7 +954,7 @@ pub(super) async fn erased_version(
             let tombstone_values = erased_values(erased_at);
             ErasedFileVersion {
                 number,
-                tombstone: gone_line(&tombstone_code, &Map::new()).english(),
+                tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
                 tombstone_code,
                 tombstone_values,
             }
@@ -1403,15 +1403,20 @@ async fn purge_versions(
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
     check_version_owners(keys, &parents, &rows)?;
+    let now = purge_time(tx).await?;
+    let mut erased_at = now;
     if request.scope.kind == ScopeKind::Version
         && let (Some(row), Some(parent)) = (rows.first(), parents.into_iter().next())
         && row.completed_at.is_some()
         && row.erased_at.is_none()
-        && !prepare_version_scrub(tx, &files, parent, row, rule).await?
     {
-        return Ok(0);
+        let Some(at) =
+            prepare_version_scrub(tx, &files, (parent, row), (rule, *request.scope), now).await?
+        else {
+            return Ok(0);
+        };
+        erased_at = at;
     }
-    let now = purge_time(tx).await?;
     cleanup_versions(tx, settlement, &rows, request.class, (now.into(), now))
         .await
         .map_err(|error| StorageError::Other(error.into()))?;
@@ -1422,12 +1427,22 @@ async fn purge_versions(
             .map_err(storage_db)?;
         return Ok(keys.len());
     }
+    finish_version_purge(&versions, rows, erased_at, rule.cause).await?;
+    Ok(keys.len())
+}
+
+async fn finish_version_purge(
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    rows: Vec<version::Model>,
+    erased_at: DateTime<FixedOffset>,
+    cause: ErasureCause,
+) -> Result<(), StorageError> {
     let Some(row) = rows
         .into_iter()
         .next()
         .filter(|row| row.erased_at.is_none())
     else {
-        return Ok(keys.len());
+        return Ok(());
     };
     if row.completed_at.is_none() {
         versions
@@ -1435,16 +1450,26 @@ async fn purge_versions(
             .await
             .map_err(storage_db)?;
     } else {
-        let erased_at = covering_tombstones(tx, &version_scopes(&row))
-            .await?
-            .first()
-            .map_or(now, |tombstone| tombstone.created_at);
         versions
-            .scrub_erased(row, erased_at, gone_code(rule.cause).to_owned())
+            .scrub_erased(row, erased_at, gone_code(cause).to_owned())
             .await
             .map_err(storage_db)?;
     }
-    Ok(keys.len())
+    Ok(())
+}
+
+async fn matching_tombstone_at(
+    tx: &DatabaseTransaction,
+    scopes: &[Scope],
+    target: Scope,
+    cause: ErasureCause,
+    fallback: DateTime<FixedOffset>,
+) -> Result<DateTime<FixedOffset>, StorageError> {
+    Ok(covering_tombstones(tx, scopes)
+        .await?
+        .into_iter()
+        .find(|tombstone| tombstone.scope == target && tombstone.cause == cause)
+        .map_or(fallback, |tombstone| tombstone.created_at))
 }
 
 fn check_version_owners(
@@ -1477,20 +1502,21 @@ fn check_version_owners(
 async fn prepare_version_scrub(
     tx: &DatabaseTransaction,
     files: &AgentFileRepository<'_, DatabaseTransaction>,
-    parent: file::Model,
-    row: &version::Model,
-    rule: FilePurgeRule,
-) -> Result<bool, StorageError> {
+    (parent, row): (file::Model, &version::Model),
+    (rule, target): (FilePurgeRule, Scope),
+    now: DateTime<FixedOffset>,
+) -> Result<Option<DateTime<FixedOffset>>, StorageError> {
+    let at = matching_tombstone_at(tx, &version_scopes(row), target, rule.cause, now).await?;
     let remaining = purge_deliverable_references(
         tx,
         &[parent.id],
         Some(row.version_number.ok_or(StorageError::Corrupt)?),
         ScopeKind::Version,
-        rule,
+        (rule, Some(at)),
     )
     .await?;
     if remaining.is_some() {
-        return Ok(false);
+        return Ok(None);
     }
     if parent.latest_version == row.version_number {
         let mut active = parent.into_active_model();
@@ -1500,7 +1526,7 @@ async fn prepare_version_scrub(
         active.completed_at = Set(None);
         files.update(active).await.map_err(storage_db)?;
     }
-    Ok(true)
+    Ok(Some(at))
 }
 
 async fn purge_file_parents(
@@ -1532,7 +1558,13 @@ async fn purge_file_parents(
         .position(|id| held.contains(id))
         .unwrap_or(ids.len());
     let ids = &ids[..ready];
-    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, rule).await?;
+    let at = if scope.kind == ScopeKind::Tenant {
+        None
+    } else {
+        let now = purge_time(tx).await?;
+        Some(matching_tombstone_at(tx, from_ref(scope), *scope, rule.cause, now).await?)
+    };
+    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, (rule, at)).await?;
     let ready = remaining.map_or(ids.len(), |file| ids.partition_point(|id| *id < file));
     files
         .delete_ids(ids[..ready].to_vec())
@@ -1546,7 +1578,7 @@ async fn purge_deliverable_references(
     file_ids: &[Uuid],
     version: Option<i64>,
     kind: ScopeKind,
-    rule: FilePurgeRule,
+    (rule, at): (FilePurgeRule, Option<DateTime<FixedOffset>>),
 ) -> Result<Option<Uuid>, StorageError> {
     let deliverables = TaskResultDeliverableRepository::builder()
         .connection(tx)
@@ -1562,8 +1594,10 @@ async fn purge_deliverable_references(
     if kind == ScopeKind::Tenant {
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
+        let values = erased_values(at);
+        let values = (!values.is_empty()).then_some(Value::Object(values));
         deliverables
-            .tombstone_ids(&ids, gone_code(rule.cause))
+            .tombstone_ids(&ids, gone_code(rule.cause), values)
             .await
             .map_err(storage_db)?;
     }
