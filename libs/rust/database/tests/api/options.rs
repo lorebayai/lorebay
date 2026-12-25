@@ -1,22 +1,57 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-#[cfg(not(feature = "postgres"))]
 use std::time::Duration;
 
+use lorebay_config::{Checks, DURATION_RANGE, DurationText};
 #[cfg(not(feature = "postgres"))]
 use lorebay_database::LeaseConnection;
-use lorebay_database::{Backend, Database, DatabaseError, DatabaseOptions};
+use lorebay_database::{
+    Backend, CapacityConfig, Database, DatabaseError, DatabaseOptions, is_database_timeout,
+};
 use lorebay_testkit::database::sqlite;
 #[cfg(not(feature = "postgres"))]
 use sea_orm::DbErr;
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Schema, Set, TryGetable,
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, Schema, Set,
+    TransactionTrait, TryGetable,
 };
 use tokio::fs;
 use uuid::Uuid;
 
-use crate::helpers::parent;
+use crate::helpers::{backend, parent, test_database};
+
+#[tokio::test]
+async fn connect_refuses_more_connections_than_pool_holds_on_postgres() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let fixture = test_database().await;
+    let mut checks = Checks::new(Vec::new());
+    let mut root = checks.root();
+    let request_timeout = root.group("capacity").duration(
+        "request_timeout",
+        None,
+        Duration::from_secs(30),
+        DURATION_RANGE,
+    );
+    let capacity = CapacityConfig::builder()
+        .database_connections(3_i64)
+        .wait(DurationText::from("1s"))
+        .build();
+    let (options, _) =
+        DatabaseOptions::check(Some(&fixture.url), &capacity, &request_timeout, &mut root);
+    let database = Database::connect(&options.unwrap()).await.unwrap();
+    let pool = database.connection();
+    let held = [
+        pool.begin().await.unwrap(),
+        pool.begin().await.unwrap(),
+        pool.begin().await.unwrap(),
+    ];
+    let error = pool.begin().await.unwrap_err();
+    assert!(is_database_timeout(&error), "{error:?}");
+    drop(held);
+}
 
 #[cfg(not(feature = "postgres"))]
 #[tokio::test]

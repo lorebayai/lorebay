@@ -1,4 +1,5 @@
 pub(crate) mod findings;
+pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod writes;
 
@@ -7,9 +8,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, Caller, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead, NewGoal,
-    NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, WriteCall, WriteOperation, Written,
-    write_once,
+    CallTarget, Caller, Goal, GoalCheckKind, GoalDirection, GoalPage, GoalQuery, GoalRead,
+    LibraryState, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, Write,
+    WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -26,7 +27,6 @@ use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
 const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
-const GOAL_BODY_LIMIT: usize = 1_048_576;
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
@@ -64,6 +64,7 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(writes::release::<S>),
         )
         .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
+        .route(plans::PLANS_ROUTE, post(plans::revise::<S>))
         .route(rounds::ROUNDS_ROUTE, post(rounds::add::<S>))
         .route("/namespaces/{namespace}/goals", get(list_namespace::<S>))
         .route(
@@ -288,6 +289,38 @@ pub(super) async fn keyed_goal_path<S: WebApiState>(
     Ok((path, ids))
 }
 
+/// Runs a goal write once under its key, answering a repeat from the ID the first call kept.
+pub(super) async fn write_goal_once<T>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    status: StatusCode,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, Uuid), ApiProblem> + Clone,
+    read: impl AsyncFnOnce(Uuid) -> Result<T, ApiProblem>,
+) -> Result<T, ApiProblem> {
+    if call.keyed.is_some() {
+        lorebay_core::authorize_repeat(state, call.caller, call.operation, call.target).await?;
+    }
+    let result = write_once(state, call, async move |context| {
+        let (answer, id) = write(context).await?;
+        let outcome = RecordedOutcome::builder()
+            .status(status.as_u16())
+            .result_ids(vec![id])
+            .build();
+        Ok::<_, ApiProblem>((answer, outcome))
+    })
+    .await?;
+    match result {
+        Written::First(answer) => Ok(answer),
+        Written::Repeated(outcome) => {
+            let id = outcome
+                .result_ids
+                .first()
+                .ok_or_else(|| anyhow::anyhow!("Missing recorded result ID"))?;
+            read(*id).await
+        }
+    }
+}
+
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/spaces/{space}/goals", operation_id = "list_goals",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"),
@@ -429,7 +462,7 @@ pub(crate) async fn set<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<SetRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<SetRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<Goal>>), ApiProblem> {
     let space = if key.is_some() {
         lorebay_core::read_space(state.library(), &caller, &path.space)

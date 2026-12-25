@@ -170,7 +170,7 @@ async fn schedule_partition(
         return Ok(());
     }
     // Classification by the consumer and assignment by this job must see each other's commits.
-    // Storage's PURGE_DELAY outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
+    // Storage's purge wait outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
     lock_code_accounts(tx, &BTreeSet::from([partition.account]), now).await?;
     let items = RelayItemRows::new(tx);
     let mut from = None;

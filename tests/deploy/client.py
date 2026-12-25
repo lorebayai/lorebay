@@ -174,7 +174,13 @@ def preview_refusal():
 
 def body_cap():
     state = json.loads(STATE.read_text())
-    mcp_path = "/mcp/journeys"
+    namespace_req = urllib.request.Request(
+        f"{ORIGIN}/api/v1/namespaces/journeys",
+        headers={"Authorization": "Bearer " + state["token"]},
+    )
+    with urllib.request.urlopen(namespace_req, context=CONTEXT, timeout=20) as response:
+        namespace_id = json.load(response)["id"]
+    mcp_path = f"/mcp/journeys/{namespace_id}"
     mcp_headers = {
         "Authorization": "Bearer " + state["token"],
         "Accept": "application/json, text/event-stream",

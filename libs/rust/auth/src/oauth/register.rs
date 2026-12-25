@@ -13,8 +13,8 @@ use crate::AuthState;
 use crate::domain::{self, NewOAuthClient, is_readable_name, valid_redirect_uri};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{
-    AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, OAUTH_TIMEOUT, PUBLIC_CLIENT_AUTH_METHOD,
-    REFRESH_TOKEN_GRANT, RUN_CODE_GRANT, RegistrationLimits,
+    AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PUBLIC_CLIENT_AUTH_METHOD, REFRESH_TOKEN_GRANT,
+    RUN_CODE_GRANT, RegistrationLimits,
 };
 use crate::rate_limit::{
     REGISTRATION_PREFIX, REGISTRATION_REFUSED_PREFIX, RateLimitError, check_rate_limit,
@@ -122,9 +122,12 @@ pub(super) async fn register(
     let stored = key(REGISTRATION_PREFIX);
     let refused = key(REGISTRATION_REFUSED_PREFIX);
     // The route's deadline starts after the body, so this database read needs its own.
-    timeout(OAUTH_TIMEOUT, precheck_limits(&state, &stored, &refused))
-        .await
-        .map_err(|_| OAuthError::Timeout)??;
+    timeout(
+        state.settings.quick_request_timeout,
+        precheck_limits(&state, &stored, &refused),
+    )
+    .await
+    .map_err(|_| OAuthError::Timeout)??;
     DefaultBodyLimit::max(state.settings.registration_body_limit_bytes).apply(&mut request);
     let read = match Json::<RegistrationRequest>::from_request(request, &state).await {
         Ok(Json(metadata)) => metadata

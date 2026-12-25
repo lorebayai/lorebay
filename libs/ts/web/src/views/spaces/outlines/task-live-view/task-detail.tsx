@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
   DetailAction,
@@ -24,6 +25,7 @@ export function TaskDetail({
   open: OpenTaskRecord;
   onChapter: (id: string) => void;
 }) {
+  const t = useTranslations();
   const index = scene.chapters.findIndex(({ id }) => id === chapter.id);
   const previous = scene.chapters[index - 1];
   const next = scene.chapters[index + 1];
@@ -45,11 +47,11 @@ export function TaskDetail({
                 open({ kind: "chapter", id: chapter.id });
               }}
             >
-              All records
+              {t("web.outlines.menu.openChapter")}
             </DetailAction>
             <DetailChapterAction
               size="page-action"
-              label="Previous chapter"
+              label={t("web.outlines.menu.previousChapter")}
               icon={ChevronLeft}
               disabled={!previous}
               onClick={() => {
@@ -58,7 +60,7 @@ export function TaskDetail({
             />
             <DetailChapterAction
               size="page-action"
-              label="Next chapter"
+              label={t("web.outlines.menu.nextChapter")}
               icon={ChevronRight}
               disabled={!next}
               onClick={() => {

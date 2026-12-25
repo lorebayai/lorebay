@@ -31,6 +31,7 @@ use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, TaskResultDecisionRepository,
     TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
 };
+use crate::search_text::folded_text;
 use crate::{AgentFileError, Caller, TextSanitizer, messages};
 
 pub const RESULT_SECTION_MAX_CHARACTERS: usize = 20_000;
@@ -382,6 +383,12 @@ pub(super) async fn insert_decisions(
                 tenant_id: Set(tenant_id),
                 task_result_id: Set(result_id),
                 number: Set((index + 1) as i64),
+                text_folded: Set(Some(folded_text([
+                    Some(item.choice.as_str()),
+                    item.reason.as_deref(),
+                    item.alternatives_ruled_out.as_deref(),
+                    item.dead_ends.as_deref(),
+                ]))),
                 choice: Set(item.choice),
                 reason: Set(item.reason),
                 alternatives_ruled_out: Set(item.alternatives_ruled_out),
@@ -426,6 +433,10 @@ pub(super) async fn insert_open_notes(
                 task_result_id: Set(result_id),
                 number: Set((index + 1) as i64),
                 kind: Set(item.kind.as_str().to_owned()),
+                text_folded: Set(Some(folded_text([
+                    Some(item.text.as_str()),
+                    item.if_happens.as_deref(),
+                ]))),
                 text: Set(item.text),
                 if_happens: Set(item.if_happens),
                 passage_file_id: Set(passage_file_id),

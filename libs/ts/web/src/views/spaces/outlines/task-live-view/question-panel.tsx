@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { questionBindingKey } from "../../tasks/task-page/model";
 import { viewStateKey } from "../../../../shell/route-navigation";
 
@@ -8,6 +10,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import type { Request } from "../../requests/request";
 import {
+  isolateText,
   taskQuestionBinding,
   type TaskLiveQuestion,
   type TaskLiveScene,
@@ -47,6 +50,8 @@ function ScopedQuestion({
   view: TaskPanelContext;
   question: TaskLiveQuestion;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const answer = view.answers[question.id];
   const subject = taskQuestionBinding(view.namespace, question);
   const own = question.answererId
@@ -86,9 +91,17 @@ function ScopedQuestion({
   const actions =
     canAnswer && subject && answer?.optionId && answer.status === "held" ? (
       <div className={css.hold}>
-        <strong role="status">Answered {answer.text}</strong>
+        <strong role="status">
+          {t("web.outlines.task.answered", {
+            text: isolateText(answer.text),
+          })}
+        </strong>
         <div>
-          <span>Records in {answer.remainingSeconds ?? 10}&nbsp;s</span>
+          <span>
+            {t("web.outlines.question.recordsIn", {
+              seconds: format.number(answer.remainingSeconds ?? 10),
+            })}
+          </span>
           <Button
             size="page-action"
             density="compact"
@@ -100,7 +113,7 @@ function ScopedQuestion({
               view.onUndo({ subject, optionId: answer.optionId });
             }}
           >
-            Undo
+            {t("web.outlines.task.undo")}
           </Button>
         </div>
       </div>
@@ -135,65 +148,93 @@ function ScopedQuestion({
   return (
     <PanelFrame
       view={view}
-      title={`“${question.title}”`}
-      context={
-        <PersonLine
-          name={question.asker}
-          actor={view.actor(question.asker, question.askerHarness)}
-        >
-          {" "}
-          asks · <bdi>{question.age}</bdi>
-        </PersonLine>
-      }
+      title={t("web.outlines.question.titleQuoted", {
+        title: isolateText(question.title),
+      })}
+      context={t.rich("web.outlines.question.asksAge", {
+        person: () => (
+          <PersonLine
+            name={question.asker}
+            actor={view.actor(question.asker, question.askerHarness)}
+          />
+        ),
+        age: question.age,
+        v: (chunks) => <bdi>{chunks}</bdi>,
+      })}
       actions={actions}
     >
       {answer?.status === "recorded" ? (
         <div className={css.receipt} ref={receipt} role="status" tabIndex={-1}>
-          <PersonLine name={answerer.name} actor={answerer}>
-            {" "}
-            answered
-          </PersonLine>
+          <span>
+            {t.rich("web.outlines.question.answeredBy", {
+              person: () => (
+                <PersonLine name={answerer.name} actor={answerer} />
+              ),
+            })}
+          </span>
           <strong dir="auto">{answer.text}</strong>
           <span>
-            {answer.channel ?? "on the web"} · <bdi>{answer.when}</bdi>
+            {t.rich("web.outlines.question.recordedMeta", {
+              channel: answer.channel ?? t("web.outlines.task.onWeb"),
+              when: answer.when,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
         </div>
       ) : (
         <div className={own ? undefined : css.otherAnswerer}>
-          <PersonLine name={answerer.name} actor={answerer}>
-            {own
-              ? answer?.status === "held"
-                ? ""
-                : canAnswer
-                  ? " · Waiting on you"
-                  : " · Answering is on hold"
-              : ` answers here${question.chat ? " or in their own chat" : ""}.`}
-          </PersonLine>
+          {own ? (
+            answer?.status === "held" ? (
+              <PersonLine name={answerer.name} actor={answerer} />
+            ) : (
+              t.rich(
+                canAnswer
+                  ? "web.outlines.question.waitingOnPerson"
+                  : "web.outlines.question.onHoldForPerson",
+                {
+                  person: () => (
+                    <PersonLine name={answerer.name} actor={answerer} />
+                  ),
+                },
+              )
+            )
+          ) : (
+            t.rich(
+              question.chat
+                ? "web.outlines.question.answersHereOrChat"
+                : "web.outlines.question.answersHere",
+              {
+                person: () => (
+                  <PersonLine name={answerer.name} actor={answerer} />
+                ),
+              },
+            )
+          )}
         </div>
       )}
       <dl className={css.facts}>
         <div>
-          <dt>Why</dt>
+          <dt>{t("web.outlines.question.why")}</dt>
           <dd>
             <q>{question.why}</q>
           </dd>
         </div>
         <div>
-          <dt>Meanwhile</dt>
+          <dt>{t("web.outlines.question.meanwhile")}</dt>
           <dd>
             <q>{question.meanwhile}</q>
           </dd>
         </div>
         {question.fallback && (
           <div>
-            <dt>If no answer</dt>
+            <dt>{t("web.outlines.question.ifNoAnswer")}</dt>
             <dd>
               <q>{question.fallback}</q>
             </dd>
           </div>
         )}
         <div>
-          <dt>Where</dt>
+          <dt>{t("web.outlines.question.where")}</dt>
           <dd>
             <PageLink href={view.scene.href} navigate={view.onNavigate}>
               <span className={css.factLink}>{view.scene.title}</span>

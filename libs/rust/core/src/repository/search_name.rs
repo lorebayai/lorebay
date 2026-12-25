@@ -285,6 +285,16 @@ impl<C: ConnectionTrait> SearchNameRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn insert_many<'a, R>(&self, rows: &'a [R]) -> Result<(), DbErr>
+    where
+        SearchName: From<&'a R>,
+    {
+        Entity::insert_many(rows.iter().map(|row| active_model(row.into())))
+            .exec_without_returning(self.0)
+            .await?;
+        Ok(())
+    }
+
     /// Never inserts, so a later write of a record can't bring back a purged row.
     pub async fn rename(&self, row: impl Into<SearchName>) -> Result<(), DbErr> {
         let row = row.into();

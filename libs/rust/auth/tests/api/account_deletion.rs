@@ -568,7 +568,11 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
                     "response_type": "code",
                     "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256",
-                    "resource": format!("{}/org-b", creds_b.state.bases.mcp.as_str().trim_end_matches('/'))
+                    "resource": format!(
+                        "{}/org-b/{}",
+                        creds_b.state.bases.mcp.as_str().trim_end_matches('/'),
+                        creds_b.state.org_tenant.get().context("missing org-b tenant")?
+                    )
                 }, "decision": "connect", "posts": false}),
                 Some(token(&session)?),
             )
@@ -578,7 +582,10 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
         .await?;
         assert_eq!(allowed["outcome"], "done");
         assert!(allowed["redirect"].is_string());
-        assert_eq!(listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?, ["alice-org-b"]);
+        assert_eq!(
+            listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?,
+            ["alice-org-b"]
+        );
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await
     })
     .await

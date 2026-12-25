@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -186,8 +185,6 @@ pub(crate) async fn delete_current(
     delete_named(&state, caller, "current", key, None).await
 }
 
-const END_OTHER_SESSIONS_TIMEOUT: Duration = Duration::from_secs(10);
-
 async fn delete_named(
     state: &AuthState,
     caller: SignedInAccount,
@@ -259,10 +256,11 @@ async fn end_platform_sessions(
     let account_id = caller.account_id;
     let session = caller.session_id.to_string();
     let store = state.identity.account_store.clone();
+    let store_timeout = state.settings.quick_request_timeout;
     // The sessions are already ended, so a dropped request must not cancel the platform call.
     let call = tokio::spawn(async move {
         let call = store.end_other_sessions(credential.as_ref(), &session, key);
-        match timeout(END_OTHER_SESSIONS_TIMEOUT, call).await {
+        match timeout(store_timeout, call).await {
             Ok(Ok(())) => {}
             Ok(Err(_)) => tracing::warn!(%account_id, "account store failed to end other sessions"),
             Err(_) => tracing::warn!(%account_id, "account store timed out ending other sessions"),

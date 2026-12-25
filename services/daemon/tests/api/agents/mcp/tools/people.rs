@@ -332,16 +332,31 @@ async fn assert_foreign_people(server: &Server, owner: &Value, agent: &Value) {
         .await;
         assert_eq!(error["exit_code"], 4);
     }
-    assert_foreign_mcp_namespace(server, agent, namespace).await;
+    assert_foreign_mcp_namespace(
+        server,
+        agent,
+        namespace,
+        browser["access_token"].as_str().unwrap(),
+    )
+    .await;
 }
 
-async fn assert_foreign_mcp_namespace(server: &Server, agent: &Value, namespace: &str) {
+async fn assert_foreign_mcp_namespace(
+    server: &Server,
+    agent: &Value,
+    namespace: &str,
+    bearer: &str,
+) {
+    let namespace_id = server.namespace_id(Some(bearer), namespace).await;
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!("list_people");
     body["params"]["arguments"] = json!({});
     let response = server
         .client
-        .post(format!("http://{}/mcp/{namespace}", server.address))
+        .post(format!(
+            "http://{}/mcp/{namespace}/{namespace_id}",
+            server.address
+        ))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, NEWEST_VERSION)

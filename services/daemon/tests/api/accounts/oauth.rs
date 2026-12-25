@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::accounts::authorization::read_request;
 use crate::helpers::{
     DEVICE_A, SECOND_LOOPBACK, Server, TEST_TIMEOUT, create_password_session_ok, list_response,
-    mcp_path, namespace_path, oauth,
+    namespace_path, oauth,
 };
 
 #[tokio::test]
@@ -128,18 +128,16 @@ async fn assert_jwks_and_signed_token(server: &Server) {
 #[tokio::test]
 async fn get_protected_resource_metadata_names_authorization_server() {
     let server = Server::start().await;
+    let mcp = server.mcp_path().await;
     let response = server
-        .get(&format!(
-            "/.well-known/oauth-protected-resource{}",
-            mcp_path()
-        ))
+        .get(&format!("/.well-known/oauth-protected-resource{mcp}"))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({
-            "resource": format!("http://{}{}", server.address, mcp_path()),
+            "resource": format!("http://{}{mcp}", server.address),
             "authorization_servers": [format!("http://{}/api", server.address)],
             "bearer_methods_supported": ["header"]
         })

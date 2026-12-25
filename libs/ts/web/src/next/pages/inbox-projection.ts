@@ -368,10 +368,16 @@ export function resolutionOutcome(
       channel,
       reason: outcome,
     });
+  const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
+  const answer =
+    resolution.by &&
+    resolution.outcome.trim().toLowerCase() === verb.toLowerCase()
+      ? ""
+      : resolution.outcome;
   return {
-    verb: verbForRequest(row, resolution.decision) ?? "Resolved",
+    verb,
     actor: resolution.by?.name,
-    answer: resolution.outcome,
+    answer,
     channel: resolution.channel,
     message: resolution.by ? undefined : resolution.outcome,
   };

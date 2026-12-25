@@ -22,7 +22,7 @@ Session verification exposes the immutable `Verified.qualifying_sign_in` recorde
 on both Web API listeners under `short_links`. `consent_decision_route()`
 is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
-`/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes()` serves
+`/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes(state)` serves
 root OAuth/metadata. An `https` client ID names the app's metadata document, read through `ClientDocumentSource` (`default_client_document_source` reaches public addresses only). Consent reads it again once it is 5 minutes old, the last good copy serves for up to a day while reads fail, and the first code exchange checks the redirect address against it. `identity.client_metadata_documents` switches this off.
 Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.

@@ -18,8 +18,8 @@ use http::{HeaderMap, HeaderValue, Request as HttpRequest, StatusCode};
 use ipnet::IpNet;
 use lorebay_config::{SectionSources, load_sections};
 use lorebay_http::{
-    ClientIp, Config, ListenerKind, ProblemSettings, RouteLimits, apply_limits, apply_listener,
-    apply_problems, serve,
+    BodyWhole, ClientIp, Config, ListenerKind, ProblemSettings, RouteLimits, apply_limits,
+    apply_listener, apply_problems, serve,
 };
 use lorebay_problem::ExitCodes;
 use reqwest::Client;
@@ -429,7 +429,7 @@ async fn ready_body_reaches_handler_when_consumption_starts_after_idle_limit() {
         ),
         RouteLimits::builder()
             .body_idle(Duration::from_millis(25))
-            .body_whole(None)
+            .body_whole(BodyWhole::Unbounded)
             .build(),
     );
     let stream = stream::iter([chunk("{"), chunk("}")]);
@@ -539,7 +539,7 @@ fn limited_router() -> Router {
         Router::new().route("/v1/stall", post(echo)),
         RouteLimits::builder()
             .body_idle(Duration::from_millis(200))
-            .body_whole(None)
+            .body_whole(BodyWhole::Unbounded)
             .build(),
     );
     let whole = render_limits(
@@ -548,7 +548,7 @@ fn limited_router() -> Router {
             .route("/v1/unread", post(unread)),
         RouteLimits::builder()
             .body_idle(Duration::from_secs(2))
-            .body_whole(Some(Duration::from_millis(250)))
+            .body_whole(Duration::from_millis(250))
             .build(),
     );
     let slow = render_limits(
@@ -568,7 +568,7 @@ fn upload_router(consumed: Arc<Notify>) -> Router {
             post(move |request| read_chunks(request, consumed)),
         ),
         RouteLimits::builder()
-            .body_whole(None)
+            .body_whole(BodyWhole::Unbounded)
             .timeout(ROUTE_BUDGET)
             .media_types(vec!["ApplicatioN/octeT-StreaM"])
             .build(),

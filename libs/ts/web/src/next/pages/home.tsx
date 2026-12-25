@@ -206,10 +206,11 @@ async function HomePage() {
   if (result.kind === "failed") {
     const base = new URL(host.bases.web);
     const { pathname, search } = new URL(address, base);
+    const t = await getTranslations();
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? "Home couldn’t load."}
+        detail={result.detail ?? t("web.shell.home.loadFailed")}
         retryHref={new URL(pathname + search, base.origin).href}
       />
     );

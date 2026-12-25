@@ -73,6 +73,7 @@ pub(crate) enum ToolName {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    RevisePlan,
     SetPersonalContext,
     StartTask,
     UploadAgentFile,
@@ -132,6 +133,7 @@ impl ToolName {
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
+            Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
             Self::UploadAgentFile => "upload_file",
@@ -178,7 +180,8 @@ pub(crate) fn tool_target(
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
         | ToolName::PursueGoal
-        | ToolName::ReleaseGoal => {
+        | ToolName::ReleaseGoal
+        | ToolName::RevisePlan => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -337,7 +340,7 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
 }
 
 pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    vec![
+    let mut tools = vec![
         list_spaces(),
         get_space(),
         list_members(),
@@ -366,15 +369,9 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
-        goals::get_goal(),
-        goals::list_goals(),
-        goals::pursue_goal(),
-        goals::join_goal(),
-        goals::release_goal(),
-        goals::add_finding(),
-        goals::add_round(),
-        goals::confirm_goal(),
-        goals::not_yet_goal(),
+    ];
+    tools.extend(goals::tools(&settings.core.tasks));
+    tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),
@@ -392,7 +389,8 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::propose_personal_context(),
         list_arrivals(),
         get_link(),
-    ]
+    ]);
+    tools
 }
 
 fn get_link() -> (ToolName, Tool) {
@@ -435,7 +433,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, planned task results, tasks left out of a goal's plan, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,

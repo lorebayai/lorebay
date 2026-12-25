@@ -128,7 +128,10 @@ async function consentPageContent({ token }: { token?: string }) {
   } catch (error) {
     endSessionOnRefusal(error, path);
     if (!(error instanceof WebApiError)) throw error;
-    if (error.code === "not_found.generic")
+    if (
+      error.code === "not_found.generic" ||
+      error.code === "validation.failed"
+    )
       return <ConsentView state="lapsed" />;
     if (error.code === "sign_in.wrong_account" && error.detail)
       return (

@@ -1177,12 +1177,16 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
 
 fn assert_connect_message(tool: &str, answer: &Value) {
     let address = answer["mcp_address"].as_str().unwrap();
-    let org = address.rsplit('/').next().unwrap();
+    let namespace = &answer["namespace"];
+    let slug = namespace["slug"].as_str().unwrap();
+    let id = namespace["id"].as_str().unwrap();
+    assert!(namespace["name"].is_string(), "{answer}");
+    assert!(address.ends_with(&format!("/{slug}/{id}")), "{answer}");
     // The code goes only to the server the message checked, so the call names it.
     let (add, server_named) = match tool {
         "claude-code" => (
-            format!("claude mcp add --transport http --scope user lorebay-{org} '{address}'"),
-            format!("lorebay-{org}"),
+            format!("claude mcp add --transport http --scope user lorebay-{slug} '{address}'"),
+            format!("lorebay-{slug}"),
         ),
         "codex" => (
             format!("codex mcp add lorebay --url '{address}'"),
@@ -1203,6 +1207,13 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         "join_space of {server_named} with code {}.",
         answer["join_code"].as_str().unwrap()
     );
+    assert!(message.contains(&format!("ends in {id}")), "{message}");
+    if matches!(tool, "codex" | "antigravity") {
+        assert!(
+            message.contains("by the part of that address before its ID"),
+            "{message}"
+        );
+    }
     assert!(message.contains(&add), "{message}");
     assert!(message.contains(&join), "{message}");
     assert!(step.contains(&add), "{step}");

@@ -14,9 +14,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account::account_scoped_record;
-use super::email_change::{
-    CLAIM_TTL_MILLIS, HostedClaim, STORE_TIMEOUT, has_change_in_flight, has_live_claim, set_claim,
-};
+use super::email_change::{HostedClaim, has_change_in_flight, has_live_claim, set_claim};
 use super::primary_key;
 use super::profile::{ProfileError, lock_profile_account};
 use super::recovery_proof::holds_proof;
@@ -257,7 +255,9 @@ async fn acquire(
     hold_proof(transaction, input.session_id, Some(input.write.key.get())).await?;
     let claim = HostedClaim::builder()
         .id(primary_key())
-        .expires_at(stored_time(now_millis + CLAIM_TTL_MILLIS)?)
+        .expires_at(stored_time(
+            now_millis + state.settings.change_claim_millis(),
+        )?)
         .build();
     set_claim(transaction, input.account_id, Some(claim)).await?;
     Ok(PreparedWrite::empty(Acquired::Claim(claim.id)))
@@ -278,7 +278,7 @@ async fn call_store(
         input.write.key,
         PasswordChangeReason::Recovery,
     );
-    let outcome = timeout(STORE_TIMEOUT, call)
+    let outcome = timeout(state.settings.quick_request_timeout, call)
         .await
         .unwrap_or(Err(AccountChangeError::Unsettled));
     let transaction = state.database.begin_write().await?;
