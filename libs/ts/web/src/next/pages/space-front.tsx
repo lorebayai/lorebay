@@ -91,6 +91,7 @@ async function readAskedRequest(
     now: Date.now(),
     timeZone: await readFrameTimeZone(),
     namespace: page.namespace.slug,
+    namespaceId: page.namespace.id,
     reader: page.namespace.person_id,
   });
   // The drawer stands on the space's own page, so a link to it is no use.

@@ -153,6 +153,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     now,
     timeZone,
     namespace: page.namespace.slug,
+    namespaceId: page.namespace.id,
     reader: page.namespace.person_id,
   });
   const backHref =

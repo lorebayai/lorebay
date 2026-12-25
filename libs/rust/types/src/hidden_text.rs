@@ -109,9 +109,11 @@ const COMMENT_ABRUPT_CLOSES: [&str; 2] = [">", "->"];
 const COMMENT_CLOSE_END: char = '>';
 const COMMENT_CLOSES: [&str; 2] = ["-->", "--!>"];
 const COMMENT_OPEN: &str = "<!--";
-const EMOJI: [RangeInclusive<char>; 3] = [
+const EMOJI: [RangeInclusive<char>; 5] = [
     '\u{1F000}'..='\u{1FAFF}',
+    '\u{2194}'..='\u{2195}',
     '\u{2600}'..='\u{27BF}',
+    '\u{2B1B}'..='\u{2B1B}',
     '\u{FE0F}'..='\u{FE0F}',
 ];
 const HIDDEN_CHAR_BYTES: usize = 3;

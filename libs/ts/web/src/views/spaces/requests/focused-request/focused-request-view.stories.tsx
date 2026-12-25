@@ -8,6 +8,7 @@ import {
   focusedOpsSpace,
   focusedQuill,
   focusedRecoverySample,
+  focusedRelayedReceipt,
   focusedResolvedOutcome,
   focusedResolvedReceipt,
   focusedScout,
@@ -40,6 +41,7 @@ function InteractiveFocusedRequest({
   initialReceipt,
   initialHoldMs,
   initialRecovery,
+  relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
   ...props
 }: Omit<
@@ -50,11 +52,13 @@ function InteractiveFocusedRequest({
   initialReceipt?: Receipt;
   initialHoldMs?: number;
   initialRecovery?: RecoverySample;
+  relayedNotMe?: boolean;
   allowedVerbs?: readonly string[];
 }) {
   const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
   const [receipt, setReceipt] = useState<Receipt | undefined>(initialReceipt);
+  const [takenBack, setTakenBack] = useState(false);
   const [held, setHeld] = useState<HeldPick | undefined>(() =>
     initialHoldMs === undefined
       ? undefined
@@ -78,6 +82,29 @@ function InteractiveFocusedRequest({
     />
   ) : undefined;
 
+  const shownReceipt = takenBack
+    ? {
+        words: "Taken back",
+        when: receipt?.when ?? "",
+        action: {
+          label: "Undo",
+          run: () => {
+            setTakenBack(false);
+          },
+        },
+      }
+    : relayedNotMe && receipt
+      ? {
+          ...receipt,
+          action: {
+            label: "Not me",
+            run: () => {
+              setTakenBack(true);
+            },
+          },
+        }
+      : receipt;
+
   return (
     <FocusedRequestView
       {...props}
@@ -88,7 +115,7 @@ function InteractiveFocusedRequest({
       }}
       navigation={sampleNavigation(sharedFrame)}
       outcome={outcome}
-      receipt={receipt}
+      receipt={shownReceipt}
       held={held}
       recovery={recovery}
       onUndo={
@@ -242,6 +269,72 @@ export const ResolvedPagePhone: Story = {
   name: "Phone · standalone settled receipt",
   args: {
     ...ResolvedPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RelayedPage: Story = {
+  name: "Standalone request page · relayed decision with Not me",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedStandaloneQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    initialOutcome: focusedResolvedOutcome,
+    initialReceipt: focusedRelayedReceipt,
+    relayedNotMe: true,
+    allowedVerbs: [],
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(/relayed by Harbor, which raised R-12/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Go with Dec 10 before the call/),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Not me" }),
+    );
+    await expect(await canvas.findByText("Taken back")).toBeVisible();
+    await userEvent.click(await canvas.findByRole("button", { name: "Undo" }));
+    await expect(
+      await canvas.findByRole("button", { name: "Not me" }),
+    ).toBeVisible();
+  },
+};
+
+export const RelayedPagePhone: Story = {
+  name: "Phone · standalone relayed decision with Not me",
+  args: {
+    ...RelayedPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RelayedDrawer: Story = {
+  name: "Request drawer · relayed decision with Not me",
+  args: {
+    variant: "drawer",
+    phone: false,
+    request: focusedTaskQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+    initialOutcome: focusedResolvedOutcome,
+    initialReceipt: focusedRelayedReceipt,
+    relayedNotMe: true,
+    allowedVerbs: [],
+  },
+};
+
+export const RelayedDrawerPhone: Story = {
+  name: "Phone · request drawer relayed decision with Not me",
+  args: {
+    ...RelayedDrawer.args,
     phone: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },

@@ -78,7 +78,7 @@ import { InboxPane } from "./inbox-pane";
 import { InboxRecord, receiptOf } from "./inbox-record";
 import { NewForYou } from "./new-for-you";
 import { LoadingActivity, LoadingPane, LoadingRows } from "./state-view";
-import { TakeBackDialog } from "./take-back-dialog";
+import { TakeBackDialog } from "../../../spaces/requests/take-back-dialog";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
 

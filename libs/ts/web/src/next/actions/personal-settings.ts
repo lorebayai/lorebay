@@ -3,7 +3,11 @@
 import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
-import { changeProfile, deleteSession } from "../../api/accounts";
+import {
+  changeAppearance,
+  changeProfile,
+  deleteSession,
+} from "../../api/accounts";
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
@@ -49,6 +53,15 @@ const updateProfileInput = z
       name !== undefined || username !== undefined || time_zone !== undefined,
     { error: "No profile changes were provided." },
   );
+
+const recordOfferedTimeZoneInput = z
+  .object({
+    viewerId: z.string().min(1),
+    idempotencyKey: z.uuidv7(),
+    returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
+    time_zone_offered: z.string().min(1),
+  })
+  .strict();
 
 const deleteSessionInput = z
   .object({
@@ -171,6 +184,48 @@ export async function updateProfileAction(
     messageKey: result.messageKey,
     suggestion,
   };
+}
+
+export async function recordOfferedTimeZoneAction(raw: {
+  viewerId: string;
+  idempotencyKey: string;
+  returnPath: string;
+  time_zone_offered: string;
+}): Promise<ActionResult> {
+  const parsed = recordOfferedTimeZoneInput.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "validation.failed",
+      detail: "Check your changes and try again.",
+    };
+  }
+  const { viewerId, idempotencyKey, returnPath, time_zone_offered } =
+    parsed.data;
+  const route =
+    returnPath === routePath("settings") ? "settings" : "settings_profile";
+  return answerAction(async () => {
+    const viewer = await requireViewer(returnPath);
+    if (viewer.userId !== viewerId) {
+      throw new WebApiError(
+        409,
+        "viewer.changed",
+        "problem",
+        "Your signed-in account changed. Reload the page to continue.",
+      );
+    }
+    const access = await gate(route);
+    if (access.kind !== "open") {
+      throw new WebApiError(
+        501,
+        "server.feature_unsupported",
+        "problem",
+        "Profile changes aren’t available on this web host.",
+      );
+    }
+    await call(changeAppearance, { time_zone_offered }, { idempotencyKey });
+    return undefined;
+  }, "We couldn’t save your profile. Try again.");
 }
 
 export async function deleteSessionAction(raw: {

@@ -1,8 +1,10 @@
 import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
 
+import { getAppearance } from "../../api/accounts";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
+import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readProfile } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -26,10 +28,11 @@ export async function renderProfileSettingsPage(
     const access = await gate(route);
     if (access.kind === "notice") return { kind: "notice" as const };
     const viewer = await requireViewer(address);
-    const [profile, discovery, namespace] = await Promise.all([
+    const [profile, discovery, namespace, appearance] = await Promise.all([
       readProfile(),
       readDiscovery(),
       pageNamespace(),
+      call(getAppearance, {}).catch(() => null),
     ]);
     return {
       kind: "open" as const,
@@ -37,6 +40,7 @@ export async function renderProfileSettingsPage(
       namespaceId: namespace.id,
       profile,
       discovery,
+      offeredZone: appearance?.time_zone_offered ?? null,
     };
   });
 
@@ -53,7 +57,8 @@ export async function renderProfileSettingsPage(
     return <LinkNoticePage />;
   }
 
-  const { viewerId, namespaceId, profile, discovery } = result.value;
+  const { viewerId, namespaceId, profile, discovery, offeredZone } =
+    result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
 
@@ -72,6 +77,7 @@ export async function renderProfileSettingsPage(
           photo: undefined,
         }}
         usernameChange={usernameChange}
+        initialOfferedZone={offeredZone}
         exportHref={routePath("settings_export")}
       />
     </>
