@@ -1,10 +1,14 @@
 use std::fmt::{self, Display, Formatter};
-use std::ops::RangeBounds;
+use std::ops::{RangeBounds, RangeInclusive};
 use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::checks::{Checked, Group, Written, sealed};
+
+/// The range of a duration that has none of its own, `1s` to `3650d`.
+pub const DURATION_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
 
 /// A duration as written: a whole number with `ms`, `s`, `m`, `h` or `d`; `Group::duration` reads it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -135,7 +139,8 @@ fn parse(text: &str, units: &[(&str, u64)]) -> Option<u64> {
     number.parse::<u64>().ok()?.checked_mul(*size)
 }
 
-fn format_duration(duration: Duration) -> String {
+/// Writes a duration as configuration does, in the largest unit that keeps it whole; one day is `24h`.
+pub fn format_duration(duration: Duration) -> String {
     let millis = duration.as_millis();
     if millis == 0 {
         return "0s".to_owned();

@@ -87,6 +87,12 @@ pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     title: "Last owner",
     exit_code: 1,
 };
+pub(crate) const SPACE_NAME_CHANGED: ErrorCode = ErrorCode {
+    code: "space.name_changed",
+    status: 409,
+    title: "Space name changed",
+    exit_code: 1,
+};
 pub(crate) const SPACE_NOT_ARCHIVED: ErrorCode = ErrorCode {
     code: "space.not_archived",
     status: 409,
@@ -455,6 +461,11 @@ impl From<SpaceError> for ApiProblem {
                 problem.into()
             }
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
+            SpaceError::NameChanged { .. } => Problem::builder()
+                .code(SPACE_NAME_CHANGED)
+                .detail(detail)
+                .build()
+                .into(),
             SpaceError::NotArchived => Problem::builder()
                 .code(SPACE_NOT_ARCHIVED)
                 .detail(detail)

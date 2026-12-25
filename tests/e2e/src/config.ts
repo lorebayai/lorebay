@@ -17,18 +17,18 @@ export type CoreConfigOptions =
 function checkTimers(target: { readonly facts?: Partial<Facts> }): void {
   const timers = target.facts?.timers;
   if (!timers) {
-    throw new Error(`The journey target sets no timers.${coreTimers[0]}`);
+    throw new Error(`The journey target sets no ${coreTimers[0]}`);
   }
   for (const key of coreTimers) {
     const value = timers[key];
     if (!Number.isInteger(value) || value < 1_000) {
-      throw new Error(`The journey target sets no timers.${key}`);
+      throw new Error(`The journey target sets no ${key}`);
     }
   }
-  if (timers.quiet_early > timers.quiet) {
-    throw new Error("timers.quiet_early must not exceed timers.quiet");
+  if (timers["tasks.advanced.quiet_early"] > timers["tasks.quiet"]) {
+    throw new Error("tasks.advanced.quiet_early must not exceed tasks.quiet");
   }
-  if (timers.sign_in_unused >= timers.sign_in_disconnect) {
+  if (timers["timers.sign_in_unused"] >= timers["timers.sign_in_disconnect"]) {
     throw new Error(
       "timers.sign_in_unused must be shorter than timers.sign_in_disconnect",
     );

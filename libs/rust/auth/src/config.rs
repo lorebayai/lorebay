@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
-use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Checked, DurationText, Group};
+use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group};
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
@@ -36,6 +35,9 @@ pub struct Config {
     /// Sign-up rate window in seconds, `1` to 3650 days; 3600 by default.
     #[builder(default = None)]
     pub sign_up_rate_window_seconds: Option<u64>,
+    /// Emails the server sends in a day to one address someone typed; positive, 10 by default.
+    #[builder(default = None)]
+    pub emails_per_address_per_day: Option<u32>,
     /// Access-token lifetime in seconds, `1` to 3650 days; 900 by default.
     #[builder(default = None)]
     pub access_token_lifetime_seconds: Option<u64>,
@@ -109,6 +111,7 @@ pub struct Settings {
     pub refresh_token_lifetime: Duration,
     pub(crate) registration_window: FixedRateLimit,
     pub(crate) sign_up_window: FixedRateLimit,
+    pub(crate) email_address_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
     pub registration_client_name_max_bytes: usize,
@@ -205,6 +208,7 @@ impl Config {
             device_window,
             device_verification_window,
         ] = self.check_rate_windows(group);
+        let email_address_window = self.check_email_window(group);
         let [access_token_lifetime, refresh_token_lifetime] = self.check_token_lifetimes(group);
         let [
             registration_client_name_max_bytes,
@@ -220,6 +224,7 @@ impl Config {
             refresh_token_lifetime,
             registration_window,
             sign_up_window,
+            email_address_window,
             device_window,
             device_verification_window,
             registration_client_name_max_bytes,
@@ -350,6 +355,16 @@ impl Config {
         ]
     }
 
+    fn check_email_window(&self, group: &mut Group<'_>) -> FixedRateLimit {
+        let limit = group.count(
+            "emails_per_address_per_day",
+            self.emails_per_address_per_day,
+            DEFAULT_EMAILS_PER_ADDRESS_PER_DAY,
+            1..,
+        );
+        FixedRateLimit::new(EMAIL_ADDRESS_WINDOW, positive(limit.value))
+    }
+
     fn check_token_lifetimes(&self, group: &mut Group<'_>) -> [Duration; 2] {
         [
             (
@@ -470,7 +485,7 @@ impl TimersConfig {
         ]
         .map(|(key, written, default)| {
             group
-                .duration(key, written.as_ref(), default, TIMER_RANGE)
+                .duration(key, written.as_ref(), default, DURATION_RANGE)
                 .value
         });
         settings.oauth_client_unused = oauth_client_unused;
@@ -532,7 +547,6 @@ impl Default for Config {
 
 const SECOND: Duration = Duration::from_secs(1);
 const MAX_DURATION: Duration = Duration::from_secs(3650 * 86_400);
-const TIMER_RANGE: RangeInclusive<Duration> = SECOND..=MAX_DURATION;
 const DEFAULT_SIGN_IN_UNUSED: Duration = Duration::from_secs(45 * 86_400);
 const DEFAULT_SIGN_IN_DISCONNECT: Duration = Duration::from_secs(90 * 86_400);
 const DEFAULT_OAUTH_CLIENT_UNUSED: Duration = Duration::from_secs(7 * 86_400);
@@ -556,6 +570,9 @@ const DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
+const DEFAULT_EMAILS_PER_ADDRESS_PER_DAY: u32 = 10;
+// The setting's name fixes the window at a day.
+const EMAIL_ADDRESS_WINDOW: Duration = Duration::from_secs(86_400);
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
 const NONQUALIFYING_METHODS: &[&str] = &[

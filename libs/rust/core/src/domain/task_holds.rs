@@ -76,7 +76,7 @@ pub async fn claim_task(
             (
                 write.now_millis()?,
                 write.pick_now().await?,
-                write.task_timers(),
+                write.task_settings(),
             ),
         )
         .await?;
@@ -117,7 +117,7 @@ pub async fn renew_task_claim(
         (
             write.now_millis()?,
             write.pick_now().await?,
-            write.task_timers(),
+            write.task_settings(),
         ),
     )
     .await?;
@@ -173,7 +173,7 @@ async fn save_hold(
         (
             write.now_millis()?,
             write.pick_now().await?,
-            write.task_timers(),
+            write.task_settings(),
         ),
     )
     .await?;
