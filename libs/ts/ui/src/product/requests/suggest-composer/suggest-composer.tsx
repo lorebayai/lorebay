@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Lock, MessageSquare, Send, X } from "lucide-react";
 import {
@@ -38,11 +39,11 @@ import {
 import styles from "./suggest-composer.module.css";
 
 const kinds = [
-  ["first", "Look at this first"],
-  ["reorder", "Reorder"],
-  ["add", "Add work"],
-  ["drop", "Drop work"],
-  ["change", "Change the goal"],
+  ["first", "ui.requests.suggestComposer.kindFirst"],
+  ["reorder", "ui.requests.suggestComposer.kindReorder"],
+  ["add", "ui.requests.suggestComposer.kindAdd"],
+  ["drop", "ui.requests.suggestComposer.kindDrop"],
+  ["change", "ui.requests.suggestComposer.kindChange"],
 ] as const;
 
 export type SuggestionKind = (typeof kinds)[number][0];
@@ -65,26 +66,6 @@ export type SuggestComposerLabels = {
   kinds: string;
   send: string;
   sending: string;
-};
-
-const suggestComposerLabels: SuggestComposerLabels = {
-  suggest: "Suggest",
-  suggestTo: "Suggest to",
-  suggestAgain: "Suggest again",
-  close: "Close",
-  done: "Done",
-  field: "Your suggestion",
-  placeholder: (agent) => `Tell ${agent} what to do about this`,
-  nextCall: (agent) => `Reaches ${agent} at its next call.`,
-  sent: (time) => `Sent at ${time}.`,
-  sendFailed: "Couldn't send your suggestion. Try again.",
-  withdrawFailed: "Couldn't withdraw your suggestion. Try again.",
-  goalChange: (agent, decider) =>
-    `${agent} may propose it; ${decider ? `${decider} decides` : "you decide"}`,
-  on: "On:",
-  kinds: "Start from",
-  send: "Send",
-  sending: "Sending",
 };
 
 export type SuggestionSubmission = {
@@ -177,17 +158,21 @@ export function SuggestComposer(props: SuggestComposerProps) {
 
 /** Place after the checks shown to viewers. */
 export function SuggestComposerViewerNotice({
-  heading = "Viewers can't suggest.",
-  detail = "You can read along.",
+  heading,
+  detail,
 }: {
   heading?: string;
   detail?: string;
 }) {
+  const t = useTranslations();
   return (
     <p className={styles.viewer}>
       <Icon icon={Lock} />
       <span>
-        <strong>{heading}</strong> {detail}
+        <strong>
+          {heading ?? t("ui.requests.suggestComposer.viewerHeading")}
+        </strong>{" "}
+        {detail ?? t("ui.requests.suggestComposer.viewerDetail")}
       </span>
     </p>
   );
@@ -211,7 +196,30 @@ function Composer({
   labels: labelOverrides,
   receiptLabels,
 }: SuggestComposerProps) {
-  const labels = { ...suggestComposerLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: SuggestComposerLabels = {
+    suggest: t("ui.requests.suggestComposer.suggest"),
+    suggestTo: t("ui.requests.suggestComposer.suggestTo"),
+    suggestAgain: t("ui.requests.suggestComposer.suggestAgain"),
+    close: t("ui.requests.suggestComposer.close"),
+    done: t("ui.requests.suggestComposer.done"),
+    field: t("ui.requests.suggestComposer.field"),
+    placeholder: (agent) =>
+      t("ui.requests.suggestComposer.placeholder", { agent }),
+    nextCall: (agent) => t("ui.requests.suggestComposer.nextCall", { agent }),
+    sent: (time) => t("ui.requests.suggestComposer.sent", { time }),
+    sendFailed: t("ui.requests.suggestComposer.sendFailed"),
+    withdrawFailed: t("ui.requests.suggestComposer.withdrawFailed"),
+    goalChange: (agent, decider) =>
+      decider
+        ? t("ui.requests.suggestComposer.goalChangeOther", { agent, decider })
+        : t("ui.requests.suggestComposer.goalChangeSelf", { agent }),
+    on: t("ui.requests.suggestComposer.on"),
+    kinds: t("ui.requests.suggestComposer.kinds"),
+    send: t("ui.requests.suggestComposer.send"),
+    sending: t("ui.requests.suggestComposer.sending"),
+    ...labelOverrides,
+  };
   const phone = useSyncExternalStore(subscribeToPhone, isPhone, neverPhone);
   const sheet = presentation === "auto" ? phone : presentation === "sheet";
   const [open, setOpen] = useState(defaultOpen);
@@ -522,7 +530,7 @@ function Composer({
               chooseKind(value);
             }}
           >
-            {label}
+            {t(label)}
           </Button>
         ))}
       </div>

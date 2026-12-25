@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -13,6 +14,7 @@ import {
   type MouseEventHandler,
   type ReactNode,
 } from "react";
+import type { Translate } from "../../../../messages";
 import { Icon } from "../../../icon";
 import { Button, type ButtonProps } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
@@ -71,17 +73,6 @@ export type ReceiptLabels = {
   reason: string;
   suggestsTo: string;
   anchor: string;
-};
-
-const receiptLabels: ReceiptLabels = {
-  send: "Send",
-  sendHint: (recipient) => `${recipient} reads it on its next call.`,
-  withdraw: "Withdraw",
-  correct: "Correct it",
-  correctionSent: "Correction sent",
-  reason: "said why",
-  suggestsTo: "suggests to",
-  anchor: "On:",
 };
 
 export type ReceiptStatusProps = Omit<PartProps<"div">, "children"> & {
@@ -167,12 +158,13 @@ function Line({
   correctionSent,
   withdrawnAction,
 }: ProgressProps & Pick<ReceiptStatusProps, "withdrawnAction">) {
+  const t = useTranslations();
   switch (receipt.stage) {
     case "sent":
       return (
         <>
           <Icon className={styles.glyph} icon={Send} />
-          <b>Sent</b>
+          <b>{t("ui.requests.receiptRow.sent")}</b>
           <Separator />
           <Clock time={receipt.sent} />
           {withdraw && (
@@ -188,7 +180,7 @@ function Line({
       return (
         <>
           <Icon className={styles.glyph} icon={Eye} />
-          <b>Picked up</b>
+          <b>{t("ui.requests.receiptRow.pickedUp")}</b>
           <Separator />
           <Clock time={receipt.pickedUp} />
           {receipt.stage === "read-back" && (
@@ -210,7 +202,7 @@ function Line({
     case "addressed":
       return (
         <>
-          <b>Addressed</b>
+          <b>{t("ui.requests.receiptRow.addressed")}</b>
           <Separator />
           <Clock time={receipt.time} />
           <Separator />
@@ -221,7 +213,7 @@ function Line({
     case "not-taken-up":
       return (
         <>
-          <b>Not taken up</b>
+          <b>{t("ui.requests.receiptRow.notTakenUp")}</b>
           <Separator />
           <Clock time={receipt.time} />
           <div className={styles.reason}>{reason}</div>
@@ -230,7 +222,7 @@ function Line({
     case "withdrawn":
       return (
         <>
-          <b>Withdrawn</b>
+          <b>{t("ui.requests.receiptRow.withdrawn")}</b>
           <Separator />
           <Clock time={receipt.time} />
           {withdrawnAction && (
@@ -244,7 +236,7 @@ function Line({
     case "not-picked-up":
       return (
         <>
-          <b>Not picked up</b>
+          <b>{t("ui.requests.receiptRow.notPickedUp")}</b>
           <Separator />
           <Clock time={receipt.wait} />
           <Separator />
@@ -269,11 +261,19 @@ function Step({
   outcome?: "addressed" | "waiting";
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <li className={styles.step} data-reached={reached} data-outcome={outcome}>
       <span>
         {label}
-        {!reached && <VisuallyHidden> (pending)</VisuallyHidden>}
+        {!reached && (
+          <>
+            {" "}
+            <VisuallyHidden>
+              {t("ui.requests.receiptRow.pending")}
+            </VisuallyHidden>
+          </>
+        )}
       </span>
       {time && <Clock time={time} />}
       {children}
@@ -288,8 +288,9 @@ function Trail({
   reason,
   expectsReadBack,
 }: ProgressProps & { expectsReadBack: boolean }) {
+  const t = useTranslations();
   const sent = (
-    <Step label="Sent" reached time={receipt.sent}>
+    <Step label={t("ui.requests.receiptRow.sent")} reached time={receipt.sent}>
       {withdraw}
     </Step>
   );
@@ -298,7 +299,11 @@ function Trail({
     return (
       <>
         {sent}
-        <Step label="Withdrawn" reached time={receipt.time} />
+        <Step
+          label={t("ui.requests.receiptRow.withdrawn")}
+          reached
+          time={receipt.time}
+        />
       </>
     );
   }
@@ -309,10 +314,14 @@ function Trail({
   return (
     <>
       {sent}
-      <Step label="Picked up" reached={Boolean(pickedUp)} time={pickedUp} />
+      <Step
+        label={t("ui.requests.receiptRow.pickedUp")}
+        reached={Boolean(pickedUp)}
+        time={pickedUp}
+      />
       {(expectsReadBack || readBack) && (
         <Step
-          label="Read back"
+          label={t("ui.requests.receiptRow.readBack")}
           reached={Boolean(readBack)}
           time={readBack?.time}
         >
@@ -326,7 +335,7 @@ function Trail({
       )}
       {receipt.stage === "not-picked-up" ? (
         <Step
-          label="Not picked up"
+          label={t("ui.requests.receiptRow.notPickedUp")}
           reached
           time={receipt.wait}
           outcome="waiting"
@@ -334,43 +343,63 @@ function Trail({
           <span className={styles.read}>{receipt.lastCall.trail}</span>
         </Step>
       ) : receipt.stage === "not-taken-up" ? (
-        <Step label="Not taken up" reached time={receipt.time}>
+        <Step
+          label={t("ui.requests.receiptRow.notTakenUp")}
+          reached
+          time={receipt.time}
+        >
           <div className={styles.reason}>{reason}</div>
         </Step>
       ) : receipt.stage === "addressed" ? (
-        <Step label="Addressed" reached time={receipt.time} outcome="addressed">
+        <Step
+          label={t("ui.requests.receiptRow.addressed")}
+          reached
+          time={receipt.time}
+          outcome="addressed"
+        >
           <span className={styles.read}>
             <ResultLink result={receipt.result} />
           </span>
           {receipt.note && <span className={styles.read}>{receipt.note}</span>}
         </Step>
       ) : (
-        <Step label="Addressed" />
+        <Step label={t("ui.requests.receiptRow.addressed")} />
       )}
     </>
   );
 }
 
-function announcement(receipt: SuggestionReceipt, recipient: string) {
+function announcement(
+  t: Translate,
+  receipt: SuggestionReceipt,
+  recipient: string,
+) {
   switch (receipt.stage) {
     case "draft":
       return "";
     case "sent":
-      return `Sent at ${receipt.sent.label}.`;
+      return t("ui.requests.receiptRow.announcedSent", {
+        time: receipt.sent.label,
+      });
     case "picked-up":
-      return `${recipient} picked it up at ${receipt.pickedUp.label}.`;
+      return t("ui.requests.receiptRow.announcedPickedUp", {
+        recipient,
+        time: receipt.pickedUp.label,
+      });
     case "read-back":
       return receipt.corrected
-        ? `Correction sent. ${recipient} reads it on its next call.`
-        : `${receipt.readBack.text}.`;
+        ? t("ui.requests.receiptRow.announcedCorrected", { recipient })
+        : t("ui.requests.receiptRow.announcedReadBack", {
+            text: receipt.readBack.text,
+          });
     case "addressed":
-      return "Addressed.";
+      return t("ui.requests.receiptRow.announcedAddressed");
     case "not-taken-up":
-      return "Not taken up.";
+      return t("ui.requests.receiptRow.announcedNotTakenUp");
     case "not-picked-up":
-      return "Not picked up.";
+      return t("ui.requests.receiptRow.announcedNotPickedUp");
     case "withdrawn":
-      return "Withdrawn.";
+      return t("ui.requests.receiptRow.announcedWithdrawn");
   }
 }
 
@@ -388,7 +417,19 @@ export function ReceiptStatus({
   render,
   ...props
 }: ReceiptStatusProps) {
-  const labels = { ...receiptLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: ReceiptLabels = {
+    send: t("ui.requests.receiptRow.send"),
+    sendHint: (recipient) =>
+      t("ui.requests.receiptRow.sendHint", { recipient }),
+    withdraw: t("ui.requests.receiptRow.withdraw"),
+    correct: t("ui.requests.receiptRow.correct"),
+    correctionSent: t("ui.requests.receiptRow.correctionSent"),
+    reason: t("ui.requests.receiptRow.reason"),
+    suggestsTo: t("ui.requests.receiptRow.suggestsTo"),
+    anchor: t("ui.requests.receiptRow.anchor"),
+    ...labelOverrides,
+  };
   const progress = useRef<HTMLDivElement>(null);
   const draft = useRef<HTMLButtonElement>(null);
   const focused = useRef<HTMLElement | null>(null);
@@ -508,7 +549,7 @@ export function ReceiptStatus({
                   <ol
                     className={styles.trail}
                     role="list"
-                    aria-label="Suggestion receipts"
+                    aria-label={t("ui.requests.receiptRow.trailLabel")}
                   >
                     <Trail
                       receipt={receipt}
@@ -523,7 +564,7 @@ export function ReceiptStatus({
               </div>
             )}
             <VisuallyHidden role="status">
-              {announcement(receipt, recipient.name)}
+              {announcement(t, receipt, recipient.name)}
             </VisuallyHidden>
           </>
         ),
@@ -551,7 +592,10 @@ export function ReceiptRow({
   render,
   ...props
 }: ReceiptRowProps) {
-  const { suggestsTo, anchor: anchorLabel } = { ...receiptLabels, ...labels };
+  const t = useTranslations();
+  const suggestsTo =
+    labels?.suggestsTo ?? t("ui.requests.receiptRow.suggestsTo");
+  const anchorLabel = labels?.anchor ?? t("ui.requests.receiptRow.anchor");
   return renderElement(
     "div",
     mergeProps(

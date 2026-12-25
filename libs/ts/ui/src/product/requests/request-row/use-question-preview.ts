@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-export function useQuestionPreview(question: string, enabled: boolean) {
+export function useQuestionPreview(
+  question: string,
+  enabled: boolean,
+  more = "more",
+) {
   const measure = useRef<HTMLSpanElement>(null);
   const firstAction = useRef<HTMLDivElement>(null);
   const [expandedQuestion, setExpandedQuestion] = useState<string>();
@@ -32,7 +36,7 @@ export function useQuestionPreview(question: string, enabled: boolean) {
       let high = words.length - 1;
       while (low < high) {
         const middle = Math.ceil((low + high) / 2);
-        element.textContent = `${prefix(middle)}… more`;
+        element.textContent = `${prefix(middle)}… ${more}`;
         if (element.offsetHeight <= maximum) low = middle;
         else high = middle - 1;
       }
@@ -59,7 +63,7 @@ export function useQuestionPreview(question: string, enabled: boolean) {
       observer.disconnect();
       document.fonts.removeEventListener("loadingdone", onFontsLoaded);
     };
-  }, [enabled, expanded, question]);
+  }, [enabled, expanded, question, more]);
 
   return {
     measure,

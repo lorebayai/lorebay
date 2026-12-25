@@ -4,5 +4,157 @@
     "approval": "asks you to approve",
     "review": "has a change for you",
     "goalDecision": "asks you to decide"
+  },
+  "requestKind": {
+    "question": "Question",
+    "approval": "Approval",
+    "review": "Review",
+    "goalDecision": "Goal decision"
+  },
+  "activityKind": {
+    "question": "Question",
+    "approval": "Approval",
+    "review": "Review",
+    "result": "Result",
+    "task": "Task",
+    "goal": "Goal",
+    "goalDecision": "Goal decision",
+    "space": "Space",
+    "org": "Org",
+    "knowledge": "Knowledge",
+    "comment": "Comment",
+    "reply": "Reply",
+    "security": "Security"
+  },
+  "requestChip": {
+    "blocking": "Blocking"
+  },
+  "anchorChip": {
+    "selectedIn": "Selected in {version}, now {latest}",
+    "lookAt": "Look at {latest}",
+    "remove": "Remove \u2068{name}\u2069",
+    "removeQuote": "Remove quote",
+    "removeSelection": "Remove selection",
+    "quoteRemoved": "Quote removed.",
+    "anchorRemoved": "Anchor removed.",
+    "deleted": "Deleted"
+  },
+  "answerCard": {
+    "why": "Why",
+    "meanwhile": "Meanwhile",
+    "deadline": "Deadline",
+    "checks": "Checks",
+    "newRule": "New",
+    "addsCheck": "Adds",
+    "rationale": "says why",
+    "approvalTerms": "to \u2068{payee}\u2069 · for \u2068{period}\u2069",
+    "openProposal": "Open the proposal",
+    "proposalHint": "Approve it or keep {previousDeadline} on the proposal.",
+    "inbox": "Inbox",
+    "panelLabel": "{kind} from \u2068{asker}\u2069",
+    "decision": "Decision"
+  },
+  "answerOptions": {
+    "ownAnswer": "Write my own answer",
+    "answered": "Answered",
+    "ownAnswerPlaceholder": "Tell \u2068{asker}\u2069 what to do instead",
+    "ownAnswerPlaceholderFallback": "Tell them what to do instead",
+    "ownAnswerSubmit": "Send",
+    "recorded": "You {answer} · on the web · {time}",
+    "alreadyAnswered": "Already answered by you in chat at {time}",
+    "notRecorded": "your pick, \u2068{picked}\u2069, wasn't recorded",
+    "nothingLeft": "nothing left to answer",
+    "undo": "Undo",
+    "undoHint": "Undo for 10 seconds.",
+    "undone": "Undone",
+    "recommends": "recommends",
+    "cancel": "Cancel",
+    "heldAnnouncement": "{answer}. {undoHint}"
+  },
+  "faceTab": {
+    "answeredOnWeb": "\u2068{by}\u2069 answered · \u2068{choice}\u2069 · on the web ·"
+  },
+  "queueRow": {
+    "undo": "Undo",
+    "undoItem": "Undo {id}"
+  },
+  "receiptRow": {
+    "send": "Send",
+    "sendHint": "\u2068{recipient}\u2069 reads it on its next call.",
+    "withdraw": "Withdraw",
+    "correct": "Correct it",
+    "correctionSent": "Correction sent",
+    "reason": "said why",
+    "suggestsTo": "suggests to",
+    "anchor": "On:",
+    "sent": "Sent",
+    "pickedUp": "Picked up",
+    "readBack": "Read back",
+    "addressed": "Addressed",
+    "notTakenUp": "Not taken up",
+    "withdrawn": "Withdrawn",
+    "notPickedUp": "Not picked up",
+    "pending": "(pending)",
+    "trailLabel": "Suggestion receipts",
+    "announcedSent": "Sent at {time}.",
+    "announcedPickedUp": "\u2068{recipient}\u2069 picked it up at {time}.",
+    "announcedCorrected": "Correction sent. \u2068{recipient}\u2069 reads it on its next call.",
+    "announcedReadBack": "{text}.",
+    "announcedAddressed": "Addressed.",
+    "announcedNotTakenUp": "Not taken up.",
+    "announcedNotPickedUp": "Not picked up.",
+    "announcedWithdrawn": "Withdrawn."
+  },
+  "requestPane": {
+    "selectedRecord": "Selected record",
+    "backToList": "Back to list"
+  },
+  "requestRow": {
+    "open": "Open",
+    "notMe": "Not me",
+    "blocking": "Blocking",
+    "more": "more",
+    "moreLabel": "more of the question",
+    "meanwhile": "Meanwhile: <v>“<text></text>”</v>",
+    "readInFull": "Read it in full to answer."
+  },
+  "requestRowHeld": {
+    "undo": "Undo",
+    "undoHint": "Undo for 10 seconds."
+  },
+  "suggestComposer": {
+    "kindFirst": "Look at this first",
+    "kindReorder": "Reorder",
+    "kindAdd": "Add work",
+    "kindDrop": "Drop work",
+    "kindChange": "Change the goal",
+    "suggest": "Suggest",
+    "suggestTo": "Suggest to",
+    "suggestAgain": "Suggest again",
+    "close": "Close",
+    "done": "Done",
+    "field": "Your suggestion",
+    "placeholder": "Tell \u2068{agent}\u2069 what to do about this",
+    "nextCall": "Reaches \u2068{agent}\u2069 at its next call.",
+    "sent": "Sent at {time}.",
+    "sendFailed": "Couldn't send your suggestion. Try again.",
+    "withdrawFailed": "Couldn't withdraw your suggestion. Try again.",
+    "goalChangeOther": "\u2068{agent}\u2069 may propose it; \u2068{decider}\u2069 decides",
+    "goalChangeSelf": "\u2068{agent}\u2069 may propose it; you decide",
+    "on": "On:",
+    "kinds": "Start from",
+    "send": "Send",
+    "sending": "Sending",
+    "viewerHeading": "Viewers can't suggest.",
+    "viewerDetail": "You can read along."
+  },
+  "verbCounts": {
+    "answer": "to answer",
+    "approve": "to approve",
+    "review": "to review",
+    "decide": "to decide"
+  },
+  "waitingOnBanner": {
+    "answeredOnWeb": "\u2068{answer}\u2069 · on the web"
   }
 }

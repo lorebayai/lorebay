@@ -232,7 +232,9 @@ export const EntryAliasAfterEditing: Story = {
     const title = () => canvas.getByRole("textbox", { name: "Title" });
     async function menu(name: string, action: string) {
       await userEvent.click(
-        await canvas.findByRole("button", { name: `More for ${name}` }),
+        await canvas.findByRole("button", {
+          name: `More for \u2068${name}\u2069`,
+        }),
       );
       await userEvent.click(
         await page.findByRole("menuitem", { name: action }),

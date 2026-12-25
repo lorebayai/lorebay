@@ -1,7 +1,10 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import {
@@ -84,7 +87,7 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
   }
   const first = (
     Array.from(actor.initials || actor.name)[0] ?? ""
-  ).toLocaleUpperCase();
+  ).toUpperCase();
   return (
     <Tile
       size={size}
@@ -98,7 +101,7 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
 function actorName(actor: ProvenanceActor) {
   return (
     <>
-      {actor.name}
+      <bdi>{actor.name}</bdi>
       {actor.harness && (
         <>
           {" "}
@@ -120,11 +123,18 @@ function actorLabel({ name, harness }: ProvenanceActor) {
     : name;
 }
 
-function provenanceLabel(provenance: readonly ProvenanceRow[]) {
+function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
   return provenance
-    .map(
-      (row) =>
-        `${row.label} ${actorLabel(row)}${row.forWhom ? ` for ${actorLabel(row.forWhom)}` : ""}${row.note ? `, ${row.note}` : ""}, ${row.date}`,
+    .map((row) =>
+      t("ui.knowledge.byline.provenanceRow", {
+        label: row.label,
+        actor: actorLabel(row),
+        hasSponsor: row.forWhom ? "yes" : "no",
+        sponsor: row.forWhom ? actorLabel(row.forWhom) : "",
+        hasNote: row.note ? "yes" : "no",
+        note: row.note ?? "",
+        date: row.date,
+      }),
     )
     .join(" · ");
 }
@@ -136,9 +146,23 @@ function ReadCount({
   activity: NonNullable<BylineProps["activity"]>;
   phone?: boolean;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const count = activity.counts.reduce((total, value) => total + value, 0);
   const tasks = activity.readsInTasks;
-  const label = `${String(count)} ${count === 1 ? "read" : "reads"}${tasks === undefined ? "" : ` in ${String(tasks)} ${tasks === 1 ? "task" : "tasks"}`}, last 14 days`;
+  const formattedCount = formats.number(count);
+  const label =
+    tasks === undefined
+      ? t("ui.knowledge.byline.readsSummary", {
+          number: count,
+          count: formattedCount,
+        })
+      : t("ui.knowledge.byline.readsInTasksSummary", {
+          number: count,
+          count: formattedCount,
+          taskNumber: tasks,
+          taskCount: formats.number(tasks),
+        });
   return (
     <Tooltip>
       <TooltipTrigger
@@ -151,8 +175,12 @@ function ReadCount({
         }
       >
         <span className={styles.readCount} aria-hidden="true">
-          <strong>{count}</strong>
-          <small>{!phone && "agent "}reads</small>
+          <strong>{formattedCount}</strong>
+          <small>
+            {phone
+              ? t("ui.knowledge.byline.reads")
+              : t("ui.knowledge.byline.agentReads")}
+          </small>
         </span>
         <DailyBars counts={activity.counts} variant="byline" />
         <VisuallyHidden>{label}</VisuallyHidden>
@@ -172,6 +200,7 @@ export function Byline({
   actions,
   defaultProvenanceOpen,
 }: BylineProps) {
+  const t = useTranslations();
   if (author)
     return (
       <div className={styles.inline}>
@@ -203,9 +232,9 @@ export function Byline({
         <strong>{actorName(visible)}</strong>
         <small className={approver && !proposer ? styles.approval : undefined}>
           {proposer
-            ? `Proposed ${proposer.age} ago`
+            ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
             : approver
-              ? `Approved ${approver.date}`
+              ? t("ui.knowledge.byline.approvedOn", { date: approver.date })
               : provenance[0]?.date}
         </small>
       </span>
@@ -225,34 +254,50 @@ export function Byline({
           >
             <PopoverTrigger className={styles.identity}>
               {identity}
-              <VisuallyHidden> · {provenanceLabel(provenance)}</VisuallyHidden>
+              <VisuallyHidden>
+                {" "}
+                · {provenanceLabel(t, provenance)}
+              </VisuallyHidden>
             </PopoverTrigger>
             <PopoverContent className={styles.provenance}>
               <div className={styles.provenanceHeader}>
-                <PopoverTitle>Provenance</PopoverTitle>
+                <PopoverTitle>
+                  {t("ui.knowledge.byline.provenanceTitle")}
+                </PopoverTitle>
                 <PopoverClose
                   className={styles.provenanceClose}
-                  render={<IconButton icon={X} label="Close provenance" />}
+                  render={
+                    <IconButton
+                      icon={X}
+                      label={t("ui.knowledge.byline.closeProvenance")}
+                    />
+                  }
                 />
               </div>
               <ul className={styles.provenanceFacts}>
-                {provenance.map((row) => (
-                  <li key={row.label}>
-                    {face(row)}
-                    <span>
-                      <strong>
-                        {row.label} {actorName(row)}
-                      </strong>
-                      {row.forWhom && (
-                        <small className={styles.sponsor}>
-                          {face(row.forWhom)} for {actorName(row.forWhom)}
-                        </small>
-                      )}
-                      {row.note && <small>{row.note}</small>}
-                      <small>{row.date}</small>
-                    </span>
-                  </li>
-                ))}
+                {provenance.map((row) => {
+                  const sponsor = row.forWhom;
+                  return (
+                    <li key={row.label}>
+                      {face(row)}
+                      <span>
+                        <strong>
+                          {row.label} {actorName(row)}
+                        </strong>
+                        {sponsor && (
+                          <small className={styles.sponsor}>
+                            {face(sponsor)}{" "}
+                            {t.rich("ui.knowledge.byline.forSponsor", {
+                              actor: () => actorName(sponsor),
+                            })}
+                          </small>
+                        )}
+                        {row.note && <small>{row.note}</small>}
+                        <small>{row.date}</small>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </PopoverContent>
           </Popover>

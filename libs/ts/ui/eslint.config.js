@@ -21,9 +21,7 @@ const unconverted = [
   "src/product/goals/live-view/**",
   "src/product/goals/target-readings/**",
   //
-  "src/product/knowledge/**",
   //
-  "src/product/requests/**",
   //
   //
   "src/product/spaces/**",

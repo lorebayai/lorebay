@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -90,20 +91,6 @@ export type AnswerOptionsLabels = {
   undone: string;
 };
 
-const answerOptionsLabels: AnswerOptionsLabels = {
-  answered: "Answered",
-  ownAnswerPlaceholder: (asker) => `Tell ${asker || "them"} what to do instead`,
-  ownAnswerSubmit: "Send",
-  recorded: (answer, time) =>
-    `You ${answer.charAt(0).toLowerCase() + answer.slice(1)} · on the web · ${time}`,
-  alreadyAnswered: (time) => `Already answered by you in chat at ${time}`,
-  notRecorded: (picked) => `your pick, ${picked}, wasn't recorded`,
-  nothingLeft: "nothing left to answer",
-  undo: "Undo",
-  undoHint: "Undo for 10 seconds.",
-  undone: "Undone",
-};
-
 export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
   options: readonly AnswerOption[];
   variant?: "inline" | "stacked";
@@ -189,7 +176,30 @@ export function AnswerOptions({
   render,
   ...props
 }: AnswerOptionsProps) {
-  const labels = { ...answerOptionsLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: AnswerOptionsLabels = {
+    answered: t("ui.requests.answerOptions.answered"),
+    ownAnswerPlaceholder: (asker) =>
+      asker
+        ? t("ui.requests.answerOptions.ownAnswerPlaceholder", { asker })
+        : t("ui.requests.answerOptions.ownAnswerPlaceholderFallback"),
+    ownAnswerSubmit: t("ui.requests.answerOptions.ownAnswerSubmit"),
+    recorded: (answer, time) =>
+      t("ui.requests.answerOptions.recorded", {
+        answer: answer.charAt(0).toLowerCase() + answer.slice(1),
+        time,
+      }),
+    alreadyAnswered: (time) =>
+      t("ui.requests.answerOptions.alreadyAnswered", { time }),
+    notRecorded: (picked) =>
+      t("ui.requests.answerOptions.notRecorded", { picked }),
+    nothingLeft: t("ui.requests.answerOptions.nothingLeft"),
+    undo: t("ui.requests.answerOptions.undo"),
+    undoHint: t("ui.requests.answerOptions.undoHint"),
+    undone: t("ui.requests.answerOptions.undone"),
+    ...labelOverrides,
+  };
+  const ownLabel = t("ui.requests.answerOptions.ownAnswer");
   const { time } = useFormats();
   const name = typeof asker === "string" ? asker : asker?.name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
@@ -277,7 +287,12 @@ export function AnswerOptions({
     activeHold.current = answer;
     focusTarget.current = "undo";
     setState(answer);
-    setAnnouncement(`${spokenAnswer(pick, labels)}. ${labels.undoHint}`);
+    setAnnouncement(
+      t("ui.requests.answerOptions.heldAnnouncement", {
+        answer: spokenAnswer(pick, labels),
+        undoHint: labels.undoHint,
+      }),
+    );
   }
 
   function openOption(option: AnswerOption, keyboard: boolean) {
@@ -449,7 +464,7 @@ export function AnswerOptions({
         {stacked ? (
           <span className={styles.answerRow}>
             <span className={styles.answerWords} dir="auto">
-              {isolateValues(option.label)}
+              {isolateValues(isOwn ? ownLabel : option.label)}
             </span>{" "}
             {primary && name && (
               <span className={styles.recommends}>
@@ -461,14 +476,18 @@ export function AnswerOptions({
                 />
                 <span>
                   <bdi>{name}</bdi>{" "}
-                  <span className={styles.recommendsWord}>recommends</span>
+                  <span className={styles.recommendsWord}>
+                    {t("ui.requests.answerOptions.recommends")}
+                  </span>
                 </span>
               </span>
             )}
             {isOwn && <Icon icon={PencilLine} className={styles.answerIcon} />}
           </span>
         ) : (
-          <span dir="auto">{isolateValues(option.label)}</span>
+          <span dir="auto">
+            {isolateValues(isOwn ? ownLabel : option.label)}
+          </span>
         )}
       </Button>
     );
@@ -584,7 +603,7 @@ export function AnswerOptions({
         >
           {stackedOwn ? (
             <label className={styles.editorLabel}>
-              {ownAnswer}
+              {ownLabel}
               <Textarea
                 data-answer-editor=""
                 placeholder={editor.placeholder}
@@ -631,7 +650,7 @@ export function AnswerOptions({
                   restoreOptions(option);
                 }}
               >
-                Cancel
+                {t("ui.requests.answerOptions.cancel")}
               </Button>
             </div>
           ) : (
