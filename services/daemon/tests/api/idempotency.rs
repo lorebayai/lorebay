@@ -543,6 +543,12 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         (
             session,
             Method::PATCH,
+            "/v1/me/appearance".to_owned(),
+            json!({"theme":"dark"}),
+        ),
+        (
+            session,
+            Method::PATCH,
             "/v1/me/notification-settings".to_owned(),
             json!({"waiting_on_you":"off"}),
         ),
@@ -591,6 +597,7 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         .await;
     } else {
         let changed = match path.as_str() {
+            "/v1/me/appearance" => Some(json!({"theme": "light"})),
             "/v1/me/notification-settings" => Some(json!({"waiting_on_you": "on"})),
             "/v1/namespaces/team/inbox/mark-read" => body
                 .get("update")

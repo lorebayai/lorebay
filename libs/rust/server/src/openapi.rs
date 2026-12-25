@@ -123,6 +123,12 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
             && (released.contains(Surface("search_by_key"))
                 || released.contains(Surface("search_by_name")));
     }
+    if path == "/v1/me/appearance" {
+        return released.contains(Surface("web_api"))
+            && (released.contains(Surface("appearance"))
+                || released.contains(Surface("single_key_shortcuts"))
+                || released.contains(Surface("profile")));
+    }
     if path == "/v1/me/notification-settings" && method == "patch" {
         return released.contains(Surface("web_api"))
             && (released.contains(Surface("notifications"))
@@ -230,6 +236,7 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
         .collect();
     for (path, item) in &mut document.paths.paths {
         if host_route(routes, path).is_some()
+            || path == "/v1/me/appearance"
             || path == "/v1/me/notification-settings"
             || is_skipped_delivery_path(path)
         {
@@ -385,6 +392,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
 
 fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
+        "/v1/me/appearance" => &["web_api", "appearance", "single_key_shortcuts", "profile"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],

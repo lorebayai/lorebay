@@ -55,6 +55,8 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("second_step"), true),
     (Surface("sign_in_security"), true),
     (Surface("profile"), true),
+    (Surface("appearance"), true),
+    (Surface("single_key_shortcuts"), true),
     (Surface("notifications"), true),
     (Surface("unsubscribe"), true),
     (Surface("inbox"), true),

@@ -525,6 +525,87 @@ impl MigrationTrait for Failure {
 }
 
 #[tokio::test]
+async fn appearance_migration_upgrades_earlier_database_without_data_loss() {
+    let fixture = ServerFixture::unmigrated().await;
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    migrate(&database, OssMigrator, HostMigrations::default())
+        .await
+        .unwrap();
+    let tenant_id = Uuid::now_v7();
+    let account_id = Uuid::now_v7();
+    let now = Utc::now().fixed_offset();
+    database
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("space_tenant"))
+                .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+                .values_panic([tenant_id.into(), "Alice".into(), "alice".into(), now.into()]),
+        )
+        .await
+        .unwrap();
+    database
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("account"))
+                .columns(
+                    [
+                        "id",
+                        "namespace_tenant_id",
+                        "name",
+                        "time_zone",
+                        "signed_in_before",
+                        "display_revision",
+                        "created_at",
+                        "updated_at",
+                    ]
+                    .map(Alias::new),
+                )
+                .values_panic([
+                    account_id.into(),
+                    tenant_id.into(),
+                    "Alice".into(),
+                    "UTC".into(),
+                    false.into(),
+                    3_i64.into(),
+                    now.into(),
+                    now.into(),
+                ]),
+        )
+        .await
+        .unwrap();
+    database
+        .execute(Table::drop().table(Alias::new("appearance")))
+        .await
+        .unwrap();
+    database
+        .execute(
+            Query::delete()
+                .from_table(Alias::new("lorebay_migration"))
+                .and_where(Expr::col(Alias::new("version")).eq("m20261201_27_create_appearance")),
+        )
+        .await
+        .unwrap();
+    assert!(!tables(&database).await.contains("appearance"));
+    migrate(&database, OssMigrator, HostMigrations::default())
+        .await
+        .unwrap();
+    assert!(tables(&database).await.contains("appearance"));
+    let row = database
+        .query_one(
+            Query::select()
+                .column(Alias::new("display_revision"))
+                .from(Alias::new("account"))
+                .and_where(Expr::col(Alias::new("id")).eq(account_id)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get_by_index::<i64>(0).unwrap(), 3);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn oss_migrations_accept_previous_release_person_writes() {
     let fixture = ServerFixture::unmigrated().await;
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
