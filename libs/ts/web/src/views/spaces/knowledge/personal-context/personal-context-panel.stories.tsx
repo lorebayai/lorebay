@@ -89,7 +89,11 @@ export const SavedPhone: Story = {
 
 export const Approved: Story = {
   ...story("approved", async (panel) => {
-    await panel.findByText(/approved by Elena Ortiz/u);
+    await panel.findByText(
+      (_, element) =>
+        element?.tagName === "SPAN" &&
+        /approved by Elena Ortiz/u.test(element.textContent),
+    );
   }),
   name: "Saved from an approved suggestion",
 };

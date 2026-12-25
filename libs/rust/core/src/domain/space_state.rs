@@ -238,6 +238,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         AddExportContents
         | AddPerson
         | ArchiveSpace
+        | ChangeAppearance
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants
@@ -409,6 +410,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
     match operation {
         AddExportContents
         | AddPerson
+        | ChangeAppearance
         | ChangeNotificationSettings
         | ChangePerson
         | ChangePersonGrants

@@ -242,6 +242,20 @@ pub(super) enum AccountPassword {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum Appearance {
+    AccountId,
+    CreatedAt,
+    Motion,
+    SingleKeyShortcuts,
+    Table,
+    Text,
+    Theme,
+    TimeZoneOffered,
+    UnderlineLinks,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 #[expect(
     clippy::enum_variant_names,
     reason = "SeaORM identifier matches database column name"
