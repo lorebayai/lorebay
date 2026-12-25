@@ -17,7 +17,7 @@ import {
 } from "../../requests/waiting-on-you/decision-reason";
 import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
 import {
-  changeStatusCode,
+  decisionStatusCode,
   folderLabel,
   redoLine,
   type Decision,
@@ -181,7 +181,7 @@ export function ReviewChangeActions({
       <p className={css.outcome} role="status">
         <span>
           {t.rich("web.knowledge.reviewActions.statusBy", {
-            status: changeStatusCode(decision, true) ?? "notViewed",
+            status: decisionStatusCode(decision),
             actor: () => (
               <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
             ),
@@ -194,8 +194,18 @@ export function ReviewChangeActions({
             })}
           </span>
         )}
-        {decision.name && <span>· {decision.name}</span>}
-        {decision.reason && <span>· {decision.reason}</span>}
+        {decision.name && (
+          <span>
+            {"· "}
+            <bdi>{decision.name}</bdi>
+          </span>
+        )}
+        {decision.reason && (
+          <span>
+            {"· "}
+            <bdi>{decision.reason}</bdi>
+          </span>
+        )}
       </p>
     );
   }

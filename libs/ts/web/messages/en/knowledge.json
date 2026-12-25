@@ -56,7 +56,7 @@
     "takeBack": "Take back",
     "takeBackTitle": "Take back this change?",
     "keepIt": "Keep it",
-    "statusBy": "{status, select, needsRedoing {Needs redoing by <actor></actor>} withdrawn {Withdrawn by <actor></actor>} declined {Declined by <actor></actor>} editedAndApproved {Edited and approved by <actor></actor>} approved {Approved by <actor></actor>} viewed {Viewed by <actor></actor>} other {Not viewed by <actor></actor>}}",
+    "statusBy": "{status, select, declined {Declined by <actor></actor>} editedAndApproved {Edited and approved by <actor></actor>} other {Approved by <actor></actor>}}",
     "destination": "· Destination · {folder}",
     "whyDecline": "Why decline?",
     "writeReason": "Write a reason",

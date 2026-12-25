@@ -73,6 +73,7 @@ import {
   changeRevision,
   changeStatus,
   changeStatusCode,
+  decisionStatusCode,
   isRuleChange,
   previewApprovals,
   reviewLeftToDecide,
@@ -1037,7 +1038,7 @@ export function FocusedReview({
             <p key={id} className={css.outcome} role="status">
               <span>
                 {t.rich("web.knowledge.reviewActions.statusBy", {
-                  status: changeStatusCode(decision, true) ?? "notViewed",
+                  status: decisionStatusCode(decision),
                   actor: () => (
                     <ActorMark
                       actor={decision.recordedBy?.reviewer ?? reviewer}
@@ -1045,7 +1046,12 @@ export function FocusedReview({
                   ),
                 })}
               </span>
-              {decision.reason && <span>· {decision.reason}</span>}
+              {decision.reason && (
+                <span>
+                  {"· "}
+                  <bdi>{decision.reason}</bdi>
+                </span>
+              )}
             </p>
           ))}
         </div>

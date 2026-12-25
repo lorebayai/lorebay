@@ -63,7 +63,6 @@ function viewDocument(document: ApiDocument): PersonalContextDocument {
     writer: document.writer ? viewWriter(document.writer) : null,
     approvedBy: document.approved_by,
     updatedAt: document.updated_at,
-    disclosure: document.disclosure,
   };
 }
 

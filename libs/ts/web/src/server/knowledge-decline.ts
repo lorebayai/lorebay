@@ -15,7 +15,7 @@ const declineReasonMap: Record<
   unneeded: "not_needed",
 };
 
-export const invalidDuplicateKey =
+const invalidDuplicateKey =
   "web.knowledge.refusal.invalidDuplicate" as const satisfies WebMessageKey;
 
 export class InvalidDuplicateError extends WebApiError {

@@ -24,13 +24,6 @@ function formatExactPercent(format: Formats, count: number, max: number) {
   });
 }
 
-function formatWholePercent(format: Formats, percent: number) {
-  return format.number(percent / 100, {
-    style: "percent",
-    maximumFractionDigits: 0,
-  });
-}
-
 export function ruleImpact(
   t: Translate,
   format: Formats,
@@ -76,24 +69,24 @@ export function ruleImpact(
     const maxAfter = afterPercent(maxUsed + additional);
     const afterLabel =
       minAfter === maxAfter
-        ? formatWholePercent(format, minAfter)
+        ? format.percent(minAfter / 100)
         : t("web.knowledge.ruleConfirmation.range", {
-            min: formatWholePercent(format, minAfter),
-            max: formatWholePercent(format, maxAfter),
+            min: format.percent(minAfter / 100),
+            max: format.percent(maxAfter / 100),
           });
     const needed = Math.ceil(additional / step);
     const leftKind = share > 100 ? "zero" : share === 100 ? "underOne" : "some";
     return {
       text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
-        before: formatWholePercent(format, share),
+        before: format.percent(share / 100),
         after: afterLabel,
       }),
       restriction:
         additional > 0 && minUsed + additional > max
           ? t("web.knowledge.ruleConfirmation.restriction", {
-              needed: formatWholePercent(format, needed),
+              needed: format.percent(needed / 100),
               leftKind,
-              left: formatWholePercent(format, Math.max(0, 100 - share)),
+              left: format.percent(Math.max(0, 100 - share) / 100),
             })
           : undefined,
     };

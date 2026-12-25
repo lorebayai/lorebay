@@ -31,7 +31,6 @@ export type PersonalContextDocument = {
   writer: PersonalContextWriter | null;
   approvedBy: Person | null;
   updatedAt: string | null;
-  disclosure: string;
 };
 
 export type PersonalContextRemoval = {

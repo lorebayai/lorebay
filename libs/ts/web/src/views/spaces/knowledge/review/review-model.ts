@@ -116,9 +116,9 @@ export interface ReviewProposal {
   withdrawal?: ProposalWithdrawal;
 }
 
-/** The translated name of the root Knowledge library. */
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
+/** The translated name of the root Knowledge library. */
 export function knowledgeRootName(t: Translate) {
   return t("web.knowledge.name");
 }
@@ -128,6 +128,18 @@ export function proposedChangesText(t: Translate, count: number) {
   return t("web.knowledge.proposedChanges", { count });
 }
 
+function decideTarget(
+  proposal: ReviewProposal,
+  left: readonly ReviewChange[],
+): { count: number } | { title: string } {
+  const approvable = left.filter((change) => !change.noApproveDecision);
+  // A reader who can only decline still needs a count of what is open.
+  const counted = approvable.length ? approvable : left;
+  const batch = proposal.changes.length > 1;
+  if (batch && counted.length > 1) return { count: counted.length };
+  return { title: isolate((batch && counted[0]?.title) || proposal.title) };
+}
+
 /** Names what is left to decide: a batch's own title counts its decided changes too. */
 export function leftToDecide(
   t: Translate,
@@ -135,16 +147,9 @@ export function leftToDecide(
   left: readonly ReviewChange[],
   one: string,
 ) {
-  const approvable = left.filter((change) => !change.noApproveDecision);
-  // A reader who can only decline still needs a count of what is open.
-  const counted = approvable.length ? approvable : left;
-  const batch = proposal.changes.length > 1;
-  if (batch && counted.length > 1)
-    return t("web.knowledge.proposedChanges", { count: counted.length });
-  return t("web.knowledge.changeTo", {
-    count: one,
-    title: isolate((batch && counted[0]?.title) || proposal.title),
-  });
+  const target = decideTarget(proposal, left);
+  if ("count" in target) return t("web.knowledge.proposedChanges", target);
+  return t("web.knowledge.changeTo", { count: one, title: target.title });
 }
 
 /** Whole sentence naming what is left to review. */
@@ -154,16 +159,12 @@ export function reviewLeftToDecide(
   left: readonly ReviewChange[],
   one: string,
 ) {
-  const approvable = left.filter((change) => !change.noApproveDecision);
-  const counted = approvable.length ? approvable : left;
-  const batch = proposal.changes.length > 1;
-  if (batch && counted.length > 1)
-    return t("web.knowledge.focusedReview.reviewProposedChanges", {
-      count: counted.length,
-    });
+  const target = decideTarget(proposal, left);
+  if ("count" in target)
+    return t("web.knowledge.focusedReview.reviewProposedChanges", target);
   return t("web.knowledge.focusedReview.reviewChangeTo", {
     count: one,
-    title: isolate((batch && counted[0]?.title) || proposal.title),
+    title: target.title,
   });
 }
 
@@ -384,6 +385,19 @@ export type ChangeStatusCode =
   | "viewed"
   | "notViewed";
 
+export type DecisionStatusCode = "declined" | "editedAndApproved" | "approved";
+
+export function decisionStatusCode(decision: Decision): DecisionStatusCode {
+  if (decision.kind === "declined") return "declined";
+  if (
+    decision.after !== undefined ||
+    decision.name !== undefined ||
+    decision.destinationPath
+  )
+    return "editedAndApproved";
+  return "approved";
+}
+
 export function changeStatusCode(
   decision: Decision | undefined,
   viewed: boolean | undefined,
@@ -392,14 +406,7 @@ export function changeStatusCode(
 ): ChangeStatusCode | undefined {
   if (stale && !decision && !withdrawn) return "needsRedoing";
   if (withdrawn) return "withdrawn";
-  if (decision?.kind === "declined") return "declined";
-  if (
-    decision?.after !== undefined ||
-    decision?.name !== undefined ||
-    decision?.destinationPath
-  )
-    return "editedAndApproved";
-  if (decision?.kind === "approved") return "approved";
+  if (decision) return decisionStatusCode(decision);
   if (viewed === undefined) return undefined;
   return viewed ? "viewed" : "notViewed";
 }
