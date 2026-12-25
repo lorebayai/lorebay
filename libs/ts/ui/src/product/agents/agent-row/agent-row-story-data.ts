@@ -1,3 +1,4 @@
+import { formats } from "../../../format";
 import type { TileProps } from "../../../primitives/tile";
 import { agent, world } from "../../story-data/world";
 import type { AgentRowProps } from "./agent-row";
@@ -22,7 +23,7 @@ function activity(
 ): RosterAgent["activity"] {
   return {
     hours: writes.map((value, i) => ({
-      time: `${String(i + 9)}:00`,
+      time: formats("en").clockTime(`${String(i + 9)}:00`),
       writes: value,
     })),
     scale: 7,

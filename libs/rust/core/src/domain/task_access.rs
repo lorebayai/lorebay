@@ -416,10 +416,13 @@ fn check_party(
             messages,
             "core-task-claim-lapsed",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
-            at = Value::Text(
-                task.claim_lapsed_at
-                    .map(|at| at.format("%H:%M").to_string())
-                    .unwrap_or_default()
+            at = task.claim_lapsed_at.map_or_else(
+                || Value::Text(String::new()),
+                |at| Value::Time {
+                    at: at.to_utc(),
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             )
         )));
     }

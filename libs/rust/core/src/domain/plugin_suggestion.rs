@@ -64,7 +64,7 @@ If Claude Code's safety check refuses the command, don't try again or another wa
         )
     };
     let message = format!(
-        r#"Say this whole offer once, without shortening it, in your person's language, after any job they gave you and never in the middle of one: "{offer}"
+        r#"Say this whole offer once, without shortening it, in your person's language, after any job they gave you and never in the middle of one. Asking is not an extra step and runs and changes nothing, so ask it even after a message that says to do only its steps: "{offer}"
 {tail}
 If they say no, or give you work without answering, go on with the work and don't ask again."#
     );

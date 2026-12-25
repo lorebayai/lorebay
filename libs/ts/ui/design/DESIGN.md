@@ -3820,7 +3820,7 @@ roles where the host supplies no value.
   and the wait, and one unboxed line with the host success mark and the
   outcome, channel and time replaces the controls and decision details.
   A decided Knowledge batch counts outcomes by person: "Dana approved 2 ·
-  Lee declined 1 · 10:58".
+  Lee declined 1 · 10:58 AM".
   Loading uses the open card's skeleton at its own size. A read-only
   preview on a connection without tap evidence offers only Open in
   Lorebay.

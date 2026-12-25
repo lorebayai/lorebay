@@ -421,7 +421,11 @@ function AgentRequest({
       <p className={styles.requestByline}>
         <strong dir="auto">{record.name}</strong>
         {record.harness && (
-          <HarnessLogo harness={record.harness} presentation="nested" />
+          <HarnessLogo
+            harness={record.harness}
+            namedBy={record.name}
+            presentation="nested"
+          />
         )}{" "}
         asks{"\u00a0"}· {request.age}
       </p>
@@ -1150,6 +1154,7 @@ export function MyAgentsView({
                 {waiting.harness && (
                   <HarnessLogo
                     harness={waiting.harness}
+                    namedBy={waiting.name}
                     presentation="nested"
                   />
                 )}

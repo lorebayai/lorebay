@@ -18,13 +18,13 @@ export const pullRequest = {
     harness: harbor?.harness,
   },
   recordedFor: world.me.first,
-  recordedAt: "Nov 18, 10:31",
+  recordedAt: "Nov 18, 10:31 AM",
   version: { kind: "recorded", commit: "4f2c9e1", state: "open" },
   access: "Rowanfield's GitHub members · ask Elena",
   summary: "Adds the per-order cap and the EU VAT rule.",
   evidence: {
     check: "Batch total ok",
-    copy: { asOf: "Nov 18, 10:30", href: "#saved-check-copy" },
+    copy: { asOf: "Nov 18, 10:30 AM", href: "#saved-check-copy" },
   },
 } satisfies LinkCardProps;
 
@@ -83,14 +83,14 @@ export const longPullRequest = {
   },
   agent: longAgent,
   recordedFor: longRecipient,
-  recordedAt: "Nov 2, 23:59",
+  recordedAt: "Nov 2, 11:59 PM",
   version: { kind: "recorded", commit: "4f2c9e1a7d03", state: "merged" },
   access: "Rowanfield's GitHub members · ask Aleksandra",
   summary:
     "Adds a per-order cap for every partner region, moves the EU VAT rule into one place, and backfills 1,284 orders shipped before the cutoff.",
   evidence: {
     check: "Every partner refund under the cap",
-    copy: { asOf: "Nov 2, 23:58", href: "#saved-check-copy" },
+    copy: { asOf: "Nov 2, 11:58 PM", href: "#saved-check-copy" },
   },
 } satisfies LinkCardProps;
 

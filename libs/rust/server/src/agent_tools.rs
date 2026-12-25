@@ -361,8 +361,12 @@ fn create_tool(state: AuthState) -> McpTool {
     McpTool::builder()
         .origin(lorebay_mcp::ToolOrigin::ServerBuiltIn)
         .name("create_space")
-        .description("Create a new space for your person and start working in it. Setting up Lorebay is not work: record no task about it. Use this when they ask for a space, project area or workspace, such as \"make me a space for the spring campaign\". No join code is needed, even if you are in no space yet. Take name from their words; ask only if they gave none. Leave out slug even if the name has no English letters or digits: Lorebay picks an address. Leave out agent_name unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here (then pass your agent_id or existing agent_name). In an organization, ask whether the space is open (anyone there can find it) or private, unless they said. The space is made in the organization this connection belongs to; if you have several Lorebay connections and it isn't clear which one they mean, ask first. If no answer comes, send the same call again: you get the space you made, never a second one. If the address is taken, offer your person the suggested one. Then tell your person, in their language, what the message in the answer says, with its link. Keep the space's ID for later calls.")
-        .input_schema(create_schema())
+        .description(create_description(TenantKind::Org))
+        .input_schema(create_schema(TenantKind::Org))
+        .personal_listing(Some((
+            create_description(TenantKind::Personal),
+            create_schema(TenantKind::Personal),
+        )))
         .handler(Arc::new(move |caller: Caller, value: Value| {
             let state = state.clone();
             async move { create_call(&state, caller, value).await }.boxed()
@@ -370,8 +374,19 @@ fn create_tool(state: AuthState) -> McpTool {
         .build()
 }
 
-fn create_schema() -> Map<String, Value> {
-    json!({
+fn create_description(kind: TenantKind) -> String {
+    let visibility = if kind == TenantKind::Personal {
+        ""
+    } else {
+        " In an organization, ask whether the space is open (anyone there can find it) or private, unless they said."
+    };
+    format!(
+        "Create a new space for your person and start working in it. Setting up Lorebay is not work: record no task about it. Use this when they ask for a space, project area or workspace, such as \"make me a space for the spring campaign\". No join code is needed, even if you are in no space yet. Take name from their words; ask only if they gave none. Leave out slug even if the name has no English letters or digits: Lorebay picks an address. Leave out agent_name unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here (then pass your agent_id or existing agent_name).{visibility} The space is made in the organization this connection belongs to; if you have several Lorebay connections and it isn't clear which one they mean, ask first. If no answer comes, send the same call again: you get the space you made, never a second one. If the address is taken, offer your person the suggested one. Then tell your person, in their language, what the message in the answer says, with its link. Keep the space's ID for later calls."
+    )
+}
+
+fn create_schema(kind: TenantKind) -> Map<String, Value> {
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "The space's name, such as Spring campaign, in your person's own words and script."},
@@ -386,5 +401,11 @@ fn create_schema() -> Map<String, Value> {
     })
     .as_object()
     .cloned()
-    .unwrap_or_default()
+    .unwrap_or_default();
+    if kind == TenantKind::Personal
+        && let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        properties.remove("visibility");
+    }
+    schema
 }

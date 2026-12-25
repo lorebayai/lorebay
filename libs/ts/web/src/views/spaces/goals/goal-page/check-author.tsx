@@ -32,7 +32,11 @@ export function CheckAuthor({ check }: { check: GoalCheck }) {
       <CheckBadge check={check} />
       {check.badge.name}
       {check.by?.kind === "agent" && check.by.harness && (
-        <HarnessLogo {...check.by.harness} presentation="nested" />
+        <HarnessLogo
+          {...check.by.harness}
+          namedBy={check.badge.name}
+          presentation="nested"
+        />
       )}
     </span>
   );

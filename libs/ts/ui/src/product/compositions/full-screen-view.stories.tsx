@@ -19,7 +19,7 @@ const meta = {
   component: FullScreenViewPreview,
   title: "Product/Compositions/FullScreenView",
   args: {
-    harness: <HarnessLogo harness={scout.harness} />,
+    harness: <HarnessLogo harness={scout.harness} namedBy={scout.name} />,
     mark: <AgentMark name={scout.name} tone="tint-2" />,
   },
 } satisfies Meta<typeof FullScreenViewPreview>;

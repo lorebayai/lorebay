@@ -422,7 +422,11 @@ fn space_label(space: &Space, cached: &CachedSpace) -> String {
 fn format_local_time(raw: &str) -> String {
     DateTime::parse_from_rfc3339(raw).map_or_else(
         |_| raw.to_owned(),
-        |dt| dt.with_timezone(&Local).format("%b %-d, %H:%M").to_string(),
+        |dt| {
+            dt.with_timezone(&Local)
+                .format("%b %-d, %-I:%M %p")
+                .to_string()
+        },
     )
 }
 

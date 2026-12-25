@@ -529,7 +529,7 @@ async fn disconnect_agent_ends_agent_sign_in() {
     let ended_at = DateTime::parse_from_rfc3339(ended_at)
         .unwrap()
         .with_timezone(&Utc);
-    let time = ended_at.format("%H:%M UTC");
+    let time = ended_at.format("%-I:%M %p UTC");
     let detail = format!(
         "{sponsor_name} disconnected {name} from {org} at {time}. To come back, \
          {sponsor_name} reconnects Lorebay in this tool, then pastes a join prompt."

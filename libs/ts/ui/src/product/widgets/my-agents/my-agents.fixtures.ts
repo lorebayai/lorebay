@@ -1,3 +1,4 @@
+import { formats } from "../../../format";
 import { worstAgentRoster } from "../../story-data/roster-examples";
 import { world } from "../../story-data/world";
 import type {
@@ -86,7 +87,7 @@ const records: readonly MyAgentsRecord[] = world.agents
       reconnectTool: harbor ? undefined : "Claude Code",
       writes: writes.map((value, hour) => ({
         id: String(hour),
-        label: `${String(hour).padStart(2, "0")}:00`,
+        label: formats("en").clockTime(`${String(hour).padStart(2, "0")}:00`),
         value,
         incomplete: hour === writes.length - 1,
       })),

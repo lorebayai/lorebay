@@ -284,6 +284,7 @@ function TaskList({
                       {actor && (
                         <HarnessLogo
                           harness={actor.harness}
+                          namedBy={task.agent}
                           presentation="nested"
                         />
                       )}

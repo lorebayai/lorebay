@@ -45,7 +45,11 @@ function stoppedEffects(impact: RemovalImpact) {
             {agent.harness && (
               <>
                 {" "}
-                <HarnessLogo harness={agent.harness} presentation="nested" />
+                <HarnessLogo
+                  harness={agent.harness}
+                  namedBy={peopleText(agent.name)}
+                  presentation="nested"
+                />
               </>
             )}
           </strong>

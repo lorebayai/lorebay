@@ -15,7 +15,8 @@ use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
+    Listing, content, display_field, display_time, display_value, knowledge_proposals,
+    knowledge_rules, list_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -424,7 +425,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ));
         values.push(Field::SingleLine(
             "Removed at",
-            display_value(&body["removed"]["at"]),
+            display_time(&body["removed"]["at"]),
         ));
     }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
@@ -454,7 +455,7 @@ fn version_field(body: &Value, field: &str) -> String {
                 None => approver,
             }
         }
-        "at" => display_value(&provenance["at"]),
+        "at" => display_time(&provenance["at"]),
         field => display_field(body, field),
     }
 }
