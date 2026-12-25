@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
+import type { Translate } from "../../../messages";
 import { Icon } from "../../icon";
 import { Button, type ButtonProps } from "../../primitives/button";
 import { IconButton } from "../../primitives/icon-button";
@@ -62,12 +64,16 @@ export interface WidgetGallerySuggestionLabels {
   dismiss: string;
 }
 
-export const widgetGallerySuggestionLabels: WidgetGallerySuggestionLabels = {
-  suggested: "Suggested widget",
-  question: (widget) => `Add ${widget}?`,
-  add: "Add",
-  dismiss: "Dismiss",
-};
+export function widgetGallerySuggestionLabels(
+  t: Translate,
+): WidgetGallerySuggestionLabels {
+  return {
+    suggested: t("ui.patterns.widgetGallery.suggested"),
+    question: (widget) => t("ui.patterns.widgetGallery.question", { widget }),
+    add: t("ui.patterns.widgetGallery.add"),
+    dismiss: t("ui.patterns.widgetGallery.dismiss"),
+  };
+}
 
 export type WidgetGallerySuggestionProps = {
   title: string;
@@ -90,7 +96,8 @@ export function WidgetGallerySuggestion({
   onDismiss,
   labels,
 }: WidgetGallerySuggestionProps) {
-  const text = { ...widgetGallerySuggestionLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...widgetGallerySuggestionLabels(t), ...labels };
   const line = variant === "line";
   const size = line ? (phone ? "touch" : "md") : "sm";
   return (
@@ -153,32 +160,23 @@ export interface WidgetGalleryLabels
 }
 
 export function widgetGalleryLabels(
+  t: Translate,
   context: "home" | "overview" | "files",
 ): WidgetGalleryLabels {
-  const destination =
-    context === "home"
-      ? "Home"
-      : context === "files"
-        ? "the Files page"
-        : "the Overview";
   return {
-    ...widgetGallerySuggestionLabels,
-    ...widgetGalleryTemplatesLabels,
-    destination,
-    title: "Add a widget",
-    close: "Close the gallery",
-    show: "Show",
-    spaces: "Spaces",
-    allSpaces: "All spaces",
-    onBoard:
-      context === "home"
-        ? "On Home"
-        : context === "files"
-          ? "On Files"
-          : "On Overview",
-    added: "Added",
-    addTo: (widget) => `Add ${widget} to ${destination}`,
-    addedName: (widget) => `${widget} added`,
+    ...widgetGallerySuggestionLabels(t),
+    ...widgetGalleryTemplatesLabels(t),
+    destination: t("ui.patterns.widgetGallery.destination", { context }),
+    title: t("ui.patterns.widgetGallery.title"),
+    close: t("ui.patterns.widgetGallery.close"),
+    show: t("ui.patterns.widgetGallery.show"),
+    spaces: t("ui.patterns.widgetGallery.spaces"),
+    allSpaces: t("ui.patterns.widgetGallery.allSpaces"),
+    onBoard: t("ui.patterns.widgetGallery.onBoard", { context }),
+    added: t("ui.patterns.widgetGallery.added"),
+    addTo: (widget) =>
+      t("ui.patterns.widgetGallery.addTo", { context, widget }),
+    addedName: (widget) => t("ui.patterns.widgetGallery.addedName", { widget }),
   };
 }
 
@@ -214,8 +212,9 @@ export function WidgetGallery({
   const [filterId, setFilterId] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const [pickedCategory, pickCategory] = useState("");
+  const t = useTranslations();
   const home = context === "home";
-  const text = { ...widgetGalleryLabels(context), ...labels };
+  const text = { ...widgetGalleryLabels(t, context), ...labels };
   const { destination } = text;
   const allSpaces: WidgetGallerySpace = { id: "", label: text.allSpaces };
   const { items, templateId } = board.value;
@@ -245,7 +244,12 @@ export function WidgetGallery({
 
   function chooseTemplate(template: WidgetGalleryTemplate) {
     if (template.id === templateId && !changes) {
-      setAnnouncement(`${destination} already uses ${template.name}`);
+      setAnnouncement(
+        t("ui.patterns.widgetGallery.alreadyUses", {
+          context,
+          template: `\u2068${template.name}\u2069`,
+        }),
+      );
       return;
     }
     board.applyTemplate(template.id);
@@ -256,8 +260,10 @@ export function WidgetGallery({
     const space = spaces.find((option) => option.id === spaceId);
     setAnnouncement(
       space
-        ? `Showing ${space.label} only. Add limits a widget to ${space.label}.`
-        : "Showing every space",
+        ? t("ui.patterns.widgetGallery.showingSpaceOnly", {
+            space: `\u2068${space.label}\u2069`,
+          })
+        : t("ui.patterns.widgetGallery.showingEverySpace"),
     );
   }
 
@@ -272,7 +278,7 @@ export function WidgetGallery({
           chooseTemplate(template);
           board.close();
         }}
-        replace={changes ? { destination, changes } : undefined}
+        replace={changes ? { destination, changes, context } : undefined}
       />
     );
   }
@@ -285,7 +291,7 @@ export function WidgetGallery({
       .filter(({ widgets }) => widgets.length > 0);
     const category =
       categories.find(({ id }) => id === pickedCategory) ?? categories[0];
-    if (!category) return <p>All widgets are in this layout.</p>;
+    if (!category) return <p>{t("ui.patterns.widgetGallery.allInLayout")}</p>;
     return (
       <>
         {full && (
@@ -297,7 +303,7 @@ export function WidgetGallery({
           <div
             className={styles.categories}
             role="group"
-            aria-label="Widget groups"
+            aria-label={t("ui.patterns.widgetGallery.widgetGroups")}
           >
             {categories.map((option) => (
               <Button
@@ -361,7 +367,11 @@ export function WidgetGallery({
           onDismiss={(event) => {
             if (event.detail === 0) heading.current?.focus();
             suggestion.onDismiss();
-            setAnnouncement(`${suggestion.title} won't be suggested again`);
+            setAnnouncement(
+              t("ui.patterns.widgetGallery.suggestionDismissed", {
+                widget: suggestion.title,
+              }),
+            );
           }}
         />
       )}
@@ -372,7 +382,7 @@ export function WidgetGallery({
           value={templateId}
           titleFor={(widgetId) => titles.get(widgetId) ?? widgetId}
           onSelect={chooseTemplate}
-          replace={changes ? { destination, changes } : undefined}
+          replace={changes ? { destination, changes, context } : undefined}
         />
       )}
       {home && spaces.length > 0 && (

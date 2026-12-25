@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronDown, X } from "lucide-react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import { Button } from "../../primitives/button";
@@ -19,8 +21,6 @@ import {
 import type { WidgetGridLabels } from "./labels";
 import { widgetSizes, type WidgetGridItem } from "./layout";
 import styles from "./widget-grid.module.css";
-
-const columnSizes = { S: "S, small", M: "M, medium", L: "L, large" };
 
 export function WidgetGridControls({
   item,
@@ -47,6 +47,13 @@ export function WidgetGridControls({
   onScope: (scope: readonly string[]) => void;
   onRemove?: (pointer: boolean) => void;
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
+  const columnSizes = {
+    S: t("ui.patterns.widgetGrid.columnSizeSmall"),
+    M: t("ui.patterns.widgetGrid.columnSizeMedium"),
+    L: t("ui.patterns.widgetGrid.columnSizeLarge"),
+  };
   const scope = item.scope ?? [];
   // A space the reader left has no name here, so it is never shown by its ID.
   const known = scope.filter((id) => spaces.some((space) => space.id === id));
@@ -56,7 +63,10 @@ export function WidgetGridControls({
       ? labels.otherSpaces
       : labels.allSpaces
     : known.length > 1
-      ? `${first}, +${String(known.length - 1)}`
+      ? t("ui.patterns.widgetGrid.scopeMore", {
+          first,
+          count: number(known.length - 1, { useGrouping: false }),
+        })
       : first;
   return (
     <div
@@ -103,12 +113,20 @@ export function WidgetGridControls({
                 variant="ghost"
                 size={phone ? "touch" : "sm"}
                 className={cx(styles.scope, phone && styles.phoneScope)}
-                aria-label={`${labels.spacesFor(title)}: ${variant === "columns" && scope.length ? `Spaces, ${scopeLabel}` : scopeLabel}`}
+                aria-label={t("ui.patterns.widgetGrid.spacesForLabel", {
+                  label: labels.spacesFor(title),
+                  scope:
+                    variant === "columns" && scope.length
+                      ? t("ui.patterns.widgetGrid.spacesWithScope", {
+                          scope: scopeLabel,
+                        })
+                      : scopeLabel,
+                })}
                 disabled={disabled}
               >
                 <span>
                   {variant === "columns" && scope.length
-                    ? "Spaces"
+                    ? t("ui.patterns.widgetGrid.spaces")
                     : scopeLabel}
                 </span>
                 <Icon icon={ChevronDown} className={styles.previewIcon} />
@@ -160,7 +178,10 @@ export function WidgetGridControls({
                 key={id}
                 size={phone ? "touch" : "sm"}
                 trailingIcon={X}
-                aria-label={`Clear space filter ${name} from ${title}`}
+                aria-label={t("ui.patterns.widgetGrid.clearSpaceFilter", {
+                  space: `\u2068${name}\u2069`,
+                  widget: title,
+                })}
                 onClick={(event) => {
                   event.currentTarget
                     .closest("[data-column-item]")

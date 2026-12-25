@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { CSSProperties, ReactNode } from "react";
 import type { Translate } from "../../../messages";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import {
   FigureMark,
@@ -49,24 +51,13 @@ export type BarListProps = Omit<
   rowsClassName?: string;
 };
 
-const defaultLegend = ["Now", "Before"] as const;
-const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const percent = new Intl.NumberFormat("en-US", { style: "percent" });
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-const gb = new Intl.NumberFormat("en-US", {
-  style: "unit",
-  unit: "gigabyte",
-  unitDisplay: "short",
-  maximumFractionDigits: 1,
-});
-
-function formatter(unit: BarListUnit) {
-  if (unit === "money") return (value: number) => money.format(value);
-  if (unit === "gb") return (value: number) => gb.format(value);
-  if (unit === "count") return (value: number) => count.format(value);
+function tableFormatter(t: Translate, unit: BarListUnit) {
+  if (unit === "money")
+    return (value: number) => t("ui.patterns.barList.money", { value });
+  if (unit === "gb")
+    return (value: number) => t("ui.patterns.barList.gb", { value });
+  if (unit === "count")
+    return (value: number) => t("ui.patterns.barList.count", { value });
   return unit;
 }
 
@@ -97,7 +88,7 @@ export function barListTable(
     valueColumn?: string;
   },
 ): FigureTableData {
-  const format = formatter(unit);
+  const format = tableFormatter(t, unit);
   const paired = rows.some(({ previousValue }) => previousValue != null);
   const parts = new Map<string, string>();
   for (const row of rows) {
@@ -208,12 +199,14 @@ function SplitTrack({
   segments,
   scale,
   format,
+  formatPercent,
 }: {
   row: BarListRow;
   value: number;
   segments: readonly BarListSegment[];
   scale: number;
   format: (value: number) => string;
+  formatPercent: (value: number) => string;
 }) {
   return (
     <>
@@ -234,7 +227,7 @@ function SplitTrack({
                 key={part.id}
                 value={`${String(row.id.length)}:${row.id}:${part.id}`}
                 label={`${row.detail ? rowLabel(row) : row.label} · ${part.label}`}
-                detail={`${format(part.value)} · ${percent.format(part.value / value)}`}
+                detail={`${format(part.value)} · ${formatPercent(part.value / value)}`}
                 className={styles.segment}
                 style={{ flexGrow: part.value }}
               >
@@ -262,12 +255,31 @@ export function BarList({
   variant = "track",
   unit = "count",
   max,
-  legend = defaultLegend,
+  legend: givenLegend,
   className,
   rowsClassName,
   ...props
 }: BarListProps) {
-  const format = formatter(unit);
+  const t = useTranslations();
+  const { number, money, percent } = useFormats();
+  const legend: BarListLegend = givenLegend ?? [
+    t("ui.patterns.barList.now"),
+    t("ui.patterns.barList.before"),
+  ];
+  const format =
+    unit === "money"
+      ? (value: number) => money(value)
+      : unit === "gb"
+        ? (value: number) =>
+            number(value, {
+              style: "unit",
+              unit: "gigabyte",
+              unitDisplay: "short",
+              maximumFractionDigits: 1,
+            })
+        : unit === "count"
+          ? (value: number) => number(value, { maximumFractionDigits: 0 })
+          : unit;
   const tint = variant === "tint";
   const items = rows.map((row) => {
     const value = total(row);
@@ -321,7 +333,12 @@ export function BarList({
       >
         {items.map(({ row, value, formatted, previous, parts }) => {
           const previousLabel =
-            previous == null ? undefined : `${legend[1]}: ${format(previous)}`;
+            previous == null
+              ? undefined
+              : t("ui.patterns.barList.previous", {
+                  label: legend[1],
+                  value: format(previous),
+                });
           const label = rowLabel(row);
           const rowKey = `${String(row.id.length)}:${row.id}`;
           return (
@@ -334,6 +351,7 @@ export function BarList({
                     segments={parts}
                     scale={scale}
                     format={format}
+                    formatPercent={percent}
                   />
                   {previous != null && (
                     <FigureMark

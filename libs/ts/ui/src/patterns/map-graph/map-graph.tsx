@@ -1,5 +1,7 @@
+import { useTranslations } from "#translator";
 import { CircleDashed } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
+import type { Translate } from "../../../messages";
 import { Icon } from "../../icon";
 import { Figure, type FigureProps } from "../figure";
 import {
@@ -41,17 +43,27 @@ export interface MapGraphLabels {
   treeColumns: { name: string; detail: string; links: string };
 }
 
-export const mapGraphLabels: MapGraphLabels = {
-  loose: "Not tied to a check",
-  noChecks: "No checks yet",
-  more: (count) => `+ ${String(count)} more`,
-  fewer: "Show fewer",
-  caption: "Each check and its tasks",
-  columns: { check: "Check", state: "State", tasks: "Tasks" },
-  noTasks: "None yet",
-  treeCaption: "Each node and its links",
-  treeColumns: { name: "Name", detail: "Detail", links: "Links" },
-};
+export function mapGraphLabels(t: Translate): MapGraphLabels {
+  return {
+    loose: t("ui.patterns.mapGraph.loose"),
+    noChecks: t("ui.patterns.mapGraph.noChecks"),
+    more: (count) => t("ui.patterns.mapGraph.more", { count }),
+    fewer: t("ui.patterns.mapGraph.fewer"),
+    caption: t("ui.patterns.mapGraph.caption"),
+    columns: {
+      check: t("ui.patterns.mapGraph.checkColumn"),
+      state: t("ui.patterns.mapGraph.stateColumn"),
+      tasks: t("ui.patterns.mapGraph.tasksColumn"),
+    },
+    noTasks: t("ui.patterns.mapGraph.noTasks"),
+    treeCaption: t("ui.patterns.mapGraph.treeCaption"),
+    treeColumns: {
+      name: t("ui.patterns.mapGraph.nameColumn"),
+      detail: t("ui.patterns.mapGraph.detailColumn"),
+      links: t("ui.patterns.mapGraph.linksColumn"),
+    },
+  };
+}
 
 type MapGraphFigureProps = Omit<
   FigureProps,
@@ -200,7 +212,8 @@ function CheckLevels({
   labels,
   ...figure
 }: Extract<MapGraphProps, { levels?: "checks" }>) {
-  const text = { ...mapGraphLabels, ...labels };
+  const t = useTranslations();
+  const text = { ...mapGraphLabels(t), ...labels };
   const branches = checks.map((check) => ({
     id: `check-${check.id}`,
     check,

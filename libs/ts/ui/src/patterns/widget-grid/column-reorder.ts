@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useLayoutEffect,
@@ -7,6 +8,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { useFormats } from "../../format";
 import { moveWidget } from "./layout";
 import { motionAllowed } from "./reorder";
 
@@ -62,6 +64,8 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
   projectColumns?: (items: readonly T[]) => readonly (readonly T[])[];
   saveRef?: RefObject<HTMLElement | null>;
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const root = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const [lift, setLift] = useState<Lift | null>(null);
@@ -148,7 +152,11 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const item = items.find(({ id }) => id === current.id);
     if (item)
       say(
-        `${title(item.kind, item.id)}, position ${String(current.index + 1)} of ${String(items.length)}.`,
+        t("ui.patterns.widgetGrid.columnPosition", {
+          widget: title(item.kind, item.id),
+          position: number(current.index + 1, { useGrouping: false }),
+          count: number(items.length, { useGrouping: false }),
+        }),
       );
   }
 
@@ -185,7 +193,11 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const item = items.find(({ id }) => id === current.id);
     if (!item) return;
     if (!commit) {
-      say(`Move canceled. ${title(item.kind, item.id)} is back in place.`);
+      say(
+        t("ui.patterns.widgetGrid.columnCanceled", {
+          widget: title(item.kind, item.id),
+        }),
+      );
       return;
     }
     const index = items.indexOf(item);
@@ -199,7 +211,11 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
       setItems(next);
     }
     say(
-      `${title(item.kind, item.id)} moved to ${String(current.index + 1)} of ${String(items.length)}.`,
+      t("ui.patterns.widgetGrid.columnMovedTo", {
+        widget: title(item.kind, item.id),
+        position: number(current.index + 1, { useGrouping: false }),
+        count: number(items.length, { useGrouping: false }),
+      }),
     );
   }
 
@@ -500,7 +516,11 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
         };
         changeLift(next);
         say(
-          `${title(item.kind, item.id)} lifted. Position ${String(next.index + 1)} of ${String(items.length)}.`,
+          t("ui.patterns.widgetGrid.columnLifted", {
+            widget: title(item.kind, item.id),
+            position: number(next.index + 1, { useGrouping: false }),
+            count: number(items.length, { useGrouping: false }),
+          }),
         );
       }
       return;

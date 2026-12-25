@@ -211,6 +211,8 @@ function TimelineLane({
   at: (day: number) => number;
   markers: NonNullable<TimelineChartProps["markers"]>;
 }) {
+  const locale = useLocale();
+  const { list } = formats(locale);
   const { item, due, date, relative, overdue, ends, owner } = entry;
   const track = useRef<HTMLDivElement>(null);
   const mark = useRef<HTMLSpanElement>(null);
@@ -256,7 +258,12 @@ function TimelineLane({
   const upcoming = ends.filter((day) => day >= today);
   const tooltipLabel = isWeekly
     ? upcoming.length
-      ? `${context} · ${text.ends(upcoming.map(formatDay).join(", "))}`
+      ? `${context} · ${text.ends(
+          list(
+            upcoming.map((day) => formatDay(day, locale)),
+            "comma",
+          ),
+        )}`
       : context
     : `${context} · ${owner}`;
   const dated = !isWeekly
@@ -275,8 +282,10 @@ function TimelineLane({
       detail={leading && state ? `${detail} · ${state}` : detail}
       aria-label={leading && state ? `${tooltipLabel}: ${detail}` : undefined}
       aria-description={
-        [state, isWeekly ? owner : undefined].filter(Boolean).join(", ") ||
-        undefined
+        list(
+          [state, isWeekly ? owner : undefined].filter(Boolean) as string[],
+          "comma",
+        ) || undefined
       }
     >
       <div className={styles.label}>
@@ -473,6 +482,7 @@ function TimelineAxis({
   endTickAfter: number;
   at: (day: number) => number;
 }) {
+  const locale = useLocale();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const axis = ref.current;
@@ -505,7 +515,7 @@ function TimelineAxis({
             data-odd={index % 2 === 1 || undefined}
             style={position(x)}
           >
-            {formatDay(week)}
+            {formatDay(week, locale)}
           </span>
         );
       })}
@@ -640,9 +650,12 @@ function TimelineAgenda({
   const leading = markers === "leading";
   const timeOf = ({ item }: ResolvedItem) =>
     item.kind === "point" ? item.time : "24:00";
-  const ordered = [...items].sort(
-    (a, b) => a.due - b.due || timeOf(a).localeCompare(timeOf(b)),
-  );
+  const ordered = [...items].sort((a, b) => {
+    if (a.due !== b.due) return a.due - b.due;
+    const first = timeOf(a);
+    const second = timeOf(b);
+    return first < second ? -1 : first > second ? 1 : 0;
+  });
   const windows: readonly TimelineChartWindow[] = [
     "week",
     "month",
@@ -684,7 +697,7 @@ function TimelineAgenda({
           role="list"
         >
           {rows.map(({ item, due, relative, owner, periodDescriptions }) => {
-            const tile = agendaDate(due, today);
+            const tile = agendaDate(due, today, locale);
             const isWeekly = item.kind === "weekly";
             const isRecurring = item.kind === "recurring";
             const when = isRecurring
@@ -693,7 +706,7 @@ function TimelineAgenda({
                 ? due === today
                   ? text.todayBy(formats(locale).clockTime(item.time))
                   : text.by(
-                      formatDay(due),
+                      formatDay(due, locale),
                       formats(locale).clockTime(item.time),
                     )
                 : isWeekly
@@ -714,7 +727,7 @@ function TimelineAgenda({
                     data-overdue={
                       (due < today && !isWeekly && !isRecurring) || undefined
                     }
-                    aria-label={formatDay(due)}
+                    aria-label={formatDay(due, locale)}
                   >
                     <small>{tile.top}</small>
                     <b>{tile.bottom}</b>

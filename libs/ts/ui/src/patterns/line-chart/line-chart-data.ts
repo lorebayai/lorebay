@@ -46,9 +46,6 @@ export interface LineChartTableOptions {
   paceColumn?: string;
 }
 
-const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const defaultFormat = (value: number) => number.format(value);
-
 // Points closer than a quarter of the average spacing spread evenly over their
 // span, widened by up to that much toward each neighbor, so they keep their order.
 function spreadTies(fractions: readonly number[]) {
@@ -86,16 +83,27 @@ function timeFractions(points: readonly LineChartPoint[]) {
   return spreadTies(times.map((time) => (time - first) / (last - first)));
 }
 
-export function lineChartValues({
-  points,
-  projection = [],
-  pace,
-  span,
-  scale = "index",
-  nowLabel = "Today",
-  formatValue = defaultFormat,
-  formatLabel = formatValue,
-}: LineChartData) {
+export function lineChartValues(
+  {
+    points,
+    projection = [],
+    pace,
+    span,
+    scale = "index",
+    nowLabel,
+    formatValue,
+    formatLabel,
+  }: LineChartData,
+  defaults: {
+    nowLabel: string;
+    lowerNowLabel: string;
+    lowercase?: boolean;
+    formatValue: (value: number) => string;
+  },
+) {
+  const resolvedNow = nowLabel ?? defaults.nowLabel;
+  const resolvedFormat = formatValue ?? defaults.formatValue;
+  const resolvedLabel = formatLabel ?? resolvedFormat;
   const latest = points.length - 1;
   const width = Math.max(1, latest + projection.length, span ?? 0);
   const times =
@@ -103,22 +111,27 @@ export function lineChartValues({
   const fractionAt = (index: number) =>
     times ? (times[index] ?? 0) : index / width;
   const paceAt = (index: number) => (pace?.value ?? 0) * fractionAt(index);
-  const nowDetail = nowLabel.charAt(0).toLocaleLowerCase() + nowLabel.slice(1);
+  const nowDetail =
+    nowLabel === undefined
+      ? defaults.lowerNowLabel
+      : defaults.lowercase
+        ? resolvedNow.charAt(0).toLowerCase() + resolvedNow.slice(1)
+        : resolvedNow;
   const measuredLabel = (point: LineChartPoint, index: number) =>
     index === latest && nowDetail
       ? `${point.label} · ${nowDetail}`
       : point.label;
   const pointValue = (point: LineChartPoint) =>
-    point.formattedValue ?? formatValue(point.value);
+    point.formattedValue ?? resolvedFormat(point.value);
 
   return {
     fractionAt,
     paceAt,
-    nowLabel,
+    nowLabel: resolvedNow,
     measuredLabel,
     pointValue,
-    formatValue,
-    formatLabel,
+    formatValue: resolvedFormat,
+    formatLabel: resolvedLabel,
   };
 }
 
@@ -131,10 +144,14 @@ export function lineChartTable(
     paceColumn = t("ui.patterns.lineChart.paceColumn"),
   }: LineChartTableOptions = {},
 ): FigureTableData {
-  const { measuredLabel, pointValue, formatLabel, paceAt } = lineChartValues({
-    ...data,
-    nowLabel: data.nowLabel ?? t("ui.patterns.lineChart.today"),
-  });
+  const { measuredLabel, pointValue, formatLabel, paceAt } = lineChartValues(
+    data,
+    {
+      nowLabel: t("ui.patterns.lineChart.today"),
+      lowerNowLabel: t("ui.patterns.lineChart.todayLower"),
+      formatValue: (value) => t("ui.patterns.lineChart.number", { value }),
+    },
+  );
   const { name, points, projection = [], pace } = data;
 
   return {

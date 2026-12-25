@@ -1,6 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useId, useState } from "react";
+import type { Translate } from "../../../messages";
+import { useFormats } from "../../format";
 import { Button } from "../../primitives/button";
 import {
   Popover,
@@ -30,16 +33,27 @@ export interface WidgetGalleryTemplatesLabels {
   confirmDescription: (changes: number) => string;
 }
 
-export const widgetGalleryTemplatesLabels: WidgetGalleryTemplatesLabels = {
-  inUse: "In use",
-  reset: "Reset",
-  switch: "Switch",
-  cancel: "Cancel",
-  confirmTitle: (action, destination, template) =>
-    `${action} ${destination} to ${template}?`,
-  confirmDescription: (changes) =>
-    `Your ${String(changes)} ${changes === 1 ? "change goes" : "changes go"} away.`,
-};
+export function widgetGalleryTemplatesLabels(
+  t: Translate,
+): WidgetGalleryTemplatesLabels {
+  return {
+    inUse: t("ui.patterns.widgetGallery.inUse"),
+    reset: t("ui.patterns.widgetGallery.reset"),
+    switch: t("ui.patterns.widgetGallery.switch"),
+    cancel: t("ui.patterns.widgetGallery.cancel"),
+    confirmTitle: (action, destination, template) =>
+      t("ui.patterns.widgetGallery.confirmTitleCustom", {
+        action,
+        destination,
+        template,
+      }),
+    confirmDescription: (changes) =>
+      t("ui.patterns.widgetGallery.confirmDescription", {
+        changes,
+        formatted: String(changes),
+      }),
+  };
+}
 
 export interface WidgetGalleryTemplatesProps {
   heading?: string;
@@ -48,7 +62,11 @@ export interface WidgetGalleryTemplatesProps {
   value?: string;
   titleFor: (widgetId: string) => string;
   onSelect: (template: WidgetGalleryTemplate) => void;
-  replace?: { destination: string; changes: number };
+  replace?: {
+    destination: string;
+    changes: number;
+    context?: "home" | "overview" | "files";
+  };
 }
 
 export function WidgetGalleryTemplates(props: WidgetGalleryTemplatesProps) {
@@ -61,7 +79,7 @@ export function SpaceLayoutTemplates(props: WidgetGalleryTemplatesProps) {
 
 function TemplateChoices({
   Heading,
-  heading = "Templates",
+  heading,
   labels,
   templates,
   value,
@@ -69,13 +87,26 @@ function TemplateChoices({
   onSelect,
   replace,
 }: WidgetGalleryTemplatesProps & { Heading: "h2" | "h3" }) {
+  const t = useTranslations();
+  const { list, number } = useFormats();
   const id = useId();
   const [openTemplate, setOpenTemplate] = useState<string>();
-  const text = { ...widgetGalleryTemplatesLabels, ...labels };
+  const defaults = widgetGalleryTemplatesLabels(t);
+  const text: WidgetGalleryTemplatesLabels = {
+    ...defaults,
+    confirmDescription: (changes) =>
+      t("ui.patterns.widgetGallery.confirmDescription", {
+        changes,
+        formatted: number(changes, { useGrouping: false }),
+      }),
+    ...labels,
+  };
 
   return (
     <section className={styles.templates} aria-labelledby={id}>
-      <Heading id={id}>{heading}</Heading>
+      <Heading id={id}>
+        {heading ?? t("ui.patterns.widgetGallery.templates")}
+      </Heading>
       <div className={styles.templateList}>
         {templates.map((template) => {
           const current = template.id === value;
@@ -88,7 +119,7 @@ function TemplateChoices({
               variant="ghost"
               className={styles.template}
               aria-pressed={current}
-              aria-description={sequence.join(", ")}
+              aria-description={list(sequence, "comma")}
               render={(props) => (
                 <button
                   {...props}
@@ -142,11 +173,17 @@ function TemplateChoices({
                   >
                     <div>
                       <PopoverTitle render={<strong />}>
-                        {text.confirmTitle(
-                          action,
-                          replace.destination,
-                          template.name,
-                        )}
+                        {replace.context && !labels?.confirmTitle
+                          ? t("ui.patterns.widgetGallery.confirmTitle", {
+                              action: current ? "reset" : "switch",
+                              context: replace.context,
+                              template: template.name,
+                            })
+                          : text.confirmTitle(
+                              action,
+                              replace.destination,
+                              template.name,
+                            )}
                       </PopoverTitle>{" "}
                       <PopoverDescription render={<span />}>
                         {text.confirmDescription(replace.changes)}
