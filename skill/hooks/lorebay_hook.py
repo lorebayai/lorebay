@@ -2401,7 +2401,11 @@ def _token_endpoint(api_base: str, timeout: float, ssl_ctx: ssl.SSLContext) -> s
     url = f"{parts.scheme}://{parts.netloc}/.well-known/oauth-authorization-server{path}"
     status, body = http_get_json(url, timeout, {"Accept": "application/json"}, ssl_ctx)
     endpoint = _nonempty_str(body.get("token_endpoint")) if status == 200 and body else None
-    return endpoint if endpoint and endpoint.startswith(f"{api_base}/") else None
+    if not endpoint or not endpoint.startswith(f"{api_base}/"):
+        return None
+    # A proxy decodes %2e and %2f before it resolves "..", so the path is checked decoded.
+    steps = urllib.parse.unquote(endpoint[len(api_base) :]).split("/")
+    return None if "?" in endpoint or "#" in endpoint or ".." in steps else endpoint
 
 
 def _exchange_run_code(harness: str, code: str) -> str:

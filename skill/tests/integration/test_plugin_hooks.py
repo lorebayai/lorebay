@@ -5620,15 +5620,19 @@ class UnattendedRunCommandTest(unittest.TestCase):
             connections = {CLAUDE_CONNECTION: f"{url}acme", "lorebay-globex": f"{url}globex"}
             _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), connections)
 
-        def address_off_api(server, env):
-            server.state["token_endpoint"] = f"http://127.0.0.1:{server.server_port}/elsewhere/oauth/token"
+        def token_address(path):
+            def arrange(server, env):
+                server.state["token_endpoint"] = f"http://127.0.0.1:{server.server_port}{path}"
+
+            return arrange
 
         command = "lorebay:unattended-run"
         for case, harness, prompt, arrange, said in (
             ("second line", "claude", f"/{command} {RUN_CODE}\nnow", None, "Usage: /lorebay:unattended-run <code>"),
             ("no client ID", "codex", None, no_client_id, "can't read this tool's Lorebay sign-in"),
             ("two organizations", "claude", None, second_organization, f"{PAUSED_LINE} The code is still unused."),
-            ("address off the API", "codex", None, address_off_api, "the code is still unused"),
+            ("address off the API", "codex", None, token_address("/elsewhere/oauth/token"), "still unused"),
+            ("address stepping off the API", "codex", None, token_address("/api/%2e%2e/oauth/token"), "still unused"),
         ):
             with self.subTest(case), self._tool(harness) as (server, env, root):
                 if arrange:
