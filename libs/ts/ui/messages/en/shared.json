@@ -73,7 +73,7 @@
   },
   "actorStack": {
     "extra": "{number, plural, one {{count} more} other {{count} more}}",
-    "namesAndExtra": "{number, plural, one {\u2068{names}\u2069 and {count} more} other {\u2068{names}\u2069 and {count} more}}"
+    "namesAndExtra": "{number, plural, one {{names} and {count} more} other {{names} and {count} more}}"
   },
   "agentMark": {
     "forSponsor": "{self, select, yes {for you} other {for <v>{name}</v>}}"
@@ -134,19 +134,19 @@
   "pinButton": {
     "pin": "Pin",
     "pinned": "Pinned",
-    "pinName": "Pin \u2068{name}\u2069",
-    "pinnedName": "Pinned \u2068{name}\u2069",
-    "unpinnedName": "Unpinned \u2068{name}\u2069",
+    "pinName": "Pin <v>{name}</v>",
+    "pinnedName": "Pinned <v>{name}</v>",
+    "unpinnedName": "Unpinned <v>{name}</v>",
     "pinnedToPlaces": "Pinned to {places}",
     "pinnedToPlacesBy": "Pinned to {places} by \u2068{by}\u2069",
     "pinnedNameToPlaces": "Pinned \u2068{name}\u2069 to {places}",
     "pinnedNameToPlacesBy": "Pinned \u2068{name}\u2069 to {places} by \u2068{by}\u2069",
-    "pinnedTwoGroups": "Pinned {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
-    "pinnedNameTwoGroups": "Pinned \u2068{name}\u2069 {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and {secondBy, select, yes {to {secondPlaces} by \u2068{secondAuthor}\u2069} other {to {secondPlaces}}}",
-    "pinnedTo": "Pinned to \u2068{label}\u2069",
-    "unpinFrom": "Unpin from \u2068{label}\u2069",
-    "pinTo": "Pin to \u2068{label}\u2069",
-    "unpinnedFrom": "Unpinned from \u2068{label}\u2069",
+    "pinnedTwoGroups": "Pinned {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and to {secondPlaces} by \u2068{secondAuthor}\u2069",
+    "pinnedNameTwoGroups": "Pinned \u2068{name}\u2069 {firstBy, select, yes {to {firstPlaces} by \u2068{firstAuthor}\u2069} other {to {firstPlaces}}}, and to {secondPlaces} by \u2068{secondAuthor}\u2069",
+    "pinnedTo": "Pinned to <v>{label}</v>",
+    "unpinFrom": "Unpin from <v>{label}</v>",
+    "pinTo": "Pin to <v>{label}</v>",
+    "unpinnedFrom": "Unpinned from <v>{label}</v>",
     "pinnedBy": "Pinned by <v>{name}</v>"
   },
   "pinFeedback": {
@@ -162,19 +162,19 @@
   "pinnedList": {
     "heading": "Pinned",
     "unpinned": "Unpinned",
-    "removed": "Unpinned {name}. Undo for 10 seconds.",
+    "removed": "Unpinned <v>{name}</v>. Undo for 10 seconds.",
     "pinnedBy": "pinned by <v>{name}</v>",
     "unpin": "Unpin",
     "unpinName": "Unpin \u2068{name}\u2069",
     "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
   },
   "promptCopy": {
-    "copyFor": "Copy a prompt for \u2068{agent}\u2069",
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
     "renew": "Get a new prompt",
     "copied": "Copied",
     "copyAgain": "Copy again",
     "expired": "This prompt has expired. Get a new one.",
-    "pasteHint": "Paste it into \u2068{agent}\u2069's chat to pick up \u2068{task}\u2069.",
+    "pasteHint": "Paste it into <v>{agent}</v>'s chat to pick up <v>{task}</v>.",
     "copiedHint": "<strong>Copied. Next, paste it into <v>{agent}</v>'s chat</strong>",
     "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into <v>{agent}</v>'s chat."
   },
@@ -211,7 +211,7 @@
   },
   "samplePromptAction": {
     "copy": "Copy a prompt for your agent",
-    "copyFor": "Copy a prompt for \u2068{agent}\u2069",
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
     "copied": "Copied",
     "retry": "Try again",
     "copiedAnnouncement": "Prompt copied",

@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -81,6 +82,7 @@ function NavigationItem({
   item: AppShellItem;
   phone?: boolean;
 }) {
+  const formats = useFormats();
   const {
     label,
     description,
@@ -117,7 +119,7 @@ function NavigationItem({
       <span>
         {label}
         {count != null && Number.isInteger(count) && count > 0 && (
-          <VisuallyHidden> {count}</VisuallyHidden>
+          <VisuallyHidden> {formats.number(count)}</VisuallyHidden>
         )}
       </span>
     </>
@@ -270,6 +272,7 @@ export function AppShell({
       >
         <nav
           className={styles.rail}
+          data-shell-nav="areas"
           aria-label={areasLabel ?? t("ui.blocks.appShell.areas")}
         >
           {!compact && namespaceMenu != null && (
@@ -317,6 +320,7 @@ export function AppShell({
         </div>
         <nav
           className={styles.dock}
+          data-shell-nav="sections"
           aria-label={phoneTabsLabel ?? t("ui.blocks.appShell.sections")}
         >
           <div {...tabRow} className={styles.tabs}>

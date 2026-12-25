@@ -30,7 +30,9 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
     case "agent":
       return (
         <>
-          <strong>{segment.name}</strong>
+          <strong>
+            <bdi>{segment.name}</bdi>
+          </strong>
           {segment.harness && (
             <>
               {" "}

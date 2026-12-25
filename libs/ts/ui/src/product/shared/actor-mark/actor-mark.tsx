@@ -183,7 +183,7 @@ export function ActorStack({
   if (!actors.length && !hasExtra) return null;
 
   const names = formats.list(
-    actors.map(({ name }) => name),
+    actors.map(({ name }) => `\u2068${name}\u2069`),
     "comma",
   );
   const label = hasExtra
@@ -220,7 +220,7 @@ export function ActorStack({
               )}
               {hasExtra && (
                 <span className={styles.more} aria-hidden="true">
-                  {extraCount >= 99 ? "99+" : extraCount}
+                  {extraCount >= 99 ? "99+" : formats.number(extraCount)}
                 </span>
               )}
             </span>

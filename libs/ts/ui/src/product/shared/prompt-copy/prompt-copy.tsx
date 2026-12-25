@@ -114,7 +114,11 @@ export function PromptCopy({
     });
   }
 
-  let label = t("ui.shared.promptCopy.copyFor", { agent: agentName });
+  const bdi = (value: React.ReactNode) => <bdi>{value}</bdi>;
+  let label: React.ReactNode = t.rich("ui.shared.promptCopy.copyFor", {
+    agent: agentName,
+    v: bdi,
+  });
   if (expired) label = t("ui.shared.promptCopy.renew");
   else if (copied) label = t("ui.shared.promptCopy.copied");
   else if (feedback?.kind === "copy-again")
@@ -122,7 +126,11 @@ export function PromptCopy({
 
   const instruction = expired
     ? t("ui.shared.promptCopy.expired")
-    : t("ui.shared.promptCopy.pasteHint", { agent: agentName, task: taskKey });
+    : t.rich("ui.shared.promptCopy.pasteHint", {
+        agent: agentName,
+        task: taskKey,
+        v: bdi,
+      });
 
   const content = (
     <div className={styles.content} data-layout={layout}>

@@ -162,7 +162,10 @@ function CopyPrompt({
   const labels: SamplePromptActionLabels = {
     copy: (name) =>
       name
-        ? t("ui.shared.samplePromptAction.copyFor", { agent: name })
+        ? t.markup("ui.shared.samplePromptAction.copyFor", {
+            agent: name,
+            v: (text) => text,
+          })
         : t("ui.shared.samplePromptAction.copy"),
     copied: t("ui.shared.samplePromptAction.copied"),
     retry: t("ui.shared.samplePromptAction.retry"),
@@ -223,7 +226,14 @@ function CopyPrompt({
           ? labels.copied
           : feedback === "failed"
             ? labels.retry
-            : labels.copy(agentName)}
+            : customLabels?.copy
+              ? labels.copy(agentName)
+              : agentName
+                ? t.rich("ui.shared.samplePromptAction.copyFor", {
+                    agent: agentName,
+                    v: (value) => <bdi>{value}</bdi>,
+                  })
+                : labels.copy(agentName)}
       </Button>
       <VisuallyHidden role="status">
         {feedback === "copied" ? labels.copiedAnnouncement : ""}

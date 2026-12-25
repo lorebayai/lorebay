@@ -84,7 +84,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
     focusUndo.current = Boolean(focus?.keyboard);
     const id = toaster(message, {
       action: {
-        label: t("ui.shared.pinFeedback.undo"),
+        label: "",
         dismiss: false,
         onAction: () => {
           if (current.current?.id !== id) return;
@@ -131,7 +131,9 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
                   button.focus({ preventScroll: true });
                 }
               }}
-            />
+            >
+              {t("ui.shared.pinFeedback.undo")}
+            </ToastAction>
             <UndoTimer />
           </Toast>
         )}
