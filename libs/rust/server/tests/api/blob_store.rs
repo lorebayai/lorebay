@@ -516,7 +516,7 @@ async fn server_reapplies_erasure_journal_at_start() {
     let mut fixture = Fixture::new().await;
     let service = object_store().await.unwrap();
     let journal = service
-        .locked_bucket(LockMode::Compliance, 60)
+        .locked_bucket(LockMode::Compliance, 42)
         .await
         .unwrap();
     fixture.config.storage.blob_store = BlobStoreKind::S3;
@@ -540,13 +540,13 @@ async fn server_reapplies_erasure_journal_at_start() {
         .build();
     let record = journal_and_lose(&database, store.as_ref(), scope).await;
     let now = database_now(database.connection()).await;
-    for age in [59 * DAY + Duration::from_secs(60), 50 * DAY] {
+    for age in [41 * DAY + Duration::from_secs(60), 40 * DAY] {
         set_journal_mark(&database, now - age).await;
         let starting = Server::builder(fixture.config.clone()).build().await;
-        if age > 59 * DAY {
+        if age > 41 * DAY {
             let error = starting.unwrap_err();
             assert!(
-                format!("{error:#}").contains("more than 59 days old"),
+                format!("{error:#}").contains("more than 41 days old"),
                 "{error:#}"
             );
         } else {

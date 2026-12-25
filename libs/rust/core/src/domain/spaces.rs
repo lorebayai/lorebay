@@ -2095,29 +2095,30 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
         AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
-        ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate, ChangeKnowledgeEntry,
-        ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePassword, ChangePerson,
-        ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace,
-        ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask,
-        ChangeTenant, ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount,
-        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
-        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
-        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
-        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteCliSignIn, DeleteComment,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
-        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
-        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
-        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
-        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
-        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
-        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
-        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
-        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
-        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
+        ChangeAppearance, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
+        ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
+        ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
+        ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap,
+        ChangeSpaceTemplate, ChangeTask, ChangeTenant, ChangeViewChoice, ClaimTask,
+        CompleteAgentFile, CreateAccount, CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink,
+        CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession, CreateSetupLink,
+        CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
+        DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
+        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
+        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
+        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
+        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
+        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
+        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
+        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
+        WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2203,6 +2204,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | BindAgentSession
         | CancelTask
         | ChangeAccountStop
+        | ChangeAppearance
         | ChangeLapsedClaims
         | ChangeNotificationSettings
         | ChangePerson

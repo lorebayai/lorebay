@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Archive,
   Check,
@@ -26,7 +27,7 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import type { AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel } from "../../shared/status-label";
-import { countLabel, SpaceGoals, type SpaceGoal } from "./space-goals";
+import { SpaceGoals, type SpaceGoal } from "./space-goals";
 import styles from "./space-card.module.css";
 
 export interface SpacePerson {
@@ -92,6 +93,7 @@ function SpaceTitle({
 }: Pick<SpaceCardProps, "name" | "access" | "lead" | "changed" | "waiting"> & {
   linked?: boolean;
 }) {
+  const t = useTranslations();
   return (
     <>
       {linked ? (
@@ -105,14 +107,16 @@ function SpaceTitle({
       ) : (
         <span className={styles.name}>{name}</span>
       )}
-      {lead && <Tag className={styles.flag}>Lead</Tag>}
+      {lead && (
+        <Tag className={styles.flag}>{t("ui.spaces.spaceCard.lead")}</Tag>
+      )}
       {changed && (
         <Badge
           variant="dot"
           className={styles.changed}
           role="img"
           aria-hidden={false}
-          aria-label="Changed since you looked"
+          aria-label={t("ui.spaces.spaceCard.changed")}
         />
       )}
       {Boolean(waiting) && (
@@ -120,7 +124,9 @@ function SpaceTitle({
           className={styles.waiting}
           count={waiting}
           role="img"
-          aria-label={`${countLabel(waiting ?? 0, "request")} waiting on you`}
+          aria-label={t("ui.spaces.spaceCard.waitingLabel", {
+            count: waiting ?? 0,
+          })}
         />
       )}
     </>
@@ -132,6 +138,7 @@ function SpacePeople({
 }: {
   access: Extract<SpaceAccess, { kind: "member" }>;
 }) {
+  const t = useTranslations();
   return (
     <span className={styles.people}>
       <span className={styles.peopleGroup}>
@@ -145,7 +152,7 @@ function SpacePeople({
             ))}
           </span>
         )}
-        {countLabel(access.people, "person", "people")}
+        {t("ui.spaces.spaceCard.personCount", { count: access.people })}
       </span>
       {access.agents > 0 && (
         <span className={styles.peopleGroup}>
@@ -161,7 +168,7 @@ function SpacePeople({
               ))}
             </span>
           )}
-          {countLabel(access.agents, "agent")}
+          {t("ui.spaces.spaceCard.agentCount", { count: access.agents })}
         </span>
       )}
     </span>
@@ -173,17 +180,21 @@ function SpaceDescription({
 }: {
   access: Exclude<SpaceAccess, { kind: "member" }>;
 }) {
+  const t = useTranslations();
   return (
     <span className={styles.description}>
       {access.kind === "private" && (
         <>
-          <Icon icon={LockKeyhole} /> <span>Private</span>
+          <Icon icon={LockKeyhole} />{" "}
+          <span>{t("ui.spaces.spaceCard.private")}</span>
         </>
       )}
       {access.kind === "archived" && (
         <>
           <Icon icon={Archive} />{" "}
-          <span>Archived {access.archived} · read-only</span>
+          <span>
+            {t("ui.spaces.spaceCard.archived", { date: access.archived })}
+          </span>
         </>
       )}
       {access.kind === "open" && <span>{access.description}</span>}
@@ -200,14 +211,18 @@ function SpaceAction({
   name: string;
   small: boolean;
 }) {
+  const t = useTranslations();
   const [joined, setJoined] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const ownerJoined = useRef(false);
   const returnFocus = useRef(false);
   const size = small ? "sm" : "md";
+  const wrappedName = `\u2068${name}\u2069`;
   const joinedLabel =
-    access.kind === "private" ? "Joined as Space owner" : "Joined";
+    access.kind === "private"
+      ? t("ui.spaces.spaceCard.joinedAsOwner")
+      : t("ui.spaces.spaceCard.joined");
 
   async function join(button: HTMLElement) {
     if (access.kind !== "open" || !access.onJoin || loading) return;
@@ -228,7 +243,13 @@ function SpaceAction({
   return (
     <span className={styles.action}>
       <VisuallyHidden role="status">
-        {joined ? `${joinedLabel}: ${name}` : ""}
+        {joined
+          ? access.kind === "private"
+            ? t("ui.spaces.spaceCard.joinedAsOwnerStatus", {
+                name: wrappedName,
+              })
+            : t("ui.spaces.spaceCard.joinedStatus", { name: wrappedName })
+          : ""}
       </VisuallyHidden>
       {joined ? (
         <span className={styles.joined}>
@@ -236,7 +257,9 @@ function SpaceAction({
           <Link
             href={access.href}
             onClick={access.onOpen}
-            aria-label={`Open ${name}`}
+            aria-label={t("ui.spaces.spaceCard.openLabel", {
+              name: wrappedName,
+            })}
             ref={(link) => {
               if (link && returnFocus.current) {
                 returnFocus.current = false;
@@ -244,21 +267,27 @@ function SpaceAction({
               }
             }}
           >
-            Open <Icon icon={ChevronRight} />
+            {t("ui.spaces.spaceCard.open")} <Icon icon={ChevronRight} />
           </Link>
         </span>
       ) : access.kind === "private" ? (
         <ConfirmDialog
           presentation="dialog"
-          title={`Join ${name} as Space owner?`}
-          description={`You'll read everything in it and decide there. Its Owners and Admins are told, and ${access.orgName}'s audit log records it.`}
+          title={t.rich("ui.spaces.spaceCard.joinAsOwnerTitle", {
+            name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+          description={t.rich("ui.spaces.spaceCard.joinAsOwnerDescription", {
+            org: access.orgName,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
           trigger={
             <Button size={size} disabled={!access.onJoin}>
-              Join as Space owner…
+              {t("ui.spaces.spaceCard.joinAsOwnerTrigger")}
             </Button>
           }
-          cancelLabel="Cancel"
-          confirmLabel="Join as Space owner"
+          cancelLabel={t("ui.spaces.spaceCard.cancel")}
+          confirmLabel={t("ui.spaces.spaceCard.joinAsOwnerConfirm")}
           onConfirm={async () => {
             setError(false);
             try {
@@ -281,7 +310,7 @@ function SpaceAction({
         >
           {error && (
             <span role="alert" className={styles.meta}>
-              Couldn't join. Try again.
+              {t("ui.spaces.spaceCard.joinFailed")}
             </span>
           )}
         </ConfirmDialog>
@@ -290,7 +319,7 @@ function SpaceAction({
           size={size}
           render={<a href={access.href} onClick={access.onOpen} />}
         >
-          Open
+          {t("ui.spaces.spaceCard.open")}
         </Button>
       ) : (
         <Button
@@ -299,12 +328,12 @@ function SpaceAction({
           disabled={!access.onJoin}
           onClick={(event) => void join(event.currentTarget)}
         >
-          Join
+          {t("ui.spaces.spaceCard.join")}
         </Button>
       )}
       {error && access.kind === "open" && (
         <span role="alert" className={styles.meta}>
-          Couldn't join. Try again.
+          {t("ui.spaces.spaceCard.joinFailed")}
         </span>
       )}
     </span>
@@ -316,6 +345,7 @@ export function SpaceCard({
   className,
   ...props
 }: SpaceCardProps) {
+  const t = useTranslations();
   const { name, icon, tone, access } = props;
   const member = access.kind === "member";
   const tile = (
@@ -371,7 +401,11 @@ export function SpaceCard({
                 }
               />
               <span>
-                {access.request.agent.name} asked to join · {access.request.age}
+                {t.rich("ui.spaces.spaceCard.askedToJoin", {
+                  agent: access.request.agent.name,
+                  age: access.request.age,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </span>
               <StatusLabel
                 object="request"
@@ -382,8 +416,8 @@ export function SpaceCard({
           )}
           {access.kind === "open" && (
             <span className={styles.meta}>
-              {countLabel(access.people, "person", "people")} ·{" "}
-              {countLabel(access.agents, "agent")}
+              {t("ui.spaces.spaceCard.personCount", { count: access.people })} ·{" "}
+              {t("ui.spaces.spaceCard.agentCount", { count: access.agents })}
             </span>
           )}
           {action}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { needsStepUp, type Request } from "../../requests/request";
@@ -166,13 +167,14 @@ function LoadingOverview({
   phone,
   ...heading
 }: ComponentProps<typeof OverviewHeading>) {
+  const t = useTranslations();
   return (
     <div
       className={css.loading}
       data-phone={phone || undefined}
       role="status"
       aria-busy="true"
-      aria-label="Loading Overview"
+      aria-label={t("web.spaceOverview.overview.loading")}
     >
       <div className={css.intro}>
         <div className={css.identity} data-phone={phone || undefined}>
@@ -199,6 +201,7 @@ function LoadingOverview({
 }
 
 export function SpaceOverviewView(props: SpaceOverviewViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { navigation, namespace, spaceId, spaceSlug } = props;
@@ -228,7 +231,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
       <AddressStateView
         state={props.state === "unknown" ? "unknown" : "no-access"}
         phone={props.phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.spaceOverview.overview.backToSpaces")}
         backHref={backHref}
         onNavigate={navigation.onNavigate}
       />
@@ -252,6 +255,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 }
 
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
+  const t = useTranslations();
   const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
@@ -371,7 +375,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     }) ?? goals?.create;
   const goalAction = !goalHref && goals?.onCreate && (
     <Link render={<button type="button" />} onClick={goals.onCreate}>
-      Set a goal
+      {t("web.spaceOverview.overview.setGoal")}
     </Link>
   );
   const connectHref = visibleRoute("my_agents");
@@ -393,7 +397,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         followRouteLink(event, inviteHref, navigation.onNavigate);
       }}
     >
-      Invite your team
+      {t("web.spaceOverview.overview.inviteTeam")}
     </Link>
   );
   const setup = canWrite && props.setup && (
@@ -419,12 +423,16 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         <Menu presentation={props.phone ? "sheet" : undefined}>
           <MenuTrigger
             render={
-              <IconButton icon={Ellipsis} label="Space menu" size="touch" />
+              <IconButton
+                icon={Ellipsis}
+                label={t("web.spaceOverview.overview.spaceMenu")}
+                size="touch"
+              />
             }
           />
-          <MenuContent aria-label="Space menu">
+          <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
             <MenuItem onSelect={props.onDismissSetup}>
-              Dismiss for everyone
+              {t("web.spaceOverview.overview.dismissForEveryone")}
             </MenuItem>
           </MenuContent>
         </Menu>
@@ -495,20 +503,26 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             !waiting.outcome &&
             !props.phone && (
               <p className={css.waitingLine}>
-                1 waiting on you ·{" "}
+                {t("web.spaceOverview.overview.waitingOnYouCount", {
+                  count: 1,
+                })}{" "}
+                ·{" "}
                 <Link
                   render={<button type="button" />}
                   onClick={() => {
                     waiting.onOpenChange(true);
                   }}
                 >
-                  Open
+                  {t("web.spaceOverview.overview.open")}
                 </Link>
               </p>
             )}
           {!editing && setup && line && (
             <p className={css.waitingLine} ref={keepFocus}>
-              {line.count} waiting on you ·{" "}
+              {t("web.spaceOverview.overview.waitingOnYouCount", {
+                count: line.count,
+              })}{" "}
+              ·{" "}
               {lineHref ? (
                 <Link
                   href={lineHref}
@@ -516,24 +530,30 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                     followRouteLink(event, lineHref, navigation.onNavigate);
                   }}
                 >
-                  Open
+                  {t("web.spaceOverview.overview.open")}
                 </Link>
               ) : (
                 <Link render={<button type="button" />} onClick={line.onOpen}>
-                  Open
+                  {t("web.spaceOverview.overview.open")}
                 </Link>
               )}
             </p>
           )}
           {!editing && setup}
           {props.sample && (
-            <WidgetFrame title="Sample" icon={Tag} size="L">
+            <WidgetFrame
+              title={t("web.spaceOverview.overview.sampleTitle")}
+              icon={Tag}
+              size="L"
+            >
               <Rows
                 rows={[
                   {
                     id: "sample-goal",
                     title: props.sample.title,
-                    note: "Goal · " + props.sample.health,
+                    note: t("web.spaceOverview.overview.sampleGoalNote", {
+                      health: props.sample.health,
+                    }),
                     icon: (
                       <Avatar
                         size="md"
@@ -610,7 +630,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     (!waiting.inLayout || !waitingVisible) && (
       <Dock
         variant="workspace"
-        label="Waiting on you"
+        label={t("web.spaceOverview.overview.waitingOnYou")}
         summary={
           <span className={css.dockCopy} tabIndex={0}>
             {waiting.actor}
@@ -625,7 +645,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             waiting.onOpenChange(true);
           }}
         >
-          Answer
+          {t("web.spaceOverview.overview.answer")}
         </Button>
       </Dock>
     );
@@ -634,13 +654,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       <SidePanel
         open={!!record}
         list={canvas}
-        label={record?.title ?? "Overview"}
+        label={record?.title ?? t("web.spaceOverview.overview.overviewLabel")}
         contentKey={record?.title}
         onOpenChange={(open) => {
           if (!open) props.onCloseRecord();
         }}
         footer={record?.footer}
-        phoneBackLabel="Back to Overview"
+        phoneBackLabel={t("web.spaceOverview.overview.backToOverview")}
       >
         {record && (
           <>
@@ -680,8 +700,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           {(shown, lifecycle) => (
             <ActionDialog
               {...lifecycle}
-              title="Waiting on you"
-              backLabel="Back to Overview"
+              title={t("web.spaceOverview.overview.waitingOnYou")}
+              backLabel={t("web.spaceOverview.overview.backToOverview")}
               phone={props.phone}
               onClose={() => {
                 shown.onOpenChange(false);

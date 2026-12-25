@@ -45,6 +45,8 @@ pub(super) enum AttemptFailure {
     OverBound,
     /// The version or its key is gone; the removal that took it settles the job.
     Refused,
+    /// The source passes the renderer's limit, so no later attempt can render it.
+    SourceTooLarge,
     /// The renderer is down, so the attempt doesn't count and the job waits a minute.
     Unreached(anyhow::Error),
 }
@@ -326,6 +328,7 @@ impl Attempt {
             AttemptFailure::Locked => (false, Reason::PasswordProtected),
             AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
+            AttemptFailure::SourceTooLarge => (true, Reason::SourceTooLarge),
             AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
         };
         let failing = Failing::Attempt {

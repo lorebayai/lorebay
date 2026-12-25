@@ -18,8 +18,9 @@ use crate::entity::{notification_delivery, notification_relay_item};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::{
-    Category, Choice, EmailClass, EmailPace, EmailRule, EventPolicy, NotificationClass,
-    NotificationPreferences, NotificationType, PipelineSettings, RelayCopy, UpdateKind,
+    Category, Choice, EmailClass, EmailPace, EmailRule, EmailSettings, EventPolicy,
+    NotificationClass, NotificationPreferences, NotificationType, PipelineSettings, RelayCopy,
+    UpdateKind,
 };
 
 use super::{Kept, PreparedUpdate, Recipient};
@@ -171,7 +172,7 @@ pub(super) async fn write_deliveries(
     update: &PreparedUpdate,
     kept: &Kept,
     preferences: &HashMap<Uuid, NotificationPreferences>,
-    now: DateTime<Utc>,
+    (now, emails): (DateTime<Utc>, &EmailSettings),
 ) -> Result<()> {
     let delivery = &update.delivery;
     let Some(pace) = delivery.pace else {
@@ -188,7 +189,7 @@ pub(super) async fn write_deliveries(
         EmailPace::AtOnce => delivery
             .eligible(&kept.inbox, preferences)
             .into_iter()
-            .map(|recipient| event_intent(update, recipient, NOTICE_PURPOSE, now))
+            .map(|recipient| event_intent(update, recipient, NOTICE_PURPOSE, emails, now))
             .collect(),
         EmailPace::Batched => {
             let recipients: Vec<_> = delivery
@@ -200,13 +201,13 @@ pub(super) async fn write_deliveries(
                         .is_none_or(|person| !update.identical.contains(&person))
                 })
                 .collect();
-            batch_intents(transaction, update, &recipients, now).await?
+            batch_intents(transaction, update, &recipients, emails, now).await?
         }
         EmailPace::Gathered => return Ok(()),
         EmailPace::Reminder => delivery
             .eligible(&kept.event_tenant, preferences)
             .into_iter()
-            .map(|recipient| event_intent(update, recipient, REMINDER_PURPOSE, now))
+            .map(|recipient| event_intent(update, recipient, REMINDER_PURPOSE, emails, now))
             .collect(),
     };
     DeliveryRows::new(transaction).insert_many(&rows).await?;
@@ -308,6 +309,7 @@ fn event_intent(
     update: &PreparedUpdate,
     recipient: &Recipient,
     purpose: &str,
+    emails: &EmailSettings,
     now: DateTime<Utc>,
 ) -> notification_delivery::ActiveModel {
     let projection = &update.projection;
@@ -321,8 +323,8 @@ fn event_intent(
                 projection.schema_version,
             ),
             projection.fields.clone(),
-            now,
-            update.delivery.records_kept,
+            emails,
+            (now, update.delivery.records_kept),
         );
     row.object_refs = Set(Some(projection.object_refs.clone()));
     row.space_id = Set(projection.space_id);
@@ -336,6 +338,7 @@ async fn batch_intents(
     transaction: &DatabaseTransaction,
     update: &PreparedUpdate,
     recipients: &[&Recipient],
+    emails: &EmailSettings,
     now: DateTime<Utc>,
 ) -> Result<Vec<notification_delivery::ActiveModel>> {
     let projection = &update.projection;
@@ -345,13 +348,13 @@ async fn batch_intents(
             .first()
             .and_then(|recipient| recipient.person_id.and(recipient.tenant_id)),
     ) else {
-        if projection.occurred_at + crate::EXPIRY <= now {
+        if projection.occurred_at + emails.give_up_after() <= now {
             return Ok(Vec::new());
         }
         // A shared window needs a person, tenant, and agent.
         return Ok(recipients
             .iter()
-            .map(|recipient| event_intent(update, recipient, REQUEST_PURPOSE, now))
+            .map(|recipient| event_intent(update, recipient, REQUEST_PURPOSE, emails, now))
             .collect());
     };
     let by_person = recipients
@@ -364,6 +367,7 @@ async fn batch_intents(
         agent,
         occurred_at: projection.occurred_at,
         recipients: &by_person,
+        emails: *emails,
     };
     let mut admitted: BTreeMap<_, _> = batch.admit(transaction, now).await?;
     Ok(recipients
@@ -389,7 +393,9 @@ fn batch_intent(
     now: DateTime<Utc>,
 ) -> notification_delivery::ActiveModel {
     let mut row = match intent.kind {
-        BatchIntentKind::Request => event_intent(update, recipient, REQUEST_PURPOSE, now),
+        BatchIntentKind::Request => {
+            event_intent(update, recipient, REQUEST_PURPOSE, &batch.emails, now)
+        }
         BatchIntentKind::Summary => {
             let at = intent.start.timestamp_micros();
             let person = recipient.person_id.unwrap_or(recipient.id);
@@ -397,7 +403,7 @@ fn batch_intent(
             update
                 .delivery
                 .intent(update, recipient, BATCHED_PURPOSE)
-                .for_slot(key, intent.start, now)
+                .for_slot(key, intent.start, &batch.emails, now)
         }
     };
     row.batch_started_at = Set(Some(intent.start.fixed_offset()));

@@ -542,7 +542,10 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
     let bytes = include_bytes!("../../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
     let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
     assert_eq!(error["code"], "file.scan_unfinished");
-    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
+    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Text","content":text,"encoding":"utf-8","size":text.len()})).await;
+    assert_eq!(error["code"], "file.secret_found");
+    let raw = [0_u8, 1, 2, 3];
+    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":BASE64_STANDARD.encode(raw),"encoding":"base64","size":raw.len()})).await;
     assert_eq!(binary["scanned"], false);
     let read = read_task(server, agent, task).await;
     assert_eq!(read["files"].as_array().unwrap().len(), 1);

@@ -127,7 +127,8 @@ fn retention_producer(
         "test.delivery_source",
         NotificationClass::Transactional,
         EmailRule::Always {
-            phrase: "emails about your file".into(),
+            footer: "Lorebay always sends emails about your file. You can't turn them off.".into(),
+            listed: Some("your file".into()),
             pace: EmailPace::AtOnce,
         },
     ));

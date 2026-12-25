@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
+use lorebay_messages::Locale;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, BLOCKING, KIND, REQUEST_RECORD, SPACE_ID, TENANT_ID};
@@ -20,8 +22,6 @@ const TRIGGER: &str = "trigger";
 const AT: &str = "at";
 /// Why a request passed on, as its event names it.
 const CAUSE: &str = "cause";
-const WORDS_LIMIT: usize = 80;
-const BODY_WORDS_LIMIT: usize = 300;
 const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
@@ -35,10 +35,28 @@ pub(crate) const WAITING_KEY: &str = "requests.waiting";
 /// The key of the type that emails the reminder of a request still waiting.
 pub(crate) const REMINDER_KEY: &str = "requests.reminder";
 
-/// Words as an email body quotes them, on one line and cut; `None` when they are blank.
-pub fn email_quote(words: &str) -> Option<String> {
+/// How many characters of someone's words an email quotes.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct QuoteLimits {
+    /// In a body.
+    #[builder(default = 300)]
+    pub text: usize,
+    /// In a subject or preview line; the Inbox words a request's headline with the same.
+    #[builder(default = 80)]
+    pub line: usize,
+}
+
+impl Default for QuoteLimits {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
+
+/// Words as an email body quotes them, on one line and cut after `limit` characters; `None` when blank.
+pub fn email_quote(words: &str, limit: usize) -> Option<String> {
     let words = one_line(words);
-    (!words.is_empty()).then(|| format_email_quote(&words, BODY_WORDS_LIMIT))
+    (!words.is_empty()).then(|| format_email_quote(&words, limit))
 }
 
 // TODO(#447): register request.resolved for the relay copy and the asker's Reply update.
@@ -194,7 +212,7 @@ impl TypeHandler for Waiting {
         let mut text = view.text(headline.heading, headline.holds_words, context);
         // It reads under the provenance line, ahead of the asker's words.
         if let Some(why) = view.why_passed(fields, context) {
-            text.lines.insert(1, why);
+            text.lines.insert(1, why.into());
         }
         Some(text)
     }
@@ -303,6 +321,7 @@ struct View<'a> {
     place: String,
     in_space: bool,
     verb: Verb,
+    quote: QuoteLimits,
 }
 
 impl<'a> View<'a> {
@@ -332,6 +351,7 @@ impl<'a> View<'a> {
             asker: context.name(Some(request.asker_id)).unwrap_or("someone"),
             place: place.to_owned(),
             in_space: space.is_some(),
+            quote: context.quote,
         })
     }
 
@@ -389,7 +409,7 @@ impl<'a> View<'a> {
 
     fn asked_headline(&self) -> Headline {
         let (asker, place) = (self.asker, &self.place);
-        let words = cut(&self.request.words);
+        let words = cut(&self.request.words, self.quote.line);
         let (subject, heading) = match (self.kind, self.request.target_title.as_deref()) {
             (QUESTION, _) => (
                 format!("{asker} asks you: \"{words}\" · {}", self.on()),
@@ -418,10 +438,10 @@ impl<'a> View<'a> {
     fn quoted_words(&self) -> String {
         let words = &self.request.words;
         if self.kind != ACHIEVEMENT {
-            return format!("\"{}\"", format_email_quote(words, BODY_WORDS_LIMIT));
+            return format!("\"{}\"", format_email_quote(words, self.quote.text));
         }
         // The words are the goal's checks, which the asker didn't write.
-        let checks = format_email_quote(&one_line(words), BODY_WORDS_LIMIT);
+        let checks = format_email_quote(&one_line(words), self.quote.text);
         format!("{} asks to confirm: \"{checks}\"", self.asker)
     }
 
@@ -448,21 +468,21 @@ impl<'a> View<'a> {
             ));
         }
         if let Some(since) = request.blocking_since {
-            lines.push(format!(
-                "Blocking since {}",
-                zoned_time(since, &context.zone)
-            ));
+            let since = zoned_time(since, &context.zone)
+                .render(&Locale::ENGLISH)
+                .unwrap_or_default();
+            lines.push(format!("Blocking since {since}"));
         }
         let label = match self.verb {
             Verb::Answer => "Answer in Lorebay",
             Verb::Open => "Open in Lorebay",
         };
         RenderedText {
-            subject: one_line(&subject),
+            subject: one_line(&subject).into(),
             preheader: None,
-            lines,
+            lines: lines.into_iter().map(Into::into).collect(),
             action: Some(Action {
-                sentence: String::new(),
+                sentence: None,
                 link: Some(Link {
                     label: label.into(),
                     url: request.link.clone(),
@@ -477,9 +497,9 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The words on one line, cut after 80 characters.
-fn cut(words: &str) -> String {
-    format_email_quote(&one_line(words), WORDS_LIMIT)
+/// The words on one line, cut after `limit` characters.
+fn cut(words: &str, limit: usize) -> String {
+    format_email_quote(&one_line(words), limit)
 }
 
 pub(crate) fn format_email_quote(text: &str, limit: usize) -> String {

@@ -233,6 +233,28 @@ async fn journal_mark_older_than_41_days_is_refused() {
 }
 
 #[tokio::test]
+async fn longer_journal_lock_keeps_the_41_day_limit() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let service = journal_service().await;
+    let bucket = service
+        .locked_bucket(LockMode::Compliance, 365)
+        .await
+        .unwrap();
+    let store = journal_store(&service, Some(&bucket), Some(service.bucket())).await;
+    let aged = database_now(&fixture.db.database).await - 60 * DAY;
+    set_mark(&fixture.db.database, aged).await;
+    let error = reapply_journal(&fixture.db.runtime, &*store, &fixture.registry)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::JournalMarkExpired { limit, .. } if limit == 41 * DAY),
+        "{error:?}"
+    );
+    assert_eq!(mark(&fixture.db.database).await, aged);
+    fixture.db.close().await;
+}
+
+#[tokio::test]
 async fn journal_bucket_without_compliance_lock_offers_no_journal() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = journal_service().await;

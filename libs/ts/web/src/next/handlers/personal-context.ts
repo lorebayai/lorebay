@@ -4,11 +4,17 @@ import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
+import type { WebMessageKey } from "../../../messages";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
-function problem(status: number, code: string, detail: string): Response {
+function problem(
+  status: number,
+  code: string,
+  detail: string,
+  messageKey?: WebMessageKey,
+): Response {
   return Response.json(
-    { code, detail },
+    { code, detail, ...(messageKey ? { messageKey } : {}) },
     {
       status,
       headers: {
@@ -40,6 +46,7 @@ export async function GET(request: Request): Promise<Response> {
         422,
         "validation.failed",
         "Choose a space. Personal context always belongs to you.",
+        "web.knowledge.refusal.chooseSpace",
       );
     }
     const namespace = search.get("namespace") ?? "";
@@ -57,6 +64,9 @@ export async function GET(request: Request): Promise<Response> {
         error.status,
         error.code,
         error.detail ?? "Personal context is unavailable.",
+        error.detail === undefined
+          ? "web.knowledge.refusal.personalContextUnavailable"
+          : undefined,
       );
     }
     return readFailure(error);

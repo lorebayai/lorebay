@@ -62,7 +62,7 @@
         {
           "label": "task has a plan and work checkpoints",
           "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+            "cli": ["task", "history", "{task}", "--space", "{space}"]
           },
           "op": "at_least",
           "value": 3

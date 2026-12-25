@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { X } from "lucide-react";
 import {
   Children,
@@ -73,6 +74,7 @@ export function RecordPane({
   pinned?: boolean;
   reflowTitle?: boolean;
 }) {
+  const t = useTranslations();
   const titleId = useId();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const paneRef = useRef<HTMLElement>(null);
@@ -151,13 +153,15 @@ export function RecordPane({
           {actions && <div className={css.paneActions}>{actions}</div>}
           <PointerSheetClose
             className={css.plainClose}
-            aria-label="Close record"
+            aria-label={t("ui.spaces.recordPane.closeRecord")}
           />
         </div>
         <div
           className={css.paneBody}
           role={compact ? "region" : undefined}
-          aria-label={compact ? "Record details" : undefined}
+          aria-label={
+            compact ? t("ui.spaces.recordPane.recordDetails") : undefined
+          }
           tabIndex={compact ? 0 : undefined}
         >
           {children}
@@ -194,14 +198,16 @@ export function RecordPane({
         <IconButton
           className={css.plainClose}
           icon={X}
-          label="Close record"
+          label={t("ui.spaces.recordPane.closeRecord")}
           onClick={onClose}
         />
       </div>
       <div
         className={css.paneBody}
         role={pinned ? "region" : undefined}
-        aria-label={pinned ? "Record details" : undefined}
+        aria-label={
+          pinned ? t("ui.spaces.recordPane.recordDetails") : undefined
+        }
         tabIndex={pinned ? 0 : undefined}
       >
         {children}
@@ -253,11 +259,12 @@ export function Modal({
   phone: boolean;
   scrollBody?: boolean;
 }) {
+  const t = useTranslations();
   const body = children && (
     <div
       className={css.modalBody}
       role={scrollBody ? "region" : undefined}
-      aria-label={scrollBody ? "Details" : undefined}
+      aria-label={scrollBody ? t("ui.spaces.recordPane.details") : undefined}
       tabIndex={scrollBody ? 0 : undefined}
     >
       {children}
@@ -310,7 +317,10 @@ export function Modal({
       >
         <DialogHeader>
           <DialogTitle className={css.dialogTitle}>{title}</DialogTitle>
-          <DialogClose className={css.plainClose} aria-label="Close" />
+          <DialogClose
+            className={css.plainClose}
+            aria-label={t("ui.spaces.recordPane.close")}
+          />
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         {body}
@@ -329,9 +339,10 @@ export function Dock({ children }: { children: ReactNode }) {
 }
 
 export function Cancel({ onClick }: { onClick: () => void }) {
+  const t = useTranslations();
   return (
     <Button variant="ghost" onClick={onClick}>
-      Cancel
+      {t("ui.spaces.recordPane.cancel")}
     </Button>
   );
 }

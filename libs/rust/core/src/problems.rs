@@ -418,7 +418,7 @@ impl AgentMembershipError {
     /// A shared agent-join refusal; storage errors remain with the Host's mapper.
     pub fn problem(&self) -> Option<Problem> {
         match self {
-            Self::Withdrawn(detail) => Some(withdrawn_request(detail)),
+            Self::Withdrawn(detail) => Some(withdrawn_request(detail.clone())),
             Self::Caller(error) => Some(error.problem()),
             Self::Space(error) => error.problem(),
             Self::NotFound => Some(refusal(
@@ -426,23 +426,23 @@ impl AgentMembershipError {
                 404,
                 "Not found",
                 4,
-                self.to_string(),
+                self.message(),
             )),
             Self::PermissionRequired => {
                 SpaceAccessError::PermissionRequired
                     .problem()
                     .map(|mut problem| {
-                        problem.detail = self.to_string().into();
+                        problem.detail = self.message();
                         problem
                     })
             }
-            Self::NotJoined => Some(join_validation("code", "invalid", self.to_string())),
-            Self::NotWaiting(detail) => Some(refusal(
+            Self::NotJoined => Some(join_validation("code", "invalid", self.message())),
+            Self::NotWaiting { .. } => Some(refusal(
                 "agent.not_waiting",
                 409,
                 "Agent not waiting",
                 1,
-                detail.clone(),
+                self.message(),
             )),
             Self::SeveralWaiting(detail) => {
                 Some(join_validation("space", "required", detail.clone()))
@@ -455,21 +455,21 @@ impl AgentMembershipError {
                 403,
                 "Sponsor not a member",
                 1,
-                self.to_string(),
+                self.message(),
             )),
             Self::InvalidCode => Some(refusal(
                 "space.join_code_invalid",
                 409,
                 "Invalid join code",
                 1,
-                self.to_string(),
+                self.message(),
             )),
             Self::InvalidTool => Some(refusal(
                 "validation.failed",
                 422,
                 "Choose a tool",
                 2,
-                self.to_string(),
+                self.message(),
             )),
             _ => None,
         }
@@ -645,8 +645,8 @@ fn held_problem(reason: &str, detail: impl Into<Message>) -> Problem {
     problem
 }
 
-fn preview_line(line: &String) -> PreviewItem {
-    PreviewItem::Line(line.into())
+fn preview_line(line: &Message) -> PreviewItem {
+    PreviewItem::Line(line.clone())
 }
 
 fn refusal(
@@ -701,7 +701,8 @@ impl crate::GoalError {
                         .detail(self.message())
                         .build(),
                 ]);
-                problem.preview = Some(preview.iter().map(preview_line).collect());
+                let lines = preview.iter().map(|line| PreviewItem::Line(line.into()));
+                problem.preview = Some(lines.collect());
                 problem
             }
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![

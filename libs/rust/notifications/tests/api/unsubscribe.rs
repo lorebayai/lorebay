@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::DateTime;
 use lorebay_database::WriteError;
+use lorebay_messages::Locale;
 use lorebay_notifications::{
     Category, Choice, Config, CurrentNotification, DEFAULT_DIGEST_TIMER, DeliveryState, EmailClass,
     NotificationFacts, NotificationPreferences, TypeRegistry, UnsubscribeAccountStatus,
@@ -68,7 +69,7 @@ async fn unsubscribe_turns_off_only_linked_category() -> Result<()> {
 
 fn token_from_prefixed_links(signed: &str) -> Result<String> {
     let web_base = Url::parse("https://lorebay.example.com/teams/local%20host/?old=1#heading")?;
-    let page = unsubscribe_page(&web_base, signed);
+    let page = unsubscribe_page(&web_base, signed, &Locale::ENGLISH);
     let one_click = one_click_unsubscribe(&web_base, signed);
     assert_eq!(page.path(), "/teams/local%20host/notifications/unsubscribe");
     assert_eq!(
@@ -81,12 +82,16 @@ fn token_from_prefixed_links(signed: &str) -> Result<String> {
             None,
             "Both links open their own destination"
         );
-        assert_eq!(
-            url.query_pairs().count(),
-            1,
-            "The token is the only parameter"
-        );
     }
+    assert_eq!(
+        one_click.query_pairs().count(),
+        1,
+        "The token is the only parameter"
+    );
+    assert_eq!(
+        page.query_pairs().map(|(name, _)| name).collect::<Vec<_>>(),
+        ["token", "lang"]
+    );
     let token = one_click
         .query_pairs()
         .find_map(|(name, token)| (name == "token").then_some(token))

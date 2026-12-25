@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
@@ -11,6 +12,7 @@ use super::{
     RenderedText, SIGN_IN_SECURITY, TypeHandler, UpdateKind, WEBHOOKS,
 };
 use crate::email::action_url;
+use crate::messages;
 use crate::zone::zoned_time;
 
 pub(super) fn types() -> Vec<NotificationType> {
@@ -63,7 +65,8 @@ pub(super) fn types() -> Vec<NotificationType> {
             .class(NotificationClass::Security)
             .update_kind(Some(UpdateKind::Security))
             .email(EmailRule::Always {
-                phrase: "security emails".into(),
+                footer: message!(messages, "notifications-always-security"),
+                listed: None,
                 pace: EmailPace::AtOnce,
             })
             .moments(BTreeMap::from([(moment.into(), vec![1])]))
@@ -148,19 +151,23 @@ impl TypeHandler for AccountNotice {
         let fields = &fields.0;
         let at = fields.get("at")?.as_str()?.parse::<DateTime<Utc>>().ok()?;
         let subject = self.event.subject();
-        let mut lines = vec![subject.into(), time_and_device(at, fields, context)];
+        let mut lines = vec![subject.clone(), time_and_device(at, fields, context)];
         if self.event.has_provider()
             && let Some(provider) = label(fields.get("provider"), PROVIDERS)
         {
-            lines.push(format!("The sign-in provider was {provider}."));
+            lines.push(message!(
+                messages,
+                "notifications-account-provider",
+                provider = MessageValue::Text(provider.into())
+            ));
         }
         if self.event == AccountEvent::PasswordChanged
             && fields.get("after_recovery").and_then(Value::as_bool) == Some(true)
         {
-            lines.push(recovery_effects(context).into());
+            lines.push(recovery_effects(context));
         }
         Some(RenderedText {
-            subject: subject.into(),
+            subject,
             preheader: None,
             lines,
             action: Some(account_action(context)),
@@ -173,15 +180,15 @@ impl AccountEvent {
         matches!(self, Self::SignInLinked | Self::SignInUnlinked)
     }
 
-    fn subject(self) -> &'static str {
+    fn subject(self) -> Message {
         match self {
-            Self::EmailChanged => "Your Lorebay email address changed",
-            Self::NewBrowserSignIn => "New sign-in to your Lorebay account",
-            Self::PasskeyAdded => "A passkey was added to your Lorebay account",
-            Self::PasskeyRemoved => "A passkey was removed from your Lorebay account",
-            Self::PasswordChanged => "Your Lorebay password changed",
-            Self::SignInLinked => "A way to sign in was linked to your Lorebay account",
-            Self::SignInUnlinked => "A way to sign in was unlinked from your Lorebay account",
+            Self::EmailChanged => message!(messages, "notifications-account-email-changed"),
+            Self::NewBrowserSignIn => message!(messages, "notifications-account-new-sign-in"),
+            Self::PasskeyAdded => message!(messages, "notifications-account-passkey-added"),
+            Self::PasskeyRemoved => message!(messages, "notifications-account-passkey-removed"),
+            Self::PasswordChanged => message!(messages, "notifications-account-password-changed"),
+            Self::SignInLinked => message!(messages, "notifications-account-sign-in-linked"),
+            Self::SignInUnlinked => message!(messages, "notifications-account-sign-in-unlinked"),
         }
     }
 }
@@ -206,53 +213,66 @@ fn time_and_device(
     at: DateTime<Utc>,
     fields: &BTreeMap<String, Value>,
     context: &RenderContext,
-) -> String {
+) -> Message {
     let time = zoned_time(at, &context.zone);
+    let name = |label: &str| MessageValue::Text(label.into());
     let browser = label(fields.get("browser"), BROWSERS);
     let system = label(fields.get("system"), SYSTEMS);
     match (browser, system) {
-        (Some(browser), Some(system)) => format!("{time} from {browser} on {system}."),
-        (Some(browser), None) => format!("{time} from {browser}."),
-        (None, Some(system)) => format!("{time} on {system}."),
-        (None, None) => format!("{time}."),
+        (Some(browser), Some(system)) => message!(
+            messages,
+            "notifications-account-from-browser-on-system",
+            time = time,
+            browser = name(browser),
+            system = name(system)
+        ),
+        (Some(browser), None) => message!(
+            messages,
+            "notifications-account-from-browser",
+            time = time,
+            browser = name(browser)
+        ),
+        (None, Some(system)) => message!(
+            messages,
+            "notifications-account-on-system",
+            time = time,
+            system = name(system)
+        ),
+        (None, None) => message!(messages, "notifications-account-at", time = time),
     }
 }
 
-fn recovery_effects(context: &RenderContext) -> &'static str {
+fn recovery_effects(context: &RenderContext) -> Message {
     if (context.released)(WEBHOOKS) {
-        "Every other browser was signed out, your CLI sign-ins and personal tokens ended, and your webhooks were paused."
+        message!(messages, "notifications-account-recovery-webhooks")
     } else {
-        "Every other browser was signed out, and your CLI sign-ins and personal tokens ended."
+        message!(messages, "notifications-account-recovery")
     }
 }
 
 fn account_action(context: &RenderContext) -> Action {
     let (sentence, target) = if (context.released)(SIGN_IN_SECURITY) {
+        let page = message!(messages, "notifications-account-security-page");
         (
-            "If this wasn't you, review your sign-in and security settings now.",
-            Some(("Sign-in & security", SIGN_IN_SECURITY_PATH)),
+            message!(messages, "notifications-account-review"),
+            Some((page, SIGN_IN_SECURITY_PATH)),
         )
     } else if context.offers_email {
+        let page = message!(messages, "notifications-account-forgot-password");
         (
-            "If this wasn't you, reset your password from Forgot password; that signs out every other browser.",
-            Some(("Forgot password", FORGOT_PASSWORD_PATH)),
+            message!(messages, "notifications-account-reset"),
+            Some((page, FORGOT_PASSWORD_PATH)),
         )
     } else {
-        (
-            "If this wasn't you, ask a Server admin for a new setup link.",
-            None,
-        )
+        (message!(messages, "notifications-account-ask-admin"), None)
     };
 
     let link = target.and_then(|(label, path)| {
         let url = action_url(context.web_base.as_ref()?, path)?;
-        Some(Link {
-            label: label.into(),
-            url,
-        })
+        Some(Link { label, url })
     });
     Action {
-        sentence: sentence.into(),
+        sentence: Some(sentence),
         link,
     }
 }

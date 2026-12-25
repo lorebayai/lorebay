@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_audit::AuditRetention;
 use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
-    DigestTimer, Instance, NotificationHistory, Notifier, PipelineSettings, RecipientDirectory,
+    EmailSettings, Instance, NotificationHistory, Notifier, PipelineSettings, RecipientDirectory,
     TypeRegistry, consumers as build_notification_consumers, digest_defaults_consumer,
 };
 use lorebay_renderer::PreviewKind;
@@ -21,13 +20,12 @@ pub(crate) fn oss_consumers(
     clock: &Arc<dyn Clock>,
     renderer: &[PreviewKind],
 ) -> Result<Vec<Arc<dyn ChangeConsumer>>> {
-    let digest = parts.get::<DigestTimer>().context("missing DigestTimer")?;
+    let emails = parts
+        .get::<EmailSettings>()
+        .context("missing EmailSettings")?;
     let live = parts
         .get::<lorebay_live::Settings>()
         .context("missing live Settings")?;
-    let audit = parts
-        .get::<AuditRetention>()
-        .context("missing AuditRetention")?;
     let audit_kinds = [
         lorebay_core::event_kinds(),
         lorebay_auth::event_kinds(),
@@ -52,8 +50,8 @@ pub(crate) fn oss_consumers(
                 .collect(),
             live.reload_after,
         ),
-        vec![digest_defaults_consumer(clock.clone(), digest.0)],
-        lorebay_audit::consumers(entitlements.clone(), bus.clone(), (audit_kinds, audit)),
+        vec![digest_defaults_consumer(clock.clone(), emails)],
+        lorebay_audit::consumers(entitlements.clone(), bus.clone(), audit_kinds),
     ]
     .concat())
 }
@@ -84,11 +82,15 @@ pub(crate) fn notification_consumers(
         .host_handler_version(host_handler_version)
         .notifier(notifier.capabilities())
         .clock(clock)
-        .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
         .history(
             parts
                 .get::<NotificationHistory>()
                 .context("missing NotificationHistory")?,
+        )
+        .emails(
+            parts
+                .get::<EmailSettings>()
+                .context("missing EmailSettings")?,
         )
         .build();
     Ok(build_notification_consumers(

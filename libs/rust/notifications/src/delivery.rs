@@ -9,12 +9,11 @@ use uuid::Uuid;
 
 use crate::entity::notification_delivery::{ActiveModel, Model};
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::{EmailClass, NotificationClass};
+use crate::{EmailClass, EmailSettings, NotificationClass};
 
 /// The crate's digest email type key.
 pub const DIGEST_TYPE_KEY: &str = "notifications.digest";
-/// The time an email has to send from when it is due.
-pub const EXPIRY: TimeDelta = TimeDelta::hours(24);
+// Stored on each row, and a claim takes the lower lane first.
 pub const PRIORITY_LANE: i16 = 0;
 /// The crate's relay copy email type key.
 pub const RELAY_COPY_TYPE_KEY: &str = "notifications.relay_copy";
@@ -90,6 +89,7 @@ pub(crate) const NOTICE_PURPOSE: &str = "notice";
 pub(crate) const REMINDER_PURPOSE: &str = "reminder";
 pub(crate) const RELAY_PURPOSE: &str = "relay_copy";
 pub(crate) const REQUEST_PURPOSE: &str = "request";
+// A digest or relay copy is deleted this long after its slot, so it can't be tried longer.
 pub(crate) const SLOT_KEEP: TimeDelta = TimeDelta::days(7);
 
 pub(crate) struct PendingIntent<'a> {
@@ -109,15 +109,20 @@ impl PendingIntent<'_> {
         &self,
         (event_id, event_kind, schema_version): (Uuid, &str, i16),
         fields: Value,
-        now: DateTime<Utc>,
-        records_kept: Duration,
+        emails: &EmailSettings,
+        (now, records_kept): (DateTime<Utc>, Duration),
     ) -> ActiveModel {
         ActiveModel {
             event_id: Set(Some(event_id)),
             event_kind: Set(Some(event_kind.to_owned())),
             event_schema_version: Set(Some(schema_version)),
             fields: Set(fields),
-            ..self.pending(event_key(event_id), None, self.due_at + records_kept, now)
+            ..self.pending(
+                event_key(event_id),
+                None,
+                (self.due_at + records_kept, emails.give_up_after()),
+                now,
+            )
         }
     }
 
@@ -125,16 +130,22 @@ impl PendingIntent<'_> {
         &self,
         source_key: String,
         slot_at: DateTime<Utc>,
+        emails: &EmailSettings,
         now: DateTime<Utc>,
     ) -> ActiveModel {
-        self.pending(source_key, Some(slot_at), slot_at + SLOT_KEEP, now)
+        self.pending(
+            source_key,
+            Some(slot_at),
+            (slot_at + SLOT_KEEP, emails.slot_give_up_after()),
+            now,
+        )
     }
 
     fn pending(
         &self,
         source_key: String,
         slot_at: Option<DateTime<Utc>>,
-        kept_until: DateTime<Utc>,
+        (kept_until, give_up_after): (DateTime<Utc>, TimeDelta),
         now: DateTime<Utc>,
     ) -> ActiveModel {
         let lane = match self.class {
@@ -142,7 +153,8 @@ impl PendingIntent<'_> {
             EmailClass::Activity => STANDARD_LANE,
         };
         let due = self.due_at.fixed_offset();
-        let deadline = slot_at.unwrap_or(self.due_at) + EXPIRY;
+        // A summary is due after its slot, and no email is tried past its deletion.
+        let deadline = (self.due_at + give_up_after).min(kept_until);
         let now = now.fixed_offset();
         ActiveModel {
             id: Set(Uuid::now_v7()),

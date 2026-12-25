@@ -1,5 +1,6 @@
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -8,6 +9,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
+use super::agent_only;
 use super::control_members::MemberChange;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
@@ -26,6 +28,7 @@ use super::spaces::{
 };
 use super::stored::stored_id;
 use crate::entity::{space, space_person_request};
+use crate::messages;
 use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
@@ -328,7 +331,7 @@ pub(super) fn asked(name: &str) -> Result<&'static dyn ControlOperation, PersonR
     find(name).ok_or_else(|| {
         invalid(
             "operation",
-            "Ask for change_space, rotate_join_code, add_member, change_member or remove_member here.",
+            message!(messages, "core-validation-failed-control-operation"),
         )
     })
 }
@@ -534,7 +537,7 @@ pub(super) fn parse<T: DeserializeOwned>(
     arguments: Map<String, Value>,
 ) -> Result<T, PersonRequestError> {
     serde_json::from_value(Value::Object(arguments))
-        .map_err(|error| invalid("arguments", &error.to_string()))
+        .map_err(|error| invalid("arguments", agent_only(error.to_string())))
 }
 
 pub(super) fn row_space(row: &space_person_request::Model) -> Result<Uuid, PersonRequestError> {

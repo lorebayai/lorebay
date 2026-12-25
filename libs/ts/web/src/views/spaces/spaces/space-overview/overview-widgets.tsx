@@ -780,6 +780,7 @@ function WaitingOnPeople({
   size: WidgetFrameProps["size"];
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const format = useFormats();
   const {
     waitCount,
@@ -842,13 +843,31 @@ function WaitingOnPeople({
       {!phone && waitCount > 0 && <RequestCounts counts={verbCounts} />}
       {waitCount > 0 && (
         <p className={css.actor}>
-          {phone && <span>{waitCount} waiting · </span>}
+          {phone && (
+            <span>
+              {t("web.spaceOverview.overview.waitingCount", {
+                number: waitCount,
+                count: format.number(waitCount),
+              })}
+              {" · "}
+            </span>
+          )}
           <span>
-            <bdi>{blockingCount} blocking</bdi>
+            <bdi>
+              {t("web.spaceOverview.overview.blockingCount", {
+                number: blockingCount,
+                count: format.number(blockingCount),
+              })}
+            </bdi>
             {oldestWait && (
               <>
                 {" "}
-                · <bdi>oldest {oldestWait}</bdi>
+                ·{" "}
+                <bdi>
+                  {t("web.spaceOverview.overview.oldestWait", {
+                    age: oldestWait,
+                  })}
+                </bdi>
               </>
             )}
           </span>
@@ -856,7 +875,11 @@ function WaitingOnPeople({
             <>
               {ownCount > 0 && (
                 <span className={css.actor}>
-                  <PersonFace name={reader} /> {ownCount} on you
+                  <PersonFace name={reader} />{" "}
+                  {t("web.spaceOverview.overview.onYouCount", {
+                    number: ownCount,
+                    count: format.number(ownCount),
+                  })}
                 </span>
               )}
               {Array.from(people)
@@ -864,7 +887,15 @@ function WaitingOnPeople({
                 .slice(0, ownCount > 0 ? 4 : 5)
                 .map(([key, { who, count }]) => (
                   <span key={key} className={css.actor}>
-                    <PersonFace name={who} /> {count} on <bdi>{who}</bdi>
+                    <PersonFace name={who} />{" "}
+                    <span>
+                      {t.rich("web.spaceOverview.overview.onPersonCount", {
+                        number: count,
+                        count: format.number(count),
+                        who,
+                        bdi: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                    </span>
                   </span>
                 ))}
             </>
@@ -874,12 +905,15 @@ function WaitingOnPeople({
       {question && (
         <>
           <p className={css.spread}>
-            <span className={css.actor}>
-              <Identity
-                actor={actorOf(question.askerId, question.asker)}
-                name={question.asker}
-              />{" "}
-              asks
+            <span>
+              {t.rich("web.spaceOverview.overview.asks", {
+                person: () => (
+                  <Identity
+                    actor={actorOf(question.askerId, question.asker)}
+                    name={question.asker}
+                  />
+                ),
+              })}
             </span>
             <span>
               <bdi>{question.age}</bdi>
@@ -896,7 +930,7 @@ function WaitingOnPeople({
                   size="page-action"
                   onClick={openQuestion}
                 >
-                  Answer
+                  {t("web.spaceOverview.overview.answer")}
                 </Button>
               )
             ) : decide && subject ? (
@@ -937,12 +971,19 @@ function WaitingOnPeople({
             followRouteLink(event, reviewHref, navigation.onNavigate);
           }}
         >
-          <Identity
-            actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
-            name={reviewRequest.asker}
-          />{" "}
-          Review · <bdi>{reviewRequest.target.title}</bdi> ·{" "}
-          <bdi>{reviewRequest.age}</bdi>
+          <span>
+            {t.rich("web.spaceOverview.overview.reviewItem", {
+              person: () => (
+                <Identity
+                  actor={actorOf(reviewRequest.askerId, reviewRequest.asker)}
+                  name={reviewRequest.asker}
+                />
+              ),
+              title: reviewRequest.target.title,
+              age: reviewRequest.age,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
         </Button>
       )}
       {!phone &&
@@ -957,8 +998,13 @@ function WaitingOnPeople({
                   name={agent}
                 />
                 <span>
-                  <bdi>{q}</bdi> · for{" "}
-                  <bdi>{isReader(other) ? "you" : who}</bdi>
+                  <bdi>{q}</bdi> ·{" "}
+                  {isReader(other)
+                    ? t("web.spaceOverview.overview.forYou")
+                    : t.rich("web.spaceOverview.overview.forWho", {
+                        who,
+                        bdi: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
                 </span>
               </span>
               <span className={css.waitingAge}>
@@ -992,7 +1038,7 @@ function WaitingOnPeople({
           <Avatar size="sm" variant="hollow" key={face} />
         ))}
       </span>
-      Nothing here waits on anyone
+      {t("web.spaceOverview.overview.nothingWaiting")}
     </p>
   );
 }
@@ -1009,6 +1055,7 @@ export function OverviewWidgetBody({
   size?: WidgetFrameProps["size"];
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   switch (data.type) {
     case "goals":
       return data.goals.length ? (
@@ -1035,15 +1082,18 @@ export function OverviewWidgetBody({
               return index === -1 ? rank.length : index;
             };
             return data.order === "deadline"
-              ? (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
-                  health(a.state) - health(b.state)
+              ? ((a.due ?? "9999") < (b.due ?? "9999")
+                  ? -1
+                  : (a.due ?? "9999") > (b.due ?? "9999")
+                    ? 1
+                    : 0) || health(a.state) - health(b.state)
               : health(a.state) - health(b.state);
           })}
           onOpen={data.onOpen}
         />
       ) : (
         <div className={css.spread}>
-          No goals{" "}
+          {t("web.spaceOverview.overview.noGoals")}{" "}
           {(data.create || data.onCreate) && (
             <Button
               variant="ghost"
@@ -1057,7 +1107,7 @@ export function OverviewWidgetBody({
                 else followRouteLink(event, data.create, navigation.onNavigate);
               }}
             >
-              New goal
+              {t("web.spaceOverview.overview.newGoal")}
             </Button>
           )}
         </div>
@@ -1077,7 +1127,7 @@ export function OverviewWidgetBody({
           {...data.data}
           size={phone ? "phone" : "L"}
           headingLevel={2}
-          aria-label="At work now details"
+          aria-label={t("web.spaceOverview.overview.atWorkNowDetails")}
         />
       );
     case "returned":
@@ -1086,7 +1136,7 @@ export function OverviewWidgetBody({
           {...data.data}
           size={phone ? "phone" : "L"}
           headingLevel={2}
-          aria-label="Returned and failed details"
+          aria-label={t("web.spaceOverview.overview.returnedAndFailedDetails")}
         />
       );
     case "live":
@@ -1126,13 +1176,16 @@ export function OverviewWidgetBody({
       return data.summary ? (
         <KnowledgeOverviewSummary {...data.summary} />
       ) : (
-        <p>No Knowledge entries</p>
+        <p>{t("web.spaceOverview.overview.noKnowledge")}</p>
       );
     case "rows":
       return data.rows.length || data.count !== undefined ? (
         <>
           {data.count !== undefined && (
-            <Count value={data.count} label="New changes" />
+            <Count
+              value={data.count}
+              label={t("web.spaceOverview.overview.newChanges")}
+            />
           )}
           <SummaryRows
             rows={data.rows.slice(0, full ? undefined : data.limit)}
@@ -1145,31 +1198,38 @@ export function OverviewWidgetBody({
       return data.records.length ? (
         <SummaryRows rows={data.rows} />
       ) : (
-        <p>No deadlines in 4 weeks.</p>
+        <p>{t("web.spaceOverview.overview.noDeadlines")}</p>
       );
     case "spend":
       return data.amount === undefined ? (
-        <p>No spend reported</p>
+        <p>{t("web.spaceOverview.overview.noSpend")}</p>
       ) : (
         <div className={css.figure}>
           <p>
-            <strong>{data.usedLabel}</strong> reported for {data.space}
+            {t.rich("web.spaceOverview.overview.spendReported", {
+              amount: data.usedLabel,
+              space: data.space,
+              strong: (chunks) => <strong>{chunks}</strong>,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
           <Meter
             value={data.amount}
             max={data.max}
-            aria-label={
-              String(data.amount) +
-              " dollars reported against " +
-              String(data.max) +
-              " dollars"
-            }
+            aria-label={t("web.spaceOverview.overview.spendMeterLabel", {
+              amount: data.amount,
+              max: data.max,
+            })}
           >
             <MeterTrack>
               <MeterIndicator />
             </MeterTrack>
           </Meter>
-          <p>Against {data.capLabel} · Reported by agents</p>
+          <p>
+            {t("web.spaceOverview.overview.spendAgainst", {
+              cap: data.capLabel,
+            })}
+          </p>
         </div>
       );
   }
@@ -1204,8 +1264,14 @@ export function OverviewWidgetFrame({
       ? {
           value: data.order,
           options: [
-            { value: "health", label: "Worst health first" },
-            { value: "deadline", label: "Nearest deadline" },
+            {
+              value: "health",
+              label: t("web.spaceOverview.overview.sortWorstHealth"),
+            },
+            {
+              value: "deadline",
+              label: t("web.spaceOverview.overview.sortNearestDeadline"),
+            },
           ],
           onChange: (value: string) => {
             if (value !== "health" && value !== "deadline") return;
@@ -1217,8 +1283,14 @@ export function OverviewWidgetFrame({
         ? {
             value: data.order,
             options: [
-              { value: "yours-first", label: "Yours first" },
-              { value: "person", label: "By person" },
+              {
+                value: "yours-first",
+                label: t("web.spaceOverview.overview.sortYoursFirst"),
+              },
+              {
+                value: "person",
+                label: t("web.spaceOverview.overview.sortByPerson"),
+              },
             ],
             onChange: (value: string) => {
               if (value !== "yours-first" && value !== "person") return;
@@ -1341,7 +1413,10 @@ export function OverviewWidgetFrame({
       menu={preview ? undefined : menu}
       seeAll={
         !preview && data.type === "rows" && data.rows.length && data.seeAll
-          ? { ...data.seeAll, label: t("web.spaces.overview.seeAllInFeed") }
+          ? {
+              ...data.seeAll,
+              label: t("web.spaceOverview.overview.seeAllInFeed"),
+            }
           : undefined
       }
     >

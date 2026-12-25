@@ -8,8 +8,11 @@ use serde::{Deserialize, Deserializer};
 
 /// A `Refused` with this code means the renderer is down: the server hands the attempt back uncounted and retries a minute later.
 pub const RENDER_UNAVAILABLE_CODE: &str = "render.unavailable";
+/// The `reason` of `render.unrenderable` for a source over the renderer's limit, which a retry can't change.
+pub const REASON_SOURCE_TOO_LARGE: &str = "source_too_large";
 
 pub(crate) const FACTS_TRAILER: &str = "lorebay-facts";
+// Fixed: the server's claim of a job and its grant outlast this.
 pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(50);
 #[cfg(feature = "sidecar")]
 pub(crate) const JSON: &str = "application/json";

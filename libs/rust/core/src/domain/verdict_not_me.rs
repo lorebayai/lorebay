@@ -1,7 +1,12 @@
+use std::collections::HashMap;
+
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
+use super::request_decide::unnamed_person;
 use super::request_not_me::{
     NotMeStep, apply_due_void, finish_preview_not_me, not_me_result, prepare_preview_not_me,
     record_void,
@@ -14,7 +19,7 @@ use crate::entity::{
     space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
-use crate::{Caller, Write};
+use crate::{Caller, Write, messages};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RequestAfter {
@@ -99,61 +104,94 @@ async fn preview_lines(
     write: &Write<'_>,
     caller: &Caller,
     plan: &TakeBackPlan,
-) -> Result<Vec<String>, PersonRequestError> {
+) -> Result<Vec<Message>, PersonRequestError> {
     let mut person_ids = vec![plan.relay.person_id.to_string()];
     if let Some(remaining) = &plan.remaining_verdict {
         person_ids.push(remaining.decided_by.to_string());
     }
     let names = people_names(write.transaction(), &caller.tenant_id, &person_ids).await?;
-    let person = names
-        .get(&plan.relay.person_id.to_string())
-        .map(String::as_str)
-        .unwrap_or("the decider");
-    let task_key = format_key(KeyKind::Task, plan.task.number);
-    let version = plan.result.version;
-    let first = match &plan.remaining_verdict {
-        Some(remaining) => {
-            let who = names
-                .get(&remaining.decided_by.to_string())
-                .map(String::as_str)
-                .unwrap_or("Someone");
-            let verb = match remaining.verdict.as_str() {
-                "accepted" => "accepted",
-                "changes_requested" => "returned",
-                _ => "declined",
-            };
-            format!("Leaves {task_key}'s v{version} {verb} by {who}")
-        }
-        None => format!("Makes {task_key}'s v{version} unreviewed again"),
-    };
-    let req_key = format_key(
-        KeyKind::Request,
-        plan.request.number.ok_or(PersonRequestError::NotFound)?,
-    );
-    let second = match plan.request_after {
-        RequestAfter::Reopen => format!("Reopens {req_key} waiting on {person}"),
-        RequestAfter::Stale if plan.task.result_version > plan.request.target_version => {
-            format!(
-                "Marks {req_key} stale, since {task_key} is at v{}",
-                plan.task.result_version
-            )
-        }
-        RequestAfter::Stale => {
-            format!(
-                "Marks {req_key} stale, since {task_key} is {}",
-                plan.task.state
-            )
-        }
-        RequestAfter::StayResolved => format!("Keeps {req_key} resolved"),
-    };
-    let mut lines = vec![first, second];
+    let mut lines = vec![review_line(plan, &names), request_line(plan, &names)?];
     if plan.task.result_version == plan.result.version && plan.task.state != "done" {
-        lines.push(format!(
-            "Keeps the next attempt on {task_key} ({})",
-            plan.task.state
+        lines.push(message!(
+            messages,
+            "request-take-back-keeps-attempt",
+            task = task_key(plan),
+            state = task_state(plan)
         ));
     }
     Ok(lines)
+}
+
+/// What the result's review reads once this verdict is gone.
+fn review_line(plan: &TakeBackPlan, names: &HashMap<String, String>) -> Message {
+    let version = Value::Count(plan.result.version);
+    match &plan.remaining_verdict {
+        Some(remaining) => message!(
+            messages,
+            "request-take-back-leaves",
+            task = task_key(plan),
+            version = version,
+            verdict = Value::Text(remaining.verdict.clone()),
+            who = name_of(names, remaining.decided_by)
+        ),
+        None => message!(
+            messages,
+            "request-take-back-unreviews",
+            task = task_key(plan),
+            version = version
+        ),
+    }
+}
+
+fn request_line(
+    plan: &TakeBackPlan,
+    names: &HashMap<String, String>,
+) -> Result<Message, PersonRequestError> {
+    let number = plan.request.number.ok_or(PersonRequestError::NotFound)?;
+    let request = Value::Text(format_key(KeyKind::Request, number));
+    Ok(match plan.request_after {
+        RequestAfter::Reopen => message!(
+            messages,
+            "request-take-back-reopens",
+            request = request,
+            person = name_of(names, plan.relay.person_id)
+        ),
+        RequestAfter::Stale if plan.task.result_version > plan.request.target_version => message!(
+            messages,
+            "request-take-back-stale-version",
+            request = request,
+            task = task_key(plan),
+            version = Value::Count(plan.task.result_version)
+        ),
+        RequestAfter::Stale => message!(
+            messages,
+            "request-take-back-stale-state",
+            request = request,
+            task = task_key(plan),
+            state = task_state(plan)
+        ),
+        RequestAfter::StayResolved => message!(
+            messages,
+            "request-take-back-keeps-resolved",
+            request = request
+        ),
+    })
+}
+
+fn name_of(names: &HashMap<String, String>, person: Uuid) -> Value {
+    names.get(&person.to_string()).map_or_else(
+        || unnamed_person("former"),
+        |name| Value::Text(name.clone()),
+    )
+}
+
+fn task_key(plan: &TakeBackPlan) -> Value {
+    Value::Text(format_key(KeyKind::Task, plan.task.number))
+}
+
+fn task_state(plan: &TakeBackPlan) -> Value {
+    let state = Value::Text(plan.task.state.clone());
+    Value::Message(message!(messages, "request-task-state", state = state))
 }
 
 async fn apply_plan(

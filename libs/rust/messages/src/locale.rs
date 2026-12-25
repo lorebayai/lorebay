@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use icu_locale::{LanguageIdentifier, Locale as Tag, LocaleExpander};
+use icu_locale::{LanguageIdentifier, Locale as Tag, LocaleDirectionality, LocaleExpander};
 
 /// A language answers are offered in, as its list spells it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,6 +14,12 @@ impl Locale {
 
     pub const fn as_str(self) -> &'static str {
         self.0
+    }
+
+    pub fn is_right_to_left(self) -> bool {
+        self.0
+            .parse::<Tag>()
+            .is_ok_and(|tag| LocaleDirectionality::new_common().is_right_to_left(&tag.id))
     }
 
     /// The locales `locales.json` lists.
@@ -151,5 +157,12 @@ mod tests {
         let long = format!("zh-CN-x{}", "-abcdefgh".repeat(12));
         assert_eq!(answer(&OFFERED, &long), "en");
         assert_eq!(answer(&[Locale::ENGLISH], "zh-CN, en"), "en");
+    }
+
+    #[test]
+    fn right_to_left_detects_rtl_locales() {
+        assert!(!Locale::ENGLISH.is_right_to_left());
+        assert!(!Locale("zh-CN").is_right_to_left());
+        assert!(Locale("ar").is_right_to_left());
     }
 }

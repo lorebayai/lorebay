@@ -3,7 +3,7 @@
   margin-block-start: calc(-1 * var(--lost-access-parent-gap, 0px));
 }
 
-.banner [role="status"] {
+.banner > :first-child [role="status"] {
   overflow-x: visible;
   overflow-wrap: anywhere;
 }

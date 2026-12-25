@@ -4,6 +4,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_only;
 use super::agent_waiting::{
     closing_lines, readable_waiting_spaces, waiting_words_input, worded_request,
 };
@@ -303,7 +304,7 @@ fn validate_audience_filters(
     match field {
         Some(field) => Err(PersonRequestError::Validation {
             field,
-            detail: "Shared-channel sign-ins cannot select concealed request details.".into(),
+            detail: agent_only("Shared-channel sign-ins cannot select concealed request details."),
         }),
         None => Ok(()),
     }

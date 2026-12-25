@@ -75,12 +75,15 @@ pub struct RenderRequest {
     pub attempt_id: Uuid,
     pub kind: PreviewKind,
     pub file_kind: FileKind,
-    /// At most 40,000,000 bytes for a rendition kind and 100,000,000 for `extract`.
+    /// The source's bytes. The sidecar takes at most its `largest_source`, 40,000,000 by default, or
+    /// `largest_text_source`, 100,000,000 by default, for `extract`; past it the render is unrenderable as
+    /// `source_too_large`.
     pub size: u64,
     pub rendition_kind: RenditionKind,
     /// The rendition's byte bound. Past it the render fails.
     pub bound: u64,
-    /// At most 10,000 byte ranges of the extracted text that Core hides, `end` excluded; an `extract` takes none.
+    /// Byte ranges of the extracted text that Core hides, `end` excluded, at most the sidecar's `hidden_runs`, 10,000
+    /// by default; an `extract` takes none.
     #[builder(default = Vec::new())]
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub hidden_runs: Vec<HiddenRun>,

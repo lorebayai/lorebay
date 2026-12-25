@@ -224,7 +224,7 @@ test("web/catch-up/notifications: Open an unsubscribe link signed out, outside t
   }
 
   const mailbox = target.mailbox;
-  const digestPeriodMs = target.facts.timers["timers.digest"];
+  const digestPeriodMs = target.facts.timers["emails.advanced.digest_every"];
   if (!mailbox) throw new Error("email target requires target.mailbox");
 
   if (

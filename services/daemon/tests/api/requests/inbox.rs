@@ -1327,7 +1327,7 @@ pub(crate) fn email_cfg(c: &mut Value, iss: &Value, stub_url: &Url, digest: Opti
     c["bases"]["web"] = json!("https://lorebay.example.com");
     c["notifications"]["unsubscribe_keys"] = json!({"1": URL_SAFE_NO_PAD.encode([7_u8; 32])});
     if let Some(d) = digest {
-        c["timers"]["digest"] = json!(d);
+        c["emails"]["advanced"]["digest_every"] = json!(d);
     }
     c["notifier"] = json!({"adapter": "mailgun", "security_from": "sec@sec.example.com", "security_key": "sec-k", "activity_from": "act@act.example.com", "activity_key": "act-k", "transactional_from": "txn@txn.example.com", "transactional_key": "txn-k", "mailgun_api_url": stub_url.as_str()});
 }

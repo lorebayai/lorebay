@@ -6,8 +6,9 @@ use lorebay_audit::AuditRetention;
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, RetentionJob};
+use lorebay_messages::Catalogs;
 use lorebay_notifications::{
-    DeliverySettings, DigestSections, DigestTimer, Notifier, RecipientDirectory, TypeRegistry,
+    DeliverySettings, DigestSections, EmailSettings, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, jobs as build_notification_jobs,
 };
 use lorebay_types::{Bases, Clock, Parts, Released, Surface};
@@ -59,9 +60,13 @@ pub(crate) fn notification_jobs(
     let released = parts.get::<Released>().context("missing Released")?;
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let emails = parts
+        .get::<EmailSettings>()
+        .context("missing EmailSettings")?;
     let unsubscribe_keys = parts
         .get::<Option<UnsubscribeKeys>>()
         .context("missing parsed UnsubscribeKeys")?;
+    let catalogs = parts.get::<Arc<Catalogs>>().context("missing Catalogs")?;
     let settings = DeliverySettings::builder()
         .notifier(notifier)
         .directory(directory.clone())
@@ -69,19 +74,17 @@ pub(crate) fn notification_jobs(
             database,
             library,
             bases.web.clone(),
+            emails.quote.text,
         )) as Arc<dyn DigestSections>)
+        .catalogs(catalogs)
         .released(Arc::new(move |surface| released.contains(surface))
             as Arc<dyn Fn(Surface) -> bool + Send + Sync>)
         .web_base(Some(bases.web))
         .unsubscribe_keys(unsubscribe_keys)
         .clock(clock)
+        .emails(emails)
         .build();
-    Ok(build_notification_jobs(
-        registry,
-        settings,
-        bus.clone(),
-        parts.get::<DigestTimer>().context("missing DigestTimer")?.0,
-    ))
+    Ok(build_notification_jobs(registry, settings, bus.clone()))
 }
 
 fn oss_retention_rules(

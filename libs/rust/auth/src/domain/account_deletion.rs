@@ -33,6 +33,7 @@ use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::account_previous_email::AccountPreviousEmailRepository;
+use crate::repository::appearance::AppearanceRepository;
 use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -594,6 +595,11 @@ async fn delete_account_rows(
     }
     .delete_for_account(account_id)
     .await?;
+    AppearanceRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
     accounts.delete(account_id).await?;
     Ok(())
 }

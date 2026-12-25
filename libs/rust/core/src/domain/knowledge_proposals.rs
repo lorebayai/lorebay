@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -33,6 +34,7 @@ use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
 };
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::active_space_holds;
 use crate::repository::{
@@ -88,7 +90,7 @@ impl KnowledgeProposalFilters {
             Some(_) => {
                 return Err(PersonRequestError::Validation {
                     field: "by",
-                    detail: "Expected 'batch' or 'folder'.".to_owned(),
+                    detail: message!(messages, "core-validation-failed-proposal-grouping"),
                 });
             }
         };
@@ -410,7 +412,7 @@ fn validate_batch_filter(raw: String) -> Result<String, PersonRequestError> {
     if raw.trim().is_empty() || raw.contains('\0') {
         return Err(PersonRequestError::Validation {
             field: "batch",
-            detail: "Expected a request key or ID.".to_owned(),
+            detail: message!(messages, "core-validation-failed-batch-filter"),
         });
     }
     match ItemRef::parse(KeyKind::Request, &raw) {
@@ -418,7 +420,7 @@ fn validate_batch_filter(raw: String) -> Result<String, PersonRequestError> {
         ItemRef::Id(id) if Uuid::parse_str(id).is_ok() => Ok(raw),
         ItemRef::Id(_) => Err(PersonRequestError::Validation {
             field: "batch",
-            detail: "Expected a request key or ID.".to_owned(),
+            detail: message!(messages, "core-validation-failed-batch-filter"),
         }),
     }
 }
@@ -427,7 +429,7 @@ fn validate_folder_filter(raw: String) -> Result<String, PersonRequestError> {
     let stripped = raw.strip_suffix('/').unwrap_or(&raw);
     validate_knowledge_path(stripped).map_err(|error| PersonRequestError::Validation {
         field: "folder",
-        detail: error.to_string(),
+        detail: error.message(),
     })?;
     Ok(stripped.to_lowercase())
 }

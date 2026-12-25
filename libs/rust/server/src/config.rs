@@ -13,7 +13,7 @@ use lorebay_http::{HttpLimits, HttpSettings};
 use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
 use lorebay_live::LiveBusBackend;
 use lorebay_messages::{Catalogs, Locale};
-use lorebay_notifications::DigestTimer;
+use lorebay_notifications::EmailSettings;
 use lorebay_types::{Bases, HashKey, Parts, Secret, parse_http_origin};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
@@ -85,6 +85,8 @@ pub struct ServerConfig {
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
     pub notifier: lorebay_notifications::NotifierConfig,
+    /// How email is sent.
+    pub emails: lorebay_notifications::EmailsConfig,
     pub previews: lorebay_renderer::Config,
     pub org: OrgConfig,
     pub telemetry: lorebay_telemetry::Config,
@@ -196,6 +198,7 @@ impl ServerConfig {
             &mut group.group("capacity"),
         );
         let live = self.live.check(&mut group.group("live"), &write_time);
+        let emails = self.emails.check(&mut group.group("emails"));
         let mut core = self.check_core(group, write_time.value, &http);
         let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
@@ -206,7 +209,6 @@ impl ServerConfig {
         core.viewers_asked = live.viewers_asked;
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
-        let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
         let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
@@ -226,7 +228,7 @@ impl ServerConfig {
             agent_timers,
             core,
             database,
-            digest,
+            emails,
             history,
             http: limits,
             identity,
@@ -465,7 +467,7 @@ pub(crate) struct Built {
     agent_timers: AgentSignInTimers,
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
-    digest: DigestTimer,
+    emails: EmailSettings,
     history: BuiltHistory,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
@@ -485,7 +487,7 @@ impl Built {
         if let Some(database) = self.database {
             parts.insert(database);
         }
-        parts.insert(self.digest);
+        parts.insert(self.emails);
         self.history.insert_into(parts);
         parts.insert(self.http);
         parts.insert(self.identity);

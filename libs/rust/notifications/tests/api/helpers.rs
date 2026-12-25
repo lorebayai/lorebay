@@ -37,14 +37,14 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
-    DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier,
-    NotificationCandidate, NotificationFacts, NotificationHistory, NotificationReadKind,
-    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
-    RecipientDirectory, RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys,
-    core_types, inbox_routes, routes, settings_routes,
+    AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
+    Delivery, DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, Link,
+    NoDigestSections, NoNotifier, NotificationCandidate, NotificationFacts, NotificationHistory,
+    NotificationReadKind, NotificationReader, NotificationSource, NotificationsState, Notifier,
+    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, RenderedText,
+    RequestFacts, TypeRegistry, UnsubscribeKeys, core_types, inbox_routes, routes, settings_routes,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -457,6 +457,7 @@ pub(super) fn worker_settings(
         .sections(Arc::new(NoDigestSections) as Arc<dyn lorebay_notifications::DigestSections>)
         .released(released(&[]))
         .web_base(Some("https://lorebay.example.com/team/".parse()?))
+        .catalogs(Catalogs::new(&[&lorebay_notifications::MESSAGES]))
         .unsubscribe_keys(keys)
         .clock(clock as Arc<dyn Clock>)
         .build())
@@ -620,6 +621,47 @@ pub(super) async fn append(database: &Database, events: &[Event]) -> Result<()> 
         .write(async |tx| log.append(tx, events).await)
         .await?;
     Ok(())
+}
+
+/// The rule with its messages worded in English, so a test compares them as text.
+pub(super) fn worded(rule: &EmailRule) -> EmailRule {
+    match rule {
+        EmailRule::Always {
+            footer,
+            listed,
+            pace,
+        } => EmailRule::Always {
+            footer: footer.english().into(),
+            listed: listed.as_ref().map(|words| words.english().into()),
+            pace: *pace,
+        },
+        other => other.clone(),
+    }
+}
+
+/// The text with its messages worded in English, so a test compares them as text.
+pub(super) fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
+    }
+}
+
+/// The mail's HTML without the isolation around names, so a sentence reads in one piece.
+pub(super) fn without_bdi(html: &str) -> String {
+    html.replace("<bdi>", "").replace("</bdi>", "")
 }
 
 pub(super) fn released(

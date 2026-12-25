@@ -25,7 +25,7 @@ use crate::preferences::write_preference;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::TIME_ZONE_UNAVAILABLE;
-use crate::{Category, Choice, RenderedText};
+use crate::{Category, Choice, EmailSettings, RenderedText};
 
 pub use defaults::*;
 pub use job::*;
@@ -149,11 +149,11 @@ pub async fn set_digest_setting(
     database: &Database,
     setting: &DigestSetting,
     clock: &dyn Clock,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<(), WriteError<DbErr>> {
     database
         .write(async |tx| {
-            set_digest_setting_in(tx, setting, DateTime::from(clock.now()), timer).await
+            set_digest_setting_in(tx, setting, DateTime::from(clock.now()), emails).await
         })
         .await
 }
@@ -162,7 +162,7 @@ pub(crate) async fn set_digest_setting_in(
     tx: &DatabaseTransaction,
     setting: &DigestSetting,
     now: DateTime<Utc>,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<(), DbErr> {
     let rows = DigestSettingRows::new(tx);
     let current = lock_for_setting(&rows, setting.account_id, now).await?;
@@ -170,7 +170,7 @@ pub(crate) async fn set_digest_setting_in(
         frequency: setting.frequency,
         hour: setting.hour,
         zone: &setting.zone,
-        timer,
+        emails,
     };
     let mut progress = DigestProgress::read(&current, now)?;
     let frequency = setting.frequency.to_value();
@@ -216,7 +216,7 @@ pub(crate) struct DigestSchedule<'a> {
     pub(crate) frequency: DigestFrequency,
     pub(crate) hour: u8,
     pub(crate) zone: &'a TimeZone,
-    pub(crate) timer: Duration,
+    pub(crate) emails: &'a EmailSettings,
 }
 
 pub(crate) struct DigestSlot {
@@ -349,7 +349,7 @@ impl DigestSchedule<'_> {
         let Some(period_key) = progress.next_period_key.as_deref() else {
             return Ok(None);
         };
-        if at > now || now.signed_duration_since(at) > crate::EXPIRY {
+        if at > now || now.signed_duration_since(at) > self.emails.slot_give_up_after() {
             return Ok(None);
         }
         self.window_at(at, period_key)
@@ -366,7 +366,10 @@ impl DigestSchedule<'_> {
         if slot.window.at == at && slot.window.period_key == period_key {
             return Ok(Some(slot.window));
         }
-        let Some(days) = self.days().filter(|_| self.timer == DEFAULT_DIGEST_TIMER) else {
+        let Some(days) = self
+            .days()
+            .filter(|_| self.emails.digest_every == DEFAULT_DIGEST_TIMER)
+        else {
             return Ok(None);
         };
         // Resolving a gap can move the selected hour across local midnight.
@@ -389,7 +392,7 @@ impl DigestSchedule<'_> {
         let Some(days) = self.days() else {
             return Ok(None);
         };
-        if self.timer == DEFAULT_DIGEST_TIMER {
+        if self.emails.digest_every == DEFAULT_DIGEST_TIMER {
             self.calendar_slot(self.calendar_start(reference, days)?, days)
                 .map(Some)
         } else {
@@ -447,7 +450,7 @@ impl DigestSchedule<'_> {
     }
 
     fn scaled_slot(&self, reference: DateTime<Utc>, days: i64) -> Result<DigestSlot, DbErr> {
-        let day = i64::try_from(self.timer.as_micros()).map_err(schedule_error)?;
+        let day = i64::try_from(self.emails.digest_every.as_micros()).map_err(schedule_error)?;
         let period = day
             .checked_mul(days)
             .filter(|&value| value > 0)
@@ -490,7 +493,7 @@ pub(crate) async fn reschedule_digest(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     zone: Option<&TimeZone>,
-    timer: Duration,
+    emails: &EmailSettings,
     now: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let rows = DigestSettingRows::new(tx);
@@ -502,7 +505,7 @@ pub(crate) async fn reschedule_digest(
         return Ok(());
     }
     // The schedule may have been enabled since the prewrite zone read.
-    let schedule = schedule_for(&setting, zone.ok_or(TIME_ZONE_UNAVAILABLE)?, timer)?;
+    let schedule = schedule_for(&setting, zone.ok_or(TIME_ZONE_UNAVAILABLE)?, emails)?;
     let mut progress = DigestProgress::read(&setting, now)?;
     let next = schedule
         .after_schedule_change(tx, &setting, &progress, now)
@@ -619,12 +622,12 @@ async fn lock_for_setting(
 fn schedule_for<'a>(
     setting: &Model,
     zone: &'a TimeZone,
-    timer: Duration,
+    emails: &'a EmailSettings,
 ) -> Result<DigestSchedule<'a>, DbErr> {
     Ok(DigestSchedule {
         frequency: DigestFrequency::try_from_value(&setting.frequency)?,
         hour: u8::try_from(setting.hour).map_err(schedule_error)?,
         zone,
-        timer,
+        emails,
     })
 }

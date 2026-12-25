@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lorebay_messages::message;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -16,7 +17,9 @@ use super::{Page, PageOptions, PersonRequest, PersonRequestError, PersonRequestP
 use crate::domain::stored::wire_time;
 use crate::entity::{space_knowledge_proposal, space_knowledge_proposal_revision};
 use crate::repository::{KnowledgeProposalRepository, KnowledgeProposalRevisionRepository};
-use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
+use crate::{
+    AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle, RequestAudience, messages,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -120,7 +123,7 @@ async fn proposal_of(
     let Some(proposal_id) = proposal_id.filter(|id| !id.trim().is_empty()) else {
         return Err(PersonRequestError::Validation {
             field: "proposal_id",
-            detail: "Give the proposal's ID.".to_owned(),
+            detail: message!(messages, "core-validation-failed-revision-proposal"),
         });
     };
     KnowledgeProposalRepository::builder()

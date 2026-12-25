@@ -270,7 +270,11 @@ export interface Scene {
   face?: string;
   why: string;
   statusBy?: string;
+  standingVerdictId?: string;
   verdictChannel?: string;
+  verdictRelayQuote?: string;
+  verdictRelayBy?: string;
+  verdictRelayAttribution?: string;
   /** Standing verdict words formatted server-side (not quoted as free text). */
   verdictWords?: boolean;
   facts: readonly Fact[];

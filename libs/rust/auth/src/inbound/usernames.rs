@@ -36,4 +36,14 @@ pub(crate) async fn suggest_username(
     TenantSlug::try_from(suggestion).map_err(TenantError::from)
 }
 
+pub(crate) fn is_fallback_username(name: &str) -> bool {
+    name == FALLBACK_BASE
+        || name
+            .strip_prefix(FALLBACK_BASE)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
+}
+
 const FALLBACK_BASE: &str = "person";

@@ -42,7 +42,7 @@ export class SpaceMembersPage {
     await this.memberButton(username).click();
     await expect(
       this.page.getByRole("button", {
-        name: `Actions for ${name}`,
+        name: `Actions for \u2068${name}\u2069`,
         exact: true,
       }),
     ).toBeVisible();
@@ -52,7 +52,7 @@ export class SpaceMembersPage {
     await this.memberButton(username).click();
     await expect(
       this.page.getByRole("combobox", {
-        name: `Role for ${name}`,
+        name: `Role for \u2068${name}\u2069`,
         exact: true,
       }),
     ).toBeVisible();
@@ -63,7 +63,10 @@ export class SpaceMembersPage {
     role: "Owner" | "Admin" | "Contributor" | "Viewer",
   ): Promise<void> {
     await this.page
-      .getByRole("combobox", { name: `Role for ${name}`, exact: true })
+      .getByRole("combobox", {
+        name: `Role for \u2068${name}\u2069`,
+        exact: true,
+      })
       .click();
     await this.page
       .getByRole("option", { name: new RegExp(`^${role}\\b`, "u") })
@@ -126,7 +129,10 @@ export class SpaceMembersPage {
 
   async startRemove(name: string, spaceName: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: `Actions for ${name}`, exact: true })
+      .getByRole("button", {
+        name: `Actions for \u2068${name}\u2069`,
+        exact: true,
+      })
       .click();
     await this.page
       .getByRole("menuitem", {

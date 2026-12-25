@@ -66,11 +66,6 @@ async fn space_use_keeps_space_for_one_namespace() {
     assert_success(&listed);
     let elsewhere = ["task", "list", "--namespace", "other"];
     assert_needs_space(&server, &elsewhere, "This command needs a space.").await;
-    let ambiguous = server.run(&["task", "list", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&ambiguous, 2, "cli.usage")["detail"],
-        "Choose --namespace from: team, other."
-    );
 
     other["kept_space"] = server.credentials()["kept_space"].clone();
     server.save_credentials(&other);

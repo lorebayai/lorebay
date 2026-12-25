@@ -16,18 +16,13 @@ const unconverted = [
   //
   "src/views/spaces/outlines/goal-live-view/**",
   //
-  "src/views/spaces/knowledge/{health,personal-context,review}/**",
-  //
   "src/views/spaces/requests/**",
   //
   "src/next/pages/focused-request*",
   //
-  "src/server/knowledge-review.ts",
   //
   //
-  "src/views/spaces/spaces/**",
   //
-  "src/next/pages/{namespace,space}*",
   //
   //
   "src/views/account/accounts/{sign-in,sign-up,setup-link}/**",

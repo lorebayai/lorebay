@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditGate, AuditRetention};
+use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditGate};
 use lorebay_core::{
     ChangeConsumer, EventWake, HandlerFailure, LogConsumerJob, parked_events, register_positions,
 };
@@ -37,7 +37,6 @@ async fn check_outage(fixture: &TestDatabase, outage: GateOutage) -> Result<()> 
     let consumer: Arc<dyn ChangeConsumer> = Arc::new(AuditConsumer::new(
         Arc::new(UnavailableGate::new(fixture, outage).await?),
         BTreeMap::from([("task.created".into(), vec![1])]),
-        AuditRetention::default(),
     ));
     let database = &fixture.database;
     register_positions(database, from_ref(&consumer)).await?;
@@ -74,7 +73,6 @@ async fn check_outage(fixture: &TestDatabase, outage: GateOutage) -> Result<()> 
     let healthy = Arc::new(AuditConsumer::new(
         Arc::new(FixedGate([tenant].into())),
         BTreeMap::from([("task.created".into(), vec![1])]),
-        AuditRetention::default(),
     ));
     let runner = fixture.run(healthy, wake, Utc::now()).await?;
     let recovered = eventually(WAIT, async || {

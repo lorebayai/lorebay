@@ -436,7 +436,7 @@ impl From<PersonRequestError> for ToolError {
                 Self::validation_field(field, "too_long", &error.to_string())
             }
             PersonRequestError::Validation { field, ref detail } => {
-                Self::validation_field(field, "invalid", detail)
+                Self::validation_field(field, "invalid", &detail.english())
             }
             PersonRequestError::BrowserOnly => {
                 Self::operation(lorebay_http::CALLER_BROWSER_ONLY.code, error.to_string())

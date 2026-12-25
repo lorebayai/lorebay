@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::Event;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID};
 use super::{
     Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TypeHandler, UpdateKind, moments,
+    TypeHandler, UpdateKind, moments, open_label,
 };
+use crate::messages;
 
 const ENTRY_KEY: &str = "entry_key";
 pub(crate) const KNOWLEDGE_DECLINED: &str = "knowledge.declined";
@@ -58,6 +60,12 @@ enum Outcome {
     Approved,
     Declined,
     OutOfDate,
+}
+
+/// Whose change it was: the reader's own, or their agent's, named where it can be read.
+enum Whose {
+    Agent(Option<MessageValue>),
+    Own,
 }
 
 pub(super) fn types() -> [NotificationType; 3] {
@@ -115,34 +123,24 @@ impl TypeHandler for Outcome {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let space_id = fields.uuid(SPACE_ID)?;
-        let space = context
-            .name(Some(space_id))
-            .unwrap_or("a space you were in");
+        let space = context.space_name(Some(space_id));
         if is_erased(fields) {
-            let words = format!("A notice about a proposed change was erased · {space}");
+            let words = message!(messages, "notifications-proposal-erased", space = space);
             return Some(RenderedText::sentence(words, None));
         }
         let title = context.name(Some(fields.uuid(TITLE_ID)?))?;
-        let actor = context
-            .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
-            .unwrap_or("Someone");
+        let entry = MessageValue::Text(title.into());
+        let actor = context.name_or(
+            fields.optional_uuid(ACTOR_PERSON_ID)?,
+            message!(messages, "notifications-someone-first"),
+        );
         let words = match self {
-            Self::Approved => {
-                let whose = whose(fields, context, "your")?;
-                format!("{actor} approved {whose} change to {title} · {space}")
-            }
+            Self::Approved => approved(Whose::of(fields, context)?, [actor, entry, space]),
             Self::Declined => {
-                let why = context.name(fields.uuid(PROPOSAL_ID));
-                let why = why.map_or_else(String::new, |why| format!(": \"{why}\""));
-                let whose = whose(fields, context, "your")?;
-                format!("{actor} declined {whose} change to {title}{why} · {space}")
+                let why = context.name_value(fields.uuid(PROPOSAL_ID));
+                declined(Whose::of(fields, context)?, why, [actor, entry, space])
             }
-            Self::OutOfDate => {
-                let whose = whose(fields, context, "Your")?;
-                format!(
-                    "{whose} proposal on {title} needs redoing: another version landed first · {space}"
-                )
-            }
+            Self::OutOfDate => out_of_date(Whose::of(fields, context)?, entry, space),
         };
         let action = self.opening(fields, context, (space_id, title))?;
         Some(RenderedText::sentence(words, Some(action)))
@@ -160,29 +158,119 @@ impl Outcome {
         let path = (self == Self::Approved)
             .then(|| context.name(fields.uuid(PROPOSAL_ID)))
             .flatten();
+        let text = |words: &str| MessageValue::Text(words.into());
         let (name, page, label) = match (fields.text(PROPOSAL_KEY), path) {
-            (Some(key), _) => (key, format!("/requests/{key}"), format!("Open {key}")),
-            (None, Some(path)) => (title, format!("/knowledge/{path}"), format!("Open {title}")),
+            (Some(key), _) => (text(key), format!("/requests/{key}"), open_label(text(key))),
+            (None, Some(path)) => (
+                text(title),
+                format!("/knowledge/{path}"),
+                open_label(text(title)),
+            ),
             (None, None) => (
-                fields.text(ENTRY_KEY)?,
+                text(fields.text(ENTRY_KEY)?),
                 "/knowledge".into(),
-                "Open Knowledge".into(),
+                message!(messages, "notifications-open-knowledge"),
             ),
         };
-        Some(Action {
-            sentence: format!("Open {name} in Lorebay."),
-            link: context.space_page(space_id, &page, label),
+        let link = context.space_page(space_id, &page, label);
+        Some(Action::open_in_lorebay(name, link))
+    }
+}
+
+impl Whose {
+    fn of(fields: &Fields, context: &RenderContext) -> Option<Self> {
+        Some(match fields.optional_uuid(AGENT_ID)? {
+            Some(agent) => Self::Agent(context.name_value(Some(agent))),
+            None => Self::Own,
         })
     }
 }
 
-/// Whose change it was: the reader's own, or their agent's.
-fn whose(fields: &Fields, context: &RenderContext, your: &str) -> Option<String> {
-    Some(match fields.optional_uuid(AGENT_ID)? {
-        Some(agent) => {
-            let agent = context.name(Some(agent));
-            agent.map_or_else(|| format!("{your} agent's"), |agent| format!("{agent}'s"))
-        }
-        None => your.into(),
-    })
+fn approved(whose: Whose, [actor, title, space]: [MessageValue; 3]) -> Message {
+    match whose {
+        Whose::Agent(agent) => message!(
+            messages,
+            "notifications-change-approved-agent",
+            actor = actor,
+            agent = agent.unwrap_or_else(your_agent),
+            title = title,
+            space = space,
+        ),
+        Whose::Own => message!(
+            messages,
+            "notifications-change-approved",
+            actor = actor,
+            title = title,
+            space = space,
+        ),
+    }
+}
+
+fn declined(
+    whose: Whose,
+    why: Option<MessageValue>,
+    [actor, title, space]: [MessageValue; 3],
+) -> Message {
+    match (whose, why) {
+        (Whose::Agent(agent), Some(why)) => message!(
+            messages,
+            "notifications-change-declined-agent-why",
+            actor = actor,
+            agent = agent.unwrap_or_else(your_agent),
+            title = title,
+            why = why,
+            space = space,
+        ),
+        (Whose::Agent(agent), None) => message!(
+            messages,
+            "notifications-change-declined-agent",
+            actor = actor,
+            agent = agent.unwrap_or_else(your_agent),
+            title = title,
+            space = space,
+        ),
+        (Whose::Own, Some(why)) => message!(
+            messages,
+            "notifications-change-declined-why",
+            actor = actor,
+            title = title,
+            why = why,
+            space = space,
+        ),
+        (Whose::Own, None) => message!(
+            messages,
+            "notifications-change-declined",
+            actor = actor,
+            title = title,
+            space = space,
+        ),
+    }
+}
+
+fn out_of_date(whose: Whose, title: MessageValue, space: MessageValue) -> Message {
+    match whose {
+        Whose::Agent(Some(agent)) => message!(
+            messages,
+            "notifications-proposal-outdated-agent",
+            agent = agent,
+            title = title,
+            space = space,
+        ),
+        Whose::Agent(None) => message!(
+            messages,
+            "notifications-proposal-outdated-unnamed-agent",
+            title = title,
+            space = space,
+        ),
+        Whose::Own => message!(
+            messages,
+            "notifications-proposal-outdated",
+            title = title,
+            space = space,
+        ),
+    }
+}
+
+fn your_agent() -> MessageValue {
+    MessageValue::Message(message!(messages, "notifications-your-agent"))
 }

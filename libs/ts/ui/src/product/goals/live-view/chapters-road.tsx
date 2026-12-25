@@ -1,10 +1,11 @@
+import { useTranslations } from "#translator";
 import type { CSSProperties, ReactNode } from "react";
 import type { GoalRoadCanvasProps } from "./goal-road-canvas";
 import { roadPath, roadPointBetween, type placeGoalRoad } from "./layout";
 import { CanvasActorTile } from "./record-mark";
 import { ChapterStation, NextStation } from "./road-parts";
 import type { StoryMotion } from "./road-motion";
-import { count, type Chapter, type Step } from "./records";
+import type { Chapter, Step } from "./records";
 import type { NowCanvasLayout } from "./now-chapter-card";
 import css from "./road.module.css";
 
@@ -74,6 +75,7 @@ export function ChaptersRoad({
   dim: (ids: string[]) => boolean;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   const chapters = level === 1;
   const compactMark = !chapters || phone;
   const { compact, enlarged } = nowLayout;
@@ -284,7 +286,9 @@ export function ChaptersRoad({
                 </span>
                 {(!detail || chapter?.id !== live.id) && (
                   <span className={css.liveStationCaption} data-live-caption="">
-                    <strong>{scene.reported ?? "Now"}</strong>
+                    <strong>
+                      {scene.reported ?? t("ui.goals.chaptersRoad.now")}
+                    </strong>
                     <span className={css.stationName}>{live.name}</span>
                   </span>
                 )}
@@ -296,13 +300,18 @@ export function ChaptersRoad({
         )}
         {initialEmpty && (
           <p className={css.nothingYet}>
-            {scene.unassigned
-              ? "No agent pursues this goal yet"
-              : "No chapters yet"}
+            {t(
+              scene.unassigned
+                ? "ui.goals.chaptersRoad.noAgent"
+                : "ui.goals.chaptersRoad.noChapters",
+            )}
           </p>
         )}
         {(live || scene.steps.length > 0) && (
-          <section className={css.ahead} aria-label="Next">
+          <section
+            className={css.ahead}
+            aria-label={t("ui.goals.chaptersRoad.next")}
+          >
             <div className={css.nextStations}>
               {next.map(
                 (step, index) =>
@@ -346,20 +355,22 @@ export function ChaptersRoad({
                     onClick={() => {
                       open({ kind: "plan" });
                     }}
-                    aria-label={
-                      count(rest, "more planned item") + " · Open plan"
-                    }
+                    aria-label={t("ui.goals.chaptersRoad.morePlannedLabel", {
+                      count: rest,
+                    })}
                   >
                     {!next.length && (
                       <strong className={css.nextLabel} aria-hidden="true">
-                        Next
+                        {t("ui.goals.chaptersRoad.next")}
                       </strong>
                     )}
                     <span className={css.miniDiscs} aria-hidden="true">
                       <i />
                       <i />
                     </span>
-                    <strong>{rest} more</strong>
+                    <strong>
+                      {t("ui.goals.chaptersRoad.moreCount", { count: rest })}
+                    </strong>
                   </button>
                 )}
             </div>

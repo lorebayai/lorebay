@@ -20,15 +20,15 @@ pub(super) async fn run(store: &Store) -> Result<Outcome> {
         return agent_status(store, agent).await;
     }
     let saved = store.read()?;
-    let Some(address) = saved.current_server.as_deref() else {
+    let Some(current) = &saved.current else {
         let detail = "Not signed in. Run lorebay login --server <server>.";
         let body = json!({"server": null, "sign_in": null, (DETAIL): detail});
         return Ok(Outcome::sentence(body, detail));
     };
-    // Several namespaces are refused here, before any call.
-    let sign_in = store.select(&saved)?;
+    // With no current sign-in among several this is refused here, before any call.
+    let sign_in = store.load()?;
     let http = Http::new()?;
-    let server = ServerSummary::read(http.discover(address).await?)?;
+    let server = ServerSummary::read(http.discover(&current.server).await?)?;
     let Some(sign_in) = sign_in else {
         let ServerSummary { host, address, .. } = &server;
         let detail = format!("Not signed in to {host}. Run lorebay login --server {address}.");
@@ -46,8 +46,8 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
     let server = ServerSummary::read(agent.discovery.clone())?;
     let names = agent_shell::read_names(store, agent).await?;
     let session = store.session()?;
-    let namespace_slug = session.sign_in.namespace.as_str();
-    let path = api_path(&[NAMESPACES, namespace_slug])?;
+    let namespace_slug = session.sign_in.slug.as_str();
+    let path = api_path(&[NAMESPACES, &session.sign_in.namespace])?;
     let (ns_label, ns_record) = match Http::new()?
         .authorized(&session, Method::GET, &path, None)
         .await
@@ -89,11 +89,16 @@ async fn agent_status(store: &Store, agent: &AgentShell) -> Result<Outcome> {
 }
 
 async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Result<Outcome> {
-    let namespace_slug = session.sign_in.namespace.as_str();
-    let (namespace, person) = read_named(namespace_slug, async |path: String| {
+    let (namespace, person) = read_named(&session.sign_in.namespace, async |path: String| {
         http.authorized(session, Method::GET, &path, None).await
     })
     .await?;
+    let id = required_text(&namespace, "id")?;
+    let slug = required_text(&namespace, "slug")?;
+    session
+        .store
+        .keep_slugs(&session.sign_in, &[(id, slug)])
+        .await?;
     let person_id = required_text(&namespace, "person_id")?;
     // The server records a use only to the hour and returns it nowhere.
     let used = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);

@@ -1,5 +1,6 @@
 use chrono::TimeDelta;
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use sea_orm::sea_query::{Expr, OnConflict, Order, Query};
 use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set};
 use serde::Serialize;
@@ -17,6 +18,7 @@ use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
 use crate::entity::{space_request_opener, space_step_up};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::PersonRequestRepository;
 use crate::{
@@ -184,7 +186,7 @@ pub async fn create_step_up(
     if input.decision != STEP_UP_APPROVE_DECISION {
         return Err(PersonRequestError::Validation {
             field: "decision",
-            detail: "Send `approve`.".into(),
+            detail: message!(messages, "core-validation-failed-step-up-decision"),
         });
     }
     let proposal_id = stored_id(input.proposal).ok_or(PersonRequestError::InvalidProposal)?;

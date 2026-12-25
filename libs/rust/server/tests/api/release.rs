@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use futures_util::stream;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
-use lorebay_notifications::{EmailClass, default_notifier};
+use lorebay_notifications::{EmailClass, EmailSettings, default_notifier};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
@@ -166,7 +166,7 @@ async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surfa
         config.release.insert("host_surface".into(), whole);
         config.release.insert("another_host_surface".into(), method);
         let (routes, document) = documented_host_routes();
-        let activity_email = default_notifier(&config.notifier)
+        let activity_email = default_notifier(&config.notifier, &EmailSettings::default())
             .capabilities()
             .offers_email(EmailClass::Activity);
         let builder = Server::builder(config)
@@ -290,13 +290,13 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
-    profile notifications unsubscribe inbox me_tab
+    profile appearance single_key_shortcuts notifications unsubscribe inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces step_up";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
-const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
+const ABSENT_SURFACES: &str = "account_deletion
     webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     knowledge_search file_search space_looks

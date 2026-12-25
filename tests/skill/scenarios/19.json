@@ -366,7 +366,7 @@
         {
           "label": "closing checkpoint recorded on task 1",
           "query": {
-            "cli": ["task", "outline", "{task_1}", "--space", "{space}"]
+            "cli": ["task", "history", "{task_1}", "--space", "{space}"]
           },
           "op": "matches",
           "value": "finished"
