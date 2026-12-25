@@ -157,7 +157,7 @@ export async function removePersonAction(
       start.searchParams.set("namespace", personal.slug);
       const query = new URL(address, host.bases.web).searchParams;
       const consumed = query.getAll("notice").includes("lost")
-        ? ["notice", "org"]
+        ? ["notice", "org", "lost"]
         : undefined;
       const href = withPageQuery(host.bases.web, start.href, query, consumed);
       redirect(href, RedirectType.replace);

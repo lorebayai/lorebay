@@ -6,6 +6,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { routePath, type RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { LostAccessBanner } from "../../../shell/lost-access-banner";
 import {
   everySurface,
   noSpacesFrame,
@@ -18,6 +19,7 @@ import {
   personalSpaceData,
   type PersonalStart,
 } from "../../../sample/personal-space";
+import { requiredFixture } from "../../../sample/required-fixture";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -649,5 +651,78 @@ export const ScopedOfflineRetry: Story = {
     await expect(
       canvas.queryByRole("button", { name: "Create a space" }),
     ).not.toBeInTheDocument();
+  },
+};
+
+function LostAccessLanding({
+  message,
+  phone = false,
+}: {
+  message?: string;
+  phone?: boolean;
+}) {
+  const frame = {
+    ...noSpacesFrame,
+    namespace: {
+      name: `${world.me.name}'s org`,
+      person: world.me.name,
+      initial: world.me.initial,
+      href: routePath("namespace", { namespace: world.me.personal }),
+    },
+    accountLinks: { personal: personalSettingsLinks },
+    singleKeyShortcuts: false,
+    onSignOut: () => {},
+    onNavigate: () => {},
+  };
+  const navigation = sampleNavigation(frame, frame.onNavigate);
+  return (
+    <PersonalLandingView
+      state="ready"
+      frame={frame}
+      navigation={navigation}
+      location="home"
+      phone={phone}
+      updates={personalLandingUpdates()}
+      inboxBanner={<LostAccessBanner message={message} />}
+    />
+  );
+}
+
+const lostActor = requiredFixture(world.people[1], "world.people[1]");
+const lostTaskA = requiredFixture(world.tasks[1], "world.tasks[1]");
+const lostTaskB = requiredFixture(world.tasks[0], "world.tasks[0]");
+const lostMomentMessage = `You were removed from ${world.org.name} by ${lostActor.name} · ${lostTaskA.key} and ${lostTaskB.key} canceled`;
+
+export const LostAccessWithMoment: Story = {
+  name: "Lost access · with moment",
+  render: () => <LostAccessLanding message={lostMomentMessage} />,
+};
+
+export const LostAccessWithMomentPhone: Story = {
+  name: "Lost access · with moment on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <LostAccessLanding message={lostMomentMessage} phone />,
+};
+
+export const LostAccessFallback: Story = {
+  name: "Lost access · fallback",
+  render: () => <LostAccessLanding />,
+};
+
+export const LostAccessFallbackPhone: Story = {
+  name: "Lost access · fallback on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <LostAccessLanding phone />,
+};
+
+export const LostAccessClosed: Story = {
+  name: "Lost access · closed",
+  render: () => <LostAccessLanding message={lostMomentMessage} />,
+  play: async ({ canvas, userEvent }) => {
+    const notice = canvas
+      .getByText(lostMomentMessage)
+      .closest("[data-lost-access-notice]");
+    await userEvent.click(canvas.getByRole("button", { name: "Close notice" }));
+    await expect(notice).toHaveAttribute("data-dismissed", "true");
   },
 };

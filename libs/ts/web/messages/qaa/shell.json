@@ -38,7 +38,10 @@
     "signOutFailed": "[qaa] Sign out didn’t finish. You’re still signed in.",
     "tryAgain": "[qaa] Try again",
     "dismiss": "[qaa] Dismiss",
-    "deleted": "[qaa] <v>{name}</v> is deleted."
+    "deleted": "[qaa] <v>{name}</v> is deleted.",
+    "lostAccessFallback": "[qaa] You've lost access to that organization.",
+    "lostAccessClose": "[qaa] Close notice",
+    "lostAccessDismissed": "[qaa] Notice closed"
   },
   "apiReference": {
     "title": "[qaa] API reference",

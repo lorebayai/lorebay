@@ -7,6 +7,7 @@ import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { rebase } from "../../shell/layout-rebase";
+import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   takesSpaces,
   widgetKind,
@@ -112,6 +113,8 @@ export interface HomeClientProps {
   connectUnread?: boolean;
   /** The Host's banner, such as a waiting invitation. */
   inboxBanner?: ReactNode;
+  /** The lost-access banner when redirected from a removed or deleted organization. */
+  lostAccess?: { message?: string };
   /** The Host's content below a personal Home with no card. */
   homeEmpty?: ReactNode;
   /** The server's line under the Connect your AI card. */
@@ -215,6 +218,7 @@ export function HomeClient({
   connect,
   connectUnread,
   inboxBanner,
+  lostAccess,
   homeEmpty,
   inboxEmpty,
 }: HomeClientProps) {
@@ -499,6 +503,19 @@ export function HomeClient({
     frame.onNavigate(href);
   }
 
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner message={lostAccess.message} />
+  ) : null;
+  const combinedBanner =
+    lostBanner && inboxBanner ? (
+      <>
+        {lostBanner}
+        {inboxBanner}
+      </>
+    ) : (
+      (lostBanner ?? inboxBanner)
+    );
+
   return (
     <HomePageView
       frame={frame}
@@ -515,7 +532,7 @@ export function HomeClient({
       }}
       phone={phone}
       mode={mode}
-      inboxBanner={inboxBanner}
+      inboxBanner={combinedBanner}
       homeEmpty={homeEmpty}
       emptyCard={
         start && (
@@ -529,7 +546,7 @@ export function HomeClient({
             line={held.inboxEmpty}
             onSteps={setStepsOpen}
             secondary={
-              Boolean(inboxBanner) ||
+              Boolean(combinedBanner) ||
               (mode === "ready" && reads.queue.length > 0)
             }
           />

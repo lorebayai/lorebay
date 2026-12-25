@@ -49,7 +49,10 @@
     "dismiss": "Dismiss",
     "noMatches": "No matches",
     "clear": "Clear",
-    "deleted": "<v>{name}</v> is deleted."
+    "deleted": "<v>{name}</v> is deleted.",
+    "lostAccessFallback": "You've lost access to that organization.",
+    "lostAccessClose": "Close notice",
+    "lostAccessDismissed": "Notice closed"
   },
   "dialogParts": {
     "noMatches": "No matches",
