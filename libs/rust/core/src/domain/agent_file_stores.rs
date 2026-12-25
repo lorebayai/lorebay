@@ -33,7 +33,7 @@ use super::agent_files::{
     agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
 use super::file_gone::{erased_values, gone_code, gone_line};
-use super::file_scan::{self, ScanPath};
+use super::file_scan::{self, PlainTextBuffer};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pins::purge_file_version_pins;
@@ -476,27 +476,20 @@ pub async fn prepare_agent_file_report<'a>(
         finish_object(streams, &row).await?;
         let name = stored_name(&parent)?;
         let bytes = version_bytes(streams, &row).await?;
-        Some(match file_scan::scan_path(name) {
-            ScanPath::Inline => {
-                scan_and_prepare_text(
-                    state,
-                    streams,
-                    caller,
-                    &report,
-                    ScanInput {
-                        name,
-                        row: &row,
-                        bytes,
-                    },
-                )
-                .await?
-            }
-            ScanPath::Unscanned => PreparedVersion {
-                hash: hash_content(bytes).await?,
-                scanned: false,
-                extracted: None,
-            },
-        })
+        Some(
+            scan_and_prepare_text(
+                state,
+                streams,
+                caller,
+                &report,
+                ScanInput {
+                    name,
+                    row: &row,
+                    bytes,
+                },
+            )
+            .await?,
+        )
     };
     Ok(PreparedReport {
         report,
@@ -2604,6 +2597,20 @@ pub(super) async fn version_bytes(
     content_bytes(streams, &key, &location, sealed_len(received(row)?), None).await
 }
 
+enum ByteCollector {
+    All(Vec<u8>),
+    PlainText(PlainTextBuffer),
+}
+
+impl ByteCollector {
+    fn finish(self) -> Option<Vec<u8>> {
+        match self {
+            Self::All(bytes) => Some(bytes),
+            Self::PlainText(buffer) => buffer.finish(),
+        }
+    }
+}
+
 async fn scan_and_prepare_text(
     state: &LibraryState,
     streams: &FileStreams,
@@ -2611,20 +2618,32 @@ async fn scan_and_prepare_text(
     report: &StoreReport<'_>,
     input: ScanInput<'_>,
 ) -> Result<PreparedVersion, AgentFileError> {
-    let (bytes, hash) = input
+    let collector = if file_scan::is_named_inline(input.name) {
+        ByteCollector::All(Vec::with_capacity(received(input.row)? as usize))
+    } else {
+        ByteCollector::PlainText(PlainTextBuffer::new())
+    };
+    let (collector, hash) = input
         .bytes
         .try_fold(
-            (
-                Vec::with_capacity(received(input.row)? as usize),
-                Sha256::new(),
-            ),
-            |(mut all, mut hash), chunk| async move {
+            (collector, Sha256::new()),
+            |(mut collector, mut hash), chunk| async move {
                 hash.update(&chunk);
-                all.extend_from_slice(&chunk);
-                Ok((all, hash))
+                match &mut collector {
+                    ByteCollector::All(all) => all.extend_from_slice(&chunk),
+                    ByteCollector::PlainText(buffer) => buffer.push(&chunk),
+                }
+                Ok((collector, hash))
             },
         )
         .await?;
+    let Some(bytes) = collector.finish() else {
+        return Ok(PreparedVersion {
+            hash: hash.finish_hex(),
+            scanned: false,
+            extracted: None,
+        });
+    };
     let name = input.name.to_owned();
     let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes))
         .await
@@ -2634,30 +2653,19 @@ async fn scan_and_prepare_text(
             end_scan_refusal(state, streams, caller, report, error).await?,
             None,
         )
+    } else if let Some(text) = outcome.extracted {
+        (
+            true,
+            write_texts_object(state, streams, caller, (input.row, input.name), text).await?,
+        )
     } else {
-        let text = match outcome.extracted {
-            Some(text) => {
-                write_texts_object(state, streams, caller, (input.row, input.name), text).await?
-            }
-            None => None,
-        };
-        (true, text)
+        (false, None)
     };
     Ok(PreparedVersion {
         hash: hash.finish_hex(),
         scanned,
         extracted,
     })
-}
-
-async fn hash_content(bytes: ByteStream<'static>) -> Result<String, AgentFileError> {
-    let hash = bytes
-        .try_fold(Sha256::new(), |mut hash, chunk| async move {
-            hash.update(&chunk);
-            Ok(hash)
-        })
-        .await?;
-    Ok(hash.finish_hex())
 }
 
 async fn write_texts_object(
