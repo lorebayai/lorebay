@@ -156,6 +156,23 @@ async fn configured_reset_ends_an_admins_sign_in_once() {
 }
 
 #[tokio::test]
+async fn configured_reset_asked_again_resets_once_more() {
+    let mut server = Server::configured(reset_admin).await;
+    let code = printed_codes(&mut server).remove(0);
+    signed_in(set_password(&server, &code, PASSWORD).await).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, name_admin).await;
+    let directory = server.stop().await;
+
+    let mut server = Server::restart_configured(directory, reset_admin).await;
+
+    assert_eq!(printed_codes(&mut server).len(), 1);
+    let old = sign_in(&server, PASSWORD).await;
+    assert_problem(old, StatusCode::UNAUTHORIZED, "sign_in.failed").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn create_account_refuses_a_setup_link_that_names_an_account() {
     let mut server = Server::configured(|config| {
         name_admin(config);

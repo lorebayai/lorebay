@@ -888,6 +888,7 @@ macro_rules! __account_hosted_scenarios {
                     SessionsEnd::PasskeyRemoved,
                     SessionsEnd::PasswordChanged,
                     SessionsEnd::PasswordRecovered,
+                    SessionsEnd::SetupLinkReset,
                     SessionsEnd::SignedOutElsewhere,
                 ] {
                     check_session_end(driver, reason).await?;
@@ -1051,7 +1052,9 @@ macro_rules! __account_hosted_scenarios {
                 Uuid::parse_str(sessions.browser.summary["id"].as_str().context("session")?)?;
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
             let event = session_end_event(&reason);
-            let ends_cli = event.as_ref().is_some_and(|(_, _, ends_cli)| *ends_cli);
+            // A setup link's reset records no event of its own.
+            let ends_cli = matches!(reason, SessionsEnd::SetupLinkReset)
+                || event.as_ref().is_some_and(|(_, _, ends_cli)| *ends_cli);
             driver.take_events();
             driver.set_seconds(driver.now().timestamp() + 1)?;
             let ended = driver

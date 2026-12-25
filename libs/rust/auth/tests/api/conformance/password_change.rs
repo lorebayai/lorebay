@@ -15,7 +15,8 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     AccountCall, ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller,
-    CallerPolicy, Refusal, RefusalKind, TenantDetails, TenantSlug, WriteOperation,
+    CallerPolicy, CliSignInEndReason, Event, Refusal, RefusalKind, TenantDetails, TenantSlug,
+    WriteOperation,
 };
 use lorebay_http::{ApiTime, IdempotencyKey};
 use lorebay_types::Secret;
@@ -25,9 +26,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    InMemoryAccountMap, TestDatabase, answer_after, auth_json, auth_request,
+    InMemoryAccountMap, TestDatabase, answer_after, assert_cli_ended_http, auth_json, auth_request,
     auth_request_with_headers, create_browser_session, hold_row, probe_nowait, response_json,
-    token, until, wait_for_database_lock_waiters, with_database,
+    token, until, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
@@ -193,6 +194,21 @@ async fn assert_password(driver: &IdentityDriver, username: &str, password: &str
         .check_password(None, username, &password)
         .await?;
     assert!(account.is_some(), "password was not set");
+    Ok(())
+}
+
+async fn set_again(driver: &IdentityDriver, account: &str, password: &str) -> Result<()> {
+    driver
+        .account_store()
+        .set_password(
+            None,
+            account,
+            Secret::from(password.to_owned()),
+            None,
+            IdempotencyKey::mint(),
+            PasswordChangeReason::Recovery,
+        )
+        .await?;
     Ok(())
 }
 
@@ -387,6 +403,45 @@ async fn change_password_sets_password_by_setup_code_when_recovery_is_off() -> R
         let body = response_json(response, StatusCode::OK).await?;
         assert!(body["session"]["access_token"].is_string(), "{body}");
         assert_password(&driver, "alice", PASSWORD).await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_by_setup_code_ends_sign_ins_and_keeps_agents() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let alice = account_id(&driver, "alice").await?.to_string();
+        let code = setup_code(&driver).await?;
+        // The link stays live when she gets a password back and signs in again.
+        set_again(&driver, &alice, "test-password").await?;
+        let browser = create_browser_session(driver.state(), "alice").await?;
+        let (cli, agent) = driver.credentials("alice").await?;
+
+        let response = patch_by_code(&driver, &code, PASSWORD).await?;
+
+        let body = response_json(response, StatusCode::OK).await?;
+        let ended = json!({"browsers": 1, "cli_sign_ins": 1, "tokens": 0});
+        assert_eq!((&body["outcome"], &body["ended"]), (&json!("done"), &ended));
+        for field in ["access_token", "refresh_token", "expires_at"] {
+            assert!(body["session"][field].is_string(), "{body}");
+        }
+        let database = driver.state().database.connection();
+        let changed = |event: &Event| event.kind == "account.password_changed";
+        let events = wait_for_events(database, 1, changed).await?;
+        let vias: Vec<_> = events.iter().map(|event| &event.metadata["via"]).collect();
+        assert_eq!(vias, ["setup_link"]);
+        for (bearer, status) in [
+            (token(&browser)?, StatusCode::UNAUTHORIZED),
+            // A live agent is refused for being no person, not for its sign-in.
+            (agent.expose(), StatusCode::FORBIDDEN),
+        ] {
+            let request = (Method::GET, "/me/profile");
+            auth_json(driver.state(), request, Value::Null, Some(bearer), status).await?;
+        }
+        let reason = CliSignInEndReason::Reset;
+        assert_cli_ended_http(driver.state(), "/me/profile", cli.expose(), reason).await?;
         driver.finish().await
     })
     .await
