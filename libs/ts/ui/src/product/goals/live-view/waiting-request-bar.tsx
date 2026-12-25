@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -39,26 +40,28 @@ export function WaitingRequestBar({
   onNext,
   onOpen,
 }: WaitingRequestBarProps) {
+  const t = useTranslations();
   const quiet = taskRequest?.state === "other";
   const held = taskRequest?.state === "held";
   const figure = amount && <span className={css.amount}>{amount}</span>;
   const pager = total > 1 && (
-    <div className={css.pager} aria-label="Waiting on you">
+    <div
+      className={css.pager}
+      aria-label={t("ui.goals.requestBar.waitingOnYou")}
+    >
       <IconButton
         size={taskRequest ? "page-action" : "touch"}
         variant="ghost"
         icon={ChevronLeft}
-        label="Previous request"
+        label={t("ui.goals.requestBar.previous")}
         onClick={onPrevious}
       />
-      <span>
-        {position} of {total}
-      </span>
+      <span>{t("ui.goals.requestBar.position", { position, total })}</span>
       <IconButton
         size={taskRequest ? "page-action" : "touch"}
         variant="ghost"
         icon={ChevronRight}
-        label="Next request"
+        label={t("ui.goals.requestBar.next")}
         onClick={onNext}
       />
     </div>

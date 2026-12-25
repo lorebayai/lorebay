@@ -20,7 +20,6 @@ import { member, person, world } from "../../story-data/world";
 import {
   ProviderMark,
   ProviderMarkChip,
-  signInMethodLabel,
   type SignInMethod,
 } from "./provider-mark";
 import {
@@ -134,7 +133,9 @@ export const OnlyWayToSignIn: Story = {
 export const FreshSignInFirst: Story = {
   render: () => <Ways />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Link GitHub" }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Link \u2068GitHub\u2069" }),
+    );
   },
 };
 export const ProviderWithoutMark: Story = {
@@ -173,19 +174,27 @@ export const ThreeWaysToSignIn: Story = {
 export const Linking: Story = {
   render: () => <Ways initialRecent />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Link GitHub" }));
-    await canvas.findByText("Waiting for GitHub");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Link \u2068GitHub\u2069" }),
+    );
+    await canvas.findByText(
+      (_, element) =>
+        element?.getAttribute("role") === "status" &&
+        element.textContent === "Waiting for GitHub",
+    );
   },
 };
 export const Linked: Story = {
   render: () => <Ways initialRecent />,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Link GitHub" }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Link \u2068GitHub\u2069" }),
+    );
     const notifications = await within(
       canvasElement.ownerDocument.body,
     ).findByRole("region", { name: "Notifications" }, { timeout: 3000 });
-    await within(notifications).findByText("GitHub is linked.");
-    await canvas.findByRole("button", { name: "Unlink GitHub" });
+    await within(notifications).findByText("\u2068GitHub\u2069 is linked.");
+    await canvas.findByRole("button", { name: "Unlink \u2068GitHub\u2069" });
   },
 };
 export const StaleTarget: Story = {
@@ -249,7 +258,9 @@ function MemberChips({ people }: { people: readonly Member[] }) {
             <div className={styles.chips}>
               {methods.map((method) => (
                 <ProviderMarkChip
-                  key={signInMethodLabel(method)}
+                  key={
+                    method.kind === "password" ? "password" : method.provider.id
+                  }
                   method={method}
                 />
               ))}

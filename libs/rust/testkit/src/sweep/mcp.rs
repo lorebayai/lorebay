@@ -33,6 +33,7 @@ pub const TOOLS: &[&str] = &[
     "get_file_url",
     "get_goal",
     "get_knowledge",
+    "get_link",
     "get_personal_context",
     "get_request",
     "get_session_start",
@@ -269,6 +270,7 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
+        "get_link" => json!({"link":target.space["short_link"]}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),

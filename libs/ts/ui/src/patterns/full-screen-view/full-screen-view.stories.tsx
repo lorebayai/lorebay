@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Tile } from "../../primitives/tile";
-import { FullScreenViewPreview } from "./full-screen-view-preview";
+import { FullScreenViewPreview } from "./full-screen-view-story";
 
 const meta = {
   component: FullScreenViewPreview,

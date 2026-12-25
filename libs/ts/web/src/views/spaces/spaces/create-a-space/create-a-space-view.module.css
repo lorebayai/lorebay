@@ -8,7 +8,7 @@
   min-inline-size: 0;
 }
 
-.visibility {
+.visibilityTrigger {
   --select-width: 100%;
 }
 

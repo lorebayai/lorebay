@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
+import { useTranslations } from "#translator";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -361,6 +362,7 @@ function ConfirmDialogBody(
     showSheetClose?: boolean;
   },
 ) {
+  const t = useTranslations();
   const stacked = props.sheet || props.stackedActions;
   const Close = props.sheet
     ? DrawerClose
@@ -492,7 +494,13 @@ function ConfirmDialogBody(
           <Title className={styles.title}>{title}</Title>
           <DrawerClose
             data-drawer-no-drag=""
-            render={<IconButton icon={X} label="Close" size="touch" />}
+            render={
+              <IconButton
+                icon={X}
+                label={t("ui.patterns.confirmDialog.close")}
+                size="touch"
+              />
+            }
           />
         </DialogHeader>
       ) : (

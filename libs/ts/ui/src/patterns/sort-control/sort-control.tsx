@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronsUpDown } from "lucide-react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import {
@@ -37,18 +38,20 @@ export type SortControlProps = {
 };
 
 export function SortControl(props: SortControlProps) {
-  const {
-    label: sortLabel = "Sort",
-    triggerLabel = (option: string) => `Sort: ${option}`,
-  } = props;
+  const t = useTranslations();
+  const { label: sortLabel, triggerLabel } = props;
+  const resolvedSortLabel = sortLabel ?? t("ui.patterns.sortControl.label");
+  const resolvedTriggerLabel =
+    triggerLabel ??
+    ((option: string) => t("ui.patterns.sortControl.triggerLabel", { option }));
   const selected = props.options.find((option) => option.value === props.value);
-  const label = selected?.label ?? sortLabel;
+  const label = selected?.label ?? resolvedSortLabel;
 
   return (
     <Menu presentation={props.presentation} defaultOpen={props.defaultOpen}>
       <MenuTrigger
         disabled={props.disabled || !selected}
-        aria-label={selected ? triggerLabel(label) : sortLabel}
+        aria-label={selected ? resolvedTriggerLabel(label) : resolvedSortLabel}
         render={
           <Button
             size="sm"
@@ -65,7 +68,7 @@ export function SortControl(props: SortControlProps) {
           <span className={styles.label}>{label}</span>
         </span>
       </MenuTrigger>
-      <MenuContent variant="view" align="end" aria-label={sortLabel}>
+      <MenuContent variant="view" align="end" aria-label={resolvedSortLabel}>
         <MenuRadioGroup value={props.value} onValueChange={props.onValueChange}>
           {props.options.map((option) => (
             <MenuRadioItem

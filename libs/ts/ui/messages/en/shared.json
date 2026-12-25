@@ -20,6 +20,7 @@
     "waiting": "Waiting",
     "waitingOn": "{self, select, yes {Waiting on you} other {Waiting on {name}}}",
     "blockedBy": "{self, select, yes {Blocked by you} other {Blocked by {name}}}",
+    "blockedByTask": "Blocked by a task",
     "quiet": "Quiet",
     "quietFor": "Quiet for {since}",
     "idle": "Idle",

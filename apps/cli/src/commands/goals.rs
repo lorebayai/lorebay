@@ -25,9 +25,7 @@ use crate::writes::WriteKey;
 use super::context::confirm_or_preview;
 use super::records::{self, RecordKind};
 use super::space_members;
-use super::{
-    Listing, api_path, content, display_time, display_value, page_outcome, read_page, spaces,
-};
+use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
 
 pub(super) async fn run(
     command: GoalCommand,
@@ -1024,11 +1022,11 @@ async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Ou
             Some(&request),
         )
         .await?;
-    let name = spaces::space_name(&space).await;
+    let slug = body["space"]["slug"].as_str().unwrap_or(&space.slug);
     let lines = vec![
         record_line(&body),
         format!(
-            "Work on {} in {name}: {}",
+            "Work on {} in {slug}: {}",
             display_value(&body["key"]),
             display_value(&body["short_link"])
         ),

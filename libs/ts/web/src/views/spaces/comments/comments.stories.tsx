@@ -55,7 +55,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
             await scope.findByRole("button", {
               name:
                 host === "entry"
-                  ? "More for Annual billing"
+                  ? "More for \u2068Annual billing\u2069"
                   : "More file actions",
             }),
           );
@@ -908,7 +908,9 @@ export const EntryCommentsCopyRefused: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      canvas.getByRole("button", { name: "More for Annual billing" }),
+      canvas.getByRole("button", {
+        name: "More for \u2068Annual billing\u2069",
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy link" }),

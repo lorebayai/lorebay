@@ -31,7 +31,7 @@ async fn goal_set_list_and_show_answer_as_the_web_api() {
     assert_success(&set);
     let text = String::from_utf8_lossy(&set.stdout);
     assert!(text.contains("G-1 · Launch the partner program · Active · "));
-    assert!(text.contains("Work on G-1 in Team: "));
+    assert!(text.contains(&format!("Work on G-1 in {space}: ")));
     let path = format!("{}/goals/G-1", space_path(&space));
     let goal = get(&server, &path).await;
     assert_eq!(goal["terms"]["budget"]["unit"], "usd");

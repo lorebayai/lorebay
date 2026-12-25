@@ -90,7 +90,7 @@
   text-wrap: pretty;
 }
 
-.legend > span {
+.legend > span[aria-hidden] {
   flex: none;
   inline-size: var(--agent-spend-legend-size);
   block-size: var(--agent-spend-legend-size);

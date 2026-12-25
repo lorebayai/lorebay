@@ -621,6 +621,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("set_personal_context", false),
     ("propose_personal_context", false),
     ("list_arrivals", true),
+    ("get_link", true),
 ];
 
 async fn assert_tools(version: &str, response: Response) {

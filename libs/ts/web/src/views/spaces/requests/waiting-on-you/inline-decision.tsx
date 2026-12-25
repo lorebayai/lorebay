@@ -18,7 +18,11 @@ import {
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 import css from "./decision-view.module.css";
 
-const ownAnswer = { id: "own", label: "Write my own answer" };
+const ownAnswer = {
+  id: "own",
+  label: "Write my own answer",
+  own: true as const,
+};
 
 interface InlineDecisionProps {
   request: Request;

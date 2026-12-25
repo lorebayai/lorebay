@@ -475,20 +475,14 @@ export const ListPromptCopyRefused: Story = {
   name: "Tasks list prompt copy refused",
   args: { state: "default" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt(
-    "Task prompt to copy by hand",
-    /Start a task in Crew launch/u,
-  ),
+  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
 };
 
 export const EmptyListPromptCopyRefused: Story = {
   name: "Empty Tasks list prompt copy refused",
   args: { state: "empty" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt(
-    "Task prompt to copy by hand",
-    /Start a task in Crew launch/u,
-  ),
+  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
 };
 
 export const SelectedTaskPromptCopyRefused: Story = {

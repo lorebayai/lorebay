@@ -36,6 +36,34 @@ export function isTimeZone(value: string) {
 export const browserTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** Short UTC offset (such as `UTC−5`) and abbreviation (such as `EST`) for `zone` at `now`. */
+export function timeZoneNames(
+  zone: string,
+  now: Date,
+): { offset: string; short: string } {
+  try {
+    const raw =
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        timeZoneName: "shortOffset",
+      })
+        .formatToParts(now)
+        .find((part) => part.type === "timeZoneName")?.value ?? "";
+    const offset =
+      raw === "GMT" ? "UTC+0" : raw.replace(/^GMT/u, "UTC").replace("-", "−");
+    const short =
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        timeZoneName: "short",
+      })
+        .formatToParts(now)
+        .find((part) => part.type === "timeZoneName")?.value ?? "";
+    return { offset, short };
+  } catch {
+    return { offset: "", short: "" };
+  }
+}
+
 /** The last millisecond of a calendar day (`YYYY-MM-DD`) in `timeZone`, as an ISO instant. */
 export function endOfDay(day: string, timeZone: string) {
   const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);

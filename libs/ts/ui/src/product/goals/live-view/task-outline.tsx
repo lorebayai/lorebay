@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Icon } from "../../../icon";
 import { Check, X } from "lucide-react";
 import { RecordMark, type RoadActor } from "./record-mark";
@@ -5,6 +6,7 @@ import type { Thing } from "./records";
 import css from "./task-outline.module.css";
 
 export function TaskBody({ thing, actor }: { thing: Thing; actor: RoadActor }) {
+  const t = useTranslations();
   const steps = thing.steps;
   const run = thing.run ?? [
     { title: thing.line, when: thing.date ?? "", state: "live" as const },
@@ -13,10 +15,12 @@ export function TaskBody({ thing, actor }: { thing: Thing; actor: RoadActor }) {
     <div className={css.panelBody} data-bare>
       {steps && (
         <div className={css.panelFigure}>
-          <strong>
-            {steps[0]} of {steps[1]}
-          </strong>
-          <span>steps</span>
+          {t.rich("ui.goals.taskBody.steps", {
+            done: steps[0],
+            total: steps[1],
+            figure: (chunks) => <strong>{chunks}</strong>,
+            unit: (chunks) => <span>{chunks}</span>,
+          })}
           <span className={css.bars} aria-hidden="true">
             {Array.from({ length: steps[1] }, (_, i) => (
               <i
@@ -47,7 +51,9 @@ export function TaskBody({ thing, actor }: { thing: Thing; actor: RoadActor }) {
           </li>
         ))}
       </ol>
-      {thing.outside && <p className={css.outside}>Not in the plan</p>}
+      {thing.outside && (
+        <p className={css.outside}>{t("ui.goals.taskBody.notInPlan")}</p>
+      )}
       {thing.repair && <p className={css.outside}>{thing.repair}</p>}
     </div>
   );

@@ -62,7 +62,10 @@ export class KnowledgePage {
 
   async openEntryAction(entryName: string, action: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: `More for ${entryName}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${entryName}\u2069`,
+        exact: true,
+      })
       .click();
     await this.page
       .getByRole("menuitem", { name: action, exact: true })
@@ -211,7 +214,10 @@ export class KnowledgePage {
       this.page.getByRole("button", { name: "New entry", exact: true }),
     ).toHaveCount(0);
     await this.page
-      .getByRole("button", { name: `More for ${entryName}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${entryName}\u2069`,
+        exact: true,
+      })
       .click();
     await expect(
       this.page.getByRole("menuitem", { name: "Edit entry", exact: true }),

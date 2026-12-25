@@ -1,5 +1,8 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { useFormats } from "@lorebay/ui/format";
 import { widgetTint } from "@lorebay/ui/widget-content";
+import type { Translate } from "../../../../messages";
 import { AgentRow } from "./agent-row";
 
 import css from "../widget-content/records.module.css";
@@ -10,14 +13,35 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
+
+function agentStateLabel(t: Translate, state: HomeAgent["state"]) {
+  switch (state) {
+    case "Waiting":
+      return t("ui.widgets.atWorkNow.stateWaiting");
+    case "Quiet":
+      return t("ui.widgets.atWorkNow.stateQuiet");
+    case "Failed":
+      return t("ui.widgets.atWorkNow.stateFailed");
+    case "Working":
+      return t("ui.widgets.atWorkNow.stateWorking");
+    case "Idle":
+      return t("ui.widgets.atWorkNow.stateIdle");
+  }
+}
+
 function TaskSteps({ current, total }: { current: number; total: number }) {
-  const words = `Step ${String(current)} of ${String(total)}`;
+  const t = useTranslations();
+  const format = useFormats();
+  const words = t("ui.widgets.atWorkNow.stepOf", {
+    current: format.number(current),
+    total: format.number(total),
+  });
   return (
     <span className={css.taskProgress}>
       <span
         className={css.taskTrack}
         role="progressbar"
-        aria-label="Task steps"
+        aria-label={t("ui.widgets.atWorkNow.taskStepsLabel")}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={current}
@@ -57,13 +81,14 @@ export function HomeAtWork<T extends WidgetRequest>({
   onBring?: () => void;
   shownRequest?: string;
 }) {
+  const t = useTranslations();
   if (!agents.length)
     return (
       <div className={css.emptyAgent}>
-        <span>No agents yet</span>
+        <span>{t("ui.widgets.atWorkNow.noAgentsYet")}</span>
         {onBring && (
           <Button variant="ghost" onClick={onBring}>
-            Bring one in
+            {t("ui.widgets.atWorkNow.bringOneIn")}
           </Button>
         )}
       </div>
@@ -72,13 +97,15 @@ export function HomeAtWork<T extends WidgetRequest>({
     ({ requestId }) => requestId && requests.some(({ id }) => id === requestId),
   ).length;
   const working = agents.filter(({ state }) => state === "Working").length;
+  const quiet = agents.filter(({ state }) => state === "Quiet").length;
+  const failed = agents.filter(({ state }) => state === "Failed").length;
+  const idle = agents.filter(({ state }) => state === "Idle").length;
   const tallies = [
-    waiting ? `${String(waiting)} to answer` : "",
-    working ? `${String(working)} working` : "",
-    ...["Quiet", "Failed", "Idle"].flatMap((state) => {
-      const count = agents.filter((item) => item.state === state).length;
-      return count ? [`${String(count)} ${state.toLowerCase()}`] : [];
-    }),
+    waiting ? t("ui.widgets.atWorkNow.tallyToAnswer", { count: waiting }) : "",
+    working ? t("ui.widgets.atWorkNow.tallyWorking", { count: working }) : "",
+    quiet ? t("ui.widgets.atWorkNow.tallyQuiet", { count: quiet }) : "",
+    failed ? t("ui.widgets.atWorkNow.tallyFailed", { count: failed }) : "",
+    idle ? t("ui.widgets.atWorkNow.tallyIdle", { count: idle }) : "",
   ].filter(Boolean);
   return (
     <>
@@ -112,7 +139,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                   tone: widgetTint[item.tint],
                 }}
                 status={{
-                  label: state,
+                  label: agentStateLabel(t, state),
                   tone:
                     state === "Waiting"
                       ? "waiting"
@@ -125,7 +152,10 @@ export function HomeAtWork<T extends WidgetRequest>({
                     <span className={css.agentWork}>
                       {update && (
                         <span className={css.agentQuote} dir="auto">
-                          “<bdi>{update}</bdi>”
+                          {t.rich("ui.widgets.atWorkNow.quoted", {
+                            text: update,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                         </span>
                       )}
                       {taskName && (

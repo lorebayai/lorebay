@@ -34,6 +34,7 @@ const changeSpaceSchema = z
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: z.enum(["contributor", "viewer"]).optional(),
+    expected_name: z.string().optional(),
     ...spaceAccessPatch,
     idempotencyKey: z.uuidv7(),
   })
