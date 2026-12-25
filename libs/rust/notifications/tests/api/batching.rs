@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 use std::slice::from_ref;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -7,16 +9,20 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Category, Choice, DeliveryIntent, EmailClass, EmailPace, EmailRule, EmailSettings,
-    NotificationClass, NotificationConsumer, NotificationType, TypeRegistry, list_deliveries,
-    set_notification_preference,
+    Category, Choice, CurrentNotification, DeliveryIntent, DeliveryState, EmailClass, EmailPace,
+    EmailRule, EmailSettings, NotificationClass, NotificationConsumer, NotificationFacts,
+    NotificationType, TypeRegistry, list_deliveries, set_notification_preference,
 };
 use uuid::Uuid;
 
-use super::delivery::{declaration, email_consumer, email_pipeline};
-use super::helpers::{TestClock, append_positioned, seed_directory, with_database};
-use super::pipeline::{commit_part, fan_out};
+use super::delivery::{TEST_ADDRESS, declaration, delivery_when, email_consumer, email_pipeline};
+use super::helpers::{
+    CapturingNotifier, TestClock, append_positioned, run_worker, seed_directory, with_database,
+    worker_settings,
+};
+use super::pipeline::{Directory, commit_part, fan_out};
 use super::retention::sweep_ages;
+use super::unsubscribe::keys;
 
 pub(super) const ASKED: &str = "test.asked";
 
@@ -116,6 +122,53 @@ async fn third_ask_becomes_summary_when_two_single_emails_are_allowed() -> Resul
 }
 
 #[tokio::test]
+async fn summary_is_sent_when_first_ask_is_older_than_keep_trying_for() -> Result<()> {
+    with_database(async |db| {
+        let start = past_window_start()?;
+        let (template, mut directory) = fan_out(1)?;
+        let (account, agent) = (Uuid::from_u128(1), Uuid::now_v7());
+        let tenant = template.tenant_id.context("missing org")?;
+        make_summary_mailable(&mut directory, (account, agent, tenant))?;
+        seed_directory(db, template.tenant_id, &directory).await?;
+        let clock = Arc::new(TestClock::new(start));
+        let mut settings = email_pipeline(
+            directory.clone(),
+            Arc::new(InProcessLiveBus::default()),
+            clock.clone(),
+            vec![EmailClass::Activity],
+        );
+        let minute = Duration::from_secs(60);
+        settings.emails = EmailSettings::builder().keep_trying_for(minute).build();
+        let types = Arc::new(TypeRegistry::new(vec![batch_declaration()])?);
+        let producer = NotificationConsumer::new(types, settings);
+        let singles = (0..5)
+            .map(|_| asked(&template, agent, start))
+            .collect::<Result<Vec<_>>>()?;
+        project(&db.database, &producer, &singles).await?;
+        let later = start + TimeDelta::minutes(2);
+        clock.set(later);
+        project(&db.database, &producer, &[asked(&template, agent, later)?]).await?;
+
+        let notifier = Arc::new(CapturingNotifier::default());
+        let worker = worker_settings(directory, clock, notifier, Some(keys()?))?;
+        let registry = TypeRegistry::new(vec![batch_declaration()])?;
+        let jobs = run_worker(db, registry, worker).await?;
+        let summary = delivery_when(db, account, |row| {
+            row.purpose == "batched" && row.state != DeliveryState::Pending
+        })
+        .await;
+        jobs.stop().await;
+        let summary = summary?;
+        assert_eq!(
+            (summary.state, summary.reason.as_deref()),
+            (DeliveryState::Sent, None)
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn batching_admits_late_events_without_reopening_swept_window() -> Result<()> {
     with_database(async |db| {
         let start = past_window_start()?;
@@ -159,6 +212,24 @@ async fn batching_admits_late_events_without_reopening_swept_window() -> Result<
         Ok(())
     })
     .await
+}
+
+fn make_summary_mailable(
+    directory: &mut Directory,
+    (account, agent, tenant): (Uuid, Uuid, Uuid),
+) -> Result<()> {
+    directory.addresses.insert(account, TEST_ADDRESS.into());
+    directory
+        .zones
+        .write()
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .insert(account, "UTC".into());
+    let names = BTreeMap::from([(agent, "Harbor".into()), (tenant, "Acme".into())]);
+    let facts = NotificationFacts::builder().names(names).build();
+    directory
+        .summaries
+        .insert((account, agent), CurrentNotification::Ready(facts));
+    Ok(())
 }
 
 fn assert_summary(rows: &[DeliveryIntent], start: DateTime<Utc>) -> Result<()> {

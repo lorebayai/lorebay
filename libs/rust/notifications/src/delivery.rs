@@ -143,8 +143,9 @@ impl PendingIntent<'_> {
             EmailClass::Activity => STANDARD_LANE,
         };
         let due = self.due_at.fixed_offset();
-        let deadline = slot_at.unwrap_or(self.due_at) + give_up_after;
         let kept_until = slot_at.map_or(self.due_at + EVENT_KEEP, |slot| slot + SLOT_KEEP);
+        // A summary is due after its slot, and no email is tried past its deletion.
+        let deadline = (self.due_at + give_up_after).min(kept_until);
         let now = now.fixed_offset();
         ActiveModel {
             id: Set(Uuid::now_v7()),
