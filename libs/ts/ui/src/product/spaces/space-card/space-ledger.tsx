@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Card } from "../../../primitives/card";
 import { Skeleton } from "../../../primitives/skeleton";
 import type { ReactNode } from "react";
@@ -30,11 +31,12 @@ import {
 import css from "./space-ledger.module.css";
 
 function LedgerHeadings({ showGoals }: { showGoals: boolean }) {
+  const t = useTranslations();
   return (
     <div className={css.headings} aria-hidden="true">
-      <span>Space</span>
-      <span>{showGoals && "Goal health"}</span>
-      <span>People and agents</span>
+      <span>{t("ui.spaces.ledger.space")}</span>
+      <span>{showGoals && t("ui.spaces.ledger.goalHealth")}</span>
+      <span>{t("ui.spaces.ledger.peopleAndAgents")}</span>
     </div>
   );
 }
