@@ -47,7 +47,7 @@ use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
     REQUEST_WITHDRAWN,
 };
-use crate::operation::object_refs;
+use crate::operation::{boxed, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentDepartureNoticeRepository, KnowledgeRepository, MemberRepository,
@@ -679,7 +679,7 @@ pub(super) async fn settle_or_take_back(
         return Ok(None);
     };
     Ok(Some(
-        settle_or_take_back_hold(write, row, now, action, hold).await?,
+        boxed(|| settle_or_take_back_hold(write, row, now, action, hold)).await?,
     ))
 }
 
@@ -773,7 +773,7 @@ pub(super) async fn settle_held_voids(
     holds.retain(|_, hold| hold.kind == "not_me");
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         let action = action_for(row, &hold);
-        let hold = settle_or_take_back_hold(write, row, now, action, hold).await?;
+        let hold = boxed(|| settle_or_take_back_hold(write, row, now, action, hold)).await?;
         settled |= hold.state == "settled";
     }
     Ok(settled)
@@ -855,7 +855,7 @@ async fn take_back_task_request_holds(
         .await?;
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         if let Some(now) = time_of(row) {
-            settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+            boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold)).await?;
         }
     }
     Ok(())
@@ -1253,7 +1253,7 @@ async fn decide(
     }
     let call = (operation, &mut input);
     let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
-    let repeated = check_state(write, caller, &row, operation, &input).await?;
+    let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
