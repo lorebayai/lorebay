@@ -499,9 +499,79 @@ const requestDetailResolution = z.object({
   not_me: z.unknown().nullable(),
 });
 
+const stepUpOpener = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("cli") }),
+  z.object({ kind: z.literal("tool"), name: z.string() }),
+]);
+
+const stepUpDecision = requestDecision.extend({
+  fresh_sign_in: z.boolean(),
+});
+
+export const requestStepUp = z.object({
+  decisions: z.array(stepUpDecision),
+  opener: stepUpOpener.nullable(),
+});
+
+export type RequestStepUp = z.output<typeof requestStepUp>;
+
+const requestKnowledgeProposal = z.object({
+  id: z.string(),
+  action: z.enum(["create", "change", "delete"]),
+  status: z.enum([
+    "approved",
+    "dismissed",
+    "pending",
+    "rejected",
+    "resolved",
+    "stale",
+    "withdrawn",
+  ]),
+  target: requestTarget,
+  revision: z.number().int(),
+  hash: z.string(),
+  requested_by: z.string(),
+  requester_agent_id: z.string().nullable(),
+  requester_agent_name: z.string().nullable(),
+  reviser_agent_id: z.string().nullable(),
+  reviser_agent_name: z.string().nullable(),
+  revised_by: z.string().nullable(),
+  revised_at: time.nullable(),
+  outdated: z.boolean().nullable().optional(),
+  new_name: z.string().nullable(),
+  clear_name: z.boolean(),
+  new_path: z.string().nullable(),
+  new_summary: z.string().nullable(),
+  new_content: z.string().optional(),
+  rule_change: z.boolean(),
+  new_rule: z.boolean().nullable(),
+  base_version: z.number().int().nullable(),
+  rationale: z.string().nullable(),
+  base_name: z.string().nullable(),
+  base_name_explicit: z.boolean(),
+  base_path: z.string().nullable(),
+  decided_by: z.string().nullable(),
+  decided_at: time.nullable(),
+  approval_mark: z.string().optional(),
+  reject_reason: z.string().nullable(),
+  decline_reason: z
+    .enum(["duplicate", "not_needed", "not_true", "wrong_place"])
+    .nullable(),
+  decline_duplicate_of: z
+    .object({ id: z.string(), key: z.string(), path: z.string() })
+    .nullable(),
+  decisions: z.array(requestDecision),
+  created_at: time,
+});
+
+export type RequestKnowledgeProposal = z.output<
+  typeof requestKnowledgeProposal
+>;
+
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
+  short_link: z.string().nullable().default(null),
   status: z.enum([
     "approved",
     "pending",
@@ -530,6 +600,7 @@ export const requestDetail = z.object({
     .nullable(),
   resolution: requestDetailResolution.nullable(),
   decisions: z.array(requestDecision),
+  step_up: requestStepUp.optional(),
   space: z
     .object({ id: z.string(), slug: z.string().min(1), name: z.string() })
     .nullable(),
@@ -541,12 +612,7 @@ export const requestDetail = z.object({
   from_task_key: z.string().nullable(),
   decided_by: z.string().nullable(),
   decided_at: time.nullable(),
-  proposals: z.array(
-    z.looseObject({
-      action: z.string().optional(),
-      status: z.string().optional(),
-    }),
-  ),
+  proposals: z.array(requestKnowledgeProposal),
   assignments: z.array(requestAssignment),
 });
 
@@ -580,4 +646,26 @@ export const openPersonRequest = {
   input: z.object({ namespace: z.string(), request: id, opening: z.uuid() }),
   answer: z.unknown(),
   surface: "opened_signal",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createStepUp = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/step-ups",
+  input: z.object({
+    namespace: z.string().min(1),
+    request: z.string().min(1),
+    decision: z.literal("approve"),
+    proposal: z.string().min(1),
+    hash: z.string().min(1),
+    password: z.string().min(1).optional(),
+  }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    id: z.string(),
+    decision: z.string(),
+    request: z.string(),
+    expires_at: z.iso.datetime({ offset: true }),
+  }),
+  surface: "step_up",
+  caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

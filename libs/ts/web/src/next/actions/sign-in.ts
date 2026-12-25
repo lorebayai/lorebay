@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
+import { matchRoute, relativeWebPath } from "../../routes";
 import { readAccountDiscovery } from "../../server/discovery";
 import { takeFreshChallenge } from "../../server/fresh-challenge";
 import {
@@ -33,6 +34,29 @@ type Draft = {
   emailLink?: boolean;
 };
 export type SignInResult = AuthState<AuthFlow, Draft>;
+
+const requestLinkTokenPattern = /^[0-9a-hjkmnp-tv-z]{8}$/u;
+
+function requestLinkToken(
+  nextPath: string,
+  surfaces: ReadonlySet<string>,
+): string | undefined {
+  if (!isReleased("step_up", surfaces) || !isReleased("short_links", surfaces))
+    return undefined;
+  let pathname: string;
+  try {
+    pathname = relativeWebPath(
+      host.bases.web,
+      new URL(nextPath, host.bases.web).pathname,
+    );
+  } catch {
+    return undefined;
+  }
+  const match = matchRoute(pathname);
+  if (match?.id !== "request_link") return undefined;
+  const token = match.params.token;
+  return token && requestLinkTokenPattern.test(token) ? token : undefined;
+}
 
 export async function signInAction(
   next: string | undefined,
@@ -149,6 +173,8 @@ export async function signInAction(
     (discovery.capabilities.bot_check && !check.data.botCheck)
   )
     return { ok: false, code: "bot_check.failed", draft };
+  const surfaces = releasedSurfaces(discovery);
+  const requestLink = requestLinkToken(nextPath, surfaces);
   const result = await localAuthAction(
     () =>
       host.auth.signIn({
@@ -159,6 +185,7 @@ export async function signInAction(
         reauthenticate,
         ...(discovery.capabilities.bot_check &&
           check.data.botCheck && { botCheck: check.data.botCheck }),
+        ...(requestLink ? { requestLink } : {}),
       }),
     { device: true, receipt: { route: "sign_in", next } },
   );

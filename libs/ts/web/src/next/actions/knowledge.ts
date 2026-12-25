@@ -16,7 +16,6 @@ import {
   removeKnowledge,
   restoreKnowledge,
   writeKnowledge,
-  type KnowledgeDeclineReason,
   type KnowledgeWriteResult,
 } from "../../api/knowledge";
 import { isReleased } from "../../capabilities";
@@ -25,6 +24,7 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { resolveKnowledgeDecline } from "../../server/knowledge-decline";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
@@ -128,16 +128,6 @@ export type KnowledgeProposalOutcome =
   | { kind: "done" }
   | { kind: "waiting"; waitingOn: string; requestId: string; detail: string };
 
-const declineReasonMap: Record<
-  "duplicate" | "untrue" | "place" | "unneeded",
-  KnowledgeDeclineReason
-> = {
-  duplicate: "duplicate",
-  untrue: "not_true",
-  place: "wrong_place",
-  unneeded: "not_needed",
-};
-
 function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
   if ("requests" in written) {
     return {
@@ -228,15 +218,6 @@ async function readConflict(
 
 const isVersionConflict = (error: unknown): error is WebApiError =>
   error instanceof WebApiError && error.code === "knowledge.version_changed";
-
-function invalidDuplicate(): never {
-  throw new WebApiError(
-    422,
-    "validation.failed",
-    "problem",
-    "Enter another entry’s key or path in this space.",
-  );
-}
 
 export async function writeEntryAction(input: z.input<typeof writeSchema>) {
   return runWritableAction(
@@ -457,27 +438,12 @@ export async function declineProposalAction(
       selectedId,
       text,
     }): Promise<KnowledgeProposalOutcome> => {
-      const reason =
-        selectedId && selectedId in declineReasonMap
-          ? declineReasonMap[selectedId as keyof typeof declineReasonMap]
-          : undefined;
-      let duplicate_of: string | undefined;
-      if (reason === "duplicate") {
-        const ref = text?.trim() ?? "";
-        if (!ref) invalidDuplicate();
-        try {
-          duplicate_of = (
-            await call(readKnowledge, { namespace, space, entry: ref })
-          ).id;
-        } catch (error) {
-          if (
-            error instanceof WebApiError &&
-            error.code === "not_found.generic"
-          )
-            invalidDuplicate();
-          throw error;
-        }
-      }
+      const decline = await resolveKnowledgeDecline({
+        namespace,
+        space,
+        selectedId,
+        text,
+      });
       await call(
         declineKnowledge,
         {
@@ -485,10 +451,7 @@ export async function declineProposalAction(
           space,
           proposal,
           hash,
-          reason,
-          duplicate_of,
-          text:
-            reason !== "duplicate" && text?.trim() ? text.trim() : undefined,
+          ...decline,
         },
         { idempotencyKey },
       );
