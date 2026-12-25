@@ -2,6 +2,7 @@
 
 import { ChevronRight, Inbox, Search, Users } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { matchesFoldedText } from "../../../format/search-text";
 import { Icon } from "../../../icon";
 import { Card } from "../../../primitives/card";
 import { Input } from "../../../primitives/input";
@@ -144,12 +145,11 @@ function Roster(props: MemberRosterProps) {
     };
   }, [props]);
 
-  const query = search.trim().toLowerCase();
   const shown = table
     ? members.filter(
         ({ name, email }) =>
-          name.toLowerCase().includes(query) ||
-          email?.toLowerCase().includes(query),
+          matchesFoldedText(name, search) ||
+          (email !== undefined && matchesFoldedText(email, search)),
       )
     : members.slice(0, 4);
 
@@ -498,7 +498,7 @@ function Roster(props: MemberRosterProps) {
                 ) : (
                   <div className={styles.noMatch}>
                     <p role="status">
-                      {query ? (
+                      {search.trim() ? (
                         <>
                           No one called “{search.trim()}” in {organization}
                         </>
@@ -506,7 +506,7 @@ function Roster(props: MemberRosterProps) {
                         `No members in ${organization}`
                       )}
                     </p>
-                    {query && (
+                    {search.trim() && (
                       <Link
                         render={<button type="button" />}
                         className={styles.clearSearch}

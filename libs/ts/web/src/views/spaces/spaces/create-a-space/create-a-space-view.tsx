@@ -12,6 +12,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { routePath } from "../../../../routes";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import { slugFromName } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
@@ -28,6 +29,7 @@ import {
 import {
   Fragment,
   useId,
+  useRef,
   useState,
   type ReactNode,
   type SubmitEvent,
@@ -35,7 +37,7 @@ import {
 } from "react";
 import {
   isValidSpaceSlug,
-  spaceSlugMaxLength,
+  suggestSpaceSlug,
   validateSpaceSlug,
 } from "../../space-address";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
@@ -57,7 +59,12 @@ export interface CreateASpaceViewProps {
   personal?: boolean;
   showVisibility?: boolean;
   pending?: boolean;
-  refusal?: { draft: SpaceDraft; field?: "name" | "slug"; message: string };
+  refusal?: {
+    draft: SpaceDraft;
+    field?: "name" | "slug";
+    message: string;
+    suggestion?: string;
+  };
   takenSlugs: ReadonlySet<string>;
   initialName?: string;
   initialAddress?: string;
@@ -92,22 +99,17 @@ export function CreateASpaceView({
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const form = useId();
+  const addressInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialName);
   const [edited, setEdited] = useState(initialAddress);
   const [visibility, setVisibility] =
     useState<SpaceDraft["visibility"]>("Open");
   const [attempted, setAttempted] = useState(initialAddress !== undefined);
+  const fallbackSlug = takenSlugs.has("space")
+    ? suggestSpaceSlug("space", takenSlugs)
+    : "space";
   const slug =
-    edited ??
-    name
-      .trim()
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/\p{Mark}/gu, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, spaceSlugMaxLength)
-      .replace(/-+$/u, "");
+    edited ?? (name.trim() ? (slugFromName(name) ?? fallbackSlug) : "");
   const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
@@ -245,7 +247,7 @@ export function CreateASpaceView({
             <FieldLabel className={css.label}>
               {t("web.spaces.createSpace.addressLabel")}
             </FieldLabel>
-            <Input value={slug} onValueChange={setEdited} />
+            <Input ref={addressInput} value={slug} onValueChange={setEdited} />
             {addressMessage && (
               <FieldError>
                 {addressMessage
@@ -260,6 +262,22 @@ export function CreateASpaceView({
                     ),
                   )}
               </FieldError>
+            )}
+            {shownRefusal?.field === "slug" && shownRefusal.suggestion && (
+              <Button
+                size="page-action"
+                variant="ghost"
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  setEdited(shownRefusal.suggestion);
+                  addressInput.current?.focus();
+                }}
+              >
+                {t.rich("web.spaces.address.trySuggestion", {
+                  value: () => <bdi>{shownRefusal.suggestion}</bdi>,
+                })}
+              </Button>
             )}
           </Field>
         )}

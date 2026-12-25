@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
 import { useContext, useState, type ReactNode } from "react";
@@ -166,6 +167,7 @@ export function AgentRegistryClient({
       ];
     }),
   );
+  const format = useFormats();
   const choices = registryPageChoices({
     counts: roster.counts,
     items: roster.items,
@@ -174,6 +176,7 @@ export function AgentRegistryClient({
     peopleById,
     spaces,
     query: shown,
+    compare: format.compare,
   });
   const filters: RegistryFilters = {
     ...(shown.sponsor ? { sponsor: shown.sponsor } : {}),

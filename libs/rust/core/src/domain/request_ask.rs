@@ -33,7 +33,7 @@ use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
+    PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
 };
 use crate::entity::{space, space_person_request, space_task};
 use crate::messages;
@@ -530,6 +530,32 @@ pub async fn resent_approval_words(
     read_approval_words(state, caller, request, Answering::Ask).await
 }
 
+/// Said of a Question that still waits: who it asks and whose words answer it.
+pub async fn question_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<String>, PersonRequestError> {
+    let details = &request.details;
+    let waits = details.kind == "question" && details.status == PersonRequestStatus::Pending;
+    let Some(asked) = details.waits_on.as_ref().filter(|_| waits) else {
+        return Ok(None);
+    };
+    let target = CallTarget::Object(TargetKind::Request, &details.id);
+    state
+        .run_read(caller, "get_request", target, async |handle| {
+            // A team bot's answer names no one.
+            let audience = state
+                .request_audience(handle.transaction(), caller)
+                .await
+                .map_err(audience_refusal)?;
+            let name = &asked.name;
+            Ok((audience != RequestAudience::SharedChannel)
+                .then(|| format!("This Question asks {name}; only {name}'s own words answer it.")))
+        })
+        .await
+}
+
 #[derive(Clone, Copy)]
 enum Answering {
     Ask,
@@ -755,19 +781,26 @@ async fn waiting_destination(
     .await
 }
 
+/// A team bot or an unattended run gets no sentence or address to repeat where others read them.
+pub(super) async fn answers_shared_channel(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<bool, PersonRequestError> {
+    let audience = write
+        .state()
+        .request_audience(write.transaction(), caller)
+        .await
+        .map_err(audience_refusal)?;
+    Ok(audience == RequestAudience::SharedChannel)
+}
+
 /// An ask's sentence and, when it waits for another person, the request's web address.
 async fn ask_words(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<(Option<String>, Option<String>), PersonRequestError> {
-    // A team bot gets no sentence or address to repeat where others read them.
-    let audience = write
-        .state()
-        .request_audience(write.transaction(), caller)
-        .await
-        .map_err(audience_refusal)?;
-    if audience == RequestAudience::SharedChannel {
+    if answers_shared_channel(write, caller).await? {
         return Ok((None, None));
     }
     let (waiting, address) = waiting_words(write, caller, row, RequestWordClass::Urgent)

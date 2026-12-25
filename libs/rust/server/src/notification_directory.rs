@@ -7,11 +7,11 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
-    AccountEmailState as AuthEmailState, LiveAccountStatus, account_email_states_in,
-    account_languages_in, account_time_zones_in, agent_names_in, deleting_accounts_in,
-    notification_accounts_in, notification_tenant_links_in, person_identities_in,
-    personal_namespaces_in, personal_tenants_in, previous_account_addresses_in,
-    read_notification_account_in, sign_in_names_in,
+    AccountEmailState as AuthEmailState, AccountStop as AuthStop, account_email_states_in,
+    account_languages_in, account_stops_in, account_time_zones_in, agent_names_in,
+    agent_sponsors_in, deleting_accounts_in, notification_accounts_in,
+    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
+    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
@@ -24,12 +24,12 @@ use lorebay_core::{
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification,
+    AccountEmailRead, AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
     EXPORT_READY_TYPE_KEY, EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts,
     NotificationReadKind, NotificationReader, NotificationSource, RecipientDirectory,
     RelayDecision, RenderedText, RequestFacts,
 };
-use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use url::Url;
 use uuid::Uuid;
@@ -140,10 +140,7 @@ impl ServerNotificationDirectory {
         }
         let export = |c: &NotificationCandidate| c.refs.record.as_ref().map(|record| record.id);
         let mut names = HashMap::new();
-        // A stopped account can't sign in to download, though its email state reads as active.
-        let status = read_notification_account_in(tx, r.account_id).await?;
-        if matches!(status, LiveAccountStatus::Active { .. })
-            && account_is_readable(tx, r).await?
+        if account_is_readable(tx, r).await?
             && let Some(caller) = self.reader_caller(tx, r).await?
         {
             let ids: Vec<_> = candidates.iter().filter_map(export).collect();
@@ -274,6 +271,19 @@ impl RecipientDirectory for ServerNotificationDirectory {
             Ok(got
                 .into_iter()
                 .map(|(k, v)| (k, from_auth_email(v)))
+                .collect())
+        })
+    }
+
+    fn account_stops<'a>(
+        &'a self,
+        a: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountStop>>> {
+        Box::pin(async move {
+            let stops = account_stops_in(self.db(), a).await?;
+            Ok(stops
+                .into_iter()
+                .map(|(id, stop)| (id, from_auth_stop(stop)))
                 .collect())
         })
     }
@@ -464,7 +474,56 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
         _ => None,
     });
     word_namespaces(conn, names).await?;
+    name_agent_sponsors(conn, cands, &mut out).await?;
     Ok(out)
+}
+
+/// Adds the person of each update's agent, unless that person was erased. A request already
+/// words its agent with the person.
+async fn name_agent_sponsors<C: ConnectionTrait + Sync>(
+    conn: &C,
+    cands: &[NotificationCandidate],
+    out: &mut HashMap<Uuid, CurrentNotification>,
+) -> Result<()> {
+    let agents: Vec<(Uuid, Uuid)> = cands
+        .iter()
+        .filter(|c| !matches!(c.kind, NotificationReadKind::Request))
+        .filter(|c| matches!(out.get(&c.id), Some(CurrentNotification::Ready(_))))
+        .filter_map(|c| Some((c.id, c.agent_id?)))
+        .collect();
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = agents.iter().map(|&(_, agent)| agent).collect();
+    let sponsors = agent_sponsors_in(conn, &ids).await?;
+    let people = present_people(conn, sponsors.values().copied()).await?;
+    let names = notification_names_in(conn, &people).await?;
+    for (candidate, agent) in agents {
+        if let Some(CurrentNotification::Ready(facts)) = out.get_mut(&candidate) {
+            facts.agent_sponsor = sponsors
+                .get(&agent)
+                .and_then(|person| Some((*person, names.get(person)?.clone())));
+        }
+    }
+    Ok(())
+}
+
+/// The people whose names may still be read: all but the erased.
+async fn present_people<C: ConnectionTrait + Sync>(
+    conn: &C,
+    people: impl Iterator<Item = Uuid>,
+) -> Result<Vec<Uuid>> {
+    let mut people: BTreeSet<_> = people.collect();
+    let scopes: Vec<_> = people
+        .iter()
+        .map(|&id| Scope::builder().kind(ScopeKind::Record).id(id).build())
+        .collect();
+    for tombstone in covering_tombstones(conn, &scopes).await? {
+        if tombstone.cause != ErasureCause::Deletion {
+            people.remove(&tombstone.scope.id);
+        }
+    }
+    Ok(people.into_iter().collect())
 }
 
 async fn relaying_request_spaces(
@@ -779,6 +838,13 @@ fn from_auth_email(state: AuthEmailState) -> AccountEmailState {
         AuthEmailState::Verified { address } => AccountEmailState::Verified {
             address: address.expose().clone(),
         },
+    }
+}
+
+fn from_auth_stop(stop: AuthStop) -> AccountStop {
+    match stop {
+        AuthStop::Restarted { at } => AccountStop::Restarted { at },
+        AuthStop::Stopped => AccountStop::Stopped,
     }
 }
 

@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { matchesFoldedText } from "../../format/search-text";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import styles from "./select.module.css";
@@ -36,9 +37,18 @@ export type SelectProps<T = string> = UiSelectProps<T>;
 
 const SelectMotion = createContext<"instant" | "fade" | undefined>(undefined);
 
+const matchFoldedLabel = (
+  item: { label: string; keywords?: readonly string[] },
+  query: string,
+) =>
+  matchesFoldedText(item.label, query) ||
+  (item.keywords?.some((keyword) => matchesFoldedText(keyword, query)) ??
+    false);
+
 export function Select<T = string>({
   presentation = "auto",
   loop = true,
+  filter,
   onOpenChange,
   onOpenChangeComplete,
   ...props
@@ -51,6 +61,7 @@ export function Select<T = string>({
         {...props}
         presentation={presentation}
         loop={loop}
+        filter={filter ?? matchFoldedLabel}
         onOpenChange={(open, details) => {
           onOpenChange?.(open, details);
           if (details.canceled) return;

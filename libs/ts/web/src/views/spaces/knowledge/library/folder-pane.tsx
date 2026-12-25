@@ -1,3 +1,4 @@
+import { useFormats } from "@lorebay/ui/format";
 import { coverColors } from "@lorebay/ui/cover";
 import type { ReactNode } from "react";
 import { filled } from "../../../../slots";
@@ -13,7 +14,8 @@ export function ReadMost({
   hue: Folder["hue"];
   onEntry: (id: string) => void;
 }) {
-  const top = mostRead(entries);
+  const format = useFormats();
+  const top = mostRead(entries, format.compare);
   const max = top[0]?.count;
   if (!max) return null;
   return (

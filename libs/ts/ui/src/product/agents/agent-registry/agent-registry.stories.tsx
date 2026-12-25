@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { matchesFoldedText } from "../../../format/search-text";
 import { Bot } from "lucide-react";
 import { useRef, useState } from "react";
 import { within } from "storybook/test";
@@ -127,7 +128,7 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
   );
   const visible = agents.filter(
     (agent) =>
-      agent.name.toLowerCase().includes(query.trim().toLowerCase()) &&
+      matchesFoldedText(agent.name, query) &&
       (!filterValues.Sponsor || agent.sponsor === filterValues.Sponsor) &&
       (!filterValues.Vendor || agent.vendor === filterValues.Vendor) &&
       (!filterValues.Space ||

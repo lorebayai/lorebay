@@ -1,4 +1,6 @@
-export const spaceSlugMaxLength = 63;
+import { maxSlugLength } from "@lorebay/ui/format";
+
+export const spaceSlugMaxLength = maxSlugLength;
 
 const validSpaceSlugPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 

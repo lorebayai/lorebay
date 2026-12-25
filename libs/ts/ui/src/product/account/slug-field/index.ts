@@ -1,4 +1,5 @@
-export { SlugField, slugFromName, slugShape } from "./slug-field";
+export { slugFromName } from "../../../format/search-text";
+export { SlugField, slugShape } from "./slug-field";
 export type {
   SlugAvailability,
   SlugFieldProps,

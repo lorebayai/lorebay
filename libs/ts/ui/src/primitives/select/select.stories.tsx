@@ -1,3 +1,4 @@
+import { foldLetters } from "../../format/search-text";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Wrench } from "lucide-react";
 import { useState } from "react";
@@ -106,11 +107,7 @@ const timeZones = [
 ] as const;
 
 function foldSearch(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .replaceAll("−", "-")
-    .toLowerCase();
+  return foldLetters(value).replaceAll("−", "-");
 }
 
 function TimeZoneSelect({ worst = false }: { worst?: boolean }) {
