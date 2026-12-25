@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -7,6 +8,7 @@ import {
 } from "@ui-sdk/react/collapsible";
 import { ChevronRight, Link as LinkIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId } from "react";
+import type { Translate } from "../../../../messages";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
@@ -40,13 +42,19 @@ export type CheckRowKind =
       inPlaceOf?: { name: string; reason: string };
     };
 
-function deciderWords({
-  decider,
-  inPlaceOf,
-}: Extract<CheckRowKind, { type: "judgment" }>) {
+function deciderWords(
+  t: Translate,
+  { decider, inPlaceOf }: Extract<CheckRowKind, { type: "judgment" }>,
+) {
+  const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return inPlaceOf
-    ? `${decider} decides in ${inPlaceOf.name}'s place · ${inPlaceOf.reason}`
-    : `${decider} decides`;
+    ? t.rich("ui.goals.checkRow.deciderInPlace", {
+        decider,
+        name: inPlaceOf.name,
+        reason: inPlaceOf.reason,
+        v: bdi,
+      })
+    : t.rich("ui.goals.checkRow.decider", { decider, v: bdi });
 }
 
 export type CheckRowProps = Omit<
@@ -90,10 +98,11 @@ export function CheckRow({
   viewerNote,
   onCheck,
   checkButtonRef,
-  checkLabel = "Check this",
+  checkLabel,
   findingForm,
   ...props
 }: CheckRowProps) {
+  const t = useTranslations();
   const statusId = useId();
   const wordingId = useId();
   const formId = useId();
@@ -114,13 +123,19 @@ export function CheckRow({
             <Icon icon={ChevronRight} className={styles.chevron} />
           </span>
           <span className={styles.metadata}>
-            {demoCopy && <span className={styles.tag}>Demo copy</span>}
+            {demoCopy && (
+              <span className={styles.tag}>
+                {t("ui.goals.checkRow.demoCopy")}
+              </span>
+            )}
             {kind?.type === "target" && (
-              <span className={styles.tag}>Target</span>
+              <span className={styles.tag}>
+                {t("ui.goals.checkRow.target")}
+              </span>
             )}
             {kind?.type === "judgment" && (
               <>
-                <span className={styles.decider}>{deciderWords(kind)}</span>
+                <span className={styles.decider}>{deciderWords(t, kind)}</span>
                 {metadata && " · "}
               </>
             )}
@@ -161,7 +176,7 @@ export function CheckRow({
                 aria-controls={findingForm ? formId : undefined}
                 onClick={onCheck}
               >
-                {checkLabel}
+                {checkLabel ?? t("ui.goals.checkRow.checkThis")}
               </Button>
             )
           )}
@@ -174,7 +189,10 @@ export function CheckRow({
         <CollapsiblePanel className={styles.panel} keepMounted>
           <div className={styles.details}>
             <p className={styles.proof}>
-              <strong>Proof to look for:</strong> {proof}
+              {t.rich("ui.goals.checkRow.proof", {
+                proof,
+                strong: (chunks) => <strong>{chunks}</strong>,
+              })}
             </p>
             {finding?.kind === "agent" ? (
               <AgentQuote
@@ -185,7 +203,7 @@ export function CheckRow({
               />
             ) : (
               <div className={styles.well}>
-                <p>{finding?.text ?? "No finding yet."}</p>
+                <p>{finding?.text ?? t("ui.goals.checkRow.noFinding")}</p>
                 {evidence && (
                   <Link className={styles.evidence} href={evidence.href}>
                     <Icon icon={LinkIcon} className={styles.evidenceMark} />

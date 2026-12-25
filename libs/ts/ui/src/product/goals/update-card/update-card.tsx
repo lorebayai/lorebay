@@ -82,17 +82,20 @@ function UpdateHistory({
   history: readonly UpdateRecord[];
   nextDue?: UpdateDate;
 }) {
+  const t = useTranslations();
   return (
     <div className={styles.history}>
       {nextDue && (
         <div className={styles.record}>
           <DateText date={nextDue} className={styles.recordDate} />
-          <span className={styles.dueLabel}>Next due</span>
+          <span className={styles.dueLabel}>
+            {t("ui.goals.updateCard.nextDue")}
+          </span>
         </div>
       )}
       {history.length > 0 && (
         <ol
-          aria-label="Update history"
+          aria-label={t("ui.goals.updateCard.historyLabel")}
           className={cx(styles.records, nextDue && styles.afterDue)}
           role="list"
         >
@@ -162,10 +165,13 @@ export function UpdateCard(props: UpdateCardProps) {
       >
         <GoalName goal={goal} />
         <div className={styles.slot}>
-          <strong>No update yet</strong>
+          <strong>{t("ui.goals.updateCard.noUpdateYet")}</strong>
           <p className={styles.slotDetail}>
-            First update due <DateText date={due} className={styles.date} />{" "}
-            from {author}
+            {t.rich("ui.goals.updateCard.firstUpdateDue", {
+              author,
+              date: () => <DateText date={due} className={styles.date} />,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
         </div>
       </Card>
@@ -195,12 +201,16 @@ export function UpdateCard(props: UpdateCardProps) {
         <p className={styles.missing}>
           <Icon icon={Clock} className={styles.clock} />
           <span>
-            <strong>Update missing</strong> · due <DateText date={due} /> from{" "}
-            {author}
+            {t.rich("ui.goals.updateCard.updateMissing", {
+              author,
+              date: () => <DateText date={due} />,
+              strong: (chunks) => <strong>{chunks}</strong>,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
         </p>
         <p className={styles.secondary}>
-          The state above comes from the checks alone.
+          {t("ui.goals.updateCard.checksAlone")}
         </p>
       </Card>
     );
@@ -236,8 +246,12 @@ export function UpdateCard(props: UpdateCardProps) {
         <StatusLabel object="goal" state={derivedState} />
         {disagreement ? (
           <span className={styles.report}>
-            {update.author} says {reported?.label.toLowerCase()} ·{" "}
-            <UpdateAge update={update} />
+            {t.rich("ui.goals.updateCard.authorSays", {
+              author: update.author,
+              state: reported?.label.toLowerCase() ?? "",
+              v: (chunks) => <bdi>{chunks}</bdi>,
+              age: () => <UpdateAge update={update} />,
+            })}
           </span>
         ) : (
           <>
@@ -252,10 +266,16 @@ export function UpdateCard(props: UpdateCardProps) {
       {quote ?? (
         <figure className={styles.quote}>
           <figcaption className={styles.meta}>
-            {update.author}'s update
+            {t.rich("ui.goals.updateCard.authorsUpdate", {
+              author: update.author,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </figcaption>
           <blockquote className={styles.words}>
-            “<bdi>{update.text}</bdi>”
+            {t.rich("ui.goals.updateCard.quote", {
+              text: update.text,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </blockquote>
         </figure>
       )}
@@ -263,7 +283,9 @@ export function UpdateCard(props: UpdateCardProps) {
       <p className={styles.next}>
         <Icon icon={Clock} className={styles.clock} />
         <span>
-          next due <DateText date={nextDue} className={styles.date} />
+          {t.rich("ui.goals.updateCard.nextDueLine", {
+            date: () => <DateText date={nextDue} className={styles.date} />,
+          })}
         </span>
       </p>
       {history && history.length > 0 && (

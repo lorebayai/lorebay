@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
@@ -71,6 +72,7 @@ function Chapter({
   copyFallback?: ReactNode;
   initialChapterRef?: Ref<HTMLButtonElement>;
 }) {
+  const t = useTranslations();
   const id = useId();
   return (
     <article className={css.chapter} aria-labelledby={id}>
@@ -110,7 +112,7 @@ function Chapter({
 
       <div className={css.events} id={id + "-events"} hidden={!selected}>
         <div className={css.eventHeader}>
-          <h3>Key events</h3>
+          <h3>{t("ui.goals.goalHistory.keyEvents")}</h3>
           <Button
             size="page-action"
             variant="ghost"
@@ -118,7 +120,7 @@ function Chapter({
               onCopy(chapter.href);
             }}
           >
-            Copy link
+            {t("ui.goals.goalHistory.copyLink")}
           </Button>
         </div>
         {copyFallback && <div className={css.copyFallback}>{copyFallback}</div>}
@@ -159,6 +161,7 @@ export type GoalHistoryListProps = {
 };
 
 export function GoalHistoryList(props: GoalHistoryListProps) {
+  const t = useTranslations();
   const historyId = useId();
   const chapter = (item: GoalHistoryChapter) => (
     <Chapter
@@ -174,7 +177,7 @@ export function GoalHistoryList(props: GoalHistoryListProps) {
   return (
     <section aria-labelledby={historyId} className={css.history}>
       <div className={css.historyHeader}>
-        <h2 id={historyId}>History</h2>
+        <h2 id={historyId}>{t("ui.goals.goalHistory.heading")}</h2>
         <span>{props.count}</span>
       </div>
       <Card className={css.chapters}>

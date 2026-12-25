@@ -9,6 +9,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { CircleCheck, CircleX, RotateCcw } from "lucide-react";
 import { Fragment, useState } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   Tooltip,
@@ -19,17 +20,33 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./check-pips.module.css";
 
-const stateLabels = {
-  passed: "Passed",
-  says: "Claimed pass",
-  failed: "Failed",
-  unchecked: "Not checked",
-  cleared: "Cleared",
-  frozen: "Frozen",
-  proposed: "Proposed",
-};
+export type CheckPipState =
+  | "passed"
+  | "says"
+  | "failed"
+  | "unchecked"
+  | "cleared"
+  | "frozen"
+  | "proposed";
 
-export type CheckPipState = keyof typeof stateLabels;
+function checkPipStateLabel(t: Translate, state: CheckPipState): string {
+  switch (state) {
+    case "passed":
+      return t("ui.goals.checkPipWords.passed");
+    case "says":
+      return t("ui.goals.checkPipWords.claimedPass");
+    case "failed":
+      return t("ui.goals.checkPipWords.failed");
+    case "unchecked":
+      return t("ui.goals.checkPipWords.notChecked");
+    case "cleared":
+      return t("ui.goals.checkPipWords.cleared");
+    case "frozen":
+      return t("ui.goals.checkPipWords.frozen");
+    case "proposed":
+      return t("ui.goals.checkPip.proposed");
+  }
+}
 
 export interface CheckPipItem {
   key: string;
@@ -96,6 +113,7 @@ export function CheckPip({
   render,
   ...props
 }: CheckPipProps) {
+  const t = useTranslations();
   const glyph = stateIcons[state];
   return renderElement(
     "span",
@@ -105,7 +123,7 @@ export function CheckPip({
         "data-state": state,
         "data-size": size,
         role: "img",
-        "aria-label": stateLabels[state],
+        "aria-label": checkPipStateLabel(t, state),
         children: glyph ? (
           <Icon icon={glyph} className={styles.icon} />
         ) : (
@@ -136,13 +154,17 @@ export function CheckPips({
   ...props
 }: CheckPipsProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
   const passed = checks.filter((check) => check.state === "passed").length;
   const claims = checks.filter((check) => check.state === "says");
   const failures = checks.filter((check) => check.state === "failed");
-  const tally = `${String(passed)} of ${String(checks.length)}`;
-  const reporter = agent || claims[0]?.by || "The agent";
-  const label = `${name} checks`;
+  const tally = t("ui.goals.checkPips.tally", {
+    passed: formats.number(passed),
+    total: formats.number(checks.length),
+  });
+  const reporter = agent || claims[0]?.by || "";
+  const label = t("ui.goals.checkPips.groupLabel", { name });
 
   const content = (
     <>
@@ -156,7 +178,11 @@ export function CheckPips({
                   ? "end"
                   : "center";
             const status = checkPipWords(t, check);
-            const accessibleName = `${check.key} ${check.text}: ${status}`;
+            const accessibleName = t("ui.goals.checkPips.segmentLabel", {
+              key: check.key,
+              text: check.text,
+              status,
+            });
             return (
               <Tooltip key={check.key} delay={0} closeOnPress={false}>
                 <TooltipTrigger
@@ -183,19 +209,35 @@ export function CheckPips({
         </span>
       </div>
       <p className={styles.words} dir="auto">
-        <strong>{tally}</strong> checked
-        {claims.length > 0 &&
-          ` · ${reporter} says ${String(claims.length)} more ${claims.length === 1 ? "passes" : "pass"}`}
+        {t.rich("ui.goals.checkPips.checked", {
+          passed: formats.number(passed),
+          total: formats.number(checks.length),
+          strong: (chunks) => <strong>{chunks}</strong>,
+        })}
+        {claims.length > 0 && (
+          <>
+            {" · "}
+            {t.rich("ui.goals.checkPips.claims", {
+              number: claims.length,
+              count: formats.number(claims.length),
+              hasReporter: reporter ? "yes" : "no",
+              reporter,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </>
+        )}
         {failures.length > 0 && (
           <>
             {" · "}
-            {failures.map(({ key }, index) => (
-              <Fragment key={key}>
-                {index > 0 && ", "}
-                <span className={styles.key}>{key}</span>
-              </Fragment>
-            ))}
-            {" failed"}
+            {t.rich("ui.goals.checkPips.failed", {
+              keys: () =>
+                failures.map(({ key }, index) => (
+                  <Fragment key={key}>
+                    {index > 0 && t("ui.goals.checkPips.keySeparator")}
+                    <span className={styles.key}>{key}</span>
+                  </Fragment>
+                )),
+            })}
           </>
         )}
       </p>
@@ -302,6 +344,7 @@ export function CheckPipsLegend({
   render,
   ...props
 }: CheckPipsLegendProps) {
+  const t = useTranslations();
   return renderElement(
     "ul",
     mergeProps(
@@ -315,7 +358,7 @@ export function CheckPipsLegend({
               data-state={state}
               aria-hidden="true"
             />
-            {stateLabels[state]}
+            {checkPipStateLabel(t, state)}
           </li>
         )),
       },

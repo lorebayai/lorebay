@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -13,6 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { ReasonField } from "../../../patterns/reason-field";
 import { Button } from "../../../primitives/button";
@@ -135,10 +137,6 @@ function approvalFor(proposal: GoalProposal): ProposalApproval {
   };
 }
 
-function approvalLabel(version: number) {
-  return `Approve version ${String(version)}`;
-}
-
 function ProposalQuote({
   proposal,
   label,
@@ -164,7 +162,10 @@ function ProposalHeader({
   proposal: GoalProposal | ProposalRedline;
   state?: StatusState<"request">;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const redline = "words" in proposal;
+  const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return (
     <header className={styles.head}>
       <div className={styles.attribution}>
@@ -177,20 +178,37 @@ function ProposalHeader({
         />
       </div>
       <h3 className={styles.title} data-proposal-focus="title" tabIndex={-1}>
-        Change to {proposal.goal}
-        {redline && `, ${proposal.checkKey}`}
+        {redline
+          ? t.rich("ui.goals.proposalCard.changeTitleCheck", {
+              goal: proposal.goal,
+              checkKey: proposal.checkKey,
+              v: bdi,
+            })
+          : t.rich("ui.goals.proposalCard.changeTitle", {
+              goal: proposal.goal,
+              v: bdi,
+            })}
       </h3>
       <p className={styles.meta}>
-        Against version {proposal.baseVersion} ·{" "}
         {redline
-          ? `makes it ${proposal.impact}`
-          : `${proposal.space} · ${proposal.age}`}
+          ? t("ui.goals.proposalCard.metaRedline", {
+              version: formats.number(proposal.baseVersion),
+              impact: proposal.impact,
+            })
+          : t.rich("ui.goals.proposalCard.metaProposal", {
+              version: formats.number(proposal.baseVersion),
+              space: proposal.space,
+              age: proposal.age,
+              v: bdi,
+            })}
       </p>
     </header>
   );
 }
 
 function Sentence({ proposal, variant, actions }: SentenceProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const approval = approvalFor(proposal);
   const active =
     !actions ||
@@ -200,14 +218,20 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
     <Card className={styles.card} data-phone={variant === "phone" || undefined}>
       <ProposalHeader proposal={proposal} />
       <p className={styles.sentence}>
-        Move the deadline from <b>{proposal.change.deadline.before}</b> to{" "}
-        <b>{proposal.change.deadline.after}</b>, and add{" "}
-        <span className={styles.mono}>{proposal.change.check.key}</span> “
-        {proposal.change.check.text}”.
+        {t.rich("ui.goals.proposalCard.sentence", {
+          before: proposal.change.deadline.before,
+          after: proposal.change.deadline.after,
+          checkKey: proposal.change.check.key,
+          checkText: proposal.change.check.text,
+          b: (chunks) => <b>{chunks}</b>,
+          mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
+        })}
       </p>
       <ProposalQuote proposal={proposal} />
       <p className={styles.sentence}>
-        <b>{checkEffect(proposal.change.check.key, proposal.checks)}.</b>
+        <b>
+          {checkEffect(t, formats, proposal.change.check.key, proposal.checks)}.
+        </b>
       </p>
       <div className={styles.actions}>
         <span inert={!actions}>
@@ -221,7 +245,9 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
               })
             }
           >
-            {approvalLabel(approval.version)}
+            {t("ui.goals.proposalCard.approveVersion", {
+              version: formats.number(approval.version),
+            })}
           </Button>
         </span>
         {variant === "phone" && (
@@ -231,7 +257,7 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
               disabled={!active}
               onClick={actions?.onEdit}
             >
-              Edit, then approve
+              {t("ui.goals.proposalCard.editThenApprove")}
             </Button>
           </span>
         )}
@@ -241,7 +267,7 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
             disabled={!active}
             onClick={actions?.onDecline}
           >
-            Decline…
+            {t("ui.goals.proposalCard.declineEllipsis")}
           </Button>
         </span>
       </div>
@@ -250,6 +276,7 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
 }
 
 function Redline({ proposal }: { proposal: ProposalRedline }) {
+  const t = useTranslations();
   return (
     <Card className={styles.card}>
       <ProposalHeader proposal={proposal} />
@@ -257,12 +284,16 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
         {proposal.words.map(({ id, text, kind }) =>
           kind === "added" ? (
             <ins key={id}>
-              <VisuallyHidden>Added: </VisuallyHidden>
+              <VisuallyHidden>
+                {t("ui.goals.proposalCard.addedPrefix")}
+              </VisuallyHidden>
               {text}
             </ins>
           ) : kind === "removed" ? (
             <del key={id}>
-              <VisuallyHidden>Removed: </VisuallyHidden>
+              <VisuallyHidden>
+                {t("ui.goals.proposalCard.removedPrefix")}
+              </VisuallyHidden>
               {text}
             </del>
           ) : (
@@ -273,7 +304,10 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
       <ProposalQuote proposal={proposal} />
       <p className={styles.sentence}>{proposal.clears}.</p>
       <p className={styles.meta}>
-        {proposal.decider.trim().split(/\s+/u)[0]} decides
+        {t.rich("ui.goals.proposalCard.decider", {
+          decider: proposal.decider.trim().split(/\s+/u)[0] ?? "",
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </p>
     </Card>
   );
@@ -281,7 +315,7 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
 
 type FormProps = {
   proposal: GoalProposal;
-  label: string;
+  version: string;
   canDecide: boolean;
   onCancel: () => void;
 } & (
@@ -297,7 +331,8 @@ type FormProps = {
 );
 
 function ProposalForm(props: FormProps) {
-  const { proposal, label, canDecide, onCancel } = props;
+  const t = useTranslations();
+  const { proposal, version, canDecide, onCancel } = props;
   const [deadline, setDeadline] = useState(proposal.change.deadline.after);
   const [check, setCheck] = useState(proposal.change.check.text);
   const [reason, setReason] = useState("");
@@ -328,7 +363,7 @@ function ProposalForm(props: FormProps) {
       {edit ? (
         <div className={styles.editFields}>
           <Field name="deadline">
-            <FieldLabel>Deadline</FieldLabel>
+            <FieldLabel>{t("ui.goals.proposalCard.deadline")}</FieldLabel>
             <Input
               data-proposal-focus="editor"
               className={styles.mono}
@@ -345,9 +380,11 @@ function ProposalForm(props: FormProps) {
         <ReasonField
           className={styles.reason}
           variant="required"
-          label={`Why decline? ${proposal.agent.name} reads this.`}
+          label={t("ui.goals.proposalCard.whyDecline", {
+            agent: proposal.agent.name,
+          })}
           placeholder={props.placeholder}
-          hint="A reason is needed to decline."
+          hint={t("ui.goals.proposalCard.reasonNeeded")}
           options={[]}
           value={{ selectedId: null, text: reason }}
           onValueChange={({ text }) => {
@@ -361,10 +398,12 @@ function ProposalForm(props: FormProps) {
           variant={edit ? "primary" : "secondary"}
           disabled={!canSubmit}
         >
-          {edit ? `${label} with my edits` : "Decline with this reason"}
+          {edit
+            ? t("ui.goals.proposalCard.approveWithEdits", { version })
+            : t("ui.goals.proposalCard.declineWithReason")}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
-          Cancel
+          {t("ui.goals.proposalCard.cancel")}
         </Button>
       </div>
     </form>
@@ -389,6 +428,8 @@ function FieldTable({
   onDismiss,
   onDecision,
 }: FieldTableProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const [draft, setDraft] = useState<Draft>({ kind: initialView ?? "waiting" });
   const [gate, setGate] = useState({
     revision: proposal.revision,
@@ -411,7 +452,7 @@ function FieldTable({
     draft.decision.revision === proposal.revision &&
     draft.decision.baseVersion === proposal.baseVersion &&
     (outcome === undefined || outcome === "approved");
-  const label = approvalLabel(initial.version);
+  const nextVersion = formats.number(initial.version);
 
   if (
     gate.revision !== proposal.revision ||
@@ -451,7 +492,9 @@ function FieldTable({
     transition(
       { kind: "held", decision, deadline: Date.now() + holdMilliseconds },
       "undo",
-      `Approved version ${String(decision.version)}. Undo for 10 seconds.`,
+      t("ui.goals.proposalCard.heldAnnouncement", {
+        version: formats.number(decision.version),
+      }),
     );
   }
 
@@ -464,7 +507,7 @@ function FieldTable({
     transition(
       { kind: "approved", decision },
       undoFocused ? "result" : undefined,
-      "Approval recorded.",
+      t("ui.goals.proposalCard.recordedAnnouncement"),
     );
     onDecision(decision);
   });
@@ -534,19 +577,21 @@ function FieldTable({
         }
       : proposal.change;
 
+  const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   let content: ReactNode;
   if (mode === "no-change") {
     content = (
       <>
         <div className={styles.effect}>
           <p>
-            This change matches version {proposal.baseVersion}, so there is
-            nothing to approve.
+            {t("ui.goals.proposalCard.noChange", {
+              version: formats.number(proposal.baseVersion),
+            })}
           </p>
         </div>
         <div className={styles.actions}>
           <Button disabled={!onDismiss} onClick={onDismiss}>
-            Dismiss
+            {t("ui.goals.proposalCard.dismiss")}
           </Button>
         </div>
       </>
@@ -556,13 +601,16 @@ function FieldTable({
       <>
         <ProposalFieldTable change={proposal.change} />
         <p className={styles.result}>
-          {proposal.goal} is on version {activeGoalVersion} now, so this change
-          no longer applies.
+          {t.rich("ui.goals.proposalCard.stale", {
+            goal: proposal.goal,
+            version: formats.number(activeGoalVersion),
+            v: bdi,
+          })}
         </p>
       </>
     );
   } else if (state === "approved" || state === "declined") {
-    const approvedCopy = `Approved version ${String(approved.version)}`;
+    const approvedVersion = formats.number(approved.version);
     content = (
       <>
         <ProposalFieldTable change={renderedChange} />
@@ -572,7 +620,12 @@ function FieldTable({
               <Icon icon={Check} />
             </span>
             <strong>
-              {approvedCopy} · {receipt.by} · {receipt.date}
+              {t.rich("ui.goals.proposalCard.heldSummary", {
+                version: approvedVersion,
+                by: receipt.by,
+                date: receipt.date,
+                v: bdi,
+              })}
             </strong>
             <Link
               className={styles.undo}
@@ -591,13 +644,13 @@ function FieldTable({
                     transition(
                       { kind: "waiting" },
                       draft.decision.edits ? "edit" : "approve",
-                      "Undone",
+                      t("ui.goals.proposalCard.undoneAnnouncement"),
                     );
                   }}
                 />
               }
             >
-              Undo
+              {t("ui.goals.proposalCard.undo")}
             </Link>
             <span className={styles.timer} aria-hidden="true">
               <span />
@@ -609,10 +662,20 @@ function FieldTable({
             data-proposal-focus="result"
             tabIndex={-1}
           >
-            {state === "approved" ? <b>{approvedCopy}</b> : "Declined"} ·{" "}
-            {receipt.by} · {receipt.date}
-            {state === "declined" &&
-              ` · ${proposal.agent.name} has your reason.`}
+            {state === "approved"
+              ? t.rich("ui.goals.proposalCard.approvedResult", {
+                  version: approvedVersion,
+                  by: receipt.by,
+                  date: receipt.date,
+                  b: (chunks) => <b>{chunks}</b>,
+                  v: bdi,
+                })
+              : t.rich("ui.goals.proposalCard.declinedResult", {
+                  by: receipt.by,
+                  date: receipt.date,
+                  agent: proposal.agent.name,
+                  v: bdi,
+                })}
           </p>
         )}
       </>
@@ -623,8 +686,11 @@ function FieldTable({
         {changed && (
           <div className={styles.banner}>
             <span role="status">
-              <b>Changed since you opened it.</b> {proposal.agent.name} edited
-              the proposal, so read it again.
+              {t.rich("ui.goals.proposalCard.changedBanner", {
+                agent: proposal.agent.name,
+                b: (chunks) => <b>{chunks}</b>,
+                v: bdi,
+              })}
             </span>
             <Button
               className={styles.smallButton}
@@ -633,12 +699,15 @@ function FieldTable({
               disabled={!onReadLatest}
               onClick={onReadLatest}
             >
-              Read the new version
+              {t("ui.goals.proposalCard.readLatest")}
             </Button>
           </div>
         )}
         <ProposalFieldTable change={proposal.change} />
-        <ProposalQuote proposal={proposal} label="Why" />
+        <ProposalQuote
+          proposal={proposal}
+          label={t("ui.goals.proposalCard.why")}
+        />
         <ProposalCheckPreview
           key={mode}
           checkKey={proposal.change.check.key}
@@ -649,7 +718,7 @@ function FieldTable({
           <ProposalForm
             kind="edit"
             proposal={proposal}
-            label={label}
+            version={nextVersion}
             canDecide={ready}
             onSubmit={approve}
             onCancel={() => {
@@ -660,7 +729,7 @@ function FieldTable({
           <ProposalForm
             kind="decline"
             proposal={proposal}
-            label={label}
+            version={nextVersion}
             canDecide={ready}
             placeholder={declinePlaceholder}
             onSubmit={(reason) => {
@@ -668,7 +737,7 @@ function FieldTable({
               transition(
                 { kind: "declined" },
                 "result",
-                "Declined with a reason",
+                t("ui.goals.proposalCard.declinedAnnouncement"),
               );
               onDecision({
                 kind: "declined",
@@ -692,7 +761,9 @@ function FieldTable({
                 approve();
               }}
             >
-              {label}
+              {t("ui.goals.proposalCard.approveVersion", {
+                version: nextVersion,
+              })}
             </Button>
             <Button
               data-proposal-focus="edit"
@@ -700,7 +771,7 @@ function FieldTable({
                 transition({ kind: "edit" }, "editor");
               }}
             >
-              Edit, then approve
+              {t("ui.goals.proposalCard.editThenApprove")}
             </Button>
             <Button
               data-proposal-focus="decline"
@@ -709,7 +780,7 @@ function FieldTable({
                 transition({ kind: "decline" }, "reason");
               }}
             >
-              Decline…
+              {t("ui.goals.proposalCard.declineEllipsis")}
             </Button>
           </div>
         )}
@@ -740,11 +811,17 @@ function FieldTable({
   );
 }
 
-function renderProposalSurface(
-  variant: NonNullable<ProposalCardProps["variant"]>,
-  body: ReactNode,
-  { render, className, ...props }: Omit<PartProps<"section">, "children">,
-) {
+function ProposalSurface({
+  variant,
+  body,
+  render,
+  className,
+  ...props
+}: Omit<PartProps<"section">, "children"> & {
+  variant: NonNullable<ProposalCardProps["variant"]>;
+  body: ReactNode;
+}) {
+  const t = useTranslations();
   return renderElement(
     "section",
     mergeProps(
@@ -757,7 +834,9 @@ function renderProposalSurface(
               icon={GitCompare}
               heading={
                 <h2>
-                  {variant === "redline" ? "Check change" : "Goal decision"}
+                  {variant === "redline"
+                    ? t("ui.goals.proposalCard.headingRedline")
+                    : t("ui.goals.proposalCard.headingDecision")}
                 </h2>
               }
             />
@@ -774,10 +853,12 @@ function renderProposalSurface(
 export function ProposalCard(props: ProposalCardProps) {
   if (props.variant === "redline") {
     const { variant, proposal, ...surface } = props;
-    return renderProposalSurface(
-      variant,
-      <Redline proposal={proposal} />,
-      surface,
+    return (
+      <ProposalSurface
+        {...surface}
+        variant={variant}
+        body={<Redline proposal={proposal} />}
+      />
     );
   }
 
@@ -796,29 +877,37 @@ export function ProposalCard(props: ProposalCardProps) {
       onDecision,
       ...surface
     } = props;
-    return renderProposalSurface(
-      variant,
-      <FieldTable
-        key={proposal.id}
-        proposal={proposal}
-        activeRevision={activeRevision}
-        activeGoalVersion={activeGoalVersion}
-        receipt={receipt}
-        outcome={outcome}
-        initialView={initialView}
-        declinePlaceholder={declinePlaceholder}
-        onReadLatest={onReadLatest}
-        onDismiss={onDismiss}
-        onDecision={onDecision}
-      />,
-      surface,
+    return (
+      <ProposalSurface
+        {...surface}
+        variant={variant}
+        body={
+          <FieldTable
+            key={proposal.id}
+            proposal={proposal}
+            activeRevision={activeRevision}
+            activeGoalVersion={activeGoalVersion}
+            receipt={receipt}
+            outcome={outcome}
+            initialView={initialView}
+            declinePlaceholder={declinePlaceholder}
+            onReadLatest={onReadLatest}
+            onDismiss={onDismiss}
+            onDecision={onDecision}
+          />
+        }
+      />
     );
   }
 
   const { variant, proposal, actions, ...surface } = props;
-  return renderProposalSurface(
-    variant,
-    <Sentence proposal={proposal} variant={variant} actions={actions} />,
-    surface,
+  return (
+    <ProposalSurface
+      {...surface}
+      variant={variant}
+      body={
+        <Sentence proposal={proposal} variant={variant} actions={actions} />
+      }
+    />
   );
 }
