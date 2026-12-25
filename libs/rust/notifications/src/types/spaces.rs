@@ -2,14 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use lorebay_core::Event;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, SPACE_ID};
 use super::{
     Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    TaskNames, TypeHandler, UpdateKind, moments,
+    TaskNames, TypeHandler, UpdateKind, moments, open_label,
 };
+use crate::messages;
 
 pub(crate) const SPACES_ADDED: &str = "spaces.added";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
@@ -109,30 +111,34 @@ impl TypeHandler for SpaceNotice {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let space_id = fields.uuid(SPACE_ID)?;
-        let space = context
-            .name(Some(space_id))
-            .unwrap_or("a space you were in");
+        let space = context.space_name(Some(space_id));
         let actor_id = fields.optional_uuid(ACTOR_PERSON_ID)?;
-        let actor = context.name(actor_id);
+        let actor = context.name_value(actor_id);
+        let opening = |space: MessageValue| context.space_page(space_id, "", open_label(space));
         match self {
             Self::Added => {
-                let words = added_to(&[space], actor);
-                let action = Action {
-                    sentence: Some(format!("Open {space} in Lorebay.").into()),
-                    link: context.space_page(space_id, "", format!("Open {space}")),
-                };
-                Some(RenderedText::sentence(words.into(), Some(action)))
+                let link = opening(space.clone());
+                let action = Action::open_in_lorebay(space.clone(), link);
+                let words = added_to(vec![space], actor);
+                Some(RenderedText::sentence(words, Some(action)))
             }
             Self::Removed => {
-                let mut words = format!("You were removed from {space}");
-                if actor_id.is_some() {
-                    words.push_str(&format!(" by {}", actor.unwrap_or("someone")));
-                }
-                if let Some(note) = canceled_note(&canceled_keys(fields), &context.task_names) {
-                    words.push_str(&note);
-                }
+                let words = match actor_id {
+                    Some(actor_id) => {
+                        let missing = message!(messages, "notifications-someone");
+                        let actor = context.name_or(Some(actor_id), missing);
+                        message!(
+                            messages,
+                            "notifications-space-removed-by",
+                            space = space,
+                            actor = actor,
+                        )
+                    }
+                    None => message!(messages, "notifications-space-removed", space = space),
+                };
+                let words = with_canceled_note(words, &canceled_keys(fields), &context.task_names);
                 Some(RenderedText::sentence(
-                    words.into(),
+                    words,
                     Action::button(context.home_link()),
                 ))
             }
@@ -141,25 +147,36 @@ impl TypeHandler for SpaceNotice {
                 if fields.text(ROLE) != Some("viewer") {
                     return None;
                 }
-                let words = match actor {
-                    Some(actor) => format!("You were made a Viewer of {space} by {actor}"),
-                    None => format!("You were made a Viewer of {space}"),
-                };
-                let action = Action {
-                    sentence: Some(format!("Open {space} in Lorebay.").into()),
-                    link: context.space_page(space_id, "", format!("Open {space}")),
-                };
-                Some(RenderedText::sentence(words.into(), Some(action)))
+                let link = opening(space.clone());
+                let action = Action::open_in_lorebay(space.clone(), link);
+                let words = made_viewer(space, actor);
+                Some(RenderedText::sentence(words, Some(action)))
             }
-            Self::Changed => Some(RenderedText::sentence(
-                format!(
-                    "{} joined {space} as an Owner through reach into every space",
-                    actor.unwrap_or("Someone")
-                )
-                .into(),
-                Action::button(context.space_page(space_id, "", format!("Open {space}"))),
-            )),
+            Self::Changed => {
+                let link = opening(space.clone());
+                let missing = message!(messages, "notifications-someone-first");
+                let actor = context.name_or(actor_id, missing);
+                let words = message!(
+                    messages,
+                    "notifications-space-joined-by-reach",
+                    actor = actor,
+                    space = space,
+                );
+                Some(RenderedText::sentence(words, Action::button(link)))
+            }
         }
+    }
+}
+
+fn made_viewer(space: MessageValue, actor: Option<MessageValue>) -> Message {
+    match actor {
+        Some(actor) => message!(
+            messages,
+            "notifications-space-viewer-by",
+            space = space,
+            actor = actor,
+        ),
+        None => message!(messages, "notifications-space-viewer", space = space),
     }
 }
 
@@ -169,21 +186,30 @@ pub(crate) type Named<'a> = (Uuid, &'a str);
 fn render_goals_received(
     fields: &Fields,
     context: &RenderContext,
-    (space_id, space): (Uuid, &str),
+    (space_id, space): (Uuid, MessageValue),
 ) -> Option<RenderedText> {
-    let person = context
-        .name(fields.uuid(PERSON_ID))
-        .unwrap_or("A former member");
-    let goal = fields.text(GOAL_KEY)?;
+    let missing = message!(messages, "notifications-former-member");
+    let person = context.name_or(fields.uuid(PERSON_ID), missing);
+    let goal = MessageValue::Text(fields.text(GOAL_KEY)?.into());
+    let link = context.space_page(space_id, "", open_label(space.clone()));
     let sentence = if fields.text(CAUSE) == Some("member_left") {
-        format!("{person} left {space}: {goal} passed to you")
+        message!(
+            messages,
+            "notifications-goal-passed-left",
+            person = person,
+            space = space,
+            goal = goal,
+        )
     } else {
-        format!("{person} became a Viewer of {space}: {goal} passed to you")
+        message!(
+            messages,
+            "notifications-goal-passed-viewer",
+            person = person,
+            space = space,
+            goal = goal,
+        )
     };
-    Some(RenderedText::sentence(
-        sentence.into(),
-        Action::button(context.space_page(space_id, "", format!("Open {space}"))),
-    ))
+    Some(RenderedText::sentence(sentence, Action::button(link)))
 }
 
 /// The space a row names and, where the row has one, the person who acted.
@@ -198,26 +224,53 @@ pub(crate) fn addition<'a>(
 }
 
 /// One sentence for every space the reader was added to.
-pub(crate) fn added_to(spaces: &[&str], actor: Option<&str>) -> String {
-    let words = format!("You were added to {}", join_keys(spaces));
+pub(crate) fn added_to(spaces: Vec<MessageValue>, actor: Option<MessageValue>) -> Message {
+    let spaces = MessageValue::List(spaces);
     match actor {
-        Some(actor) => format!("{words} by {actor}"),
-        None => words,
+        Some(actor) => message!(
+            messages,
+            "notifications-space-added-by",
+            spaces = spaces,
+            actor = actor,
+        ),
+        None => message!(messages, "notifications-space-added", spaces = spaces),
     }
 }
 
-/// One whole phrase per count, so each can move to a message catalog.
-pub(super) fn canceled_note(keys: &[&str], names: &TaskNames) -> Option<String> {
-    match (keys, names) {
-        ([], _) => None,
-        ([key], TaskNames::Keys) => Some(format!(" · your agent's {key} canceled")),
-        (keys, TaskNames::Keys) => Some(format!(" · your agents' {} canceled", join_keys(keys))),
-        // The reader can no longer open them, so a digest has no title to give.
-        ([_], TaskNames::Titles(_)) => Some(" · your agent's task canceled".into()),
-        (keys, TaskNames::Titles(_)) => {
-            Some(format!(" · {} of your agents' tasks canceled", keys.len()))
-        }
+/// The removal's sentence, saying also which of the reader's agents' tasks it canceled.
+pub(super) fn with_canceled_note(sentence: Message, keys: &[&str], names: &TaskNames) -> Message {
+    if keys.is_empty() {
+        return sentence;
     }
+    let count = count_of(keys);
+    let sentence = MessageValue::Message(sentence);
+    match names {
+        TaskNames::Keys => message!(
+            messages,
+            "notifications-canceled-tasks",
+            count = count,
+            sentence = sentence,
+            tasks = text_list(keys),
+        ),
+        // The reader can no longer open them, so a digest has no title to give.
+        TaskNames::Titles(_) => message!(
+            messages,
+            "notifications-canceled-untitled-tasks",
+            count = count,
+            sentence = sentence,
+        ),
+    }
+}
+
+/// How many there are, for a message's plural.
+pub(super) fn count_of(keys: &[&str]) -> MessageValue {
+    MessageValue::Count(i64::try_from(keys.len()).unwrap_or(i64::MAX))
+}
+
+/// Keys as one value, listed as the reader's language lists them.
+pub(super) fn text_list(keys: &[&str]) -> MessageValue {
+    let keys = keys.iter().map(|&key| MessageValue::Text(key.into()));
+    MessageValue::List(keys.collect())
 }
 
 pub(super) fn canceled_keys(fields: &Fields) -> Vec<&str> {
@@ -236,12 +289,4 @@ pub(super) fn value_keys(value: Option<&Value>) -> Vec<&str> {
         .filter_map(Value::as_str)
         .filter(|key| !key.trim().is_empty())
         .collect()
-}
-
-pub(super) fn join_keys(keys: &[&str]) -> String {
-    match keys {
-        [] => String::new(),
-        [only] => (*only).into(),
-        [head @ .., last] => format!("{} and {last}", head.join(", ")),
-    }
 }
