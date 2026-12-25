@@ -1,10 +1,10 @@
 //! The configured Server admins of a server that keeps its accounts in its database.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
-use lorebay_core::{TenantError, TenantKind, TenantSlug, resolve_tenant, tenant_slug_availability};
+use lorebay_core::{TenantSlug, taken_tenant_slugs, tenants_by_slug};
 use lorebay_types::{Secret, unix_millis};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -32,6 +32,7 @@ pub async fn join_server_admins(
 ) -> Result<BTreeMap<String, Uuid>> {
     let found = find_server_admins(state, org_tenant_id, admins, map).await?;
     let mut accounts = BTreeMap::new();
+    // Each person change and its product effects require their own handed transaction.
     for (username, name) in admins {
         let context = || format!("could not set up Server admin {name} ({username})");
         let account = match found.get(username) {
@@ -109,27 +110,74 @@ async fn find_server_admins(
     let org = require_stored_id(org_tenant_id)?;
     let transaction = begin_org_write(&state.database).await?;
     let mut found = map.all(&transaction).await?;
-    for (username, name) in admins {
-        if found.contains_key(username) {
-            continue;
-        }
-        let slug = TenantSlug::try_from(username.clone())
-            .with_context(|| format!("invalid username for Server admin {name} ({username})"))?;
-        let availability =
-            tenant_slug_availability(&transaction, &slug, TenantKind::Personal).await?;
-        if availability.available {
-            continue;
-        }
-        let Some(account) = org_account_named(&transaction, org, username).await? else {
-            bail!("Server admin {name} ({username}): another account holds this username");
-        };
-        let now = stored_time(unix_millis(state.clock.now())?)?;
-        map.insert(&transaction, username, account, now).await?;
-        found.insert(username.clone(), account);
+    let unmapped: Vec<_> = admins
+        .iter()
+        .filter(|(username, _)| !found.contains_key(*username))
+        .collect();
+    let holders = org_accounts_named(&transaction, org, &unmapped).await?;
+    let now = stored_time(unix_millis(state.clock.now())?)?;
+    // `UsersFileAccountMap` records one name at a time.
+    for (username, account) in holders {
+        map.insert(&transaction, &username, account, now).await?;
+        found.insert(username, account);
     }
     refuse_deleting_admins(&transaction, admins, &found).await?;
     transaction.commit().await?;
     Ok(found)
+}
+
+/// The account holding each taken username. Only one that is or was in the org is the admin's, so
+/// any other holder refuses them all.
+async fn org_accounts_named(
+    transaction: &DatabaseTransaction,
+    org: Uuid,
+    admins: &[(&String, &String)],
+) -> Result<BTreeMap<String, Uuid>> {
+    let mut slugs = Vec::new();
+    for (username, name) in admins {
+        let slug = TenantSlug::try_from((*username).clone())
+            .with_context(|| format!("invalid username for Server admin {name} ({username})"))?;
+        slugs.push(slug);
+    }
+    let taken: Vec<_> = taken_tenant_slugs(transaction, &slugs)
+        .await?
+        .into_iter()
+        .collect();
+    let namespaces = tenants_by_slug(transaction, &taken).await?;
+    let ids = namespaces
+        .values()
+        .map(|namespace| require_stored_id(&namespace.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let accounts: HashMap<_, _> = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_namespaces(&ids)
+        .await?
+        .into_iter()
+        .map(|account| (account.namespace_tenant_id.to_string(), account.id))
+        .collect();
+    let members: HashSet<_> = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .in_tenant(org)
+        .await?
+        .into_iter()
+        .map(|link| link.account_id)
+        .collect();
+    admins
+        .iter()
+        .filter(|(username, _)| taken.contains(*username))
+        .map(|(username, name)| {
+            let account = namespaces
+                .get(*username)
+                .and_then(|namespace| accounts.get(&namespace.id))
+                .filter(|account| members.contains(*account))
+                .with_context(|| {
+                    format!("Server admin {name} ({username}): another account holds this username")
+                })?;
+            Ok(((*username).clone(), *account))
+        })
+        .collect()
 }
 
 /// Refuses before the join, which would add an account being deleted back to the org.
@@ -153,33 +201,6 @@ async fn refuse_deleting_admins(
         }
     }
     Ok(())
-}
-
-/// The account whose Personal namespace holds the username, if it is or was in the org.
-async fn org_account_named(
-    transaction: &DatabaseTransaction,
-    org: Uuid,
-    username: &str,
-) -> Result<Option<Uuid>> {
-    let namespace = match resolve_tenant(transaction, username).await {
-        Ok(namespace) => namespace,
-        Err(TenantError::NotFound) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    let Some(account) = AccountRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_namespace(require_stored_id(&namespace.id)?)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let link = AccountPersonRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_account_and_tenant(account.id, org)
-        .await?;
-    Ok(link.map(|_| account.id))
 }
 
 async fn has_way_in(

@@ -8,7 +8,7 @@ use lorebay_core::{
     RoleChange, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
     add_person, add_person_for, add_person_from_setup_link, change_person_with_role, create_tenant,
     lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
-    tenant_slug_availability,
+    taken_tenant_slugs,
 };
 use lorebay_database::Database;
 use lorebay_messages::Locale;
@@ -84,16 +84,19 @@ impl UsersFileAccounts {
         }
         let transaction = begin_org_write(&state.database).await?;
         let current_mapped = self.map.all(&transaction).await?;
-        // Core's `tenant_slug_availability` checks one slug at a time, including retained slugs.
-        for (username, name) in &self.admins {
-            if current_mapped.contains_key(username) {
-                continue;
-            }
-            let slug = TenantSlug::try_from(username.clone())?;
-            let availability =
-                tenant_slug_availability(&transaction, &slug, TenantKind::Personal).await?;
+        let unmapped: Vec<_> = self
+            .admins
+            .iter()
+            .filter(|(username, _)| !current_mapped.contains_key(*username))
+            .collect();
+        let slugs = unmapped
+            .iter()
+            .map(|(username, _)| TenantSlug::try_from((*username).clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let taken = taken_tenant_slugs(&transaction, &slugs).await?;
+        for (username, name) in unmapped {
             ensure!(
-                availability.available,
+                !taken.contains(username),
                 "Server admin {name} ({username}): another account holds this username"
             );
         }
