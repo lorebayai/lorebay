@@ -952,7 +952,7 @@ pub(super) async fn erased_version(
         let tombstone_values = erased_values(row.erased_at);
         ErasedFileVersion {
             number,
-            tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
+            tombstone: gone_line(&tombstone_code, &Map::new()).english(),
             tombstone_code,
             tombstone_values,
         }
