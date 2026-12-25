@@ -50,15 +50,13 @@ pub enum SpaceAccessError {
     Database(#[from] DbErr),
     #[error("{0}")]
     GoalDecisionOwnerRequired(String),
-    #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
+    #[error("{}", self.message().english())]
     GoalEditOwnerRequired { goal: String, owner: String },
-    #[error(
-        "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first."
-    )]
+    #[error("{}", self.message().english())]
     GoalOwnerRequired,
-    #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
+    #[error("{}", self.message().english())]
     GoalPersonRequired { goal: String, owner: String },
-    #[error("Viewers in {space} don't set goals.")]
+    #[error("{}", self.message().english())]
     GoalRoleRequired { space: String },
     #[error("{sentence}")]
     Held { reason: String, sentence: String },
@@ -159,13 +157,13 @@ impl SpaceAccessError {
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Tenant(error) => error.message(),
+            Self::GoalEditOwnerRequired { goal, owner }
+            | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
+            Self::GoalOwnerRequired => message!(messages, "goal-owner-required-leave"),
+            Self::GoalRoleRequired { space } => goal_role_required(text(space)),
             Self::AgentJoinWaiting { .. }
             | Self::CommentRemovalRoleRequired { .. }
             | Self::GoalDecisionOwnerRequired(_)
-            | Self::GoalEditOwnerRequired { .. }
-            | Self::GoalOwnerRequired
-            | Self::GoalPersonRequired { .. }
-            | Self::GoalRoleRequired { .. }
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
@@ -299,6 +297,23 @@ pub async fn resolve_caller_namespace(
             async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
+}
+
+fn goal_edit_owner(goal: &str, owner: &str) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-goal-edit-owner",
+        goal = Value::Text(goal.to_owned()),
+        owner = Value::Text(owner.to_owned())
+    )
+}
+
+fn goal_role_required(space: Value) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-goal-role",
+        space = space
+    )
 }
 
 fn member_role_required(role: SpaceRole, space: Value) -> Message {

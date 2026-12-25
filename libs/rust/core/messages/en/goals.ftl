@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
+core-access-role-not-allowed-goal-role = Viewers in { $space } don't set goals.
 core-not-found-generic-goal = Record not found.
 core-validation-failed-goal-budget-amount = Give a finite, non-negative amount.
 core-validation-failed-goal-cadence = Choose daily, weekly, two_weeks or monthly.
@@ -60,6 +62,7 @@ goal-not-target-check =
 goal-not-target-check-reading = Not recorded: C-{ $check } takes a pass or a fail, not a reading.
 goal-owner-required =
     .title = Goal owner required
+goal-owner-required-leave = This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.
 goal-pursued =
     .title = Goal pursued
 goal-role-held =
