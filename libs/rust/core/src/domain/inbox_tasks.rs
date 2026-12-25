@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::TaskState;
 use super::id::encode_task_id;
+use crate::events::tombstone_read_error;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
 
 /// What the Inbox reads of a task an update names.
@@ -110,7 +111,7 @@ async fn tombstoned(
         .collect();
     Ok(covering_tombstones(connection, &scopes)
         .await
-        .map_err(|e| DbErr::Custom(e.to_string()))?
+        .map_err(tombstone_read_error)?
         .into_iter()
         .map(|tombstone| tombstone.scope.id)
         .collect())

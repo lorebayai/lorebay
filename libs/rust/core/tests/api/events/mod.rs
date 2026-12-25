@@ -59,6 +59,8 @@ mod recipients;
 mod registration;
 mod retention_publication;
 mod wake;
+mod writer;
+mod writer_parity;
 
 #[tokio::test]
 async fn comment_record_read_policy_and_events_sqlite() {

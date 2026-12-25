@@ -59,6 +59,8 @@ pub struct ServerConfig {
     /// Usernames of Server admins whose password and sign-ins the next start resets, once each.
     #[serde(deserialize_with = "comma_list")]
     pub resets: Vec<String>,
+    /// Whether each Server admin holds reach into every space; a Host applies it.
+    pub reach: bool,
     pub audit: bool,
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
