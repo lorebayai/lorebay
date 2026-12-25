@@ -875,7 +875,9 @@ async fn apply_lapse(
             .update(write.transaction())
             .await?;
         if kind == TASK_CANCELED {
-            cancel_lapsed_task(write, &tenant, (&row, descendants), (end_ms, end_tz)).await?;
+            let roots = from_ref(&row);
+            finish_canceled_task(write, &tenant, None, (roots, descendants), (end_ms, end_tz))
+                .await?;
         } else if kind == TASK_FINISHED {
             withdraw_task_requests(write, (&tenant, None), &row).await?;
         }
@@ -895,30 +897,6 @@ async fn apply_lapse(
             .await?;
     }
     Ok(())
-}
-
-async fn cancel_lapsed_task(
-    write: &mut Write<'_>,
-    tenant: &str,
-    (row, descendants): (&task::Model, Vec<task::Model>),
-    (end_ms, end_tz): (i64, DateTimeWithTimeZone),
-) -> anyhow::Result<()> {
-    if let Some(goal_id) = row.goal_id
-        && let Some(pursuit) =
-            super::goals::current_plan_pursuer(write.transaction(), goal_id, row.id).await?
-    {
-        let arrival =
-            NewArrival::cancellation((row.space_id, pursuit.agent_id), row.id, None, None, end_tz);
-        write.queue_arrival(require_stored_id(tenant)?, arrival);
-    }
-    finish_canceled_task(
-        write,
-        tenant,
-        None,
-        (from_ref(row), descendants),
-        (end_ms, end_tz),
-    )
-    .await
 }
 
 pub async fn change_quiet_flags(
@@ -1456,26 +1434,7 @@ pub(in crate::domain) async fn finish_canceled_task(
         .collect();
     queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
-    let pursuers = super::goals::current_plan_pursuers(write.transaction(), &planned).await?;
-    let caller_agent = caller.and_then(Caller::agent_id);
-    let actor = caller.and_then(|c| stored_id(c.person_id()));
-    for child in &planned {
-        if let Some(pursuit) = pursuers
-            .get(&child.id)
-            .filter(|p| caller_agent != Some(p.agent_id))
-        {
-            write.queue_arrival(
-                stored_tenant,
-                NewArrival::cancellation(
-                    (child.space_id, pursuit.agent_id),
-                    child.id,
-                    actor,
-                    None,
-                    ended_at,
-                ),
-            );
-        }
-    }
+    queue_pursuer_cancellations(write, stored_tenant, caller, (roots, &ended), ended_at).await?;
     for child in held {
         if let (Some(parent_id), (Some(agent_id), session)) =
             (child.parent_id, cancel_target(&child))
@@ -1489,6 +1448,37 @@ pub(in crate::domain) async fn finish_canceled_task(
     }
     for task in &planned {
         task_event(write, tenant, task, (TASK_CANCELED, "planned"), now_ms)?;
+    }
+    Ok(())
+}
+
+async fn queue_pursuer_cancellations(
+    write: &mut Write<'_>,
+    tenant: Uuid,
+    caller: Option<&Caller>,
+    (roots, ended): (&[task::Model], &[task::Model]),
+    ended_at: DateTimeWithTimeZone,
+) -> anyhow::Result<()> {
+    let pursuers = super::goals::current_plan_pursuers(write.transaction(), ended).await?;
+    let caller_agent = caller.and_then(Caller::agent_id);
+    let by_person = caller.is_some_and(|caller| !caller.is_agent());
+    let actor = caller.and_then(|caller| stored_id(caller.person_id()));
+    for task in ended {
+        let Some(pursuit) = pursuers.get(&task.id) else {
+            continue;
+        };
+        // A person's cancellation already told the agent of the task it named.
+        let told = by_person
+            && roots.iter().any(|root| root.id == task.id)
+            && cancel_target(task).0 == Some(pursuit.agent_id);
+        if told || caller_agent == Some(pursuit.agent_id) {
+            continue;
+        }
+        let target = (task.space_id, pursuit.agent_id);
+        write.queue_arrival(
+            tenant,
+            NewArrival::cancellation(target, task.id, actor, None, ended_at),
+        );
     }
     Ok(())
 }

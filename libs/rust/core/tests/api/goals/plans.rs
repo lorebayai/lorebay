@@ -4,11 +4,11 @@ use lorebay_core::{
     AcceptTaskInput, ActorChannel, Caller, CancelTaskInput, CreatedTask, GoalError, GoalPlan,
     GoalPlanTaskRef, GoalVerdict, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
     NewPlanRevision, NewRound, NewRoundUsed, NewTask, RecordedPlanRevision, RelaySignIn,
-    RelayVendor, ReturnTaskInput, ReviewerRef, SpaceRole, TaskCancelReason, TaskEnding,
-    TaskFinishInput, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
-    TaskTarget, accept_task, add_round, cancel_task, change_lapsed_claims, claim_task, create_task,
-    finish_task, list_arrivals, plan_task, read_plan_revision, read_task, remove_agent,
-    return_task, revise_plan,
+    RelayVendor, ReturnTaskInput, ReviewerRef, SpaceRole, TaskCancelCode, TaskCancelReason,
+    TaskEnding, TaskFinishInput, TaskFlagKind, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskState, TaskTarget, accept_task, add_round, cancel_task, change_lapsed_claims, claim_task,
+    create_task, finish_task, list_arrivals, plan_task, read_plan_revision, read_task,
+    remove_agent, return_task, revise_plan,
 };
 use uuid::Uuid;
 
@@ -776,6 +776,73 @@ async fn list_arrivals_hides_pursuer_verdicts_of_task_its_reader_cannot_read() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn pursuer_hears_direct_cancel_of_plan_task_once() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Launch email sent")]).await;
+        let harbor = f.agent_named(&t.dana, "Harbor").await;
+        let (mut quill_seen, mut harbor_seen) = (None, None);
+        arrivals_on(&t.state, &t.quill, &mut quill_seen).await;
+        arrivals_on(&t.state, &harbor, &mut harbor_seen).await;
+        let names = ["Unclaimed", "Quill's", "Harbor's", "Dropped by Harbor"];
+        let items = names
+            .map(|name| new_item(name, "B.", None, vec![]))
+            .to_vec();
+        let rev = revise(&t.state, &t.quill, "G-1", rev_with_items(items))
+            .await
+            .unwrap();
+        let [unclaimed, own, held, by_agent] = [0, 1, 2, 3].map(|i| rev.created[i].key.as_str());
+        claim(&t.state, &harbor, by_agent).await;
+        cancel(&t.state, &harbor, by_agent).await;
+        // A person cancels only what looks abandoned: a day unstarted, or a lapsed claim.
+        t.clock.advance(25 * 3600);
+        claim(&t.state, &t.quill, own).await;
+        claim(&t.state, &harbor, held).await;
+        t.clock.advance(3600);
+        for key in [unclaimed, own, held] {
+            cancel(&t.state, &f.person, key).await;
+        }
+        let hidden = hiding(f, &rev.created[0].task_id);
+        let heard = arrivals_on(&hidden, &t.quill, &mut quill_seen.clone()).await;
+        assert_eq!(notes_of(&heard, unclaimed), 0, "{heard:?}");
+        let heard = arrivals_on(&t.state, &t.quill, &mut quill_seen).await;
+        let counts = [unclaimed, own, held, by_agent].map(|key| notes_of(&heard, key));
+        assert_eq!(counts, [1, 1, 1, 1], "{heard:?}");
+        let heard = arrivals_on(&t.state, &harbor, &mut harbor_seen).await;
+        assert_eq!(notes_of(&heard, held), 1, "{heard:?}");
+    })
+    .await;
+}
+
+async fn cancel(state: &LibraryState, caller: &Caller, key: &str) {
+    let reason = TaskReason::try_from("Superseded".to_owned()).unwrap();
+    let reason = if caller.is_agent() {
+        TaskCancelReason::Agent {
+            code: TaskCancelCode::NotNeeded,
+            words: reason,
+            of: None,
+        }
+    } else {
+        TaskCancelReason::Person(reason)
+    };
+    let input = CancelTaskInput::builder()
+        .reason(reason)
+        .confirm(true)
+        .build();
+    state
+        .run_write(async |w| cancel_task(w, caller, task_at(key), input.clone()).await)
+        .await
+        .unwrap_or_else(|error| panic!("cancel {key}: {error:?}"));
+}
+
+fn notes_of(heard: &[(String, String)], key: &str) -> usize {
+    heard
+        .iter()
+        .filter(|(kind, words)| kind == "cancellation" && words.starts_with(&format!("{key} ")))
+        .count()
 }
 
 #[tokio::test]
