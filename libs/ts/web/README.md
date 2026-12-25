@@ -82,7 +82,8 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 - Server code calls `formats(await getLocale(), await readFrameTimeZone())` instead: on the server, the hook knows no time zone and prints UTC.
 - Counts are ICU plurals. Markup and links inside a sentence are tags, filled with `t.rich`. The product name is `{brand}`.
 - A person's word sits in `<bdi>`, so a label that holds one is typed `ReactNode`; a plain string such as `aria-label` or `title` wraps it in U+2068 and U+2069.
-- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, and checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`. Its tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+- A Host gives its catalogs from `Host.messages` under its own top-level key, types them by adding its English to the global `LorebayMessages` interface, lays another language over English with `withEnglish` from `@lorebay/ui/messages`, checks them in its lint with `checkCatalogs` from `@lorebay/web/catalog-check`, and lints its app with `interfaceText` from `@lorebay/ui/eslint`. Its tasks take its `messages/**/*` and the root `locales.json` as inputs, and it passes `frame.pageNames` to `createPageRoutes` where it lists pages.
+- A refused Server Action carries the API's words in `detail`, plus `messageKey` where the web words it; `refusalText` prints either. A page that calls another area's action names that area in `withAreas`.
 
 | Area | Its folders and files under `src/` |
 | --- | --- |
