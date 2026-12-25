@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use zip::ZipArchive;
 
 use crate::Facts;
+use crate::config::OutputSettings;
 use crate::convert::{ConvertError, Converted, failed};
 use crate::cut::{Cut, CutUnit};
 use crate::job::{ConvertLimits, SandboxJob};
@@ -23,11 +24,12 @@ pub(crate) fn listing(source: &[u8], job: &SandboxJob) -> Result<Converted, Conv
     if zip_locked(source) {
         return Err(ConvertError::PasswordProtected);
     }
-    let listing = match rows_listing(&mut open(&rows)?)? {
+    let kept = Kept::new(&job.limits.output);
+    let listing = match rows_listing(&mut open(&rows)?, kept.clone())? {
         Some(listing) => listing,
         None => {
             let names = run_listing(&archive, &NAMES_MODE, NAMES_FILE, &job.limits)?;
-            paired_listing(&mut open(&rows)?, &mut open(&names)?)?
+            paired_listing(&mut open(&rows)?, &mut open(&names)?, kept)?
         }
     };
     let facts = Facts::builder().entries(listing.entries_total).build();
@@ -44,25 +46,38 @@ pub(crate) fn listing(source: &[u8], job: &SandboxJob) -> Result<Converted, Conv
 }
 
 /// The entries a listing keeps until the first past the entry or path-byte cap, and every entry it counts.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Kept {
+    most_entries: usize,
+    most_path_bytes: usize,
+    #[builder(default = false)]
     closed: bool,
+    #[builder(default = Vec::new())]
     entries: Vec<ListedEntry>,
+    #[builder(default = 0_usize)]
     path_bytes: usize,
+    #[builder(default = 0_u64)]
     total: u64,
 }
 
 impl Kept {
+    fn new(output: &OutputSettings) -> Self {
+        Self::builder()
+            .most_entries(output.listing_entries)
+            .most_path_bytes(output.listing_paths)
+            .build()
+    }
+
     fn has_room(&self) -> bool {
-        !self.closed && self.entries.len() < KEPT_ENTRIES
+        !self.closed && self.entries.len() < self.most_entries
     }
 
     fn add(&mut self, entry: ListedEntry) {
         self.total += 1;
         self.path_bytes = self.path_bytes.saturating_add(entry.path.len());
         // Once one entry is left out, none after it is kept, so a long path never lets shorter later ones in.
-        self.closed = !self.has_room() || self.path_bytes > KEPT_PATH_BYTES;
+        self.closed = !self.has_room() || self.path_bytes > self.most_path_bytes;
         if !self.closed {
             self.entries.push(entry);
         }
@@ -107,8 +122,6 @@ const ESCAPES: [(u8, u8); 8] = [
 ];
 const FIELD_COUNT: usize = 8;
 const HARDLINK_SEPARATOR: &str = " link to ";
-const KEPT_ENTRIES: usize = 5_000;
-const KEPT_PATH_BYTES: usize = 1_000_000;
 const LINE_LIMIT: u64 = 1 << 20;
 const LINK_SEPARATORS: [&str; 2] = [SYMLINK_SEPARATOR, HARDLINK_SEPARATOR];
 const LOCAL_HEADER_SIGNATURE: &[u8; 4] = b"PK\x03\x04";
@@ -192,9 +205,11 @@ fn open(path: &Path) -> Result<BufReader<File>, ConvertError> {
 }
 
 /// Lists entries from the verbose rows alone; None when a row that could still be kept splits more than one way.
-fn rows_listing(rows: &mut impl BufRead) -> Result<Option<ArchiveListing>, ConvertError> {
+fn rows_listing(
+    rows: &mut impl BufRead,
+    mut kept: Kept,
+) -> Result<Option<ArchiveListing>, ConvertError> {
     let mut row = Vec::new();
-    let mut kept = Kept::default();
     while next_line(rows, &mut row)? {
         let line = String::from_utf8_lossy(&row);
         let (entry_type, size, named) = split_row(&line)
@@ -215,9 +230,9 @@ fn rows_listing(rows: &mut impl BufRead) -> Result<Option<ArchiveListing>, Conve
 fn paired_listing(
     rows: &mut impl BufRead,
     names: &mut impl BufRead,
+    mut kept: Kept,
 ) -> Result<ArchiveListing, ConvertError> {
     let (mut row, mut name) = (Vec::new(), Vec::new());
-    let mut kept = Kept::default();
     while let Some(entry) = next_entry(rows, names, &mut row, &mut name)? {
         kept.add(entry);
     }
@@ -552,7 +567,8 @@ mod tests {
     #[test]
     fn rows_listing_needs_names_only_when_kept_row_is_ambiguous() {
         for (rows, expected) in row_sets() {
-            let listing = rows_listing(&mut rows.as_bytes()).expect("each set holds listing rows");
+            let listing =
+                rows_listing(&mut rows.as_bytes(), kept()).expect("each set holds listing rows");
             let expected = expected
                 .map(|(paths, total)| (paths.into_iter().map(str::to_owned).collect(), total));
             let last_row = rows.lines().last().unwrap_or_default();
@@ -569,7 +585,7 @@ mod tests {
     fn paired_listing_fails_when_listings_disagree() {
         for (case, mut rows, mut names, expected) in LOCKSTEP {
             assert_eq!(
-                paired_listing(&mut rows, &mut names)
+                paired_listing(&mut rows, &mut names, kept())
                     .ok()
                     .map(|listing| paths(&listing)),
                 expected.map(|paths| paths.iter().map(ToString::to_string).collect()),
@@ -626,7 +642,9 @@ mod tests {
     }
 
     fn row_sets() -> [RowSet; 15] {
-        let long_row = FILE_ROW.replace(" a\n", &format!(" {}\n", "a".repeat(KEPT_PATH_BYTES + 1)));
+        let most = OutputSettings::default();
+        let long_path = "a".repeat(most.listing_paths + 1);
+        let long_row = FILE_ROW.replace(" a\n", &format!(" {long_path}\n"));
         [
             (String::new(), Some((vec![], 0))),
             ([FILE_ROW, FOLDER_ROW].concat(), Some((vec!["a", "d/"], 2))),
@@ -645,11 +663,15 @@ mod tests {
             (MTREE_LINKED_FILE_ROW.into(), None),
             ([FILE_ROW, HARDLINK_ROW, SYMLINK_ROW].concat(), None),
             (
-                FILE_ROW.repeat(KEPT_ENTRIES) + SYMLINK_ROW,
-                Some((vec!["a"; KEPT_ENTRIES], 5_001)),
+                FILE_ROW.repeat(most.listing_entries) + SYMLINK_ROW,
+                Some((vec!["a"; most.listing_entries], 5_001)),
             ),
             (long_row + SYMLINK_ROW, Some((vec![], 2))),
         ]
+    }
+
+    fn kept() -> Kept {
+        Kept::new(&OutputSettings::default())
     }
 
     fn paths(listing: &ArchiveListing) -> Vec<String> {

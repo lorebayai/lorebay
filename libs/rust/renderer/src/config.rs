@@ -9,6 +9,10 @@ pub(crate) use limits::LimitSettings;
 #[cfg(feature = "sidecar")]
 pub use limits::LimitsConfig;
 #[cfg(feature = "sidecar")]
+pub use output::OutputConfig;
+#[cfg(feature = "sidecar")]
+pub(crate) use output::OutputSettings;
+#[cfg(feature = "sidecar")]
 pub(crate) use sidecar::SandboxSettings;
 #[cfg(feature = "sidecar")]
 pub use sidecar::{SandboxConfig, SandboxRuntime, SidecarConfig, SidecarSettings};
@@ -51,5 +55,7 @@ impl Config {
 
 #[cfg(feature = "sidecar")]
 mod limits;
+#[cfg(feature = "sidecar")]
+mod output;
 #[cfg(feature = "sidecar")]
 mod sidecar;

@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::config::{LimitSettings, SandboxSettings};
+use crate::config::{OutputSettings, SidecarSettings};
 use crate::wire::{deserialize_object, deserialize_objects};
 use crate::{Facts, FileKind, HiddenRun, RenditionKind};
 
@@ -40,8 +40,11 @@ pub(crate) struct ConvertLimits {
     pub(crate) threads: u32,
     /// The most bytes of a PDF LibreOffice writes.
     pub(crate) pdf_size: u64,
-    /// The most styles of a flat ODF file.
+    /// The most styles of a flat ODF file: they stay in memory for the whole read, and a source can declare more than
+    /// the sandbox holds.
     pub(crate) styles: usize,
+    #[serde(deserialize_with = "deserialize_object")]
+    pub(crate) output: OutputSettings,
 }
 
 /// The line a sandbox writes before the pack's `length` bytes.
@@ -56,7 +59,8 @@ pub(crate) struct RenditionHead {
 impl ConvertLimits {
     /// The caps a hostile file meets grow with the sandbox's memory: 4 GiB gives 512 MiB of PDF and 1,000,000
     /// styles.
-    pub(crate) fn new(sandbox: &SandboxSettings, limits: &LimitSettings) -> Self {
+    pub(crate) fn new(settings: &SidecarSettings) -> Self {
+        let (sandbox, limits) = (&settings.sandbox, &settings.limits);
         Self::builder()
             .page_time(limits.page_time)
             .probe_time(limits.probe_time)
@@ -66,6 +70,7 @@ impl ConvertLimits {
             // it for places.
             .pdf_size(sandbox.memory / PDF_SHARE)
             .styles(usize::try_from(sandbox.memory / BYTES_PER_STYLE).unwrap_or(usize::MAX))
+            .output(settings.output)
             .build()
     }
 }

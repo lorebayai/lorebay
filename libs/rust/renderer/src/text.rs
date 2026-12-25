@@ -1,21 +1,25 @@
 use crate::HiddenRun;
 use crate::convert::{ConvertError, failed};
 use crate::cut::count;
-use crate::lines::{Breaks, PreviewText, hidden_parts, lines, merged_runs, runs_over};
+use crate::lines::{Breaks, LineLimits, PreviewText, hidden_parts, lines, merged_runs, runs_over};
 use crate::odf::{OdfText, SheetCells, ShownCell};
 use crate::table::{TableSheet, table};
 
 /// A document's or deck's text as `lines` JSON, with Core's `runs` marked; each LF separates two paragraphs.
-pub(crate) fn lines_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
+pub(crate) fn lines_text(
+    odf: &OdfText,
+    runs: &[HiddenRun],
+    limits: LineLimits,
+) -> Result<Vec<u8>, ConvertError> {
     let text = &odf.text;
-    let lines = lines(&text.kept, (text.lines, text.len), runs, Breaks::Separator)
+    let totals = (text.lines, text.len);
+    let lines = lines(&text.kept, totals, runs, Breaks::Separator, limits)
         .ok_or_else(|| failed("the text passes its rendition's bound"))?;
     serde_json::to_vec(&PreviewText::Lines(lines)).map_err(failed)
 }
 
-/// A spreadsheet's text as `table` JSON: each sheet's first 200 rows, none from the row that would pass 1,000,000 bytes
-/// of cell text or 1,000,000 cells on, with Core's `runs` cut out of each cell and each cut part counted; the cut sums
-/// every sheet.
+/// A spreadsheet's text as `table` JSON: the rows the reader kept, with Core's `runs` cut out of each cell and each cut
+/// part counted; the cut sums every sheet.
 pub(crate) fn table_text(odf: &OdfText, runs: &[HiddenRun]) -> Result<Vec<u8>, ConvertError> {
     let merged = merged_runs(runs);
     let mut hidden_runs = 0;
@@ -88,7 +92,8 @@ mod tests {
     fn lines_text_marks_runs_on_each_line_they_touch() {
         for (why, text, runs, lines, hidden, cut) in mark_cases() {
             let runs: Vec<HiddenRun> = runs.iter().map(|&(start, end)| run(start, end)).collect();
-            let json = lines_text(&odf_text(&text), &runs).expect("lines always serialize");
+            let json = lines_text(&odf_text(&text), &runs, LineLimits::default())
+                .expect("lines always serialize");
             let expected = json!({
                 "form": "lines",
                 "language": null,

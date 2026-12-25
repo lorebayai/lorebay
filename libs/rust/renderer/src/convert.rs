@@ -50,7 +50,7 @@ pub(crate) fn convert(
         (FileKind::Page, RenditionKind::Scriptless) => page::scriptless(source),
         (FileKind::Page, RenditionKind::Still) => page::still(source, &job.limits),
         (FileKind::Pdf, RenditionKind::Still) => pdf::still(source),
-        (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job.bound),
+        (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job),
         (kind, rendition) => Err(ConvertError::Failed(format!(
             "{kind:?} takes no {rendition:?} rendition"
         ))),

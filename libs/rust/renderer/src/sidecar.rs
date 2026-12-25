@@ -49,7 +49,7 @@ pub async fn serve_sidecar(
                 .context("the render source client could not start")?,
         )
         .limits(settings.limits)
-        .convert_limits(ConvertLimits::new(&settings.sandbox, &settings.limits))
+        .convert_limits(ConvertLimits::new(&settings))
         .shutdown(stop.clone())
         .build();
     let _stop_on_drop = stop.clone().drop_guard();

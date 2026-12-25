@@ -59,6 +59,11 @@ pub struct RunningFixture {
 
 impl TestSidecar {
     pub async fn start(image: &str, max_concurrent: usize) -> Result<Self> {
+        Self::with_sandbox(Self::sandbox(image, max_concurrent).await?).await
+    }
+
+    /// Sandboxes on the local engine, under `runsc` where it has one.
+    pub async fn sandbox(image: &str, max_concurrent: usize) -> Result<SandboxConfig> {
         let docker = docker_engine()?;
         let has_runsc = docker
             .info()
@@ -77,7 +82,7 @@ impl TestSidecar {
             .docker_host(DOCKER_HOST)
             .max_concurrent(i64::try_from(max_concurrent)?)
             .build();
-        Self::with_sandbox(sandbox).await
+        Ok(sandbox)
     }
 
     pub async fn with_sandbox(sandbox: SandboxConfig) -> Result<Self> {

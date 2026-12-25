@@ -32,6 +32,8 @@ sheet's start offset, and no trailer. A refusal is worded in the request's
 `Accept-Language`, in English without one.
 
 The sidecar image offers these kinds; each converter runs only in the sandbox.
+Entry, row and frame counts, the poster's time and page sizes are `output`
+defaults.
 
 | Kind | File kinds | Renditions | Converter |
 | --- | --- | --- | --- |
@@ -61,31 +63,32 @@ unknown key and wrong value. Startup logs the numbers set.
 | Config key | Default | Allowed | Meaning |
 | --- | --- | --- | --- |
 | `listen_address` | `0.0.0.0:8080` | | HTTP bind address |
-| `sandbox.runtime` | `runsc` | `runsc`, `runc` | Docker runtime |
-| `sandbox.compose_stack` | `false` | | Allows `runc` for a local stack or CI |
-| `sandbox.image` | `lorebay-renderer:latest` | | Image each sandbox runs |
-| `sandbox.docker_host` | `unix:///var/run/docker.sock` | | Docker Engine API address |
+| `sandbox.runtime`, `compose_stack` | `runsc`, `false` | `runsc`, `runc` | Docker runtime; `true` allows `runc` for a local stack or CI |
+| `sandbox.image`, `docker_host` | `lorebay-renderer:latest`, `unix:///var/run/docker.sock` | | Each sandbox's image; Docker Engine API |
 | `sandbox.max_concurrent` | `4` | 1 to 100 | Sandboxes per replica |
 | `sandbox.memory` | `4GiB` | `1GiB` to `64GiB` | Each sandbox's; the PDF and style caps grow with it |
 | `sandbox.scratch` | half of `memory` | `256MiB` to below `memory` | Scratch space, counted in `memory` |
 | `sandbox.cpus`, `processes` | `2`, `512` | 1 to 64, 64 to 4,096 | CPUs, also the converters' threads; processes |
-| `sandbox.docker_timeout` | `5s` | `1s` to `60s` | A check at start or a removal at shutdown |
-| `sandbox.docker_retry` | `1s` | `100ms` to `60s` | Wait after a failed removal |
-| `sandbox.sweep_every` | `30s` | `1s` to `1h` | Removes orphaned sandboxes |
+| `sandbox.docker_timeout`, `docker_retry`, `sweep_every` | `5s`, `1s`, `30s` | `1s` to `60s`; `100ms` to `60s`; `1s` to `1h` | A check at start or removal at shutdown; wait after a failed removal; orphan sweep |
 | `limits.page_time`, `probe_time` | `15s`, `10s` | `1s` to `35s` | A web page's screenshot; reading a video or audio |
 | `limits.source_connect`, `source_read` | `5s`, `10s` | `1s` to `60s` | Opening the source connection; each read |
 | `limits.busy_retry_after` | `1s` | `1s` to `60s`, whole | `render.busy`'s `Retry-After`; Lorebay's server waits its own time |
 | `limits.largest_source`, `largest_text_source` | `40MB`, `100MB` | `1MB` to `1GB` | Largest source; the second for an `extract` |
-| `limits.largest_output` | `100MB` | `10MB` to `100MB` | Lowers a larger request bound |
-| `limits.request_body` | `2MiB` | `64KiB` to `16MiB` | Request body |
-| `limits.hidden_runs` | `10000` | 1 to 10,000 | Hidden runs a request can give |
-| `limits.chunks_at_once` | `4` | 1 to 64 | Chunks held for a slow caller |
+| `limits.largest_output`, `request_body` | `100MB`, `2MiB` | `10MB` to `100MB`; `64KiB` to `16MiB` | Lowers a larger request bound; request body |
+| `limits.hidden_runs`, `chunks_at_once` | `10000`, `4` | 1 to 10,000; 1 to 64 | Hidden runs a request can give; chunks held for a slow caller |
 | `limits.tool_poll` | `20ms` | `1ms` to `1s` | How often the sandbox checks its converter |
+| `output.table_rows`, `table_size` | `200`, `1MB` | 1 to 10,000; `10KB` to `4MB` | Each sheet's rows; all cell text shown |
+| `output.text_lines`, `text_size` | `5000`, `1MB` | 1 to 50,000; `10KB` to `4MB` | A document's or deck's text |
+| `output.listing_entries`, `listing_paths` | `5000`, `1MB` | 1 to 50,000; `10KB` to `4MB` | An archive's entries and path bytes |
+| `output.page_side`, `small_page_side`, `strip_side`, `jpeg_quality` | `1600`, `1000`, `160`, `82` | 320 to 4,096, the second at most the first; 80 to 480; 1 to 100 | Long sides of a page, a page over the bound and its strip; each JPEG |
+| `output.video_width`, `video_height` | `1280`, `720` | 320 to 3,840; 240 to 2,160 | Largest transcoded video |
+| `output.poster_at`, `sprite_every`, `sprite_frames` | `1s`, `1s`, `200` | `0s` to `60s`; `100ms` to `60s`; 1 to 200 | The poster's frame; a video's sheet of frames |
 
-A source over its limit is refused with 422 `render.unrenderable`, reason
-`source_too_large`. When all slots are occupied or shutdown interrupts a render
-before its response starts, the sidecar returns 503 `render.busy` with
-`Retry-After`. When it can't start a sandbox, it returns 503
+`output` covers what the renderer converts; the server shows CSV and plain text
+itself, at 200 rows or 5,000 lines. A source over its limit is refused with 422
+`render.unrenderable`, reason `source_too_large`. When all slots are occupied or
+shutdown interrupts a render before its response starts, the sidecar returns 503
+`render.busy` with `Retry-After`. When it can't start a sandbox, it returns 503
 `render.unavailable` with `Retry-After: 60`; a Docker failure after that, before
 streaming starts, returns 500 `server.internal`. Startup logs an error naming
 `sandbox.docker_host` or `sandbox.image` when its check fails and continues

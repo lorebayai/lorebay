@@ -29,12 +29,12 @@ pub(crate) fn still(source: &[u8], limits: &ConvertLimits) -> Result<Converted, 
     let screenshot = Path::new(SCRATCH).join(SCREENSHOT_FILE);
     write(&page, source).map_err(failed)?;
     Tool::new(CHROMIUM)
-        // `--timeout` never fires while a script holds the page, so the converter ends Chromium itself.
         .args(CHROMIUM_FLAGS)
         .args([
             format!("--screenshot={}", screenshot.display()),
             format!("file://{}", page.display()),
         ])
+        // `--timeout` never fires while a script holds the page, so the converter ends Chromium itself.
         .run(limits.page_time, limits.tool_poll)?;
     // Chromium exits with an error when the page's load passes its 5-second timeout, yet still writes the screenshot;
     // it exits with success when the page's renderer runs out of memory, and writes none.

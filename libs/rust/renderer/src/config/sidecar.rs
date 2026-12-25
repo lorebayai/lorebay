@@ -6,7 +6,7 @@ use lorebay_config::{DurationText, Group, SizeText, format_size};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-use super::{LimitSettings, LimitsConfig};
+use super::{LimitSettings, LimitsConfig, OutputConfig, OutputSettings};
 
 /// The renderer sidecar's configuration, as written; `check` builds its settings.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -20,6 +20,8 @@ pub struct SidecarConfig {
     pub sandbox: SandboxConfig,
     #[builder(default = LimitsConfig::default())]
     pub limits: LimitsConfig,
+    #[builder(default = OutputConfig::default())]
+    pub output: OutputConfig,
 }
 
 /// The sidecar's `sandbox` section, as written.
@@ -79,6 +81,7 @@ pub struct SidecarSettings {
     pub(crate) listen_address: SocketAddr,
     pub(crate) sandbox: SandboxSettings,
     pub(crate) limits: LimitSettings,
+    pub(crate) output: OutputSettings,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -119,6 +122,7 @@ impl SidecarConfig {
             .listen_address(self.listen_address)
             .sandbox(self.sandbox.check(&mut group.group("sandbox")))
             .limits(self.limits.check(&mut group.group("limits")))
+            .output(self.output.check(&mut group.group("output")))
             .build()
     }
 }

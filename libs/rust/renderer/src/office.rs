@@ -10,7 +10,7 @@ use zip::ZipArchive;
 
 use crate::convert::{ConvertError, Converted, failed};
 use crate::job::{ConvertLimits, SandboxJob};
-use crate::lines::LINES_MAX_BYTES;
+use crate::lines::LineLimits;
 use crate::odf::{self, OdfText, SheetCells, TextSink};
 use crate::pack::{Pack, write_pack};
 use crate::text::{lines_text, table_text};
@@ -24,13 +24,13 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
     pdf::still(&converted_pdf(source, job)?)
 }
 
-/// Each page or slide as LibreOffice lays it out, at 1,600 px on its long side, or 1,000 px to fit the bound, with
-/// 160 px strips. The facts give the page count and, for a deck of up to 500 slides, each slide's hash.
+/// Each page or slide as LibreOffice lays it out, sized as `pdf::pages` sizes them. The facts give the page count and,
+/// for a deck of up to 500 slides, each slide's hash.
 pub(crate) fn pages(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let pdf = converted_pdf(source, job)?;
     match job.file_kind {
-        FileKind::Slides => pdf::slide_pages(&pdf, job.bound),
-        _ => pdf::pages(&pdf, job.bound),
+        FileKind::Slides => pdf::slide_pages(&pdf, job),
+        _ => pdf::pages(&pdf, job),
     }
 }
 
@@ -66,7 +66,7 @@ pub(crate) fn extract(
 pub(crate) fn text(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let keep = match job.text_sha256 {
         Some(_) => usize::try_from(HASHED_KEEP).map_err(failed)?,
-        None => TEXT_KEEP,
+        None => job.limits.output.text_size + TEXT_KEEP_PAST,
     };
     let odf = odf::read_flat(&flat_file(source, job)?, job.file_kind, keep, &job.limits)?;
     if let Some(expected) = &job.text_sha256 {
@@ -77,7 +77,14 @@ pub(crate) fn text(source: &[u8], job: &SandboxJob) -> Result<Converted, Convert
             table_text(&odf, &job.hidden_runs)?,
             sheet_facts(&odf.sheets)?,
         ),
-        _ => (lines_text(&odf, &job.hidden_runs)?, Facts::default()),
+        _ => {
+            let limits = LineLimits::builder()
+                .max_bytes(job.limits.output.text_size)
+                .max_lines(job.limits.output.text_lines)
+                .build();
+            let lines = lines_text(&odf, &job.hidden_runs, limits)?;
+            (lines, Facts::default())
+        }
     };
     let mut pack = Pack::default();
     pack.part(TEXT_PART, JSON, json);
@@ -156,9 +163,8 @@ const SOFFICE_FLAGS: [&str; 7] = [
     "--nofirststartwizard",
     "-env:UserInstallation=file:///scratch/office",
 ];
-// Past the 1,000,000 bytes the lines form shows, so the line break ending its last shown line is kept too.
-const TEXT_KEEP: usize = 1_100_000;
-const _: () = assert!(TEXT_KEEP > LINES_MAX_BYTES);
+// Past the bytes the lines form shows, so the line break ending its last shown line is kept too.
+const TEXT_KEEP_PAST: usize = 100_000;
 const TEXT_PART: &str = "text";
 // LibreOffice sizes its thread pool by the host's cores, not by the sandbox's CPUs and processes.
 const THREADS_VARIABLE: &str = "MAX_CONCURRENCY";
