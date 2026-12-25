@@ -1,11 +1,12 @@
 use reqwest::{Method, StatusCode};
+use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::{Value, json};
 
 use super::helpers::{body, read, requests_path};
 use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client_with, call, create_space, list_page, login, namespace_path, request,
-    two_people,
+    authorize_for_client_with, call, call_error, create_space, list_page, login, namespace_path,
+    request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
@@ -82,6 +83,133 @@ async fn ask_approval_gives_no_sentence_or_address_to_shared_channel() {
     assert_eq!(asked["status"], "pending", "{asked}");
     let worded = !asked["say"].is_null() || !asked["address"].is_null();
     assert!(!worded, "{asked}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn propose_knowledge_gives_no_sentence_or_address_to_shared_channel() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &bob, REDIRECT_URI, Some(true)).await;
+    let task = create_task(&server, &bot.tokens, "team", "Improve guide").await;
+    let mut input = super::helpers::creation("New guide");
+    input["task_id"] = task["task_id"].clone();
+    input["rationale"] = json!("Improve the guide");
+    let proposed = call(&server, &bot.tokens, "propose_knowledge", input).await;
+    assert_eq!(proposed["waits_on"]["name"], "alice", "{proposed}");
+    assert!(proposed["key"].is_string(), "{proposed}");
+    let worded = !proposed["say"].is_null() || !proposed["address"].is_null();
+    assert!(!worded, "{proposed}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &alice, REDIRECT_URI, Some(true)).await;
+    let done = json!({"state":"done","result":{"headline":"Done"}});
+    let mut reviewed = done.clone();
+    reviewed["reviewer"] = json!("bob");
+    let later = (done, Some(("review", json!({"reviewer":"bob"}))));
+    for (finish, ask_later) in [(reviewed, None), later] {
+        let task = create_task(&server, &bot.tokens, "team", "Ship guide").await;
+        let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+        let mut asked = (format!("{path}/finish"), finish);
+        if let Some((action, input)) = ask_later {
+            let response = request(&server, &bot.tokens, Method::POST, &asked.0, asked.1).await;
+            body(response, StatusCode::OK).await;
+            asked = (format!("{path}/{action}"), input);
+        }
+        let response = request(&server, &bot.tokens, Method::POST, &asked.0, asked.1).await;
+        let answer = body(response, StatusCode::OK).await;
+        let worded = !answer["say"].is_null() || !answer["address"].is_null();
+        assert!(!worded, "{answer}");
+    }
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let task = create_task(&server, &agent, "team", "Ship notes").await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}/finish", tasks_path());
+    let finish = json!({"state":"done","reviewer":"bob","result":{"headline":"Done"}});
+    let response = request(&server, &agent, Method::POST, &path, finish).await;
+    let answer = body(response, StatusCode::OK).await;
+    let worded = answer["say"].is_string() && answer["address"].is_string();
+    assert!(worded, "{answer}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn review_ask_is_refused_when_sign_in_ends_during_its_write() {
+    let ended = "ended_at = created_at, end_reason = 'refresh_reused'";
+    let refused = finish_for_review_while_sign_in_is_set(ended).await;
+    assert_eq!(refused["code"], "agent_sign_in.ended", "{refused}");
+}
+
+#[tokio::test]
+async fn review_ask_is_not_found_when_sign_in_lapses_during_its_write() {
+    let refused = finish_for_review_while_sign_in_is_set("refresh_expires_at = created_at").await;
+    assert_eq!(refused["code"], "not_found.generic", "{refused}");
+    let detail = "It doesn't exist or you don't have access.";
+    assert_eq!(refused["detail"], detail, "{refused}");
+}
+
+/// Changes the agent's sign-in inside the write that raises the review, after the call is admitted.
+#[expect(clippy::disallowed_methods, reason = "SeaQuery has no trigger builder")]
+async fn finish_for_review_while_sign_in_is_set(assignments: &str) -> Value {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let task = create_task(&server, &agent, "team", "Ship notes").await;
+    let database = server.directory.open_database().await;
+    let update = format!("UPDATE agent_sign_in SET {assignments};");
+    let trigger = if database.get_database_backend() == DbBackend::Postgres {
+        format!(
+            "CREATE FUNCTION set_sign_in() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN {update} RETURN NEW; END; $$;
+            CREATE TRIGGER set_sign_in AFTER INSERT ON space_person_request
+            FOR EACH ROW EXECUTE FUNCTION set_sign_in()"
+        )
+    } else {
+        format!(
+            "CREATE TRIGGER set_sign_in AFTER INSERT ON space_person_request BEGIN {update} END"
+        )
+    };
+    database.execute_unprepared(&trigger).await.unwrap();
+    let mut finish = json!({"task_id":task["task_id"],"state":"done"});
+    finish["reviewer"] = json!(person_id(&server, &alice, "bob").await);
+    finish["result"] = json!({"headline":"Done"});
+    let refused = call_error(&server, &agent, "finish_task", finish).await;
+    server.stop().await;
+    refused
+}
+
+#[tokio::test]
+async fn get_request_gives_no_question_sentence_to_shared_channel() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &alice, REDIRECT_URI, Some(true)).await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"question":"Which?","wait":false});
+    let asked = call(&server, &bot.tokens, "ask_question", input).await;
+    let id = json!({"request_id":asked["id"]});
+    let read = call(&server, &bot.tokens, "get_request", id.clone()).await;
+    assert_eq!(read["status"], "pending", "{read}");
+    assert!(read["say"].is_null(), "{read}");
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let read = call(&server, &agent, "get_request", id).await;
+    let say = "This Question asks alice; only alice's own words answer it.";
+    assert_eq!(read["say"], say, "{read}");
     server.stop().await;
 }
 
