@@ -29,11 +29,11 @@ sign-in. Your chat isn't sent to Lorebay. Your agent saves only what belongs
 to your work, such as tasks, results and your own words for a decision. Turn
 it off under /plugin, Installed." For Codex: "It's a small program on your
 computer that runs during your chats, with each message and each tool Codex
-uses. It reads Codex's sign-in from a file or the macOS Keychain; elsewhere
-(such as a Linux keyring) news, arrivals and claim renewals don't run
-automatically. Your chat isn't sent to Lorebay. Your agent saves only what
-belongs to your work, such as tasks, results and your own words for a
-decision. In your next chat Codex shows the plugin's hooks for you to
+uses. It reads Lorebay's sign-in, which Codex keeps, from a file or the macOS
+Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim
+renewals don't run automatically. Your chat isn't sent to Lorebay. Your agent
+saves only what belongs to your work, such as tasks, results and your own words
+for a decision. In your next chat Codex shows the plugin's hooks for you to
 review; they run only if you trust them. Ask Codex to remove it to turn it
 off." Not now closes the block until the page loads again (tracked per tool).
 The block also follows "Claude Code is connected" or "Codex is connected"

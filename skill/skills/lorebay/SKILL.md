@@ -43,7 +43,7 @@ Lorebay call; without a `session_id` the connection is the session.
 
 If asked whether Lorebay's hooks are on, say they are on when this chat
 received a `Lorebay session_id` line from the plugin (and mention it if that
-line said Codex's sign-in couldn't be read). Otherwise say they haven't run
+line said Codex's Lorebay sign-in couldn't be read). Otherwise say they haven't run
 in this chat; in Codex, new or changed hooks run only after the person trusts
 them under `/hooks`.
 

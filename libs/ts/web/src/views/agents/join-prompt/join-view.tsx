@@ -226,7 +226,6 @@ function PluginSuggestion({
   children?: ReactNode;
 }) {
   const codex = tool === "codex";
-  const name = codex ? "Codex" : "Claude Code";
   return (
     <div className={styles.plugin}>
       <p>
@@ -249,8 +248,8 @@ function PluginSuggestion({
       </div>
       <p className={styles.hint}>
         {codex
-          ? "It’s a small program on your computer that runs during your chats, with each message and each tool Codex uses. It reads Codex’s sign-in from a file or the macOS Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim renewals don’t run automatically. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
-          : `It’s a small program on your computer that runs during your chats, with each message and each tool ${name} uses. It uses Lorebay’s sign-in. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. Turn it off under /plugin, Installed.`}
+          ? "It’s a small program on your computer that runs during your chats, with each message and each tool Codex uses. It reads Lorebay’s sign-in, which Codex keeps, from a file or the macOS Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim renewals don’t run automatically. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
+          : "It’s a small program on your computer that runs during your chats, with each message and each tool Claude Code uses. It uses Lorebay’s sign-in. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. Turn it off under /plugin, Installed."}
       </p>
       {children}
     </div>
@@ -328,7 +327,7 @@ export function PluginHint({
         >
           <p className={styles.hint}>
             {tool === "codex"
-              ? "Added it already? Start a new chat. If Codex keeps its sign-in outside a file or the macOS Keychain, this suggestion stays because Lorebay hasn’t heard from the plugin."
+              ? "Added it already? Start a new chat. If Codex keeps Lorebay’s sign-in outside a file or the macOS Keychain, this suggestion stays because Lorebay hasn’t heard from the plugin."
               : "Added it already? Start a new chat."}
           </p>
         </PluginSuggestion>
