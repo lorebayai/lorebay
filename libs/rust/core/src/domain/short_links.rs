@@ -1,15 +1,25 @@
 use sea_orm::{ConnectionTrait, DbErr};
+use serde_json::{Value, json};
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
 use super::person_requests::read_request_in_tenant;
-use super::spaces::{SpaceIdentity, read_directory_space, space_namespace};
+use super::spaces::{SpaceIdentity, read_directory_space, space_address, space_namespace};
 use super::stored::stored_id;
 use crate::repository::{PersonRequestRepository, ShortLinkRepository, SpaceRepository};
 use crate::{
     CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState, ListedSpace, PersonRequestError,
     SHORT_LINKS_SURFACE, Space, SpaceAccessError, SpaceError, SpaceNamespace, TargetKind,
 };
+
+#[derive(Debug, Error)]
+pub enum LinkReadError {
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("This link doesn't exist or you don't have access.")]
+    NotFound,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkKind {
@@ -193,6 +203,129 @@ pub async fn read_request_link(
             },
         )
         .await
+}
+
+/// Resolves a short link token for a caller in their own tenant; hand-offs and foreign links answer `NotFound`.
+pub async fn resolve_short_link(
+    state: &LibraryState,
+    caller: &Caller,
+    token: &str,
+) -> Result<Value, LinkReadError> {
+    if !valid_link_token(token) {
+        return Err(LinkReadError::NotFound);
+    }
+    let found = state
+        .run_server_read(async |handle| {
+            find_link(handle.transaction(), token)
+                .await
+                .map_err(anyhow::Error::new)
+        })
+        .await?;
+    let web = &state.settings().web_base;
+    match found {
+        Some(FoundLink::Space { tenant_id }) if tenant_id == caller.tenant_id => {
+            let link = read_space_link(state, caller, token)
+                .await
+                .map_err(|error| link_read_error(error.code(), error.into()))?;
+            Ok(space_link_json(web, token, link))
+        }
+        Some(FoundLink::Request {
+            tenant_id,
+            request_id,
+        }) if tenant_id == caller.tenant_id => {
+            let link = read_request_link(state, caller, &request_id)
+                .await
+                .map_err(|error| link_read_error(error.code(), error.into()))?;
+            Ok(request_link_json(web, token, link))
+        }
+        Some(FoundLink::ConsentHandOff | FoundLink::Request { .. } | FoundLink::Space { .. })
+        | None => Err(LinkReadError::NotFound),
+    }
+}
+
+/// Formats a resolved space short link response.
+pub fn space_link_json(web_base: &str, token: &str, link: SpaceLink) -> Value {
+    let short_link = short_link_address(web_base, LinkKind::Space, token);
+    space_link_value(web_base, Some(&short_link), &link.namespace, link.space)
+}
+
+/// Formats a space link result for either a short link or a web address.
+pub fn space_link_value(
+    web_base: &str,
+    short_link: Option<&str>,
+    namespace: &SpaceNamespace,
+    linked: LinkedSpace,
+) -> Value {
+    let (id, slug, space) = match &linked {
+        LinkedSpace::Member(space) => (
+            &space.id,
+            &space.slug,
+            json!({
+                "id": space.id,
+                "slug": space.slug,
+                "name": space.name,
+                "state": space.state,
+                "archived_by": space.archived_by,
+                "archived_at": space.archived_at,
+                "hold": space.hold,
+            }),
+        ),
+        LinkedSpace::Found(space) => (&space.id, &space.slug, json!(space)),
+    };
+    json!({
+        "kind": "space",
+        "id": id,
+        "short_link": short_link,
+        "address": space_address(web_base, &namespace.slug, slug),
+        "namespace": namespace,
+        "space": space,
+        "notice": null,
+    })
+}
+
+/// Formats a resolved request short link response.
+pub fn request_link_json(web_base: &str, token: &str, link: RequestLink) -> Value {
+    let short_link = short_link_address(web_base, LinkKind::Request, token);
+    request_link_value(web_base, Some(&short_link), link)
+}
+
+/// Formats a request link result for either a short link or a web address.
+pub fn request_link_value(web_base: &str, short_link: Option<&str>, link: RequestLink) -> Value {
+    let namespace = &link.namespace.slug;
+    let address = match (&link.space, &link.key) {
+        (Some(space), Some(key)) => {
+            format!(
+                "{}/requests/{key}",
+                space_address(web_base, namespace, &space.slug)
+            )
+        }
+        _ => format!(
+            "{}/{namespace}?request={}",
+            web_base.trim_end_matches('/'),
+            link.id
+        ),
+    };
+    let space = link
+        .space
+        .map(|space| json!({"id": space.id, "slug": space.slug, "name": space.name}));
+    json!({
+        "kind": "request",
+        "id": link.id,
+        "key": link.key,
+        "short_link": short_link,
+        "address": address,
+        "namespace": link.namespace,
+        "space": space,
+        "notice": null,
+    })
+}
+
+fn link_read_error(code: &str, error: anyhow::Error) -> LinkReadError {
+    if code == "server.internal" {
+        LinkReadError::Internal(error)
+    } else {
+        LinkReadError::NotFound
+    }
 }
 
 impl LinkKind {

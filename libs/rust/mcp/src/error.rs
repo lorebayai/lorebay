@@ -3,9 +3,9 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, AgentMembershipError, CheckpointStepsError, DeliveryError,
-    KnowledgeError, KnowledgeInputError, PersonError, PersonRequestError, PersonalContextError,
-    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskTextError, TenantError,
+    KnowledgeError, KnowledgeInputError, LinkReadError, PersonError, PersonRequestError,
+    PersonalContextError, RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError,
+    TaskAccessError, TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -134,6 +134,31 @@ impl ToolError {
             lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
         };
         Self::operation(NOT_FOUND_GENERIC.code, detail.to_owned())
+    }
+
+    pub fn link_not_found() -> Self {
+        Self::operation(
+            NOT_FOUND_GENERIC.code,
+            "This link doesn't exist or you don't have access.".to_owned(),
+        )
+    }
+
+    pub fn link_error(code: &str, error: anyhow::Error) -> Self {
+        if code == "server.internal" {
+            Self::link_internal(error)
+        } else {
+            Self::link_not_found()
+        }
+    }
+
+    fn link_internal(error: anyhow::Error) -> Self {
+        if is_database_timeout(error.as_ref()) {
+            tracing::warn!(%error, "MCP link read timed out");
+            Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned())
+        } else {
+            tracing::error!(error = ?error, "MCP link read failed");
+            Self::internal()
+        }
     }
 
     pub fn from_space_error(error: &SpaceAccessError) -> Self {
@@ -435,6 +460,15 @@ impl From<PersonRequestError> for ToolError {
             }
             PersonRequestError::InvalidPageSize(_) => Self::invalid_limit(),
             error => Self::from_operation(error.code(), &error),
+        }
+    }
+}
+
+impl From<LinkReadError> for ToolError {
+    fn from(error: LinkReadError) -> Self {
+        match error {
+            LinkReadError::NotFound => Self::link_not_found(),
+            LinkReadError::Internal(error) => Self::link_internal(error),
         }
     }
 }

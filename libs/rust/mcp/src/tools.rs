@@ -26,6 +26,7 @@ use super::idempotency::{
 mod files;
 mod goals;
 mod knowledge;
+mod links;
 mod personal_context;
 
 #[expect(
@@ -42,6 +43,7 @@ pub(super) async fn call(
     // Boxed, or every arm's future would sit in this function's stack frame.
     let result = match name {
         ToolName::GetGoal => Box::pin(goals::read(state, caller, &arguments)).await,
+        ToolName::GetLink => Box::pin(links::open(state, streams, caller, &arguments)).await,
         ToolName::ListGoals => Box::pin(goals::list(state, caller, &arguments)).await,
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,

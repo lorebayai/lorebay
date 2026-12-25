@@ -3749,6 +3749,7 @@ dependencies = [
  "lorebay-messages",
  "lorebay-problem",
  "lorebay-types",
+ "percent-encoding",
  "rmcp",
  "serde",
  "serde_json",
