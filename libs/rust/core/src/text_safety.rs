@@ -143,10 +143,6 @@ impl PersonalContextTextError {
         }
     }
 
-    pub fn detail(&self) -> Message {
-        self.message()
-    }
-
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Blank { .. } => "required",
@@ -288,10 +284,6 @@ impl PersonalContextSelectionError {
         }
     }
 
-    pub(crate) fn detail(&self) -> Message {
-        self.message()
-    }
-
     pub(crate) fn removed(&self) -> &[RemovedTextItem] {
         match self {
             Self::NeedsEditing { removed } => removed,
@@ -307,10 +299,6 @@ impl SummarySanitizeError {
             }
             Self::NulByte => message!(messages, "core-validation-failed-personal-context-nul-byte"),
         }
-    }
-
-    pub(crate) fn detail(&self) -> Message {
-        self.message()
     }
 
     pub(crate) const fn field_code(&self) -> &'static str {
@@ -442,14 +430,25 @@ pub(crate) fn append_detection_warnings(base: Message, items: &[RemovedTextItem]
 }
 
 fn append_messages(base: Message, items: impl Iterator<Item = Message>) -> Message {
-    items.fold(base, |first, rest| {
-        message!(
-            messages,
-            "knowledge-sentences",
-            first = Value::Message(first),
-            rest = Value::Message(rest),
-        )
-    })
+    // Pair up messages so the nesting stays shallow.
+    let mut parts: Vec<Message> = once(base).chain(items).collect();
+    while parts.len() > 1 {
+        let mut rest = parts.into_iter();
+        parts = from_fn(|| {
+            let first = rest.next()?;
+            Some(match rest.next() {
+                Some(second) => message!(
+                    messages,
+                    "knowledge-sentences",
+                    first = Value::Message(first),
+                    rest = Value::Message(second),
+                ),
+                None => first,
+            })
+        })
+        .collect();
+    }
+    parts.pop().unwrap_or_default()
 }
 
 pub(crate) fn normalize_line_endings(text: &str) -> String {
@@ -1280,5 +1279,18 @@ mod tests {
             })
             .collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn sanitize_personal_context_joins_many_line_warnings() {
+        let lines = 4_000;
+        let text = "\u{200b}\n".repeat(lines);
+        let err = sanitize_personal_context(&text).unwrap_err();
+        assert!(matches!(err, PersonalContextTextError::Blank { .. }));
+        let expected = once("Enter some text.".to_owned())
+            .chain((1..=lines).map(|line| format!("1 hidden character removed on line {line}.")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(err.message().english(), expected);
     }
 }

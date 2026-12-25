@@ -220,13 +220,12 @@ pub(crate) async fn issue<S: WebApiState>(
         .await
         .map_err(refusal)?;
     let locale = language.map_or(Locale::ENGLISH, |Extension(language)| language.locale());
-    let mut refused = false;
+    let refused = items
+        .iter()
+        .any(|item| matches!(item, IssueItem::Refused(_)));
     let items = items
         .into_iter()
-        .map(|item| {
-            refused |= matches!(item, IssueItem::Refused(_));
-            render_issue_item(item, locale)
-        })
+        .map(|item| render_issue_item(item, locale))
         .collect();
     let headers = language_headers(language, refused);
     Ok((headers, Json(IssueGrantsResponse { items })))
@@ -272,13 +271,10 @@ pub(crate) async fn renew<S: WebApiState>(
         .await
         .map_err(refusal)?;
     let locale = language.map_or(Locale::ENGLISH, |Extension(language)| language.locale());
-    let mut refused = false;
+    let refused = items.iter().any(|item| matches!(item, RenewItem::Refused));
     let items = items
         .into_iter()
-        .map(|item| {
-            refused |= matches!(item, RenewItem::Refused);
-            render_renew_item(item, locale)
-        })
+        .map(|item| render_renew_item(item, locale))
         .collect();
     let headers = language_headers(language, refused);
     Ok((headers, Json(RenewGrantsResponse { items })))
@@ -341,7 +337,7 @@ fn language_headers(language: Option<Extension<RequestLanguage>>, refused: bool)
 }
 
 fn word_refusal(message: Message, locale: Locale) -> String {
-    message.render(&locale).unwrap_or_else(|| message.english())
+    message.render(&locale).unwrap_or_default()
 }
 
 fn render_issue_item(item: IssueItem, locale: Locale) -> IssueGrantItemResponse {

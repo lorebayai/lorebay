@@ -750,7 +750,7 @@ async fn prepare_personal_context_write(
 fn parse_sanitized_text(text: &str) -> Result<SanitizedPersonalContext, PersonalContextError> {
     sanitize_personal_context(text).map_err(|error| PersonalContextError::Validation {
         code: error.field_code(),
-        detail: error.detail(),
+        detail: error.message(),
         field: "text",
         removed: error.removed().to_vec(),
     })
@@ -2149,7 +2149,7 @@ async fn apply_propose_knowledge_from_personal_context(
     if let Err(error) = check_personal_context_selection(&selected, first_line) {
         return Err(PersonalContextError::Validation {
             code: "invalid",
-            detail: error.detail(),
+            detail: error.message(),
             field: "body",
             removed: error.removed().to_vec(),
         });
@@ -2287,7 +2287,7 @@ fn validate_share_summary(
     };
     sanitize_personal_context_summary(&raw).map_err(|error| PersonalContextError::Validation {
         code: error.field_code(),
-        detail: error.detail(),
+        detail: error.message(),
         field: "summary",
         removed: error.removed().to_vec(),
     })
