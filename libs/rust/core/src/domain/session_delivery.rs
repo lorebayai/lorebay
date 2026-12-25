@@ -1,6 +1,7 @@
 use std::slice;
 use std::sync::{Arc, Mutex};
 
+use lorebay_messages::Catalogs;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -722,7 +723,8 @@ async fn lock_and_revalidate(
         .lock_delivery_members(ids.tenant, plan.space_id, ids.person, ids.agent)
         .await?;
     let (sponsor_member, agent_member) =
-        verify_locked_delivery_members(tx, caller, ids, members).await?;
+        verify_locked_delivery_members(tx, &state.settings().catalogs, caller, ids, members)
+            .await?;
     let space = SpaceRepository::builder()
         .connection(tx)
         .build()
@@ -736,7 +738,7 @@ async fn lock_and_revalidate(
         return Ok(None);
     }
     let space_id_str = plan.space_id.to_string();
-    let read_handle = OperationHandle::Read(tx);
+    let read_handle = OperationHandle::Read(tx, &state.settings().catalogs);
     allow_session_start_space(state, tx, caller, &space_id_str).await?;
     check_space_unlocked(
         OperationAccess::Read(read_handle),
@@ -764,6 +766,7 @@ async fn lock_and_revalidate(
 
 async fn verify_locked_delivery_members(
     tx: &DatabaseTransaction,
+    catalogs: &Catalogs,
     caller: &Caller,
     ids: DeliveryIds,
     members: Vec<member::Model>,
@@ -779,7 +782,7 @@ async fn verify_locked_delivery_members(
     }
     let agent_member = agent.ok_or(DeliveryError::NotFound)?;
     if agent_member.state != "active" {
-        refuse_membership(tx, caller, &agent_member)
+        refuse_membership(tx, catalogs, caller, &agent_member)
             .await
             .map_err(map_space_access_error)?;
     }
@@ -865,7 +868,7 @@ async fn build_delivery_result(
 ) -> Result<SessionDelivery, DeliveryError> {
     let tx = write.transaction();
     let state = write.state();
-    let read_handle = OperationHandle::Read(tx);
+    let read_handle = OperationHandle::Read(tx, &state.settings().catalogs);
     let authorized = check_space_unlocked(
         OperationAccess::Read(read_handle),
         caller,

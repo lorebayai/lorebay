@@ -22,6 +22,7 @@ pub use comment_notification_reads::*;
 mod comment_notification_reads;
 mod control_members;
 mod control_operations;
+mod decision_channel;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -116,7 +117,9 @@ pub use space_access::{
     AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
     SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
-pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
+pub(crate) use space_access::{
+    check_active_person, require_active_person, role_in_space, tenant_space,
+};
 pub use space_archive::*;
 pub use space_delete::*;
 pub use space_files::*;

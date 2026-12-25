@@ -18,8 +18,8 @@ use super::{
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
+use crate::domain::require_live_tenant;
 use crate::domain::stored::require_stored_id;
-use crate::domain::{require_live_tenant, role_in_space};
 use crate::entity::{
     member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
 };
@@ -27,7 +27,7 @@ use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED,
     TASK_DECLINED, TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED,
-    TASK_REVIEW_ASKED, WriteOperation, WriteScope,
+    TASK_REVIEW_ASKED, WriteOperation, WriteScope, read_role,
 };
 
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
@@ -1334,8 +1334,11 @@ async fn mark_owner_authorized(
 ) -> Result<()> {
     let mut authorized = false;
     if let (Some(caller), Some(space_id)) = (&record.caller, event.refs.space_id) {
-        let role = role_in_space(transaction, caller, &space_id.to_string()).await?;
-        authorized = role == Some(SpaceRole::Owner);
+        // An agent is never an Owner.
+        if !caller.is_agent() {
+            let role = read_role(transaction, caller.person_id(), &space_id.to_string()).await?;
+            authorized = role == Some(SpaceRole::Owner);
+        }
     }
     event
         .metadata

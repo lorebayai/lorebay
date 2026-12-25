@@ -1183,7 +1183,7 @@ async fn caller_memberships(
         .agent_membership_page(request, caller.agent()?)
         .await?;
     let roles = roles_in_spaces(
-        handle.transaction(),
+        handle,
         caller,
         &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
     )
@@ -1925,14 +1925,18 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 }
 
 /// What an agent's create answers where a join by that agent would wait for an OK.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "agent-only refusal stays English"
+)]
 pub(crate) async fn created_join_waiting(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<String, SpaceError> {
+) -> Result<Message, SpaceError> {
     let (own, person) = refusal_names(transaction, caller).await?;
-    Ok(format!(
+    Ok(Message::verbatim(format!(
         "Nothing was created. New agents in {own} need an OK first, and only joining a space asks for it. Ask {person} to paste a space's join prompt here, from Agents in Lorebay. With no space to join, {person} can create one in Lorebay first."
-    ))
+    )))
 }
 
 /// The namespace's name and the person's, as a refused create says them.

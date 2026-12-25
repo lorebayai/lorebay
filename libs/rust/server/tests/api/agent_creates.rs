@@ -8,6 +8,7 @@ use lorebay_core::{
     Allowance, CallContext, CallTarget, CallerPolicy, HeldJoin, HostRequestKind, Refusal,
     RefusalKind,
 };
+use lorebay_messages::message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -16,6 +17,7 @@ use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, mcp_tool_call, oauth_agent_connection,
     users_file_builder, write_users_file,
 };
+use crate::languages::{HOST, messages};
 use crate::listeners::{configure, request_headers, serve};
 use crate::writes::TestHostJoinKind;
 
@@ -23,8 +25,8 @@ const SPACES: &str = "/api/v1/namespaces/team/spaces";
 
 /// Holds new agents.
 #[derive(Default)]
-struct JoinPolicy {
-    holds: AtomicBool,
+pub(super) struct JoinPolicy {
+    pub(super) holds: AtomicBool,
     refuses: AtomicBool,
 }
 
@@ -55,7 +57,8 @@ impl CallerPolicy for JoinPolicy {
             Allowance::Hold(
                 HeldJoin::builder()
                     .kind("test.host_join")
-                    .line("Agent waits for host verification.")
+                    .code("ref.hold")
+                    .line(message!(messages, "ref-hold"))
                     .build(),
             )
         } else {
@@ -74,6 +77,7 @@ async fn create_space_is_refused_until_agents_first_admission() {
     fixture.config.users_file = Some(users);
     let host = Arc::new(TestHostJoinKind(Mutex::new(None)));
     let builder = users_file_builder(fixture.config.clone())
+        .catalogs(HOST)
         .caller_policy(policy.clone())
         .request_kinds(vec![host.clone() as Arc<dyn HostRequestKind>]);
     let (serving, (public, internal, _)) = serve(builder).await;
@@ -355,7 +359,7 @@ async fn create_space_without_agent_name_uses_tool_base_name() {
 }
 
 /// Signs Planner in and asks it to join Team, answering `status`.
-async fn planner(
+pub(super) async fn planner(
     (public, internal): (SocketAddr, SocketAddr),
     alice: &str,
     status: u16,
