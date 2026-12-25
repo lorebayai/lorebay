@@ -8,6 +8,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { requestHref } from "../../../spaces/requests/request";
 import { requestTargetHref } from "../../../spaces/requests/request-target";
+import { DotValues } from "@lorebay/ui/ltr-value";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Tile } from "@lorebay/ui/tile";
@@ -44,7 +45,12 @@ function EmailSender({ recipient }: { recipient: string }) {
       <Tile letter="L" size="sm" />
       <div>
         <strong>{brand}</strong>
-        <p>{t("web.catchUp.emailPreview.toRecipient", { recipient })}</p>
+        <p>
+          {t.rich("web.catchUp.emailPreview.toRecipient", {
+            recipient,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
       </div>
     </div>
   );
@@ -75,9 +81,7 @@ function DigestItemCard({
             </span>
           )}
           <strong>{title}</strong>
-          <span className={styles.digestWait}>
-            {t("web.catchUp.emailPreview.waitPrefix", { wait })}
-          </span>
+          <span className={styles.digestWait}>· {wait}</span>
         </div>
         <p className={styles.digestDetail}>{detail}</p>
       </div>
@@ -308,20 +312,27 @@ export function EmailPreview({
                 <>
                   <p className={styles.provenance}>
                     {targetText
-                      ? t("web.catchUp.emailPreview.exampleProvenance", {
+                      ? t.rich("web.catchUp.emailPreview.exampleProvenance", {
                           agentName: agent.name,
                           vendor: agent.vendor,
                           sponsor: agent.sponsor,
                           place: space ?? organization,
                           target: targetText,
+                          ag: (chunks) => <bdi>{chunks}</bdi>,
+                          sp: (chunks) => <bdi>{chunks}</bdi>,
+                          pl: (chunks) => <bdi>{chunks}</bdi>,
+                          tg: (chunks) => <bdi>{chunks}</bdi>,
                         })
-                      : t(
+                      : t.rich(
                           "web.catchUp.emailPreview.exampleProvenanceNoTarget",
                           {
                             agentName: agent.name,
                             vendor: agent.vendor,
                             sponsor: agent.sponsor,
                             place: space ?? organization,
+                            ag: (chunks) => <bdi>{chunks}</bdi>,
+                            sp: (chunks) => <bdi>{chunks}</bdi>,
+                            pl: (chunks) => <bdi>{chunks}</bdi>,
                           },
                         )}
                   </p>
@@ -330,10 +341,14 @@ export function EmailPreview({
                   </blockquote>
                   {asksQuestion && request.options?.length ? (
                     <p>
-                      {t("web.catchUp.emailPreview.exampleOptions", {
-                        options: request.options
-                          .map(({ label }) => label)
-                          .join(" · "),
+                      {t.rich("web.catchUp.emailPreview.exampleOptions", {
+                        opt: () => (
+                          <DotValues
+                            values={
+                              request.options?.map(({ label }) => label) ?? []
+                            }
+                          />
+                        ),
                       })}
                     </p>
                   ) : null}
@@ -362,9 +377,10 @@ export function EmailPreview({
                   )}
                   <footer className={styles.mailFoot}>
                     <p>
-                      {t("web.catchUp.emailPreview.exampleReason", {
+                      {t.rich("web.catchUp.emailPreview.exampleReason", {
                         kind: asksQuestion ? "question" : "request",
                         organization,
+                        o: (chunks) => <bdi>{chunks}</bdi>,
                       })}
                     </p>
                     <p>

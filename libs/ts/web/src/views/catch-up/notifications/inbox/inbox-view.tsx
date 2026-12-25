@@ -60,11 +60,12 @@ import { InboxControls } from "./inbox-controls";
 import {
   countLabel,
   kindLabel,
-  lowerInitial,
+  kindSelectKey,
   pagingStates,
-  requestWaits,
   requestSubject,
+  requestWaits,
   requestWords,
+  verbLabel,
   type InboxSubject,
   type InboxDecisionBinding,
   type InboxDecisionResult,
@@ -372,7 +373,9 @@ function InboxContent(projection: InboxViewProps) {
   const accepted = useRef<AcceptedAction[]>([]);
   const pending = useRef(new Set<string>());
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
-  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const [errors, setErrors] = useState<
+    Readonly<Record<string, "saveFailedRetry">>
+  >({});
   const [localDecisions, setLocalDecisions] = useState<
     Readonly<Record<string, LocalDecision>>
   >({});
@@ -438,7 +441,15 @@ function InboxContent(projection: InboxViewProps) {
     org: orgActor,
     tab,
     errors: Object.fromEntries(
-      Object.entries({ ...errors, ...projection.errors }).filter(
+      Object.entries({
+        ...Object.fromEntries(
+          Object.entries(errors).map(([id]) => [
+            id,
+            t("web.catchUp.inbox.saveFailedRetry"),
+          ]),
+        ),
+        ...projection.errors,
+      }).filter(
         ([id]) =>
           id !== projection.recordDialog?.id &&
           (projection.errors?.[id] !== undefined ||
@@ -454,33 +465,30 @@ function InboxContent(projection: InboxViewProps) {
     })),
   };
 
-  const flush = useCallback(
-    function flushAccepted() {
-      for (const action of accepted.current.splice(0)) {
-        async function run() {
-          try {
-            await action.run();
-          } catch {
-            if (active.current)
-              setErrors((previous) => ({
-                ...previous,
-                [action.row]: t("web.catchUp.inbox.saveFailedRetry"),
-              }));
-          } finally {
-            pending.current.delete(action.key);
-            if (active.current)
-              setBusy(
-                (previous) =>
-                  new Set([...previous].filter((key) => key !== action.key)),
-              );
-            flushAccepted();
-          }
+  const flush = useCallback(function flushAccepted() {
+    for (const action of accepted.current.splice(0)) {
+      async function run() {
+        try {
+          await action.run();
+        } catch {
+          if (active.current)
+            setErrors((previous) => ({
+              ...previous,
+              [action.row]: "saveFailedRetry",
+            }));
+        } finally {
+          pending.current.delete(action.key);
+          if (active.current)
+            setBusy(
+              (previous) =>
+                new Set([...previous].filter((key) => key !== action.key)),
+            );
+          flushAccepted();
         }
-        void run();
       }
-    },
-    [t],
-  );
+      void run();
+    }
+  }, []);
 
   useLayoutEffect(() => {
     active.current = true;
@@ -542,14 +550,16 @@ function InboxContent(projection: InboxViewProps) {
   const activities = view.updates;
   const allRows = activities.map((item) => {
     const outcome = item.request && outcomes[item.request.id];
-    return outcome && item.state === "Waiting on you"
+    return outcome && item.waiting
       ? {
           ...item,
+          waiting: false,
+          outcomeVerb: outcome.verb,
           state:
             outcome.rich ??
             outcome.message ??
             t("web.catchUp.inbox.outcomePair", {
-              verb: outcome.verb,
+              verb: verbLabel(t, outcome.verb),
               answer: outcome.answer,
             }),
         }
@@ -1218,7 +1228,7 @@ function InboxContent(projection: InboxViewProps) {
           ? t("web.catchUp.inbox.activityDetails")
           : picked
             ? t("web.catchUp.inbox.resolvedKind", {
-                kind: lowerInitial(kindLabel(t, queueRecord.kind)),
+                kind: kindSelectKey(queueRecord.kind),
               })
             : t("web.catchUp.inbox.kindFromAsker", {
                 kind: kindLabel(t, queueRecord.kind),

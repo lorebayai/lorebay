@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Logo } from "@lorebay/ui/logo";
@@ -58,7 +59,7 @@ export type UnsubscribeViewProps = Settings &
   );
 
 type CategoryCopy = {
-  name: string;
+  offTitle: ReactNode;
   question: string;
   confirm: string;
   off: string;
@@ -66,7 +67,6 @@ type CategoryCopy = {
   action: string;
   cancel: string;
   busy: string;
-  status: string;
 };
 
 function categoryCopy(
@@ -74,9 +74,14 @@ function categoryCopy(
   category: UnsubscribeCategory,
 ): CategoryCopy {
   const brand = t("brand");
+  const line = (chunks: ReactNode) => (
+    <span className={styles.receiptTitleLine}>{chunks}</span>
+  );
   if (category === "waiting-on-you") {
     return {
-      name: t("web.catchUp.unsubscribe.waitingOnYou.name"),
+      offTitle: t.rich("web.catchUp.unsubscribe.waitingOnYou.offTitle", {
+        line,
+      }),
       question: t("web.catchUp.unsubscribe.waitingOnYou.question"),
       confirm: t("web.catchUp.unsubscribe.waitingOnYou.confirm"),
       off: t("web.catchUp.unsubscribe.waitingOnYou.off"),
@@ -84,11 +89,10 @@ function categoryCopy(
       action: t("web.catchUp.unsubscribe.waitingOnYou.action"),
       cancel: t("web.catchUp.unsubscribe.waitingOnYou.cancel"),
       busy: t("web.catchUp.unsubscribe.waitingOnYou.busy"),
-      status: t("web.catchUp.unsubscribe.waitingOnYou.status"),
     };
   }
   return {
-    name: t("web.catchUp.unsubscribe.digest.name"),
+    offTitle: t.rich("web.catchUp.unsubscribe.digest.offTitle", { line }),
     question: t("web.catchUp.unsubscribe.digest.question"),
     confirm: t("web.catchUp.unsubscribe.digest.confirm", { brand }),
     off: t("web.catchUp.unsubscribe.digest.off", { brand }),
@@ -96,7 +100,6 @@ function categoryCopy(
     action: t("web.catchUp.unsubscribe.digest.action"),
     cancel: t("web.catchUp.unsubscribe.digest.cancel"),
     busy: t("web.catchUp.unsubscribe.digest.busy"),
-    status: t("web.catchUp.unsubscribe.digest.status"),
   };
 }
 
@@ -251,10 +254,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
             kept ? (
               <h1>{t("web.catchUp.unsubscribe.keptTitle")}</h1>
             ) : (
-              <h1>
-                <span className={styles.receiptTitleLine}>{words.name}</span>{" "}
-                <span className={styles.receiptTitleLine}>{words.status}</span>
-              </h1>
+              <h1>{words.offTitle}</h1>
             )
           }
           trust={

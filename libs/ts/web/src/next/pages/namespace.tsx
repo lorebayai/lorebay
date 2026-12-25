@@ -155,8 +155,15 @@ async function PersonalUpdates({
             data.readAt,
             false,
             resolutionOutcome(t, item.row, namespace.person_id),
+            t,
           )
-        : updateActivity(item.update, data.readAt, host.bases.web),
+        : updateActivity(
+            item.update,
+            data.readAt,
+            host.bases.web,
+            undefined,
+            t,
+          ),
     );
     return {
       rows,

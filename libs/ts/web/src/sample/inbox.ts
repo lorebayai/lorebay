@@ -935,16 +935,19 @@ export const updates: readonly Activity[] = [
     crew("knowledge/crew-plan-limits"),
     "crew",
   ),
-  update(
-    "removed-space",
-    "Alex Novak",
-    "removed you from",
-    "Partnerships",
-    "Space",
-    people,
-    1960,
-    routePath("namespace", { namespace: "rowanfield" }),
-  ),
+  {
+    ...update(
+      "removed-space",
+      "Alex Novak",
+      "removed you from",
+      "Partnerships",
+      "Space",
+      people,
+      1960,
+      routePath("namespace", { namespace: "rowanfield" }),
+    ),
+    removedFromSpace: true,
+  },
   update(
     "passed-space",
     "Dana Brooks",
@@ -1067,18 +1070,21 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
   );
 }
 
-export const accessLost = update(
-  "lost-research",
-  "Alex Novak",
-  "removed you from",
-  "Customer research",
-  "Space",
-  people,
-  3,
-  routePath("namespace", { namespace: "rowanfield" }),
-  undefined,
-  true,
-);
+export const accessLost = {
+  ...update(
+    "lost-research",
+    "Alex Novak",
+    "removed you from",
+    "Customer research",
+    "Space",
+    people,
+    3,
+    routePath("namespace", { namespace: "rowanfield" }),
+    undefined,
+    true,
+  ),
+  removedFromSpace: true,
+};
 
 const sampleNow = Date.UTC(2026, 10, 25, 15);
 const serverPayloads: readonly InboxUpdate[] = [

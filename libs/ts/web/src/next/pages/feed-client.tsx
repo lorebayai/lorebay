@@ -256,7 +256,10 @@ function actorOptions(
       value,
       label:
         detail && names.indexOf(name) !== names.lastIndexOf(name)
-          ? t("web.catchUp.feed.actorLabel", { name, detail })
+          ? t("web.catchUp.feed.actorLabel", {
+              name: `\u2068${name}\u2069`,
+              detail: `\u2068${detail}\u2069`,
+            })
           : name,
     }))
     .sort((a, b) => compare(a.label, b.label));
@@ -268,6 +271,20 @@ const feedKindKeys = {
   answers: "web.catchUp.feed.kindAnswers",
   knowledge: "web.catchUp.feed.kindKnowledge",
   people_and_live_views: "web.catchUp.feed.kindPeopleAndLiveViews",
+} as const;
+
+const feedStateKeys = {
+  canceled: "web.catchUp.feed.stateCanceled",
+  done: "web.catchUp.feed.stateDone",
+  failed: "web.catchUp.feed.stateFailed",
+  planned: "web.catchUp.feed.statePlanned",
+  waiting: "web.catchUp.feed.stateWaiting",
+  working: "web.catchUp.feed.stateWorking",
+  achieved: "web.catchUp.feed.stateAchieved",
+  active: "web.catchUp.feed.stateActive",
+  declined: "web.catchUp.feed.stateDeclined",
+  dropped: "web.catchUp.feed.stateDropped",
+  proposed: "web.catchUp.feed.stateProposed",
 } as const;
 
 type CardRecord = FeedCard["lines"][number]["records"][number];
@@ -333,6 +350,7 @@ function project(
     const provenance = ["answer", "knowledge", "goal_update"].includes(
       line.kind,
     );
+    // TODO(#1424): feed line schema has no request kind or blocking field yet.
     const request =
       line.kind === "request_opened"
         ? /^request opened: (question|approval|proposal|result)( · Blocking)?\b/u.exec(
@@ -407,6 +425,7 @@ function project(
     const record = records[0];
     if (!record) continue;
     if (counts.result_delivered) {
+      // TODO(#1424): feed line schema has no structured delivered result title yet.
       const title = text.replace(/^result delivered: /u, "");
       keepNewest(deliveries, { record, at, title });
     }
@@ -457,8 +476,9 @@ function project(
     status: card.record.state && (
       <>
         <StateChip>
-          {card.record.state[0]?.toUpperCase()}
-          {card.record.state.slice(1).replaceAll("_", " ")}
+          {Object.hasOwn(feedStateKeys, card.record.state)
+            ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
+            : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
         </StateChip>{" "}
         · {t("web.catchUp.feed.changeCount", { count: card.count })}
       </>
@@ -557,7 +577,7 @@ export function FeedClient({
   }>();
   const [optimistic, setOptimistic] = useState(new Set<string>());
   const acknowledged = useRef(new Set<string>());
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<"markSeenFailed">();
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [actors, setActors] = useState<{
     key: string;
@@ -912,7 +932,7 @@ export function FeedClient({
   function settle(key: string, ok: boolean) {
     if (ok) acknowledged.current.add(key);
     else {
-      setReceipt(t("web.catchUp.feed.markSeenFailed"));
+      setReceipt("markSeenFailed");
       setOptimistic(
         (before) => new Set([...before].filter((id) => id !== key)),
       );
@@ -1242,12 +1262,9 @@ export function FeedClient({
             value[id]?.[0],
           ),
   }));
-  const kindChoices = data.kinds.map(({ value, label }) => ({
+  const kindChoices = data.kinds.map(({ value }) => ({
     value,
-    label:
-      value in feedKindKeys
-        ? t(feedKindKeys[value as keyof typeof feedKindKeys])
-        : label,
+    label: t(feedKindKeys[value]),
   }));
 
   const props = {
@@ -1422,7 +1439,14 @@ export function FeedClient({
           space: slug,
         });
         return href
-          ? [{ href, label: t("web.catchUp.feed.spaceActivity", { name }) }]
+          ? [
+              {
+                href,
+                label: t("web.catchUp.feed.spaceActivity", {
+                  name: `\u2068${name}\u2069`,
+                }),
+              },
+            ]
           : [];
       }),
     listState:
@@ -1433,7 +1457,7 @@ export function FeedClient({
         : data.asOf && !view.cursor
           ? "caught-up"
           : undefined,
-    receipt,
+    receipt: receipt && t("web.catchUp.feed.markSeenFailed"),
     retryRefresh: refreshFailed
       ? () => {
           refresh();

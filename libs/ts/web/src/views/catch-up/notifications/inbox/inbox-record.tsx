@@ -29,6 +29,8 @@ import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
 import {
   requestWords,
+  verbLabel,
+  verbSelectKey,
   type InboxDecisionBinding,
   type InboxViewProps,
 } from "./inbox-model";
@@ -62,19 +64,38 @@ export function receiptOf(
     };
   const outcome = view.outcomes[id];
   const actor = outcome?.actor ?? item.actor;
+  const channel =
+    receipt.channelCode === "web"
+      ? t("web.catchUp.inbox.onTheWebTitle")
+      : receipt.channel;
   return {
     words:
       outcome?.rich ??
       outcome?.message ??
       (actor
-        ? [actor, receipt.verb.toLowerCase(), receipt.text]
-            .filter(Boolean)
-            .join(" ")
-        : [receipt.verb, receipt.text].filter(Boolean).join(" · ")),
+        ? receipt.text
+          ? t("web.catchUp.inbox.receiptByActor", {
+              actor: `\u2068${actor}\u2069`,
+              verb: verbSelectKey(receipt.verb),
+              text: receipt.text,
+            })
+          : t("web.catchUp.inbox.receiptByActorNoText", {
+              actor: `\u2068${actor}\u2069`,
+              verb: verbSelectKey(receipt.verb),
+            })
+        : receipt.text
+          ? t("web.catchUp.inbox.receiptNoActor", {
+              verb: verbLabel(t, receipt.verb),
+              text: receipt.text,
+            })
+          : verbLabel(t, receipt.verb)),
     detail: [
-      receipt.channel,
+      channel,
       item.after,
-      receipt.reply && t("web.catchUp.inbox.youSaid", { reply: receipt.reply }),
+      receipt.reply &&
+        t("web.catchUp.inbox.youSaid", {
+          reply: `\u2068${receipt.reply}\u2069`,
+        }),
     ]
       .filter(Boolean)
       .join(" · "),
@@ -328,7 +349,7 @@ export function InboxRecord({
       : view.offline && held && outcome
         ? {
             words: t("web.catchUp.inbox.outcomeSpaced", {
-              verb: outcome.verb,
+              verb: verbLabel(t, outcome.verb),
               answer: outcome.answer,
             }),
             detail: t("web.catchUp.inbox.offlineHeldDetail"),
@@ -382,7 +403,7 @@ export function InboxRecord({
                   error ??
                   (outcome ? (
                     t("web.catchUp.inbox.outcomeSpaced", {
-                      verb: outcome.verb,
+                      verb: verbLabel(t, outcome.verb),
                       answer: outcome.answer,
                     })
                   ) : (
@@ -537,14 +558,18 @@ export function InboxRecord({
                 return (
                   <OutcomeLine
                     key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
-                    words={[entry.actor, facts.verb, facts.text]
+                    words={[entry.actor, verbLabel(t, facts.verb), facts.text]
                       .filter(Boolean)
                       .join(" · ")}
                     detail={[
-                      facts.channel,
+                      facts.channelCode === "web"
+                        ? t("web.catchUp.inbox.onTheWebTitle")
+                        : facts.channel,
                       entry.after,
                       facts.reply &&
-                        t("web.catchUp.inbox.youSaid", { reply: facts.reply }),
+                        t("web.catchUp.inbox.youSaid", {
+                          reply: `\u2068${facts.reply}\u2069`,
+                        }),
                       readTime(entry.minutes).label,
                     ]
                       .filter(Boolean)

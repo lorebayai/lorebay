@@ -23,25 +23,86 @@ import {
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
-import { kindLabel } from "./inbox-model";
+import { kindLabel, kindSelectKey, verbSelectKey } from "./inbox-model";
 import css from "./all.module.css";
 import { isolateValues, DotValues } from "@lorebay/ui/ltr-value";
 
+function requestObject(t: Translate, item: Activity): string {
+  const req = item.request;
+  if (req?.amount && req.payee) {
+    return t("web.catchUp.inbox.amountToPayee", {
+      amount: req.amount,
+      payee: `\u2068${req.payee}\u2069`,
+    });
+  }
+  if (req?.changes) {
+    return t("web.catchUp.inbox.changesToTarget", {
+      count: req.changes.length,
+      target: `\u2068${req.target.title}\u2069`,
+    });
+  }
+  return item.object ?? "";
+}
+
 function Sentence({ item }: { item: Activity }) {
+  const t = useTranslations();
   if (item.text) return item.text;
-  const before =
-    !item.actor || (item.actor === "Lorebay" && !item.verb)
-      ? ""
-      : [item.actor, item.verb].filter(Boolean).join(" ");
-  return (
-    <>
-      {before && `${before} `}
-      <strong>
-        <bdi>{isolateValues(item.object ?? "")}</bdi>
-      </strong>
-      {item.after && ` ${item.after}`}
-    </>
+  const obj = () => (
+    <strong>
+      <bdi>{isolateValues(requestObject(t, item))}</bdi>
+    </strong>
   );
+  const actor = item.actorIsYou
+    ? t("web.catchUp.inbox.you")
+    : (item.actor ?? "");
+  if (item.removedFromSpace && actor) {
+    return t.rich("web.catchUp.inbox.removedFromSpaceSentence", {
+      actor: `\u2068${actor}\u2069`,
+      obj,
+    });
+  }
+  if (item.request && actor && !item.receipt) {
+    return t.rich("web.catchUp.inbox.requestSentence", {
+      kind: kindSelectKey(item.request.kind),
+      actor: `\u2068${actor}\u2069`,
+      obj,
+    });
+  }
+  if (!item.actor || (item.actor === "Lorebay" && !item.verb)) {
+    return item.after
+      ? t.rich("web.catchUp.inbox.sentenceObjectAfter", {
+          after: item.after,
+          obj,
+        })
+      : t.rich("web.catchUp.inbox.sentenceObject", { obj });
+  }
+  if (item.outcomeVerb && !item.after) {
+    return item.object
+      ? t("web.catchUp.inbox.receiptByActor", {
+          actor: `\u2068${actor}\u2069`,
+          verb: verbSelectKey(item.outcomeVerb),
+          text: item.object,
+        })
+      : t("web.catchUp.inbox.receiptByActorNoText", {
+          actor: `\u2068${actor}\u2069`,
+          verb: verbSelectKey(item.outcomeVerb),
+        });
+  }
+  if (item.verb && item.after) {
+    return t.rich("web.catchUp.inbox.sentenceWithAfter", {
+      actor: `\u2068${actor}\u2069`,
+      verb: item.verb,
+      after: item.after,
+      obj,
+    });
+  }
+  return item.verb
+    ? t.rich("web.catchUp.inbox.sentenceWithVerb", {
+        actor: `\u2068${actor}\u2069`,
+        verb: item.verb,
+        obj,
+      })
+    : t.rich("web.catchUp.inbox.sentenceObject", { obj });
 }
 
 const openWordKeys = {
@@ -131,12 +192,26 @@ export function ActivityRow({
   const otherSpace =
     !item.spaceInText && spaceName !== item.object && spaceName;
   // The server sends the note as one string of values.
-  const subline = [...item.note.split(" · "), otherSpace].filter(Boolean);
+  const actor = item.actorIsYou
+    ? t("web.catchUp.inbox.you")
+    : (item.actor ?? "");
+  const note =
+    item.request && actor
+      ? item.outcomeVerb
+        ? t("web.catchUp.inbox.requestResolvedNote", {
+            actor: `\u2068${actor}\u2069`,
+            verb: verbSelectKey(item.outcomeVerb),
+          })
+        : t("web.catchUp.inbox.requestNote", {
+            kind: kindSelectKey(item.request.kind),
+            actor: `\u2068${actor}\u2069`,
+          })
+      : item.note;
+  const subline = [...note.split(" · "), otherSpace].filter(Boolean);
   const hasContext = Boolean(subline.length || item.state);
-  const shownState =
-    item.state === "Waiting on you"
-      ? t("web.catchUp.inbox.waitingOnYou")
-      : item.state;
+  const shownState = item.waiting
+    ? t("web.catchUp.inbox.waitingOnYou")
+    : item.state;
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
@@ -186,7 +261,7 @@ export function ActivityRow({
             {item.state && (
               <span
                 className={css.activityState}
-                data-waiting={item.state === "Waiting on you" || undefined}
+                data-waiting={item.waiting || undefined}
               >
                 {shownState}
               </span>
@@ -371,7 +446,7 @@ export function ActivityDetail({
     spaceId: item.space,
   });
   const destination =
-    item.kind === "Space" && item.verb === "removed you from"
+    item.kind === "Space" && item.removedFromSpace
       ? t("web.catchUp.inbox.seeYourSpaces")
       : item.kind && item.kind in openWordKeys
         ? t(openWordKeys[item.kind as keyof typeof openWordKeys])

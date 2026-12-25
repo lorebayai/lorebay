@@ -17,6 +17,7 @@ import {
 } from "../../tables/request-name";
 import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
+import { refusalText } from "../../shell/action-result";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   type Activity,
@@ -314,7 +315,7 @@ export function requestView(
       focus?.review && "value" in focus.review ? focus.review.value : undefined,
     reviewError:
       focus?.review && "detail" in focus.review
-        ? focus.review.detail
+        ? refusalText(t, focus.review)
         : undefined,
     goalAction:
       "proposals" in words && section === "goals"
@@ -434,16 +435,16 @@ export function requestRowActivity(
   now: number,
   canReverse: boolean,
   outcome: Outcome | undefined,
-  t?: Translate,
+  t: Translate,
 ): Activity {
   const item = requestActivity(request, outcome);
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;
   const taken =
     target?.state === "voided"
-      ? t
-        ? t("web.catchUp.inbox.takenBackBy", { name: target.voided_by.name })
-        : `Taken back by ${target.voided_by.name}`
+      ? t("web.catchUp.inbox.takenBackBy", {
+          name: `\u2068${target.voided_by.name}\u2069`,
+        })
       : undefined;
   return {
     ...item,
@@ -475,8 +476,8 @@ export function updateActivity(
   update: InboxUpdate,
   now: number,
   base: string,
-  detail?: Extract<InboxDetail, { kind: "update" }>,
-  t?: Translate,
+  detail: Extract<InboxDetail, { kind: "update" }> | undefined,
+  t: Translate,
 ): Activity {
   const show = detail?.update;
   const nav = detail?.navigation;
@@ -490,19 +491,12 @@ export function updateActivity(
       : undefined;
   const target = show?.not_me;
   const receipt = target && {
-    verb:
-      target.state === "voided"
-        ? t
-          ? t("web.catchUp.inbox.takenBack")
-          : "Taken back"
-        : "",
+    verb: target.state === "voided" ? t("web.catchUp.inbox.takenBack") : "",
     text:
       target.state === "voided"
-        ? t
-          ? t("web.catchUp.inbox.takenBackByShort", {
-              name: target.voided_by.name,
-            })
-          : `by ${target.voided_by.name}`
+        ? t("web.catchUp.inbox.takenBackByShort", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
         : "",
     channel: "",
     ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),

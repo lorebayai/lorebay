@@ -295,7 +295,52 @@ export function requestWords(t: Translate, request: Request, viewed = 0) {
       count: request.changes.length,
       viewed,
     });
-  return t("web.catchUp.inbox.quoted", { text: request.question });
+  return t("web.catchUp.inbox.quoted", {
+    text: `\u2068${request.question}\u2069`,
+  });
+}
+
+export const verbMessageKeys = {
+  Answered: "web.catchUp.inbox.verbAnswered",
+  Approved: "web.catchUp.inbox.verbApproved",
+  Declined: "web.catchUp.inbox.verbDeclined",
+  Accepted: "web.catchUp.inbox.verbAccepted",
+  "Changes requested": "web.catchUp.inbox.verbChangesRequested",
+  Dismissed: "web.catchUp.inbox.verbDismissed",
+  Confirmed: "web.catchUp.inbox.verbConfirmed",
+  "Not yet": "web.catchUp.inbox.verbNotYet",
+  Provided: "web.catchUp.inbox.verbProvided",
+  Acknowledged: "web.catchUp.inbox.verbAcknowledged",
+  "Handed off": "web.catchUp.inbox.verbHandedOff",
+  Reassigned: "web.catchUp.inbox.verbReassigned",
+  Resolved: "web.catchUp.inbox.verbResolved",
+  Recorded: "web.catchUp.inbox.verbRecorded",
+  "Taken back": "web.catchUp.inbox.verbTakenBack",
+} as const;
+
+export function verbLabel(t: Translate, verb: string) {
+  return Object.hasOwn(verbMessageKeys, verb)
+    ? t(verbMessageKeys[verb as keyof typeof verbMessageKeys])
+    : verb;
+}
+
+export function verbSelectKey(verb: string) {
+  switch (verb) {
+    case "Changes requested":
+      return "Changes_requested";
+    case "Not yet":
+      return "Not_yet";
+    case "Handed off":
+      return "Handed_off";
+    case "Taken back":
+      return "Taken_back";
+    default:
+      return verb;
+  }
+}
+
+export function kindSelectKey(kind: string) {
+  return kind === "Goal decision" ? "Goal_decision" : kind;
 }
 
 export function quietOutcome(t: Translate, outcome: Outcome) {
@@ -303,7 +348,7 @@ export function quietOutcome(t: Translate, outcome: Outcome) {
     outcome.rich ??
     outcome.message ??
     t("web.catchUp.inbox.quietOutcome", {
-      verb: outcome.verb,
+      verb: verbLabel(t, outcome.verb),
       answer: outcome.answer,
       channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
     })
