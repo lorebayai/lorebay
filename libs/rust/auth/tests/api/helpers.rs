@@ -1733,6 +1733,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             .merge(cli_sign_in_routes())
             .merge(lorebay_auth::cli_step_routes())
             .merge(profile_routes())
+            .merge(lorebay_auth::appearance_routes())
             .merge(
                 consent_request_routes()
                     .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
@@ -2561,7 +2562,10 @@ fn build_library_state_with(
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,
+        Surface("appearance"),
+        Surface("profile"),
         Surface("recovery"),
+        Surface("single_key_shortcuts"),
         Surface("social_sign_in"),
     ]);
     if personal_spaces {

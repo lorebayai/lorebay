@@ -12,6 +12,7 @@ pub mod agent;
 pub mod agent_session;
 pub mod agent_sign_in;
 pub mod agent_sign_in_agent;
+pub mod appearance;
 pub mod consent_hand_off;
 pub mod device;
 pub mod device_sign_in_request;

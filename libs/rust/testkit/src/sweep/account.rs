@@ -558,6 +558,26 @@ async fn profile_sessions(
         "foreign profile changed"
     );
     record(ledger, "PATCH", "/v1/me/profile");
+    let appearance = read(server, "/v1/me/appearance", &fixture.alice.browser).await?;
+    let response = server
+        .request(
+            Method::PATCH,
+            "/v1/me/appearance",
+            Some(&fixture.bob.browser),
+        )
+        .json(&json!({"theme":"dark"}))
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "appearance write failed"
+    );
+    ensure!(
+        read(server, "/v1/me/appearance", &fixture.alice.browser).await? == appearance,
+        "foreign appearance changed"
+    );
+    record(ledger, "GET", "/v1/me/appearance");
+    record(ledger, "PATCH", "/v1/me/appearance");
     let page = read(server, "/v1/me/sessions", &fixture.alice.browser).await?;
     let id = page["items"]
         .as_array()

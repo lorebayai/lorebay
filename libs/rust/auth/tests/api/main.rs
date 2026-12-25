@@ -2,6 +2,7 @@ mod account_changes;
 mod account_deletion;
 mod account_events;
 mod agent_moments;
+mod appearance;
 mod bot_checks;
 mod client_documents;
 mod conformance;
