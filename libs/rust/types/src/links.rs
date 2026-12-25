@@ -3,7 +3,7 @@ use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
 /// Short-link path letters reserved across all link kinds.
-pub const SHORT_LINK_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
+const SHORT_LINK_KINDS: [&str; 9] = ["c", "f", "g", "k", "n", "r", "s", "t", "u"];
 /// Space section path segments recognized on a space address.
 pub const SPACE_LINK_SECTIONS: [&str; 7] = [
     "feed",
@@ -14,9 +14,6 @@ pub const SPACE_LINK_SECTIONS: [&str; 7] = [
     "settings",
     "tasks",
 ];
-
-const LOCALHOST: &str = "localhost";
-const SCHEME_SEPARATOR: &str = "://";
 
 /// A parsed Lorebay link relative to a server's web base.
 #[derive(Clone, Debug)]
@@ -43,7 +40,8 @@ pub struct ParsedShortLink {
 }
 
 /// Error returned when a link candidate is syntactically invalid.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("invalid link")]
 pub struct InvalidLink;
 
 /// Parses a link candidate with an `http` or `https` scheme, or a host without one.
@@ -149,7 +147,7 @@ pub fn positive_link_number(text: &str) -> Option<i64> {
 }
 
 /// Percent-decodes one path segment and rejects empty, `.`, `..`, `/` or NUL.
-pub fn decode_link_segment(part: &str) -> Option<String> {
+fn decode_link_segment(part: &str) -> Option<String> {
     let text = percent_decode_str(part).decode_utf8().ok()?;
     if matches!(text.as_ref(), "" | "." | "..") || text.contains(['/', '\0']) {
         return None;
@@ -158,7 +156,7 @@ pub fn decode_link_segment(part: &str) -> Option<String> {
 }
 
 /// Returns the authority slice of `input` before `/`, `?` or `#`.
-pub fn raw_authority(input: &str) -> &str {
+fn raw_authority(input: &str) -> &str {
     let rest = input
         .split_once(SCHEME_SEPARATOR)
         .map_or(input, |(_, rest)| rest);
@@ -171,3 +169,6 @@ fn valid_domain(domain: &str) -> bool {
         && !domain.ends_with('.')
         && !domain.contains("..")
 }
+
+const LOCALHOST: &str = "localhost";
+const SCHEME_SEPARATOR: &str = "://";

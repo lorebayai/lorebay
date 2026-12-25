@@ -1,5 +1,4 @@
 use lorebay_http::SERVER_INTERNAL;
-use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -351,18 +350,11 @@ pub fn goal_link_value(
     link: GoalLink,
     versions: Option<(i64, i64)>,
 ) -> Value {
-    let address = encoded_record_url(
-        web_base,
-        &[&link.namespace.slug, &link.space.slug, "goals"],
-        &[&link.goal.key],
-    )
-    .unwrap_or_else(|| {
-        format!(
-            "{}/goals/{}",
-            space_address(web_base, &link.namespace.slug, &link.space.slug),
-            link.goal.key
-        )
-    });
+    let address = format!(
+        "{}/goals/{}",
+        space_address(web_base, &link.namespace.slug, &link.space.slug),
+        link.goal.key
+    );
     let mut body = json!({
         "kind": "goal",
         "id": link.goal.id,
@@ -385,7 +377,13 @@ pub fn goal_link_value(
 
 /// Maps a goal read error to `LinkReadError`, hiding every non-internal refusal.
 pub fn goal_link_error(error: GoalError) -> LinkReadError {
-    if matches!(error, GoalError::Database(_) | GoalError::Internal(_)) {
+    let is_internal = match &error {
+        GoalError::Database(_) | GoalError::Internal(_) => true,
+        GoalError::Access(error) => error.code() == SERVER_INTERNAL.code,
+        GoalError::Tenant(error) => error.code() == SERVER_INTERNAL.code,
+        _ => false,
+    };
+    if is_internal {
         LinkReadError::Internal(error.into())
     } else {
         LinkReadError::NotFound
@@ -442,15 +440,10 @@ pub fn request_link_json(web_base: &str, token: &str, link: RequestLink) -> Valu
 pub fn request_link_value(web_base: &str, short_link: Option<&str>, link: RequestLink) -> Value {
     let namespace = &link.namespace.slug;
     let address = match (&link.space, &link.key) {
-        (Some(space), Some(key)) => {
-            encoded_record_url(web_base, &[namespace, &space.slug, "requests"], &[key])
-                .unwrap_or_else(|| {
-                    format!(
-                        "{}/requests/{key}",
-                        space_address(web_base, namespace, &space.slug)
-                    )
-                })
-        }
+        (Some(space), Some(key)) => format!(
+            "{}/requests/{key}",
+            space_address(web_base, namespace, &space.slug)
+        ),
         _ => format!(
             "{}/{namespace}?request={}",
             web_base.trim_end_matches('/'),

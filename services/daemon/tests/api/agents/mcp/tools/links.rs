@@ -138,3 +138,74 @@ async fn call_get_link_hides_unreadable_foreign_and_mismatched_links() {
     }
     server.stop().await;
 }
+
+#[tokio::test]
+async fn call_get_link_opens_history_named_entry() {
+    let (server, alice, agent, _space, web, ns) = team_setup().await;
+    let child = create_knowledge(&server, &alice, "Guide/history", "Summary", "Child").await;
+    let child_url = format!("{web}/{ns}/{SPACE}/knowledge/Guide/history");
+    let opened = call(&server, &agent, "get_link", json!({"link": child_url})).await;
+    assert_eq!(
+        (&opened["kind"], &opened["id"]),
+        (&json!("knowledge"), &child["id"])
+    );
+    let reopened = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{child_url}?r=1")}),
+    )
+    .await;
+    assert_eq!(reopened["id"], child["id"]);
+    let goal: Value = request(
+        &server,
+        &alice,
+        Method::POST,
+        &format!("{}/goals", namespace_space_path(SPACE)),
+        json!({"title":"G", "outcome":"O", "checks":[{"wording":"C"}], "due":"2099-12-31"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let refused = call_error(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": format!("{}?compare=1..2", goal["short_link"].as_str().unwrap())}),
+    )
+    .await;
+    assert_eq!(refused["code"], "not_found.generic");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_get_link_opens_and_reopens_slash_file() {
+    let (server, _alice, agent, _space, web, ns) = team_setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Slash file task").await;
+    let uploaded = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id": task["task_id"], "name": "docs/report.txt", "description": "Report", "content": "hi", "encoding": "utf-8"}),
+    )
+    .await;
+    let file_url = format!(
+        "{web}/{ns}/{SPACE}/files/{}/docs/report.txt",
+        task["key"].as_str().unwrap()
+    );
+    let file = call(&server, &agent, "get_link", json!({"link": file_url})).await;
+    assert_eq!(
+        (&file["kind"], &file["id"], &file["address"]),
+        (&json!("file"), &uploaded["id"], &json!(file_url))
+    );
+    let again = call(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": file["address"]}),
+    )
+    .await;
+    assert_eq!(again["id"], uploaded["id"]);
+    server.stop().await;
+}
