@@ -1,5 +1,6 @@
-import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
 import { Column, type TrailItem } from "@lorebay/ui/column";
+import { useFormats } from "@lorebay/ui/format";
 import { PathBar } from "@lorebay/ui/spine";
 import type { ReactNode } from "react";
 import {
@@ -143,6 +144,7 @@ export function KnowledgeColumn({
     item: TrailItem,
   ) => string | undefined;
 }) {
+  const t = useTranslations();
   const format = useFormats();
   const atEnd = depth === path.length;
   const { folders, entries } = knowledgeItems(
@@ -198,7 +200,7 @@ export function KnowledgeColumn({
       }
       afterRows={
         phone && !entries.length && !folders.length ? (
-          <p className={styles.note}>This folder is empty.</p>
+          <p className={styles.note}>{t("web.library.column.emptyFolder")}</p>
         ) : undefined
       }
     />

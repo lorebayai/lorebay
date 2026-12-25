@@ -100,6 +100,7 @@ request-already-decided-at = Nothing new was recorded. { $request } was already 
     [approve_request] approved
     [accept_task] accepted
     [return_task] returned
+    [dismiss_question] dismissed
    *[declined] declined
 } by { $decider } { $channel } at { $time }: '{ $words }'.
 request-already-decided-closed = Nothing new was recorded. { $request } is already closed.
@@ -123,6 +124,7 @@ request-decision-noun = { $operation ->
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes
+    [dismiss_question] dismissal
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
@@ -133,6 +135,7 @@ request-decision-outcome = { $decision ->
     [confirm_goal] Confirmed
     [not_yet_goal] Not yet
     [return_task] Returned
+    [dismiss_question] Dismissed
    *[declined] Declined
 }
 request-invalid-body-empty-batch = Provide at least one proposal.

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import {
@@ -86,6 +87,7 @@ export function KnowledgeHeader({
   contextOpen: boolean;
   onContext?: () => void;
 }) {
+  const t = useTranslations();
   const [searchOpen, setSearchOpen] = useState(false);
   const searchId = useId();
   const searchRef = useRef<HTMLDivElement>(null);
@@ -101,20 +103,20 @@ export function KnowledgeHeader({
   }, [searchOpen]);
 
   const orders: { id: KnowledgeOrder; label: string }[] = [
-    { id: "name", label: "A–Z" },
+    { id: "name", label: t("web.library.header.orderName") },
   ];
   if (activity)
     orders.push(
-      { id: "recent", label: "Recently changed" },
-      { id: "reads", label: "Most read" },
-      { id: "attention", label: "Needs attention" },
+      { id: "recent", label: t("web.library.header.orderRecent") },
+      { id: "reads", label: t("web.library.header.orderReads") },
+      { id: "attention", label: t("web.library.header.orderAttention") },
     );
 
   const search = (
     <SearchField
       data-section-search=""
-      label="Search Knowledge"
-      placeholder="Search"
+      label={t("web.library.header.searchLabel")}
+      placeholder={t("web.library.header.searchPlaceholder")}
       value={query}
       onValueChange={onQuery}
       variant={phone ? "phone" : "list"}
@@ -126,13 +128,17 @@ export function KnowledgeHeader({
       phone={phone}
       tone={fixCount ? "risk" : "on"}
       icon={fixCount ? TriangleAlert : Check}
-      word={`${String(fixCount)} ${fixCount === 1 ? "entry" : "entries"} to fix`}
-      reason={fixCount > 0 && places ? `In ${places}` : undefined}
+      word={t("web.library.header.fixCount", { count: fixCount })}
+      reason={
+        fixCount > 0 && places
+          ? t("web.library.header.inPlaces", { places })
+          : undefined
+      }
       onOpen={onHealth}
     />
   );
   const desktopSpacePage = spacePageLayout && !phone;
-  const title = <h1>Knowledge</h1>;
+  const title = <h1>{t("web.library.header.title")}</h1>;
 
   return (
     <>
@@ -156,7 +162,7 @@ export function KnowledgeHeader({
                 ref={iconRef}
                 className={styles.iconTool}
                 data-section-search=""
-                label="Search Knowledge"
+                label={t("web.library.header.searchLabel")}
                 icon={Search}
                 aria-expanded={showSearch}
                 aria-controls={searchId}
@@ -174,7 +180,7 @@ export function KnowledgeHeader({
               <IconButton
                 className={styles.iconTool}
                 icon={Plus}
-                label="New entry"
+                label={t("web.library.header.newEntry")}
                 onClick={() => {
                   onAction("/new-entry");
                 }}
@@ -188,7 +194,7 @@ export function KnowledgeHeader({
                 aria-expanded={contextOpen}
                 onClick={onContext}
               >
-                Personal context
+                {t("web.library.header.personalContext")}
               </Button>
             )}
             {phone && !spaceMenu && (
@@ -199,22 +205,24 @@ export function KnowledgeHeader({
                       ref={contextLauncherRef}
                       className={styles.iconTool}
                       icon={Ellipsis}
-                      label="More for Knowledge"
+                      label={t("web.library.header.moreForKnowledge")}
                     />
                   }
                 />
                 <MenuContent>
                   {onContext && (
                     <MenuItem aria-haspopup="dialog" onClick={onContext}>
-                      Personal context
+                      {t("web.library.header.personalContext")}
                     </MenuItem>
                   )}
                   {!root && orders.length > 1 && (
                     <>
                       <MenuGroup>
-                        <MenuGroupLabel>Order entries</MenuGroupLabel>
+                        <MenuGroupLabel>
+                          {t("web.library.header.orderEntries")}
+                        </MenuGroupLabel>
                         <MenuRadioGroup
-                          aria-label="Order entries"
+                          aria-label={t("web.library.header.orderEntries")}
                           value={order}
                           onValueChange={(value) => {
                             const choice = orders.find(
@@ -238,13 +246,17 @@ export function KnowledgeHeader({
                       <MenuSeparator />
                     </>
                   )}
-                  {canReview && <MenuItem onClick={onReview}>Review</MenuItem>}
+                  {canReview && (
+                    <MenuItem onClick={onReview}>
+                      {t("web.library.header.review")}
+                    </MenuItem>
+                  )}
                   <MenuItem
                     onClick={() => {
                       onAction("/copy-link");
                     }}
                   >
-                    Copy link
+                    {t("web.library.header.copyLink")}
                   </MenuItem>
                   {canEdit && (
                     <MenuItem
@@ -252,7 +264,7 @@ export function KnowledgeHeader({
                         onAction("/new-folder");
                       }}
                     >
-                      New folder
+                      {t("web.library.header.newFolder")}
                     </MenuItem>
                   )}
                 </MenuContent>

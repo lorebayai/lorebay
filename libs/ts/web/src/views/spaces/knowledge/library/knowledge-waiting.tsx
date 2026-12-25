@@ -3,6 +3,7 @@ import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { Agent } from "@lorebay/ui/space-list";
 import { WaitingCard, type WaitingAction } from "@lorebay/ui/waiting-card";
+import { proposedChangesText } from "../review/review-model";
 import type { Waiting } from "./model";
 import styles from "./knowledge-view.module.css";
 
@@ -16,19 +17,17 @@ export function KnowledgeWaiting({
   onOpen: () => void;
 }) {
   const t = useTranslations();
-  const name =
-    waiting.entry ??
-    t("web.knowledge.proposedChanges", { count: waiting.count });
+  const name = waiting.entry ?? proposedChangesText(t, waiting.count);
   const title = <bdi>{name}</bdi>;
   const heading =
     waiting.group === "you"
-      ? t("web.knowledge.waitingOnYou")
-      : t("web.knowledge.alsoDecide");
+      ? t("web.library.waiting.waitingOnYou")
+      : t("web.library.waiting.alsoDecide");
   const subtitle = (
     <>
       {waiting.waitsOn && (
         <>
-          {t.rich("web.knowledge.waitingOnOther", {
+          {t.rich("web.library.waiting.waitingOnOther", {
             name: waiting.waitsOn,
             person: (chunks) => <bdi>{chunks}</bdi>,
           })}
@@ -50,7 +49,7 @@ export function KnowledgeWaiting({
     title,
     short: title,
     subtitle,
-    openLabel: "Review",
+    openLabel: t("web.library.waiting.review"),
     actions: (
       <Button
         variant={waiting.group === "you" ? "primary" : "secondary"}
@@ -58,7 +57,9 @@ export function KnowledgeWaiting({
         data-opens-decision=""
         onClick={onOpen}
       >
-        {phone ? "Review changes" : "Review"}
+        {phone
+          ? t("web.library.waiting.reviewChanges")
+          : t("web.library.waiting.review")}
       </Button>
     ),
   };

@@ -595,6 +595,7 @@ pub(crate) struct RevisedResponse {
 pub(crate) struct RequestTaskResponse {
     task_id: String,
     key: String,
+    state: String,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -977,6 +978,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             task: item.task.map(|task| RequestTaskResponse {
                 task_id: task.task_id,
                 key: task.key,
+                state: task.state,
             }),
             id: item.id,
             key: item.key,

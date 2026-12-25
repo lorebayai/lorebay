@@ -90,13 +90,28 @@ impl Askers {
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
         }
+        let dismissed_question =
+            row.kind == "question" && row.resolution_decision.as_deref() == Some("decline_request");
         if row.from_task_deleted {
-            return true;
-        }
-        if let Some(task) = row.from_task_id {
-            return self.tasks.get(&task).is_none_or(|task| {
-                task.ended_at.is_some() || row.target_version < task.result_revision
-            });
+            if !dismissed_question {
+                return true;
+            }
+        } else if let Some(task) = row.from_task_id {
+            let task = self.tasks.get(&task);
+            let after_done = row.kind == "question"
+                && task.is_some_and(|task| {
+                    task.state == "done"
+                        && (dismissed_question
+                            || row
+                                .decided_at
+                                .zip(task.ended_at)
+                                .is_some_and(|(decided, ended)| decided > ended))
+                });
+            if !after_done {
+                return task.is_none_or(|task| {
+                    task.ended_at.is_some() || row.target_version < task.result_revision
+                });
+            }
         }
         row.space_id
             .zip(row.requester_agent_id)
@@ -778,7 +793,7 @@ async fn taken_back_receipt(
         "request-already-decided-taken-back",
         person = Value::Text(person.name),
         request = named_request(row, "the"),
-        noun = Value::Message(decision_noun(Some(&relay.operation))),
+        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
         time = Value::Time {
             at: hold.deadline_at.to_utc(),
             zone: None,
@@ -911,7 +926,7 @@ pub(super) async fn finish_preview_not_me(
         alt.push(id_line);
         Some(alt)
     };
-    let noun = decision_noun(Some(&relay.operation));
+    let noun = decision_noun(&request.kind, Some(&relay.operation));
     if input.confirm != Some(true) || input.preview.is_none() {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
@@ -1104,9 +1119,16 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(operation: Option<&str>) -> Message {
-    let operation = Value::Text(operation.unwrap_or_default().to_owned());
-    message!(messages, "request-decision-noun", operation = operation)
+pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+    let operation = match operation {
+        Some("decline_request") if kind == "question" => "dismiss_question",
+        other => other.unwrap_or_default(),
+    };
+    message!(
+        messages,
+        "request-decision-noun",
+        operation = Value::Text(operation.to_owned())
+    )
 }
 
 async fn latest_hold_relay(
@@ -1200,7 +1222,7 @@ async fn own_decision_refusal(
                 matches_id && child.decided_by == person
             });
     Ok(own.then(|| {
-        let noun = decision_noun(observed.resolution_decision.as_deref());
+        let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
         super::request_ask::invalid(
             "decision",
             message!(
@@ -1359,6 +1381,21 @@ async fn reopen_request(
     person: Uuid,
 ) -> Result<request::Model, PersonRequestError> {
     apply_due_void(&mut row, person);
+    if row.kind == "question" && row.blocking {
+        let finished = row.from_task_deleted
+            || match row.from_task_id {
+                Some(task_id) => TaskRepository::builder()
+                    .connection(write.transaction())
+                    .build()
+                    .by_id(&task_id.to_string())
+                    .await?
+                    .is_some_and(|task| task.state == "done"),
+                None => false,
+            };
+        if finished {
+            row.blocking = false;
+        }
+    }
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

@@ -520,12 +520,20 @@ async fn decided_receipt(
         messages,
         "request-already-decided-at",
         request = named_request(row, "the"),
-        decision = Value::Text(decision.to_owned()),
+        decision = Value::Text(receipt_decision(row, decision).to_owned()),
         decider = decision_name(write, row).await?,
         channel = Value::Message(channel.message()),
         time = decided_time(row),
         words = outcome_words(row)
     ))
+}
+
+fn receipt_decision<'a>(row: &space_person_request::Model, decision: &'a str) -> &'a str {
+    if decision == "decline_request" && row.kind == "question" {
+        "dismiss_question"
+    } else {
+        decision
+    }
 }
 
 fn decided_time(row: &space_person_request::Model) -> Value {
@@ -543,11 +551,12 @@ fn decided_time(row: &space_person_request::Model) -> Value {
 fn outcome_words(row: &space_person_request::Model) -> Value {
     own_words(row).map_or_else(
         || {
-            let decision = row.resolution_decision.clone().unwrap_or_default();
+            let decision =
+                receipt_decision(row, row.resolution_decision.as_deref().unwrap_or_default());
             Value::Message(message!(
                 messages,
                 "request-decision-outcome",
-                decision = Value::Text(decision)
+                decision = Value::Text(decision.to_owned())
             ))
         },
         Value::Text,
@@ -889,21 +898,67 @@ pub(super) async fn withdraw_tasks_requests(
             Ok((task.id, now))
         })
         .collect::<Result<HashMap<_, _>, PersonRequestError>>()?;
+    let finished_ids: BTreeSet<Uuid> = tasks
+        .iter()
+        .filter(|task| task.state == "done")
+        .map(|task| task.id)
+        .collect();
     let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
     take_back_task_request_holds(write, &mut rows, |row| {
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
     .await?;
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
         return Ok(());
     }
     withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+}
+
+async fn clear_finished_questions(
+    write: &mut Write<'_>,
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Result<(), PersonRequestError> {
+    let cleared = keep_finished_questions(rows, finished_ids);
+    if !cleared.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_blocking(&cleared)
+            .await?;
+    }
+    Ok(())
+}
+
+fn keep_finished_questions(
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Vec<Uuid> {
+    let mut cleared = Vec::new();
+    rows.retain(|row| {
+        let keep = row.kind == "question"
+            && row.status == "pending"
+            && row.host_kind.is_none()
+            && row
+                .from_task_id
+                .is_some_and(|id| finished_ids.contains(&id));
+        if keep && row.blocking {
+            cleared.push(row.id);
+        }
+        !keep
+    });
+    cleared
 }
 
 async fn take_back_task_request_holds(
@@ -980,6 +1035,9 @@ pub(super) async fn stale_task_requests(
         .build()
         .pending_task(task.id, task.result_revision, false)
         .await?;
+    if task.state == "done" {
+        rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
+    }
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
     take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
@@ -1365,8 +1423,14 @@ async fn decision_words(
         let act = (quote, relay_act(operation));
         relay_context(write, caller, RelayTarget::Request(row), act).await?
     };
+    let allow_dismiss = operation == WriteOperation::DeclineRequest
+        && row.kind == "question"
+        && (row.from_task_deleted
+            || request_task(write, row)
+                .await?
+                .is_some_and(|task| task.state == "done"));
     let mut cleaner = TextSanitizer::new();
-    clean_decision(caller, row, operation, input, &mut cleaner)?;
+    clean_decision(caller, row, (operation, allow_dismiss), input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
@@ -1519,7 +1583,7 @@ async fn validate_decider(
             let detail = match &words.link {
                 Some(link) => format!(
                     "{prefix} It waits on {name}, so {name} {} at {link}.",
-                    act.does()
+                    act.does(target)
                 ),
                 None => format!("{prefix} It waits on {name}."),
             };
@@ -1543,12 +1607,12 @@ async fn validate_decider(
 fn clean_decision(
     caller: &Caller,
     row: &space_person_request::Model,
-    operation: WriteOperation,
+    (operation, allow_dismiss): (WriteOperation, bool),
     input: &mut RequestAnswer,
     cleaner: &mut TextSanitizer,
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
-    if (answer && row.kind != "question") || (!answer && row.kind != "approval") {
+    if (answer && row.kind != "question") || (!answer && row.kind != "approval" && !allow_dismiss) {
         return Err(kind_refusal(caller, row));
     }
     let key = request_label(row);
@@ -1780,6 +1844,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
         Some("confirm_goal") => "Confirmed".into(),
         Some("not_yet_goal") => "Not yet".into(),
         Some("return_task") => "Returned".into(),
+        Some("decline_request") if row.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     })
 }

@@ -3,17 +3,20 @@ use super::space_hold::HoldEpisodes;
 use super::task_leases::task_episodes;
 use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use chrono::Utc;
 use lorebay_types::{CursorBinding, SortKey};
-use sea_orm::ConnectionTrait;
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::spaces::{SpaceIdentity, space_identity};
+use super::short_links::{LinkKind, short_link_address};
+use super::space_access::{AuthorizedSpace, SpaceRole};
+use super::spaces::{SpaceIdentity, space_address, space_identity, space_namespace};
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
@@ -25,10 +28,42 @@ use crate::entity::{
     space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
 use crate::repository::{
-    PersonRequestRepository, TaskListFilter, TaskRepository, TaskResultRepository, TaskSnapshot,
-    TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, TaskListFilter, TaskRepository,
+    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, OperationHandle, TaskSettings};
+use crate::{
+    CallTarget, Caller, LibrarySettings, LibraryState, OperationHandle, SHORT_LINKS_SURFACE,
+    TaskSettings,
+};
+
+/// The sole eligible connected writing agent named by a copy prompt.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskListPromptAgent {
+    pub id: String,
+    pub name: String,
+}
+
+/// The action the Tasks list offers its reader for starting work in the space.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskListPrompt {
+    /// Connect a tool while the reader sponsors no connected agent that may write here.
+    Connect {
+        connect_message: Option<String>,
+        connect_step: Option<String>,
+        connected_tool: Option<String>,
+        join_prompt: Option<String>,
+        label: String,
+    },
+    /// Copy the space's prompt for one or more connected agents that may write here.
+    Copy {
+        /// The sole eligible agent, or null when there are several.
+        agent: Option<TaskListPromptAgent>,
+        label: String,
+        text: String,
+    },
+}
 
 /// The first read gives every group's page and counts; a group read gives one page.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -40,6 +75,9 @@ pub struct TaskGroups {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub groups: Option<Vec<TaskGroupPage>>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub prompt: Option<TaskListPrompt>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -108,7 +146,8 @@ async fn run_list_task_groups(
     (options, query): (&PageOptions, &TaskGroupQuery),
 ) -> Result<TaskGroups, TaskError> {
     let filters = &query.filters;
-    let space_id = listing_space(handle, caller, space, filters).await?;
+    let authorized = listing_space(handle, caller, space, filters).await?;
+    let space_id = authorized.space.id;
     let identity = space_identity(handle.transaction(), &space_id.to_string()).await?;
     let list = filters
         .cursor_version(&space_id.to_string())
@@ -116,16 +155,12 @@ async fn run_list_task_groups(
     let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
     let after = group_position(options, &binding)?;
     let group = selected_group(query.group, after.as_ref())?;
+    let now = state.now_millis()?;
+    let prompt = task_list_prompt((state, handle), caller, &authorized, (group, now)).await?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
-        return Ok(TaskGroups {
-            space: Some(identity),
-            items: Vec::new(),
-            groups: group.is_none().then(empty_groups),
-            next_cursor: None,
-        });
+        return Ok(empty_task_groups(identity, group, prompt));
     };
     let goal = filter_goal(handle, space_id, filters).await?;
-    let now = state.now_millis()?;
     let db_now = live_database_now(handle.transaction()).await?;
     let snapshot = TaskSnapshot::for_spaces(
         handle.transaction(),
@@ -161,7 +196,113 @@ async fn run_list_task_groups(
         .await?,
         groups,
         next_cursor,
+        prompt,
     })
+}
+
+fn empty_task_groups(
+    space: SpaceIdentity,
+    group: Option<TaskGroup>,
+    prompt: Option<TaskListPrompt>,
+) -> TaskGroups {
+    TaskGroups {
+        space: Some(space),
+        items: Vec::new(),
+        groups: group.is_none().then(empty_groups),
+        next_cursor: None,
+        prompt,
+    }
+}
+
+fn connect_prompt() -> TaskListPrompt {
+    TaskListPrompt::Connect {
+        connect_message: None,
+        connect_step: None,
+        connected_tool: None,
+        join_prompt: None,
+        label: "Connect your tool".into(),
+    }
+}
+
+async fn task_list_prompt(
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
+    authorized: &AuthorizedSpace,
+    (group, now): (Option<TaskGroup>, i64),
+) -> Result<Option<TaskListPrompt>, TaskError> {
+    if group.is_some()
+        || caller.is_agent()
+        || authorized.role == SpaceRole::Viewer
+        || authorized.space.state == "archived"
+    {
+        return Ok(None);
+    }
+    let now = stored_time(now)?.with_timezone(&Utc);
+    let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let reader_id = require_stored_id(&caller.person_id)?;
+    let tx = handle.transaction();
+    let writable_ids: HashSet<Uuid> = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_agents_for_sponsor(authorized.space.id, reader_id)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            SpaceRole::try_from(row.role.as_str())
+                .is_ok_and(|role| role.for_agent() != SpaceRole::Viewer)
+        })
+        .filter_map(|row| row.agent_id)
+        .collect();
+    let eligible: Vec<(Uuid, String)> = if writable_ids.is_empty() {
+        Vec::new()
+    } else {
+        state
+            .connected_agents_for_sponsor(tx, tenant_id, reader_id, now)
+            .await?
+            .into_iter()
+            .filter(|(id, _)| writable_ids.contains(id))
+            .collect()
+    };
+    let (agent, label) = match eligible.as_slice() {
+        [] => return Ok(Some(connect_prompt())),
+        [(id, name)] => (
+            Some(TaskListPromptAgent {
+                id: id.to_string(),
+                name: name.clone(),
+            }),
+            format!("Copy a prompt for {name}"),
+        ),
+        _ => (None, "Copy a prompt for your agent".into()),
+    };
+    let link = prompt_link(state.settings(), tx, &caller.tenant_id, authorized).await?;
+    Ok(Some(TaskListPrompt::Copy {
+        agent,
+        label,
+        text: format!("Start a task in {}: {link}", authorized.slug),
+    }))
+}
+
+async fn prompt_link(
+    settings: &LibrarySettings,
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    authorized: &AuthorizedSpace,
+) -> Result<String, TaskError> {
+    if settings.released.contains(SHORT_LINKS_SURFACE) {
+        return Ok(short_link_address(
+            &settings.web_base,
+            LinkKind::Space,
+            &authorized.space.link_token,
+        ));
+    }
+    let namespace = space_namespace(tx, tenant_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(space_address(
+        &settings.web_base,
+        &namespace.slug,
+        &authorized.slug,
+    ))
 }
 
 async fn group_records(
