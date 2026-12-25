@@ -1,11 +1,11 @@
 "use client";
 
+import { useFormats } from "../../../format";
 import {
   Empty,
   Person,
   Rows,
   dueWords,
-  relativeAge,
   sizeLimit,
   type OpenRecord,
   type WidgetContentProps,
@@ -43,6 +43,7 @@ export function HomeAskedByYou({
   contributors,
   onOpen,
 }: Props) {
+  const format = useFormats();
   if (!records.length)
     return (
       <Empty
@@ -91,9 +92,9 @@ export function HomeAskedByYou({
       count: records.filter((record) => record.kind === kind).length,
     }))
     .filter(({ count }) => count > 0);
-  const oldest = relativeAge(
-    Math.max(...records.map(({ ageMinutes }) => ageMinutes)),
-  ).replace(" ", "\u00a0");
+  const oldest = format
+    .age(Math.max(...records.map(({ ageMinutes }) => ageMinutes)))
+    .replace(" ", "\u00a0");
 
   return (
     <>

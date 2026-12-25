@@ -1,9 +1,4 @@
 {
-  "age": {
-    "days": "{count} d",
-    "hours": "{count} h",
-    "minutes": "{count} min"
-  },
   "decline": {
     "duplicateOf": "Duplicate of…",
     "notNeeded": "Not needed",

@@ -1,7 +1,7 @@
 import { useLocale, useTranslations } from "#translator";
 import type { Activity } from "../../catch-up/notifications/inbox/activity";
 import { routePath, type RouteId } from "../../../routes";
-import { ageText, type Request } from "../../spaces/requests/request";
+import type { Request } from "../../spaces/requests/request";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
   HomeAgentSpend,
@@ -54,6 +54,7 @@ import {
   type HomeGoal,
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
+import { useFormats } from "@lorebay/ui/format";
 import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { agentEntry, healthWords, linkedRequests, requestHref } from "./model";
@@ -411,7 +412,7 @@ function Knowledge({
   order,
   filters,
 }: BodyProps) {
-  const t = useTranslations();
+  const format = useFormats();
   const waitingRequests = preview ? undefined : waiting;
   const currentRequests = new Map(
     (waitingRequests ?? data.galleryRequests).map((request) => [
@@ -470,7 +471,7 @@ function Knowledge({
       <StatFigure
         name="Knowledge changes to decide"
         value={String(total)}
-        label={`to decide · oldest ${ageText(t, Math.floor(oldest))}`}
+        label={`to decide · oldest ${format.age(oldest)}`}
       />
       {(phone || preview || size !== "S") && (
         <Rows

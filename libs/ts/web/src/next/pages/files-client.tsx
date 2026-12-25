@@ -1,9 +1,10 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { useLocale } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
+import { formats, useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
@@ -34,14 +35,9 @@ import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
-import { ageText } from "../../views/spaces/requests/request";
-import {
-  fileNameKind,
-  sizeText,
-} from "../../views/spaces/tasks/task-page/files-model";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { widgets } from "../../widgets";
 import {
-  calendarDayInZone,
   countFileItems,
   countFilesSummary,
   duplicateStoredFileNames,
@@ -203,8 +199,8 @@ export function FilesClient({
   readAt: number;
   timeZone: string;
 }) {
-  const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -327,8 +323,7 @@ export function FilesClient({
     );
     const actor = spaceActor(result.agent.name);
     const kindLabel = spaceFileKindLabel(chosen.kind);
-    const facts =
-      chosen.size !== undefined ? sizeText(locale, chosen.size) : "";
+    const facts = chosen.size !== undefined ? format.size(chosen.size) : "";
     const isImage =
       chosen.kind === "image" || fileNameKind(chosen.title) === "image";
     return [
@@ -368,9 +363,9 @@ export function FilesClient({
         },
         review: resultState(result),
         waitsOnId: result.waits_on_you ? reader : undefined,
-        age: ageText(t, minutes),
+        age: format.age(minutes),
         ageMinutes: minutes,
-        deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
+        deliveredOn: formats(locale, timeZone).isoDay(result.delivered_at),
       },
     ];
   });
@@ -384,10 +379,7 @@ export function FilesClient({
     canActInSpace(space) && spaceHref
       ? `Add a file to a task in ${space.name}: ${spaceHref}`
       : undefined;
-  const today = calendarDayInZone(
-    new Date(current.now).toISOString(),
-    timeZone,
-  );
+  const today = formats(locale, timeZone).isoDay(current.now);
 
   const titleCounts = new Map<string, number>();
   for (const { task } of current.groups) {
@@ -539,7 +531,7 @@ export function FilesClient({
                   ? [linkHost(file.link.address)]
                   : [
                       file.size !== undefined
-                        ? sizeText(locale, file.size)
+                        ? format.size(file.size)
                         : undefined,
                     ]),
                 file.summary,
