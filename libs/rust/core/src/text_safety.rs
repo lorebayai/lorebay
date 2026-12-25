@@ -10,6 +10,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::LibraryState;
 use crate::config::{DEFAULT_REMOVED_ITEMS_NAMED, DEFAULT_SCAN_BYTES_PER_CHARACTER};
 use crate::domain::{KNOWLEDGE_SUMMARY_MAX_CHARACTERS, encode_personal_context_json_string};
 use crate::messages;
@@ -231,37 +232,17 @@ pub fn sanitize_personal_context(
     sanitize_personal_context_with(text, DEFAULT_SCAN_BYTES_PER_CHARACTER.get())
 }
 
-pub(crate) fn sanitize_personal_context_with(
-    text: &str,
-    scan_bytes_per_char: usize,
-) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
-    if text.len() > scan_byte_limit(PERSONAL_CONTEXT_MAX_CHARACTERS, scan_bytes_per_char) {
-        return Err(PersonalContextTextError::TooManyCharacters {
-            actual: text.chars().count(),
-            removed: Vec::new(),
-        });
-    }
-    if text.contains('\0') {
-        return Err(PersonalContextTextError::NulByte);
-    }
-    let norm = normalize_line_endings(text);
-    let (cleaned, removed) = scan_text_removals(norm, "text", None, 0);
-    if cleaned.trim().is_empty() {
-        return Err(PersonalContextTextError::Blank { removed });
-    }
-    let actual = cleaned.chars().count();
-    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
-        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
-    }
-    Ok(SanitizedPersonalContext {
-        removed,
-        text: cleaned,
-    })
+/// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
+pub fn personal_context_summary_warnings(summary: &str) -> Vec<String> {
+    sanitize_personal_context_summary(summary, DEFAULT_SCAN_BYTES_PER_CHARACTER.get())
+        .map(|(_, items)| summary_removal_warnings(&items))
+        .unwrap_or_default()
 }
 
-/// Returns line-scoped removal warnings for a valid Knowledge proposal summary, or empty when clean or invalid.
-pub fn personal_context_summary_warnings(summary: &str, scan_bytes_per_char: usize) -> Vec<String> {
-    sanitize_personal_context_summary(summary, scan_bytes_per_char)
+/// Returns line-scoped removal warnings for a valid Knowledge proposal summary using `state`'s scan bound.
+pub fn personal_context_summary_warnings_in(state: &LibraryState, summary: &str) -> Vec<String> {
+    let scan_bytes = state.settings().core.scan_bytes_per_character.get();
+    sanitize_personal_context_summary(summary, scan_bytes)
         .map(|(_, items)| summary_removal_warnings(&items))
         .unwrap_or_default()
 }
@@ -353,6 +334,34 @@ pub(crate) fn split_lines_lf(text: &str) -> Vec<&str> {
         .unwrap_or(text)
         .split('\n')
         .collect()
+}
+
+pub(crate) fn sanitize_personal_context_with(
+    text: &str,
+    scan_bytes_per_char: usize,
+) -> Result<SanitizedPersonalContext, PersonalContextTextError> {
+    if text.len() > scan_byte_limit(PERSONAL_CONTEXT_MAX_CHARACTERS, scan_bytes_per_char) {
+        return Err(PersonalContextTextError::TooManyCharacters {
+            actual: text.chars().count(),
+            removed: Vec::new(),
+        });
+    }
+    if text.contains('\0') {
+        return Err(PersonalContextTextError::NulByte);
+    }
+    let norm = normalize_line_endings(text);
+    let (cleaned, removed) = scan_text_removals(norm, "text", None, 0);
+    if cleaned.trim().is_empty() {
+        return Err(PersonalContextTextError::Blank { removed });
+    }
+    let actual = cleaned.chars().count();
+    if actual > PERSONAL_CONTEXT_MAX_CHARACTERS {
+        return Err(PersonalContextTextError::TooManyCharacters { actual, removed });
+    }
+    Ok(SanitizedPersonalContext {
+        removed,
+        text: cleaned,
+    })
 }
 
 pub(crate) fn check_personal_context_selection(
