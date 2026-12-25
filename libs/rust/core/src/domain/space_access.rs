@@ -155,19 +155,7 @@ impl SpaceAccessError {
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::MemberRoleRequired {
-                role: SpaceRole::Owner,
-                space,
-            } => message!(
-                messages,
-                "core-access-role-not-allowed-member-owners",
-                space = text(space)
-            ),
-            Self::MemberRoleRequired { space, .. } => message!(
-                messages,
-                "core-access-role-not-allowed-member-leads",
-                space = text(space)
-            ),
+            Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
@@ -312,6 +300,22 @@ pub async fn resolve_caller_namespace(
             async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
+}
+
+fn member_role_required(role: SpaceRole, space: Value) -> Message {
+    if role == SpaceRole::Owner {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-owners",
+            space = space
+        )
+    } else {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-leads",
+            space = space
+        )
+    }
 }
 
 async fn namespace_at(
