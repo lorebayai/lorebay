@@ -108,16 +108,16 @@ struct SigningKey {
 }
 
 impl SigningKey {
-    async fn open(keys: &dyn KeyProvider, row: Model) -> Result<Self> {
+    async fn open(keys: &dyn KeyProvider, row: Model, provider_timeout: Duration) -> Result<Self> {
         let wrapped = WrappedKey::builder()
             .master_key_id(row.master_key_id)
             .bytes(row.wrapped_key)
             .build();
-        let unwrapped = key_call(Duration::from_secs(1), || {
+        let unwrapped = key_call(provider_timeout, || {
             KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
         })
-            .await
-            .context("could not unwrap token-signing key")?;
+        .await
+        .context("could not unwrap token-signing key")?;
         let kid = row.id.to_string();
         let signing = EncodingKey::from_ec_der(unwrapped.expose());
         let mut jwk = Jwk::from_encoding_key(&signing, Algorithm::ES256)
@@ -155,6 +155,7 @@ impl SigningKey {
 pub(crate) struct LocalTokens {
     keys: Arc<watch::Sender<Vec<SigningKey>>>,
     issuer: String,
+    provider_timeout: Duration,
 }
 
 impl LocalTokens {
@@ -163,11 +164,13 @@ impl LocalTokens {
         keys: &dyn KeyProvider,
         issuer: &str,
         clock: &dyn Clock,
+        provider_timeout: Duration,
     ) -> Result<Self> {
-        let loaded = load_keys(database, keys, clock, &[]).await?;
+        let loaded = load_keys(database, keys, clock, &[], provider_timeout).await?;
         Ok(Self {
             keys: Arc::new(watch::Sender::new(loaded)),
             issuer: issuer.trim_end_matches('/').to_owned(),
+            provider_timeout,
         })
     }
 
@@ -178,7 +181,7 @@ impl LocalTokens {
         clock: &dyn Clock,
     ) -> Result<()> {
         let known = self.keys.borrow().clone();
-        let loaded = load_keys(database, keys, clock, &known).await?;
+        let loaded = load_keys(database, keys, clock, &known, self.provider_timeout).await?;
         self.keys.send_replace(loaded);
         Ok(())
     }
@@ -336,10 +339,10 @@ pub async fn rotate_signing_key(
             "There is no signing key to replace. Check `database_url`, or start the server once first.",
         )?;
     let current_id = current.id;
-    let _ = SigningKey::open(keys, current)
+    let _ = SigningKey::open(keys, current, settings.provider_timeout)
         .await
         .context("could not open the current token-signing key with this key provider")?;
-    let wrapped = generate_wrapped_key(keys).await?;
+    let wrapped = generate_wrapped_key(keys, settings.provider_timeout).await?;
     let lifetime = PUBLISH_BEFORE_SIGNING + settings.access_token_lifetime + KEY_CACHE;
     let expires_at = now
         .checked_add(i64::try_from(lifetime.as_millis())?)
@@ -449,18 +452,19 @@ async fn load_keys(
     keys: &dyn KeyProvider,
     clock: &dyn Clock,
     known: &[SigningKey],
+    provider_timeout: Duration,
 ) -> Result<Vec<SigningKey>> {
     let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
     let mut rows = read_live_key_rows(database, now).await?;
     if !rows.iter().any(|row| row.expires_at.is_none()) {
-        rows = bootstrap_key_row(database, keys, clock).await?;
+        rows = bootstrap_key_row(database, keys, clock, provider_timeout).await?;
     }
     let mut loaded = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(existing) = known.iter().find(|key| key.id == row.id) {
             loaded.push(existing.with_expires_at(row.expires_at.map(wire_time)));
         } else {
-            loaded.push(SigningKey::open(keys, row).await?);
+            loaded.push(SigningKey::open(keys, row, provider_timeout).await?);
         }
     }
     sort_keys(&mut loaded);
@@ -480,8 +484,9 @@ async fn bootstrap_key_row(
     database: &Database,
     keys: &dyn KeyProvider,
     clock: &dyn Clock,
+    provider_timeout: Duration,
 ) -> Result<Vec<Model>> {
-    let wrapped = generate_wrapped_key(keys).await?;
+    let wrapped = generate_wrapped_key(keys, provider_timeout).await?;
     let now = unix_millis(clock.now()).context("invalid clock time for token-signing key")?;
     let model = ActiveModel {
         id: Set(primary_key()),
@@ -509,23 +514,26 @@ async fn bootstrap_key_row(
     Ok(rows)
 }
 
-async fn generate_wrapped_key(keys: &dyn KeyProvider) -> Result<WrappedKey> {
+async fn generate_wrapped_key(
+    keys: &dyn KeyProvider,
+    provider_timeout: Duration,
+) -> Result<WrappedKey> {
     let material = {
         let pkcs8 =
             EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
                 .map_err(|_| anyhow!("could not generate token-signing key"))?;
         KeyMaterial::new(pkcs8.as_ref().to_vec())
     };
-    let wrapped = key_call(Duration::from_secs(1), || {
+    let wrapped = key_call(provider_timeout, || {
         keys.wrap(TOKEN_SIGNING_CONTEXT, &material)
     })
     .await
     .context("could not wrap token-signing key")?;
-    let unwrapped = key_call(Duration::from_secs(1), || {
+    let unwrapped = key_call(provider_timeout, || {
         KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
     })
-        .await
-        .context("could not unwrap newly wrapped token-signing key")?;
+    .await
+    .context("could not unwrap newly wrapped token-signing key")?;
     ensure!(
         unwrapped.expose() == material.expose(),
         "unwrapped token-signing key does not match generated key"

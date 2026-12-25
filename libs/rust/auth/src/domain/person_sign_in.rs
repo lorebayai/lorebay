@@ -184,30 +184,14 @@ impl Identity {
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
         let hash_key = hash_key(config)?;
-        let database = parts.get::<Database>().context("missing Database")?;
-        let keys = parts
-            .get::<Arc<dyn KeyProvider>>()
-            .context("missing KeyProvider")?;
-        let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
-        let tokens = LocalTokens::open(&database, keys.as_ref(), issuer, clock.as_ref()).await?;
-        if let Some(index) = config
-            .issuers
-            .iter()
-            .position(|outside| outside.issuer == tokens.issuer())
-        {
-            return Err(SectionsError::Invalid {
-                key: format!("identity.issuers[{index}].issuer"),
-                reason: "must differ from the local token issuer".into(),
-            }
-            .into());
-        }
+        let settings = parts.get::<Settings>().context("missing auth Settings")?;
+        let tokens = open_local_tokens(config, issuer, parts, settings.provider_timeout).await?;
         let database_accounts = parts.get::<Arc<DatabaseAccounts>>();
         let password_checks = database_accounts
             .as_ref()
             .map_or_else(password_check_slots, |store| {
                 Arc::clone(&store.password_checks)
             });
-        let settings = parts.get::<Settings>().context("missing auth Settings")?;
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -253,6 +237,39 @@ impl Debug for Identity {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str("Identity")
     }
+}
+
+async fn open_local_tokens(
+    config: &Config,
+    issuer: &str,
+    parts: &Parts,
+    provider_timeout: Duration,
+) -> anyhow::Result<LocalTokens> {
+    let database = parts.get::<Database>().context("missing Database")?;
+    let keys = parts
+        .get::<Arc<dyn KeyProvider>>()
+        .context("missing KeyProvider")?;
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let tokens = LocalTokens::open(
+        &database,
+        keys.as_ref(),
+        issuer,
+        clock.as_ref(),
+        provider_timeout,
+    )
+    .await?;
+    if let Some(index) = config
+        .issuers
+        .iter()
+        .position(|outside| outside.issuer == tokens.issuer())
+    {
+        return Err(SectionsError::Invalid {
+            key: format!("identity.issuers[{index}].issuer"),
+            reason: "must differ from the local token issuer".into(),
+        }
+        .into());
+    }
+    Ok(tokens)
 }
 
 pub(super) enum PasswordAttemptError {

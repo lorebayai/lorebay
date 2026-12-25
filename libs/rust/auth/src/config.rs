@@ -134,6 +134,8 @@ pub struct Settings {
     pub quick_request_timeout: Duration,
     /// From `capacity`: the time for one journal call. The server sets it over the default.
     pub storage_timeout: Duration,
+    /// From `capacity`: the time for one try of a key provider's call. The server sets it over the default.
+    pub provider_timeout: Duration,
     /// From `capacity`: `CapacityConfig::check` sets these over the defaults.
     pub(crate) ipv6_group: u8,
     pub(crate) account_changes_at_once: usize,
@@ -270,6 +272,7 @@ impl Config {
             oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
             storage_timeout: lorebay_storage::Settings::default().storage_timeout,
+            provider_timeout: lorebay_storage::Settings::default().provider_timeout,
             ipv6_group: DEFAULT_IPV6_GROUP,
             account_changes_at_once: DEFAULT_ACCOUNT_CHANGES_AT_ONCE,
         }

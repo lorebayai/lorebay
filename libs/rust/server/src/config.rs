@@ -200,6 +200,7 @@ impl ServerConfig {
             .check(&mut group.group("capacity"), &mut identity);
         identity.quick_request_timeout = http.quick_request_timeout;
         identity.storage_timeout = storage.storage_timeout;
+        identity.provider_timeout = storage.provider_timeout;
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
         let server = self.capacity.check_server(&mut group.group("capacity"));
         self.http.check(&mut group.group("http"));

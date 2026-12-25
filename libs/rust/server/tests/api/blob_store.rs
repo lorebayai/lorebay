@@ -5,7 +5,7 @@ use std::io::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
@@ -20,8 +20,8 @@ use lorebay_storage::{
     BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
     LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeKind, StorageError,
-    WrappedKey, covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
-    record_bytes,
+    TOKEN_SIGNING_CONTEXT, WrappedKey, covering_tombstones, default_blob_store, erase,
+    journal_entry, purge_functions, record_bytes,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeUtc;
@@ -336,6 +336,104 @@ impl KeyProvider for UnavailableKeys {
         key: &'a KeyMaterial,
     ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
         self.inner.wrap(context, key)
+    }
+}
+
+#[tokio::test]
+async fn signing_key_calls_follow_provider_timeout() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.capacity.advanced.keys.provider_timeout = Some("100ms".into());
+    let provider = Arc::new(SlowTokenKeys {
+        inner: LocalKeyFile::new(Some(fixture.directory.path().join("keys"))),
+        slow_wrap: AtomicBool::new(true),
+        slow_unwrap: AtomicBool::new(false),
+    });
+    let error = Server::builder(fixture.config.clone())
+        .key_provider(provider.clone())
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("could not wrap token-signing key"),
+        "{error:#}"
+    );
+
+    provider.slow_wrap.store(false, Ordering::SeqCst);
+    provider.slow_unwrap.store(true, Ordering::SeqCst);
+    let error = Server::builder(fixture.config.clone())
+        .key_provider(provider.clone())
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("could not unwrap newly wrapped token-signing key"),
+        "{error:#}"
+    );
+
+    provider.slow_unwrap.store(false, Ordering::SeqCst);
+    drop(
+        Server::builder(fixture.config.clone())
+            .key_provider(provider.clone())
+            .build()
+            .await
+            .unwrap(),
+    );
+
+    provider.slow_unwrap.store(true, Ordering::SeqCst);
+    let error = Server::builder(fixture.config.clone())
+        .key_provider(provider.clone())
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("could not unwrap token-signing key"),
+        "{error:#}"
+    );
+    fixture.close().await;
+}
+
+struct SlowTokenKeys {
+    inner: LocalKeyFile,
+    slow_wrap: AtomicBool,
+    slow_unwrap: AtomicBool,
+}
+
+impl KeyProvider for SlowTokenKeys {
+    fn capabilities(&self) -> KeyProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn generate<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
+        self.inner.generate(context)
+    }
+
+    fn unwrap<'a>(
+        &'a self,
+        context: &'a str,
+        wrapped: &'a WrappedKey,
+    ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
+        Box::pin(async move {
+            if context == TOKEN_SIGNING_CONTEXT && self.slow_unwrap.load(Ordering::SeqCst) {
+                sleep(Duration::from_millis(400)).await;
+            }
+            self.inner.unwrap(context, wrapped).await
+        })
+    }
+
+    fn wrap<'a>(
+        &'a self,
+        context: &'a str,
+        key: &'a KeyMaterial,
+    ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
+        Box::pin(async move {
+            if context == TOKEN_SIGNING_CONTEXT && self.slow_wrap.load(Ordering::SeqCst) {
+                sleep(Duration::from_millis(400)).await;
+            }
+            self.inner.wrap(context, key).await
+        })
     }
 }
 
