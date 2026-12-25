@@ -1,4 +1,5 @@
 use lorebay_http::ApiTime;
+use lorebay_messages::Message;
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -66,8 +67,8 @@ pub struct LayoutWidget {
 pub enum SpaceLayoutError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("{0}")]
-    BrowserOnly(String),
+    #[error("{}", .0.english())]
+    BrowserOnly(Message),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use lorebay_messages::Message;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -59,8 +60,8 @@ pub struct FeedPosition {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FeedError {
-    #[error("{0}")]
-    BrowserOnly(String),
+    #[error("{}", .0.english())]
+    BrowserOnly(Message),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]

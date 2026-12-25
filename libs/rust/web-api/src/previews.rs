@@ -439,15 +439,16 @@ pub fn preview_routes<S: WebApiState>() -> Router<S> {
 }
 
 pub(crate) fn refusal(error: PreviewError) -> ApiProblem {
+    let detail = error.message();
     match error {
-        PreviewError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
+        PreviewError::BrowserOnly(_) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
         PreviewError::File(error) => error.into(),
         PreviewError::NotReady { state, reason } => {
             let members = Map::from_iter([("state".to_owned(), Value::from(state))]);
             match ProblemMembers::try_from(members) {
                 Ok(members) => Problem::builder()
                     .code(PREVIEWS_NOT_READY)
-                    .detail("This preview is still being prepared.")
+                    .detail(detail)
                     .members(members)
                     .reason(reason.map(String::into_boxed_str))
                     .build()
