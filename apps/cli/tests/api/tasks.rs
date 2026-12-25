@@ -537,7 +537,15 @@ async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
     let revision = record["revision"].as_str().unwrap();
     let chosen = ["--chapter", "2", "--part", "1", "--order", "newest"];
     let chapter = [&outline[..], &chosen, &["--revision", revision]].concat();
-    assert_success(&server.run(&chapter).await);
+    let chapter_out = server.run(&chapter).await;
+    assert_success(&chapter_out);
+    let chapter_text = String::from_utf8(chapter_out.stdout).unwrap();
+    assert!(chapter_text.contains("Chapter 2"), "{chapter_text}");
+    assert!(
+        chapter_text.contains("Guides\\u{1b}[31m moved"),
+        "{chapter_text}"
+    );
+    assert!(!chapter_text.contains("Chapter 1"), "{chapter_text}");
     for mode in ["human", "json"] {
         for refused in [["--chapter", "9"], ["--part", "2"]] {
             let command = [&outline[..], &refused].concat();
