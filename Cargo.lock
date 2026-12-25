@@ -3486,6 +3486,7 @@ name = "lorebay-cli"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "clap",
  "httpdate",

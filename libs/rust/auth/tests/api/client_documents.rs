@@ -13,15 +13,18 @@ use lorebay_auth::{
     AuthState, ClientDocumentFetchError, ClientDocumentSource, default_client_document_source,
     state as auth_state,
 };
+use lorebay_core::{NewSpace, create_space_as_owner, get_space_join_prompt};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, RwLock};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, auth_request, create_browser_session,
-    response_json, token, with_database,
+    AuthHarness, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, auth_request, cli_sign_in,
+    create_browser_session, response_json, token, with_database,
 };
+use super::named_agents::{exchanged_run, seed_joined_agent};
+use super::tokens::token_caller;
 
 const APP: &str = "https://desktop.ledger.example/oauth/client.json";
 const CALLBACK: &str = "https://desktop.ledger.example/oauth/callback";
@@ -90,7 +93,20 @@ impl ClientDocumentSource for Documents {
 
 impl Apps {
     async fn new(db: &TestDatabase) -> Result<Self> {
-        let harness = AuthHarness::new(db).await?;
+        Self::on(AuthHarness::new(db).await?).await
+    }
+
+    /// Apps on a server where a sign-in of the last 15 minutes may add a run.
+    async fn with_runs(db: &TestDatabase) -> Result<Self> {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let store = harness.store.clone();
+        harness.configure(config, store, Vec::new()).await?;
+        Self::on(harness).await
+    }
+
+    async fn on(harness: AuthHarness) -> Result<Self> {
         let seed = Uuid::now_v7();
         harness.create_org(seed, "seed").await?;
         let people = [&["alice"], OTHERS.as_slice()].concat();
@@ -383,6 +399,62 @@ async fn get_sign_in_request_refuses_removed_document_while_its_sign_in_refreshe
         assert_eq!(exchanged, unknown);
         assert_eq!(canceled, unread);
         apps.refresh(APP, &tokens, StatusCode::OK).await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Connects the document app as Claude Code and joins its agent Moss to a new space Team.
+async fn join_document_agent(apps: &Apps) -> Result<()> {
+    apps.documents
+        .publish(APP, document(APP, "Claude Code", CALLBACK));
+    apps.consent(APP, CALLBACK, StatusCode::OK).await?;
+    let code = apps.code(APP, CALLBACK).await?;
+    let tool = apps.exchange(APP, CALLBACK, &code, StatusCode::OK).await?;
+    let person = cli_sign_in(&apps.state, "alice").await?;
+    let owner = token_caller(&apps.state, token(&person)?, "seed").await?;
+    let library = &apps.state.library;
+    create_space_as_owner(library, &owner, NewSpace::new("Team".into(), None)?).await?;
+    let prompt = get_space_join_prompt(library, &owner, "team").await?;
+    seed_joined_agent(&apps.state, &prompt, &tool, "Moss").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn token_exchanges_run_code_when_app_document_is_over_day_old() -> Result<()> {
+    with_database(async |db| {
+        let mut apps = Apps::with_runs(db).await?;
+        join_document_agent(&apps).await?;
+        apps.advance(DAY + Duration::from_secs(1)).await?;
+
+        exchanged_run(&apps.state, ("seed", APP), json!({})).await?;
+
+        assert_eq!(apps.documents.reads(), 1);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn token_refuses_run_code_when_app_document_was_refused() -> Result<()> {
+    with_database(async |db| {
+        let mut apps = Apps::with_runs(db).await?;
+        join_document_agent(&apps).await?;
+        let path = "/namespaces/seed/agents/Moss/runs";
+        let run = apps
+            .call(Method::POST, path, json!({}), StatusCode::CREATED)
+            .await?;
+        apps.documents
+            .set(APP, Err(ClientDocumentFetchError::Response));
+        apps.advance(STALE).await?;
+        apps.consent(APP, CALLBACK, StatusCode::UNPROCESSABLE_ENTITY)
+            .await?;
+
+        let form = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
+            "client_id": APP, "code": run["code"]});
+        let refused = apps.grant(form, StatusCode::BAD_REQUEST).await?;
+
+        assert_eq!(refused["error"], "invalid_grant");
         Ok(())
     })
     .await
