@@ -1876,7 +1876,7 @@ async fn checked_store(
         Some(_) => error.into(),
         None => unknown_file(error.into()),
     })?;
-    let lock = matches!(handle, OperationHandle::Write(_));
+    let lock = matches!(handle, OperationHandle::Write(..));
     let parent = if lock {
         file_parent(tx, parent.id, true).await?
     } else {

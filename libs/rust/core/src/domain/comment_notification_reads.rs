@@ -23,7 +23,7 @@ use super::notification_reads::{
     read_command, removed_fact,
 };
 use super::short_links::{LinkKind, short_link_address};
-use super::space_access::{SpaceRole, roles_in_spaces};
+use super::space_access::{SpaceRole, readable_space_roles};
 use crate::entity::{
     event, space_agent_file as file, space_agent_file_version as file_version,
     space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
@@ -146,7 +146,7 @@ pub async fn read_comment_notifications_in(
     let mut places = HashMap::new();
     let person = caller.person_id().parse()?;
     for chunk in spaces.chunks(500) {
-        roles.extend(roles_in_spaces(tx, caller, chunk).await?);
+        roles.extend(readable_space_roles(tx, caller, chunk).await?);
         places.extend(inbox_spaces(tx, tenant_id, person, Some(chunk)).await?);
     }
     let namespace = namespace_slugs_in(tx, &[tenant_id]).await?;

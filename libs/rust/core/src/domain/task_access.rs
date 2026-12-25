@@ -221,7 +221,7 @@ async fn check_task_party_with_goal(
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
-            role_in_space(connection, caller, &space.id.to_string())
+            role_in_space(handle, caller, &space.id.to_string())
                 .await?
                 .ok_or(SpaceAccessError::NotFound)?,
         ),
@@ -230,7 +230,7 @@ async fn check_task_party_with_goal(
     let task = task.ok_or(TaskAccessError::NotFound)?;
     let role = match path_role {
         Some(role) => role,
-        None => role_in_space(connection, caller, &task.space_id.to_string())
+        None => role_in_space(handle, caller, &task.space_id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
@@ -238,7 +238,7 @@ async fn check_task_party_with_goal(
     let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
     let also_lock = planned_child.unwrap_or_default();
     let (task, descendants) = lock_task(handle, task, (check.action, also_lock)).await?;
-    let role = role_in_space(connection, caller, &task.space_id.to_string())
+    let role = role_in_space(handle, caller, &task.space_id.to_string())
         .await?
         .ok_or(TaskAccessError::NotFound)?;
     check_named_party(connection, &task, caller, role, check.action).await?;
@@ -735,7 +735,7 @@ async fn lock_task(
     task: Model,
     (action, also_lock): (TaskAction, &[Uuid]),
 ) -> Result<(Model, Vec<Model>), TaskAccessError> {
-    if let OperationHandle::Write(_) = handle
+    if let OperationHandle::Write(..) = handle
         && action == TaskAction::Cancel
     {
         // Lock open descendants and root together in ID order before any request lock.
@@ -754,7 +754,7 @@ async fn lock_task(
         let root = rows.remove(pos);
         return Ok((root, rows));
     }
-    if let OperationHandle::Write(_) = handle
+    if let OperationHandle::Write(..) = handle
         && !also_lock.is_empty()
     {
         // One ascending lock over the parent and the blockers can't deadlock with another writer's.
@@ -770,9 +770,9 @@ async fn lock_task(
         _ => LockType::Update,
     };
     match (handle, action) {
-        (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(_), _) => Ok((task, Vec::new())),
-        (OperationHandle::Write(_), _) => TaskRepository::builder()
+        (OperationHandle::Write(..), TaskAction::DeleteAgentFile)
+        | (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
+        (OperationHandle::Write(..), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()
             .lock_by_id_with(&task.id.to_string(), lock)

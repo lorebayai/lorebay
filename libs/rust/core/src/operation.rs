@@ -1197,7 +1197,8 @@ impl LibraryState {
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
         // Domain read callbacks must not inflate enclosing transaction futures.
-        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
+        let handle = OperationHandle::Read(&transaction, &self.settings.catalogs);
+        let result = Box::pin(read(handle)).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {
@@ -1466,21 +1467,28 @@ impl<'a> OperationAccess<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum OperationHandle<'a> {
-    Read(&'a DatabaseTransaction),
-    Write(&'a DatabaseTransaction),
+    Read(&'a DatabaseTransaction, &'a Catalogs),
+    Write(&'a DatabaseTransaction, &'a Catalogs),
 }
 
 impl<'a> OperationHandle<'a> {
     pub(crate) async fn check_live_tenant(self, tenant: &str) -> Result<(), TenantError> {
         match self {
-            Self::Read(transaction) => require_live_tenant(transaction, tenant).await,
-            Self::Write(transaction) => lock_tenant_for_write(transaction, tenant).await,
+            Self::Read(transaction, _) => require_live_tenant(transaction, tenant).await,
+            Self::Write(transaction, _) => lock_tenant_for_write(transaction, tenant).await,
         }
     }
 
     pub fn transaction(self) -> &'a DatabaseTransaction {
         match self {
-            Self::Read(transaction) | Self::Write(transaction) => transaction,
+            Self::Read(transaction, _) | Self::Write(transaction, _) => transaction,
+        }
+    }
+
+    /// The server's catalogs, which word what a person or agent is told.
+    pub fn catalogs(self) -> &'a Catalogs {
+        match self {
+            Self::Read(_, catalogs) | Self::Write(_, catalogs) => catalogs,
         }
     }
 }
@@ -2978,7 +2986,7 @@ impl<'a> Write<'a> {
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'a> {
-        OperationHandle::Write(self.transaction)
+        OperationHandle::Write(self.transaction, &self.state.settings().catalogs)
     }
 
     pub fn finish_without_record(&mut self) {

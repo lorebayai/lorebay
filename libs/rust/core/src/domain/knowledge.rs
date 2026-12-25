@@ -907,7 +907,7 @@ pub(super) async fn knowledge_write_space_with_lock<T>(
         SpaceWriteLock::Exclusive => members.lock_space(&id).await?,
         SpaceWriteLock::Share | SpaceWriteLock::SharePins => members.share_space(&id).await?,
     }
-    let role = super::space_access::role_in_space(transaction, caller, &id)
+    let role = super::space_access::role_in_space(write.handle(), caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     caller.person()?;

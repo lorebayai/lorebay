@@ -183,6 +183,9 @@ async fn verdict_events(fixture: &Fixture) {
     .await;
     let direct = finish_reviewed(&state, &agent, "Direct verdict", true).await;
     let direct_v = relay_accept(&state, &bob, direct.read.task.task_id.expose(), None).await;
+    assert_eq!(same_v.verdict.channel_code.as_deref(), Some("chat_relay"));
+    assert_eq!(same_v.verdict.channel_values["agent"], "Moss");
+    assert!(same_v.verdict.channel_values["vendor"].is_string());
 
     let events = wait_for_events(&fixture.database, 1, |e| {
         e.kind == "task.accepted" && e.metadata.get("decision") == Some(&json!(direct_v.verdict.id))

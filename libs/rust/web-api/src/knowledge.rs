@@ -159,6 +159,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     #[schema(required = true)]
     channel: Option<String>,
     #[schema(required = true)]
+    channel_code: Option<String>,
+    channel_values: serde_json::Map<String, serde_json::Value>,
+    #[schema(required = true)]
     mark: Option<String>,
 }
 
@@ -282,6 +285,8 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
             .approved_by(provenance.approved_by)
             .at(api_time(provenance.at)?)
             .channel(provenance.channel)
+            .channel_code(provenance.channel_code)
+            .channel_values(provenance.channel_values)
             .mark(provenance.mark)
             .build())
     }

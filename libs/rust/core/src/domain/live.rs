@@ -530,7 +530,7 @@ async fn read_scope_spaces(
         .live_by_ids(ids.iter().map(ToString::to_string).collect())
         .await?;
     let live_ids = spaces.iter().map(|space| space.id).collect::<Vec<_>>();
-    let roles = roles_in_spaces(handle.transaction(), caller, &live_ids).await?;
+    let roles = roles_in_spaces(handle, caller, &live_ids).await?;
     let allowed: HashSet<_> = spaces
         .into_iter()
         .filter(|space| {

@@ -315,6 +315,9 @@ async fn decline_knowledge_records_sams_decline_when_juno_relays_his_words() {
     let resolution = &current["resolution"];
     assert_eq!(resolution["by"]["name"], "alice");
     assert_eq!(resolution["channel"], "in chat, relayed by Juno (Claude)");
+    assert_eq!(resolution["channel_code"], "chat_relay");
+    let values = json!({"agent":"Juno","vendor":"Claude"});
+    assert_eq!(resolution["channel_values"], values);
     let relay = &resolution["relay"];
     assert_eq!(relay["agent"]["name"], "Juno");
     assert_eq!(relay["sponsor"]["name"], "alice");
@@ -549,6 +552,9 @@ async fn decline_knowledge_marks_relay_when_juno_raised_request() {
     .await;
     let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert_eq!(current["resolution"]["channel_code"], "cli_relay");
+    let values = json!({"agent":"Juno","vendor":"Claude"});
+    assert_eq!(current["resolution"]["channel_values"], values);
     assert_eq!(
         current["resolution"]["relay"]["attribution"],
         format!(

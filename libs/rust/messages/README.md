@@ -45,9 +45,10 @@ To convert a crate that still passes strings:
    written as a string then fails to compile.
 
 To store a refusal and read it back later, write `Message::values` beside its
-code (only text and counts are accepted) and rebuild it with
-`Catalogs::stored`, which falls back to `stored-unknown` if the code or any
-value it needs is missing. `message_id` turns a code's `.` and `_` into `-`.
+code (only text and counts are accepted; take a Host's from
+`Catalogs::storable_values`) and rebuild it with `Catalogs::stored`, which
+falls back to `stored-unknown` if the code or any value it needs is missing.
+`message_id` turns a code's `.` and `_` into `-`.
 
 Run from the repository root:
 

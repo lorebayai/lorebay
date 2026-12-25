@@ -580,12 +580,3 @@ pub(super) async fn needs_click(
         .build();
     Ok(PersonRequestError::NeedsClick(wait))
 }
-
-/// The channel words of a relayed decision, such as "in chat, relayed by Juno (Claude)".
-pub(super) fn relay_channel(relay: &space_request_relay::Model, agent: &str) -> String {
-    format!(
-        "{}relayed by {agent} ({})",
-        if relay.via_chat { "in chat, " } else { "" },
-        relay.vendor_name
-    )
-}
