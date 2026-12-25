@@ -15,6 +15,7 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
 use super::task_input::validate_one_line;
+use super::task_passages::ResolvedPassage;
 use super::task_verified::{VerifiedItemInput, prepare_verified_items};
 use super::turned_down::TurnedDown;
 use super::{RESULT_HEADLINE_MAX_CHARACTERS, TaskError, TaskTextError, reject_nul};
@@ -90,9 +91,12 @@ pub struct DecisionItem {
 #[builder(field_defaults(setter(into)))]
 pub struct NotePassageInput {
     pub file: String,
-    pub version: i64,
-    pub start: i64,
-    pub end: i64,
+    #[builder(default = None)]
+    pub version: Option<i64>,
+    #[builder(default = None)]
+    pub start: Option<i64>,
+    #[builder(default = None)]
+    pub end: Option<i64>,
     pub quote: String,
 }
 
@@ -393,22 +397,24 @@ pub(super) async fn insert_decisions(
 pub(super) async fn insert_open_notes(
     transaction: &DatabaseTransaction,
     (tenant_id, result_id): (Uuid, Uuid),
-    items: Vec<(OpenNoteInput, Option<Uuid>, Option<Uuid>)>,
+    items: Vec<(OpenNoteInput, Option<Uuid>, Option<ResolvedPassage>)>,
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
     let models = items
         .into_iter()
         .enumerate()
-        .map(|(index, (item, checkpoint_id, passage_file_id))| {
-            let (passage_version, passage_start, passage_end, passage_quote) = match item.passage {
-                Some(passage) => (
-                    Some(passage.version),
-                    Some(passage.start),
-                    Some(passage.end),
-                    Some(passage.quote),
-                ),
-                None => (None, None, None, None),
-            };
+        .map(|(index, (item, checkpoint_id, resolved))| {
+            let (passage_file_id, passage_version, passage_start, passage_end, passage_quote) =
+                match (item.passage, resolved) {
+                    (Some(passage), Some(resolved)) => (
+                        Some(resolved.file_id),
+                        Some(resolved.version),
+                        Some(resolved.start),
+                        Some(resolved.end),
+                        Some(passage.quote),
+                    ),
+                    _ => (None, None, None, None, None),
+                };
             space_task_result_open_note::ActiveModel {
                 id: Set(primary_key()),
                 tenant_id: Set(tenant_id),

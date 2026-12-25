@@ -288,7 +288,7 @@ async fn assert_ended_write_refusals(
             )
         } else {
             format!(
-                "{key} was canceled by {who} at {at}: Research agent won't do this. Record follow-up work by starting a new task."
+                "{key} was canceled by {who} at {at}: alice's Research agent won't do this. Record follow-up work by starting a new task."
             )
         }
     };

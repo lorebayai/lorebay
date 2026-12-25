@@ -139,7 +139,7 @@ pub use task_leases::*;
 pub use task_links::{BRIEF_MAX_CHARACTERS, TASK_LINKS_MAX, TaskKnowledgeLink, TaskLink};
 pub use task_list::*;
 pub use task_outline::*;
-pub use task_passages::TaskPassageError;
+pub use task_passages::{TaskPassageError, resolve_result_passages};
 pub use task_result_sections::*;
 pub use task_results::*;
 pub use task_review::*;

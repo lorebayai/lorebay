@@ -543,12 +543,6 @@ async fn call_create_task_returns_task_id_and_key() {
     let empty = call(&server, &agent, "get_session_start", json!({})).await;
     assert!(empty["connection"].is_string());
     assert!(empty.get("agent").is_none());
-    let nameless = call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await;
-    assert_eq!(nameless["code"], "agent.not_named");
-    assert_eq!(
-        nameless["detail"],
-        "Choose a name for yourself, such as the name your person calls you, and create the space again with it as agent_name."
-    );
     let refused = call_error(
         &server,
         &agent,

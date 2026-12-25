@@ -707,7 +707,7 @@ async fn lease_lifecycle(
     assert_eq!(returned.person, "alice");
     assert_eq!(
         returned.state_reason.as_deref(),
-        Some("Other sponsor recorded nothing for 30 s")
+        Some("Bob's Other sponsor recorded nothing for 30 s")
     );
     let changes = TaskChanges::builder()
         .title(Some("Old write".to_owned().try_into().unwrap()))

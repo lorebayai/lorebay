@@ -30,7 +30,7 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(page["items"][0]["person"], "bob");
     assert_eq!(page["items"][0]["person_id"], bob_id);
-    assert_eq!(page["items"][0]["agent_name"], "Bob agent");
+    assert_eq!(page["items"][0]["agent_name"], "bob's Bob agent");
     let path = format!("{}/{}", tasks_path(), task_key(1));
     let task = list_response(&path, &server, &person, &[]).await;
     let text = task.text().await.unwrap();
