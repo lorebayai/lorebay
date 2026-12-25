@@ -790,9 +790,15 @@ async fn propose_knowledge_write<S: WebApiState>(
             let mut submitted =
                 read_submitted_person_requests(state.library(), caller, &outcome.result_ids)
                     .await?;
+            let scan_bytes = state
+                .library()
+                .settings()
+                .core
+                .scan_bytes_per_character
+                .get();
             let warnings = summary
                 .as_deref()
-                .map(personal_context_summary_warnings)
+                .map(|summary| personal_context_summary_warnings(summary, scan_bytes))
                 .unwrap_or_default();
             if let Some(first) = submitted.first_mut() {
                 first.removed = warnings;
