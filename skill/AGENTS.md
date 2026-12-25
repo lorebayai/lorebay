@@ -37,7 +37,8 @@ Follow these playbook fragments:
 - Plugin files stay out of `skills/lorebay/`.
 - The skill's text uses no harness-specific syntax, such as a tool namespace
   or a skill mention, so one copy serves every harness (except naming Claude
-  Code's plugin disable command for turning the plugin off). It names the
+  Code's plugin disable command, Codex's plugin removal command, and Codex's
+  `/hooks`). It names the
   tools by their bare names, as the server's tool list gives them.
 - `SKILL.md` is the home of the agent practices: a change to a practice is a
   change to `SKILL.md`.
