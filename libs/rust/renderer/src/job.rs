@@ -69,11 +69,43 @@ impl ConvertLimits {
             // The PDF sits in scratch and in memory at once, which leaves PDFium room to draw it, or lopdf to parse
             // it for places.
             .pdf_size(sandbox.memory / PDF_SHARE)
-            .styles(usize::try_from(sandbox.memory / BYTES_PER_STYLE).unwrap_or(usize::MAX))
+            .styles(
+                usize::try_from(sandbox.memory.saturating_mul(SHARE_STYLES) / SHARE_MEMORY)
+                    .unwrap_or(usize::MAX),
+            )
             .output(settings.output)
             .build()
     }
 }
 
 const PDF_SHARE: u64 = 8;
-const BYTES_PER_STYLE: u64 = (4 << 30) / 1_000_000;
+// Scaled as a ratio: a whole number of bytes per style would round the share up.
+const SHARE_MEMORY: u64 = 4 << 30;
+const SHARE_STYLES: u64 = 1_000_000;
+
+#[cfg(test)]
+mod tests {
+    use lorebay_config::Checks;
+
+    use super::*;
+    use crate::SidecarConfig;
+
+    #[test]
+    fn new_caps_grow_with_sandbox_memory() {
+        let mut checks = Checks::new(Vec::new());
+        let mut settings = SidecarConfig::default().check(&mut checks.root());
+        let cases = [
+            (4 << 30, 512 << 20, 1_000_000),
+            (1 << 30, 128 << 20, 250_000),
+        ];
+        for (memory, pdf_size, styles) in cases {
+            settings.sandbox.memory = memory;
+            let limits = ConvertLimits::new(&settings);
+            assert_eq!(
+                (limits.pdf_size, limits.styles),
+                (pdf_size, styles),
+                "{memory} bytes of memory"
+            );
+        }
+    }
+}
