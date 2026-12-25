@@ -1256,7 +1256,10 @@ async fn apply_propose_personal_context(
         return Err(validation_error_with_removed(
             "text",
             "invalid",
-            message!(messages, "core-validation-failed-personal-context-no-change"),
+            message!(
+                messages,
+                "core-validation-failed-personal-context-no-change"
+            ),
             sanitized.removed,
         ));
     }
@@ -2140,9 +2143,7 @@ async fn apply_propose_knowledge_from_personal_context(
         .filter(|row| {
             row.context_owner == locked.person.context_owner && row.revision == current_revision
         })
-        .ok_or_else(|| {
-            validation_error("text", "invalid", no_saved_context_message())
-        })?;
+        .ok_or_else(|| validation_error("text", "invalid", no_saved_context_message()))?;
     let (selected, first_line) =
         select_personal_context_lines(&doc_row.text, input.first_line, input.last_line)?;
     if let Err(error) = check_personal_context_selection(&selected, first_line) {

@@ -55,7 +55,9 @@ impl KnowledgeInputError {
     pub fn message(&self) -> Message {
         let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
-            Self::DisplayName => message!(messages, "core-validation-failed-knowledge-display-name"),
+            Self::DisplayName => {
+                message!(messages, "core-validation-failed-knowledge-display-name")
+            }
             Self::Empty(_) => message!(messages, "core-validation-failed-empty"),
             Self::InvalidTarget => message!(messages, "core-validation-failed-knowledge-target"),
             Self::KeyShapedName => {
@@ -72,7 +74,10 @@ impl KnowledgeInputError {
             Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),
             Self::PathChange => message!(messages, "core-validation-failed-knowledge-path-change"),
             Self::RollbackVersion => {
-                message!(messages, "core-validation-failed-knowledge-rollback-version")
+                message!(
+                    messages,
+                    "core-validation-failed-knowledge-rollback-version"
+                )
             }
             Self::TooManyCharacters {
                 field,
