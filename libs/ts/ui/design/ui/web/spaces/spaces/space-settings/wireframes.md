@@ -63,6 +63,127 @@ Stories in Storybook
 - Loading on a phone · Offline on a phone · Read-only hold on a phone
 - Viewer on a phone · Contributor on a phone · Deleted on a phone
 
+## Export a space
+
+Only a space's Owners see the Export row in the Danger zone, above Archive
+and Delete. Admins, Contributors and Viewers see no Export row. Exporting is
+allowed on active, archived and read-only held spaces.
+
+Four states share the same row. Starting an export opens a confirmation
+dialog (`Export <space>?`) explaining that a fresh sign-in may be asked for,
+progress shows here, and Download asks for a fresh sign-in when needed. If
+the server refuses because a fresh sign-in is required, the person goes to
+Sign in (`Sign in again to export`) and returns to this space's settings.
+
+### None running
+
+Computer:
+
+```text
+Danger zone
+┌──────────────────────────────────────────────────────────────────────┐
+│ Export   One ZIP file of this space's Knowledge,      [ Export… ]    │
+│          goals, tasks and files.                                     │
+├──────────────────────────────────────────────────────────────────────┤
+│ Delete   Only an archived space can be deleted.                      │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Phone (inside the Danger zone section):
+
+```text
+┌───────────────────────────────────────┐
+│ Export                    [ Export… ] │
+│ One ZIP file of this space's          │
+│ Knowledge, goals, tasks and files.    │
+├───────────────────────────────────────┤
+│ Delete   Only an archived space can   │
+│          be deleted.                  │
+└───────────────────────────────────────┘
+```
+
+If an earlier export failed, expired, or was voided because content was
+removed, its short note replaces the idle description while keeping
+`[ Export… ]` so an Owner can start a fresh one.
+
+### Running
+
+Shows a compact progress bar and item counts (`done of total`) when the
+total is known, or a spinner and `Preparing the export…` while counting. No
+start button is shown while it runs. The row refreshes while open and notes
+that the person can leave the page and come back when it is ready.
+
+Computer:
+
+```text
+│ Export   Preparing the export… 12 of 40               ▓▓▓░░░░░       │
+│          You can leave this page and come back when it's ready.      │
+```
+
+Phone:
+
+```text
+│ Export                                │
+│ Preparing the export… 12 of 40        │
+│ ▓▓▓░░░░░░░░░░░░░░░░░░░                │
+│ You can leave this page and come back │
+│ when it's ready.                      │
+```
+
+### Ready
+
+Shows the file size (when known) and when it lapses, with a Download link to
+`/web/exports/<export>?namespace=<namespace>&space=<space>`. The browser
+follows a fresh sign-in challenge or refusal notice from the download route.
+
+Computer:
+
+```text
+│ Export   Ready · 14.2 MB · Until Dec 3, 2:15 PM       [ Download ]   │
+│          You may be asked to sign in again to download it.           │
+```
+
+Phone:
+
+```text
+│ Export                   [ Download ] │
+│ Ready · 14.2 MB · Until Dec 3, 2:15 PM│
+│ You may be asked to sign in again to  │
+│ download it.                          │
+```
+
+### Started by someone else
+
+When starting an export is refused because another Owner already has one
+running, the row shows the server's message naming who started it and when
+(or a former member). `[ Export… ]` stays available to try again once it
+finishes.
+
+Computer:
+
+```text
+│ Export   An export of Crew launch is already          [ Export… ]    │
+│          running, started by Elena Ortiz at 10:42 AM.                │
+│          Try again once it finishes.                                 │
+```
+
+Phone:
+
+```text
+│ Export                    [ Export… ] │
+│ An export of Crew launch is already   │
+│ running, started by Elena Ortiz at    │
+│ 10:42 AM.                             │
+│ Try again once it finishes.           │
+```
+
+Stories in Storybook
+
+- Export · none running · Export · none running on a phone
+- Export · running · Export · running on a phone
+- Export · ready · Export · ready on a phone
+- Export · started by someone else · Export · started by someone else on a phone
+
 ## Archive a space
 
 Story: Archive a space.
