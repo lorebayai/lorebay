@@ -40,6 +40,7 @@ const checkedPages: ReadonlySet<string> = new Set([
   "setup_link",
   "auth_confirm",
   "second_step",
+  "forgot_password",
 ]);
 
 // One item is enough to learn whether the server takes the token, on any release of the web.

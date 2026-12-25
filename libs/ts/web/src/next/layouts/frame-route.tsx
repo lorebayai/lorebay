@@ -692,7 +692,7 @@ export default function FrameRoute({
       )
         return;
       if (status === 404) leaveLostNamespace();
-      else window.location.replace(window.location.href);
+      else window.location.reload();
     };
     void askServer(countsAddress(base, namespace, reader), signal).then(
       (response) => {

@@ -90,10 +90,20 @@ export function SignOutFailedNotice({
         {t("web.shell.stateView.signOutFailed")}
       </Notice>
       <div className={css.actions}>
-        <Button variant="secondary" size="sm" onClick={onRetry}>
+        <Button
+          className={css.offlineRetry}
+          variant="secondary"
+          size="sm"
+          onClick={onRetry}
+        >
           {t("web.shell.stateView.tryAgain")}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onDismiss}>
+        <Button
+          className={css.offlineRetry}
+          variant="ghost"
+          size="sm"
+          onClick={onDismiss}
+        >
           {t("web.shell.stateView.dismiss")}
         </Button>
       </div>

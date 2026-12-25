@@ -134,10 +134,10 @@ export function ConnectedNextStep({
   const [refused, setRefused] = useState(false);
   const size = phone ? "touch" : "lg";
   const words =
-    tool === "antigravity"
-      ? "Antigravity is connected. Go back to it and say what you want to work on."
-      : tool === "claude-code" || tool === "codex"
-        ? messageWords[tool].connected
+    tool === "claude-code" || tool === "antigravity"
+      ? `${label} is connected. Go back to it and say what you want to work on.`
+      : tool === "codex"
+        ? messageWords.codex.connected
         : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
   const text =
     tool === "codex"
