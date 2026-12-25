@@ -12,8 +12,6 @@
     "loading": "Loading Inbox updates…"
   },
   "feed": {
-    "title": "Feed",
-    "loading": "Loading Feed",
     "earlier": "Earlier",
     "loadingEarlier": "Loading earlier changes",
     "earlierFailed": "Couldn’t load earlier changes.",

@@ -81,6 +81,10 @@
     "newResults": "New results",
     "waitingAndNew": "Waiting on you, and new results"
   },
+  "feed": {
+    "title": "Feed",
+    "loading": "Loading Feed"
+  },
   "stateView": {
     "offline": "You’re offline. Your last view is shown here.",
     "away": "{brand} is away for a moment.",
