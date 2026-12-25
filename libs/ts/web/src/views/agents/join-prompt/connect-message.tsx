@@ -29,7 +29,7 @@ export const messageWords = {
       "Open the link it gives you, sign in and press Connect.",
     ],
     connected:
-      "Claude Code is connected. Go back and tell it you're signed in.",
+      "Claude Code is connected. Go back to it and say what you want to work on.",
     showMessage: "Not connected on this computer? Show the message",
     done: "When Claude Code says it joined, you're done.",
   },

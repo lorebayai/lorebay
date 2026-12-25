@@ -1,7 +1,10 @@
 "use client";
 
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRef } from "react";
 import { useTranslations } from "#translator";
+
+import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
 
 import {
   SetupLinkView,
@@ -47,10 +50,14 @@ export function NewPasswordClient({
     forgotPasswordHref: string;
     /** A newer mail may hold a link that works. */
     newerEmail?: boolean;
+    webBase: string;
   };
 }) {
   const t = useTranslations();
   const hydrated = useHydrated();
+  const basePath = recovery
+    ? signOutTarget(recovery.webBase).basePath
+    : undefined;
   const edited = useRef(false);
   const sent = useRef<{ passwords: string; key: string }>(undefined);
 
@@ -69,10 +76,18 @@ export function NewPasswordClient({
     sent.current = { passwords, key };
     edited.current = false;
     form.set("idempotencyKey", key);
-    const response = await networkResult(async () => ({
-      ok: true as const,
-      value: await action(previous, form),
-    }));
+    const response = await networkResult(async () => {
+      try {
+        const value = await action(previous, form);
+        if (value.sessionEnded && basePath !== undefined)
+          announceSignOut(basePath);
+        return { ok: true as const, value };
+      } catch (error) {
+        if (isRedirectError(error) && basePath !== undefined)
+          announceSignOut(basePath);
+        throw error;
+      }
+    });
     return response.ok
       ? response.value
       : {
