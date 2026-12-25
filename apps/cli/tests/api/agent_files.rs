@@ -437,8 +437,9 @@ async fn assert_download_redirect(proxy: &Proxy, space: &str, key: &str, directo
     reason = "The scenario validates file scan metadata from the daemon."
 )]
 async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, task: &Value) {
+    // base64("AAEC") is the 3-byte binary sequence [0, 1, 2].
     let binary = server.json(Method::POST, &format!("{}/tasks/{}/upload", space_path(space), task["task_id"].as_str().unwrap()),
-        json!({"name":"raw.bin","description":"Binary","size":3,"content":"raw","encoding":"utf-8"}), agent["access_token"].as_str()).await;
+        json!({"name":"raw.bin","description":"Binary","size":3,"content":"AAEC","encoding":"base64"}), agent["access_token"].as_str()).await;
     for (file, scanned) in [(&task["files"][0], true), (&binary, false)] {
         let key = file["key"].as_str().unwrap();
         let target = format!("team/{space}#{key}");
@@ -452,8 +453,9 @@ async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, ta
             !scanned
         );
     }
+    // base64("AAECAw==") is the 4-byte binary sequence [0, 1, 2, 3].
     server.json(Method::POST, &format!("{}/tasks/{}/upload", space_path(space), task["task_id"].as_str().unwrap()),
-        json!({"name":"raw.bin","description":"Binary","size":5,"content":"newer","encoding":"utf-8"}), agent["access_token"].as_str()).await;
+        json!({"name":"raw.bin","description":"Binary","size":4,"content":"AAECAw==","encoding":"base64"}), agent["access_token"].as_str()).await;
     let human = server
         .run(&[
             "file",

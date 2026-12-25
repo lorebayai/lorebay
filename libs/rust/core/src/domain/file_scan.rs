@@ -13,6 +13,9 @@ use crate::messages;
 use crate::text_safety::find_first_secret;
 
 pub(crate) const AGENT_TEXT_LIMIT: usize = 1_000_000;
+/// Maximum size in bytes buffered to detect and scan plain text when the file name is not a
+/// known text or PDF kind (matches the PDF text-extraction budget).
+pub(crate) const MAX_TEXT_SCAN_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
 #[derive(Clone, Debug)]
@@ -108,30 +111,62 @@ impl Verdict {
     }
 }
 
-pub fn scan_path(file_name: &str) -> ScanPath {
-    match classify_file_kind(file_name) {
-        "markdown" | "plain_text" | "csv" | "json" | "code" | "pdf" => ScanPath::Inline,
-        _ => ScanPath::Unscanned,
+pub fn scan_path(file_name: &str, size: u64) -> ScanPath {
+    if is_named_inline(file_name) || size <= MAX_TEXT_SCAN_BYTES as u64 {
+        ScanPath::Inline
+    } else {
+        ScanPath::Unscanned
     }
 }
 
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
 pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8]) -> ScanOutcome {
-    if classify_file_kind(file_name) == "pdf" {
+    let kind = classify_file_kind(file_name);
+    if kind == "pdf" {
         return scan_pdf(bytes);
     }
-    if matches!(scan_path(file_name), ScanPath::Unscanned) {
-        return ScanOutcome {
-            verdict: Verdict::Clean,
-            extracted: None,
+    if is_own_text(kind) {
+        let Ok(text) = str::from_utf8(bytes) else {
+            return ScanOutcome {
+                verdict: Verdict::CannotScan(Reason::NotUtf8),
+                extracted: None,
+            };
         };
+        return scan_text(text);
     }
-    let Ok(text) = str::from_utf8(bytes) else {
-        return ScanOutcome {
-            verdict: Verdict::CannotScan(Reason::NotUtf8),
-            extracted: None,
-        };
+    if bytes.len() > MAX_TEXT_SCAN_BYTES {
+        return unscanned();
+    }
+    let Some(text) = plain_text(bytes) else {
+        return unscanned();
     };
+    scan_text(text)
+}
+
+fn is_named_inline(file_name: &str) -> bool {
+    let kind = classify_file_kind(file_name);
+    kind == "pdf" || is_own_text(kind)
+}
+
+fn unscanned() -> ScanOutcome {
+    ScanOutcome {
+        verdict: Verdict::Clean,
+        extracted: None,
+    }
+}
+
+fn plain_text(bytes: &[u8]) -> Option<&str> {
+    if bytes.is_empty()
+        || bytes
+            .iter()
+            .any(|&b| matches!(b, 0x00..=0x08 | 0x0B..=0x0C | 0x0E..=0x1F | 0x7F))
+    {
+        return None;
+    }
+    str::from_utf8(bytes).ok()
+}
+
+fn scan_text(text: &str) -> ScanOutcome {
     if let Some(secret) = find_first_secret(text) {
         return ScanOutcome {
             verdict: Verdict::Secret(Place::Line(secret.line)),
@@ -361,7 +396,7 @@ pub fn classify_file_kind(file_name: &str) -> &'static str {
 // Upload scanning must bound inflated object and cross-reference streams before extraction.
 const MAX_PDF_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
 // Joined page text stays within a single in-memory scanning budget.
-const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PDF_TEXT_BYTES: usize = MAX_TEXT_SCAN_BYTES;
 // lopdf rebuilds the page tree per extraction call, so cap that quadratic work.
 const MAX_PDF_PAGES: usize = 1024;
 const MIN_OVER_LIMIT_TENTHS: u64 = 11;
@@ -491,9 +526,9 @@ mod tests {
     use lorebay_types::character_hidden_runs;
 
     use super::{
-        AGENT_TEXT_LIMIT, RenderedAgentText, VisibleReadPlan, classify_file_kind,
-        merged_hidden_spans, render_agent_text, render_ranged_chunks, scan_and_extract,
-        visible_read_plan,
+        AGENT_TEXT_LIMIT, MAX_TEXT_SCAN_BYTES, RenderedAgentText, ScanPath, Verdict,
+        VisibleReadPlan, classify_file_kind, merged_hidden_spans, render_agent_text,
+        render_ranged_chunks, scan_and_extract, scan_path, visible_read_plan,
     };
 
     #[test]
@@ -546,6 +581,56 @@ mod tests {
             assert!(!error.to_string().contains("secret12"));
         }
         assert_eq!(classify_file_kind("deploy/.env.production"), "code");
+    }
+
+    #[test]
+    fn plain_text_bytes_are_scanned_regardless_of_name() {
+        let env_error = scan_and_extract(".env", b"password=secret12")
+            .verdict
+            .refusal(".env")
+            .unwrap();
+        let secret_cases: &[(&str, &[u8])] = &[
+            ("credentials", b"password=secret12"),
+            ("id_rsa.custom", b"line1\npassword=secret12"),
+            ("notes.docx", b"password=secret12"),
+        ];
+        for (name, bytes) in secret_cases {
+            let line = if bytes.contains(&b'\n') { 2 } else { 1 };
+            let error = scan_and_extract(name, bytes)
+                .verdict
+                .refusal(name)
+                .unwrap_or_else(|| panic!("{name} was accepted"));
+            assert_eq!(error.code(), env_error.code(), "{name}");
+            assert!(
+                error.to_string().contains(&format!("line {line}")),
+                "{error}"
+            );
+            assert!(!error.to_string().contains("secret12"), "{error}");
+        }
+        let clean = scan_and_extract("credentials", b"host=example.internal\n");
+        assert!(matches!(clean.verdict, Verdict::Clean));
+        assert!(clean.extracted.is_some());
+        let unscanned_cases: &[(&str, &[u8])] = &[
+            ("credentials", b""),
+            ("credentials", b"\x00\x01\x02\x03"),
+            ("notes.unknown", b"\xff\xfe"),
+            ("notes.docx", b"PK\x03\x04"),
+        ];
+        for (name, bytes) in unscanned_cases {
+            let outcome = scan_and_extract(name, bytes);
+            assert!(matches!(outcome.verdict, Verdict::Clean), "{name}");
+            assert!(outcome.extracted.is_none(), "{name}");
+        }
+        let limit = MAX_TEXT_SCAN_BYTES as u64;
+        assert!(matches!(scan_path("notes.docx", limit), ScanPath::Inline));
+        assert!(matches!(
+            scan_path("notes.docx", limit + 1),
+            ScanPath::Unscanned
+        ));
+        assert!(matches!(
+            scan_path("notes.txt", limit + 1),
+            ScanPath::Inline
+        ));
     }
 
     #[test]

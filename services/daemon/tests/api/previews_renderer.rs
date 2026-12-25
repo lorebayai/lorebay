@@ -196,7 +196,7 @@ async fn backfill_makes_missing_previews_when_renderer_is_added() {
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let archive = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
-    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
+    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK\x03\x04").await;
     let ids = [&document, &archive].map(|file| file["id"].as_str().unwrap().to_owned());
     for id in &ids {
         let body = ready_state(&server, &browser, id).await;
@@ -467,7 +467,7 @@ async fn office_preview_leaves_out_text_when_unscanned() {
     let server = renderer.lorebayd().await;
     let (_, agent, task) = prepare(&server).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK").await;
+    let document = store_inline(&server, &agent, &task, "notes.docx", b"PK\x03\x04").await;
     for _ in 0..2 {
         let call = renderer.call().await;
         let parts = if call.request["rendition_kind"] == "still" {
@@ -488,7 +488,7 @@ async fn office_preview_leaves_out_text_when_unscanned() {
     );
     let response = preview_text(&server, &browser, id, "1").await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-    let sheet = store_inline(&server, &agent, &task, "figures.xlsx", b"PK").await;
+    let sheet = store_inline(&server, &agent, &task, "figures.xlsx", b"PK\x03\x04").await;
     let response = preview(&server, &browser, sheet["id"].as_str().unwrap(), "1").await;
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["reason"], "no_preview");

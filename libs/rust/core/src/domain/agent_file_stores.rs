@@ -476,7 +476,7 @@ pub async fn prepare_agent_file_report<'a>(
         finish_object(streams, &row).await?;
         let name = stored_name(&parent)?;
         let bytes = version_bytes(streams, &row).await?;
-        Some(match file_scan::scan_path(name) {
+        Some(match file_scan::scan_path(name, received(&row)?) {
             ScanPath::Inline => {
                 scan_and_prepare_text(
                     state,
@@ -2634,14 +2634,13 @@ async fn scan_and_prepare_text(
             end_scan_refusal(state, streams, caller, report, error).await?,
             None,
         )
+    } else if let Some(text) = outcome.extracted {
+        (
+            true,
+            write_texts_object(state, streams, caller, (input.row, input.name), text).await?,
+        )
     } else {
-        let text = match outcome.extracted {
-            Some(text) => {
-                write_texts_object(state, streams, caller, (input.row, input.name), text).await?
-            }
-            None => None,
-        };
-        (true, text)
+        (false, None)
     };
     Ok(PreparedVersion {
         hash: hash.finish_hex(),
