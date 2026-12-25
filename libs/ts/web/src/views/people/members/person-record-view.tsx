@@ -118,7 +118,13 @@ export type MemberOperation = (
   | { kind: "loading"; intent: Intent }
   | { kind: "saving"; intent: RoleIntent }
   | { kind: "done"; intent: Intent }
-  | { kind: "outcome"; intent: Intent; outcome: WriteOutcome; sent?: boolean }
+  | {
+      kind: "outcome";
+      intent: Intent;
+      outcome: WriteOutcome;
+      sent?: boolean;
+      retry?: () => void;
+    }
 ) & { option?: MemberRoleOption };
 
 type RoleReceipt = {
@@ -598,7 +604,8 @@ function Record({
   function retryRoleChange() {
     if (retryRole === undefined) return;
     picker.current?.focus();
-    void pickRole(retryRole);
+    if (roleOutcome?.retry) roleOutcome.retry();
+    else void pickRole(retryRole);
   }
   const removalOutcome =
     outcome?.intent.kind === "removal" ? outcome.outcome : undefined;

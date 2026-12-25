@@ -73,7 +73,7 @@ export interface HostRoleAdapter {
     namespace: string,
     personIds: string[],
   ): Promise<Record<string, string>>;
-  /** Previews the change until the caller confirms it, reusing `idempotencyKey` across retries and fresh sign-in. */
+  /** Previews the change until the caller confirms it, reusing `idempotencyKey` across retries and fresh sign-in. Receives the namespace ID. */
   changeRole(
     namespace: string,
     personId: string,

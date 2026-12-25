@@ -13,6 +13,7 @@
     "resumeAlreadySet": "This person already has that role, so nothing was changed.",
     "resumeFreshSignInFailed": "A fresh sign-in is still required to change this role. Try again.",
     "resumeNoAnswer": "No answer came back. Reload to see if the role changed.",
+    "resumePreviewFailed": "Couldn’t check what this role changes.",
     "resumeCheckMember": "The role change may already have gone through. Open the member to check their current role."
   },
   "roles": {

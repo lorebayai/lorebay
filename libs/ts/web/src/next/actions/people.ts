@@ -29,10 +29,8 @@ export type RoleActionResult<T> = ActionResult<T> & {
   held?: { key: string; person: string };
 };
 
-const namespaceRef = z.union([liveSlug, z.uuid()]);
-
 const roleSchema = z.strictObject({
-  namespace: namespaceRef,
+  namespace: liveSlug,
   viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   role: z.enum(["admin", "member"]),
@@ -40,7 +38,7 @@ const roleSchema = z.strictObject({
 });
 
 const hostRoleSchema = z.strictObject({
-  namespace: namespaceRef,
+  namespace: liveSlug,
   viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   role: z.string().trim().min(1),

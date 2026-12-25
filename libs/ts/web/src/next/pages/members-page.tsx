@@ -1,9 +1,10 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
-import { requestAddress } from "../../server/address";
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
 import { coreRoles } from "../../server/core-roles";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
@@ -91,14 +92,22 @@ export async function MembersPageView({
         : Promise.resolve(new Map<string, SponsoredAgent[]>()),
     ]);
 
-    const hasResume =
-      typeof search.resume === "string" && search.resume.length > 0;
+    const resumeParam =
+      typeof search.resume === "string" && search.resume.length > 0
+        ? search.resume
+        : undefined;
     const selectedPerson: RosterPerson | undefined = username
       ? (roster.items.find((person) => person.username === username) ??
         (await readMemberByUsername(namespace.slug, username)))
       : undefined;
-    if (username && !selectedPerson && !hasResume) {
-      return { kind: "missing" } as const;
+    if (username && !selectedPerson) {
+      return resumeParam !== undefined
+        ? ({
+            kind: "resume_missing",
+            namespaceSlug: namespace.slug,
+            resume: resumeParam,
+          } as const)
+        : ({ kind: "missing" } as const);
     }
 
     const people = selectedPerson
@@ -165,6 +174,14 @@ export async function MembersPageView({
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "personal" || result.value.kind === "missing")
     notFound();
+  if (result.value.kind === "resume_missing") {
+    const target = webAddress(
+      host.bases,
+      routePath("members", { namespace: result.value.namespaceSlug }),
+    );
+    target.searchParams.set("resume", result.value.resume);
+    redirect(target.href);
+  }
 
   const data = result.value;
   return (

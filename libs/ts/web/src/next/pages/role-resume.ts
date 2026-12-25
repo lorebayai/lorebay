@@ -1,15 +1,7 @@
 "use client";
 
 import type { RoleChange } from "../../host";
-import {
-  clearResumesWhere,
-  dropResume,
-  freshSignInUrl,
-  pruneResumes,
-  readResume,
-  saveResume,
-  stripResumeParam,
-} from "../../shell/resume";
+import { clearResumesWhere, readResume } from "../../shell/resume";
 
 export type RoleResumeEntry = {
   readonly action: "changeRole";
@@ -93,11 +85,6 @@ function isRoleResumeEntry(
   );
 }
 
-export const pruneRoleResumes = pruneResumes;
-export const saveRoleResume: (entry: RoleResumeEntry) => boolean = saveResume;
-export const dropRoleResume = dropResume;
-export const stripRoleResumeParam = stripResumeParam;
-
 export function readRoleResume(key: string): RoleResumeEntry | null {
   return readResume(key, isRoleResumeEntry);
 }
@@ -108,12 +95,5 @@ export function clearRoleResumes() {
       typeof raw === "object" &&
       raw !== null &&
       (raw as { action?: unknown }).action === "changeRole",
-  );
-}
-
-export function freshRoleSignInUrl(webBase: string, key?: string): string {
-  return freshSignInUrl(
-    webBase,
-    key !== undefined ? { resumeKey: key } : undefined,
   );
 }

@@ -44,14 +44,16 @@ import {
 import { membersSearch, type MembersQuery } from "./members-query";
 import { words } from "./query-values";
 import {
+  dropResume,
+  freshSignInUrl,
+  pruneResumes,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
+import {
   clearRoleResumes,
-  dropRoleResume,
-  freshRoleSignInUrl,
   previewSignature,
-  pruneRoleResumes,
   readRoleResume,
-  saveRoleResume,
-  stripRoleResumeParam,
   type RoleResumeEntry,
 } from "./role-resume";
 import { useAddressQuery } from "./use-address-query";
@@ -185,8 +187,10 @@ export function MembersClient({
   const removeKey = useRef<{ personId: string; key: string } | undefined>(
     undefined,
   );
+  const resumeAttempt = useRef(0);
   const [resumed, setResumed] = useState<{
     id: string;
+    personId: string;
     operation: MemberOperation;
   }>();
   const [resumeNotice, setResumeNotice] = useState<string>();
@@ -231,15 +235,19 @@ export function MembersClient({
     if (result.code !== "session.fresh_sign_in_required" || !result.held) {
       return undefined;
     }
-    const saved = saveRoleResume({
+    const held: RoleResumeEntry = {
       ...entry,
       action: "changeRole",
       key: result.held.key,
       viewerId: result.held.person,
       made: Date.now(),
-    });
+    };
+    const saved = saveResume(held);
     window.location.assign(
-      freshRoleSignInUrl(webBase, saved ? result.held.key : undefined),
+      freshSignInUrl(
+        webBase,
+        saved ? { resumeKey: result.held.key } : undefined,
+      ),
     );
     return new Promise<never>(() => {});
   }
@@ -361,6 +369,7 @@ export function MembersClient({
 
   function showResumeOutcome(
     id: string,
+    personId: string,
     intent: { kind: "role"; from: string; to: string },
     option: HostRole,
     outcome:
@@ -368,10 +377,12 @@ export function MembersClient({
       | { kind: "failed"; message: string }
       | { kind: "refused"; message: string },
     sent?: boolean,
+    retry?: () => void,
   ) {
     setResumed({
       id,
-      operation: { kind: "outcome", intent, option, outcome, sent },
+      personId,
+      operation: { kind: "outcome", intent, option, outcome, sent, retry },
     });
   }
 
@@ -392,6 +403,7 @@ export function MembersClient({
     hostRoleKey.current = undefined;
     setResumed({
       id: `review:${key}`,
+      personId: target.personId,
       operation: {
         kind: "role",
         intent,
@@ -417,6 +429,7 @@ export function MembersClient({
     } catch {
       showResumeOutcome(
         `unknown:${entry.key}`,
+        entry.personId,
         intent,
         option,
         { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
@@ -427,6 +440,7 @@ export function MembersClient({
     if (!result.ok && result.code === "unavailable") {
       showResumeOutcome(
         `unknown:${entry.key}`,
+        entry.personId,
         intent,
         option,
         { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
@@ -434,12 +448,13 @@ export function MembersClient({
       );
       return undefined;
     }
-    dropRoleResume(entry.key);
-    stripRoleResumeParam();
+    dropResume(entry.key);
+    stripResumeParam();
     clearKey();
     if (!result.ok) {
       showResumeOutcome(
         `refused:${entry.key}`,
+        entry.personId,
         intent,
         option,
         {
@@ -464,9 +479,11 @@ export function MembersClient({
     roleKey.current = { personId: entry.personId, role, key: entry.key };
     setResumed({
       id: `saving:${entry.key}`,
+      personId: target.personId,
       operation: { kind: "saving", intent, option },
     });
-    saveRoleResume({ ...entry, sent: true });
+    const sentEntry: RoleResumeEntry = { ...entry, sent: true };
+    saveResume(sentEntry);
     const value = await applyResumedWrite(
       entry,
       intent,
@@ -487,6 +504,7 @@ export function MembersClient({
     if (value.id !== target.personId) {
       showResumeOutcome(
         `refused:${entry.key}`,
+        target.personId,
         intent,
         option,
         {
@@ -500,6 +518,7 @@ export function MembersClient({
     router.refresh();
     setResumed({
       id: `done:${entry.key}`,
+      personId: target.personId,
       operation: { kind: "done", intent, option },
     });
   }
@@ -511,62 +530,88 @@ export function MembersClient({
     option: HostRole,
     member: MemberRecord,
   ) {
-    if (!entry.sent) {
-      setResumed({
-        id: `loading:${entry.key}`,
-        operation: { kind: "loading", intent, option },
-      });
-      const previewKey = entry.confirm ? newIdempotencyKey() : entry.key;
-      let previewResult: RoleActionResult<RoleChange>;
-      try {
-        previewResult = await changeHostRoleAction({
-          namespace: namespace.id,
-          viewerId: accountId,
-          person: target.personId,
-          role: entry.role,
-          confirm: false,
-          idempotencyKey: previewKey,
-        }).catch(waitForRoleRedirect);
-      } catch {
-        showResumeOutcome(`preview-failed:${entry.key}`, intent, option, {
+    resumeAttempt.current += 1;
+    const attempt = String(resumeAttempt.current);
+    setResumed({
+      id: `loading:${entry.key}:${attempt}`,
+      personId: target.personId,
+      operation: { kind: "loading", intent, option },
+    });
+    const previewKey = entry.confirm ? newIdempotencyKey() : entry.key;
+    let previewResult: RoleActionResult<RoleChange>;
+    const retryPreview = () => {
+      void resumeHostRole(entry, target, intent, option, member);
+    };
+    try {
+      previewResult = await changeHostRoleAction({
+        namespace: namespace.id,
+        viewerId: accountId,
+        person: target.personId,
+        role: entry.role,
+        confirm: false,
+        idempotencyKey: previewKey,
+      }).catch(waitForRoleRedirect);
+    } catch {
+      showResumeOutcome(
+        `preview-failed:${entry.key}:${attempt}`,
+        target.personId,
+        intent,
+        option,
+        {
           kind: "failed",
-          message: t("web.people.roleChange.resumeNoAnswer"),
-        });
-        return;
-      }
-      if (!previewResult.ok && previewResult.code === "unavailable") {
-        showResumeOutcome(`preview-failed:${entry.key}`, intent, option, {
+          message: t("web.people.roleChange.resumePreviewFailed"),
+        },
+        false,
+        retryPreview,
+      );
+      return;
+    }
+    if (!previewResult.ok && previewResult.code === "unavailable") {
+      showResumeOutcome(
+        `preview-failed:${entry.key}:${attempt}`,
+        target.personId,
+        intent,
+        option,
+        {
           kind: "failed",
-          message: t("web.people.roleChange.resumeNoAnswer"),
-        });
-        return;
-      }
-      if (!previewResult.ok || previewResult.value.applied) {
-        dropRoleResume(entry.key);
-        stripRoleResumeParam();
-        showResumeOutcome(`preview-refused:${entry.key}`, intent, option, {
+          message: t("web.people.roleChange.resumePreviewFailed"),
+        },
+        false,
+        retryPreview,
+      );
+      return;
+    }
+    if (!previewResult.ok || previewResult.value.applied) {
+      dropResume(entry.key);
+      stripResumeParam();
+      showResumeOutcome(
+        `preview-refused:${entry.key}`,
+        target.personId,
+        intent,
+        option,
+        {
           kind: "refused",
           message: !previewResult.ok
             ? roleRefusal(previewResult.code, previewResult.detail).refusal
             : t("web.people.roleChange.resumeUnavailable"),
-        });
-        return;
-      }
-      const freshPreview = previewResult.value;
-      if (!entry.confirm || previewSignature(freshPreview) !== entry.preview) {
-        dropRoleResume(entry.key);
-        stripRoleResumeParam();
-        showResumeReview(
-          entry.key,
-          intent,
-          option,
-          member,
-          target,
-          freshPreview,
-          entry.confirm,
-        );
-        return;
-      }
+        },
+      );
+      return;
+    }
+    const freshPreview = previewResult.value;
+    if (!entry.confirm || previewSignature(freshPreview) !== entry.preview) {
+      dropResume(entry.key);
+      stripResumeParam();
+      showResumeReview(
+        entry.key,
+        intent,
+        option,
+        member,
+        target,
+        freshPreview,
+        entry.confirm,
+      );
+      return;
     }
     hostRoleKey.current = {
       personId: entry.personId,
@@ -574,10 +619,12 @@ export function MembersClient({
       key: entry.key,
     };
     setResumed({
-      id: `saving:${entry.key}`,
+      id: `saving:${entry.key}:${attempt}`,
+      personId: target.personId,
       operation: { kind: "saving", intent, option },
     });
-    saveRoleResume({ ...entry, sent: true });
+    const sentEntry: RoleResumeEntry = { ...entry, sent: true };
+    saveResume(sentEntry);
     const applied = await applyResumedWrite(
       entry,
       intent,
@@ -612,22 +659,23 @@ export function MembersClient({
     router.refresh();
     setResumed({
       id: `done:${entry.key}`,
+      personId: target.personId,
       operation: { kind: "done", intent, option },
     });
   }
 
   const runResume = useEffectEvent(() => {
-    pruneRoleResumes();
+    pruneResumes();
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
     const entry = readRoleResume(key);
     if (!entry) {
-      stripRoleResumeParam();
+      stripResumeParam();
       return;
     }
     const finishWithNotice = (text: string) => {
-      dropRoleResume(key);
-      stripRoleResumeParam();
+      dropResume(key);
+      stripResumeParam();
       setResumeNotice(text);
     };
     if (entry.viewerId !== accountId) {
@@ -646,20 +694,12 @@ export function MembersClient({
       );
       return;
     }
-    if (!selectedMember) {
+    if (!selectedMember || selectedMember.id !== entry.personId) {
       finishWithNotice(
         entry.sent
           ? t("web.people.roleChange.resumeCheckMember")
           : t("web.people.roleChange.resumeUnavailable"),
       );
-      return;
-    }
-    if (selectedMember.id !== entry.personId) {
-      if (entry.sent) {
-        stripRoleResumeParam();
-      } else {
-        finishWithNotice(t("web.people.roleChange.resumeUnavailable"));
-      }
       return;
     }
     const option = releasedRoles(roles, releasedSet).find(
@@ -672,10 +712,11 @@ export function MembersClient({
       to: entry.role,
     };
     if (entry.sent && currentRole === entry.role) {
-      dropRoleResume(key);
-      stripRoleResumeParam();
+      dropResume(key);
+      stripResumeParam();
       setResumed({
         id: `done:${entry.key}`,
+        personId: selectedMember.id,
         operation: { kind: "done", intent, ...(option && { option }) },
       });
       return;
@@ -692,8 +733,12 @@ export function MembersClient({
       finishWithNotice(t("web.people.roleChange.resumeAlreadySet"));
       return;
     }
-    if (!entry.sent && entry.from !== currentRole) {
-      finishWithNotice(t("web.people.roleChange.resumeRoleChanged"));
+    if (entry.from !== currentRole) {
+      finishWithNotice(
+        entry.sent
+          ? t("web.people.roleChange.resumeCheckMember")
+          : t("web.people.roleChange.resumeRoleChanged"),
+      );
       return;
     }
     const target: MemberTarget = {
@@ -811,7 +856,9 @@ export function MembersClient({
             phone={phone}
             canManage={canManage}
             canReadRegistry={canReadRegistry}
-            resumed={resumed}
+            resumed={
+              resumed?.personId === selectedMember.id ? resumed : undefined
+            }
             roleChange={{
               core: changeCoreRole,
               ...(hostRoleChanges && { host: changeHostRole }),
