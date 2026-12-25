@@ -313,6 +313,7 @@
     }
   },
   "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "catalog:",
     "@storybook/addon-a11y": "catalog:",
     "@storybook/addon-docs": "catalog:",
     "@storybook/react-vite": "catalog:",
