@@ -966,7 +966,12 @@ async fn revise_plan_takes_full_plan_in_chinese() {
     let path = format!("{GOALS}/G-1/plan/revisions");
     let token = agent["access_token"].as_str().unwrap();
     let refused = post_raw_json(&server, token, &path, full_json).await;
-    let problem = assert_problem(refused, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    let problem = assert_problem(
+        refused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     assert_eq!(problem["errors"][0]["field"], "round_cap");
 
     let saved_body = json!({
