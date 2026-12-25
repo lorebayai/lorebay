@@ -14,7 +14,7 @@ use crate::http::{Http, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::spaces::space_name;
-use super::{Listing, api_path, display_field, list_page, list_page_with_total};
+use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
@@ -117,10 +117,18 @@ async fn sign_ins(
             .path(api_path(&segments)?)
             .command(command)
             .query(query)
-            .columns(vec!["ID", "Tool", "State", "Last use", "Disconnects"])
+            .columns(vec![
+                "ID",
+                "Tool",
+                "Space",
+                "State",
+                "Last use",
+                "Disconnects",
+            ])
             .fields(vec![
                 "id",
                 "tool",
+                "space",
                 "state",
                 "last_used_at",
                 "disconnects_at",
@@ -133,6 +141,7 @@ async fn sign_ins(
 
 fn sign_in_field(item: &Value, field: &str) -> String {
     match field {
+        "space" => display_value(&item["space"]["name"]),
         "tool" => tool_label(item).to_owned(),
         _ => display_field(item, field),
     }
@@ -516,6 +525,8 @@ fn connection_lines(value: &Value) -> String {
                 .iter()
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>();
+            let space = connection["space"]["name"].as_str();
+            lines.extend(space.map(|name| format!("Space: {name}")));
             let disconnects_at = connection["disconnects_at"].as_str();
             lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
             // Nobody set it for an unattended run.
