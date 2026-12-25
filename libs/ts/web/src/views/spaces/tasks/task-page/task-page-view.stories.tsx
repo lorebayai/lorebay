@@ -3528,6 +3528,8 @@ function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
   const ask = waiting.scene.ask
     ? {
         ...waiting.scene.ask,
+        id: "R-31",
+        requestKey: "R-31",
         blocking: false,
         forReader: true,
         canDecide: true,
@@ -3546,7 +3548,7 @@ function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
               id: "wait-open-q",
               label: "Open question",
               value: "you",
-              sub: "R-31 · Doesn’t block task · Asked 25 min ago",
+              sub: "R-32 · Doesn’t block task · Asked 25 min ago",
               keepSub: true,
             },
           ],

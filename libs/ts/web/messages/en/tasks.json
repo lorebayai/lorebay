@@ -29,5 +29,13 @@
   "tasksShown": "Tasks shown",
   "claimLapsedLabel": "Agent",
   "claimLapsed": "Not at work on it",
-  "claimLapsedSince": "Not at work on it since {when}"
+  "claimLapsedSince": "Not at work on it since {when}",
+  "openQuestion": "Open question",
+  "openQuestionReadOnly": "Open question · Read-only",
+  "openQuestionViewOnly": "Open question · View only",
+  "openRequest": "Open request",
+  "openRequestReadOnly": "Open request · Read-only",
+  "openRequestViewOnly": "Open request · View only",
+  "doesNotBlockTask": "Doesn’t block task",
+  "taskFinished": "Task finished"
 }

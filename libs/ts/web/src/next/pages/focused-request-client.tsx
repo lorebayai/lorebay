@@ -300,14 +300,16 @@ export function FocusedRequestClient({
           });
           router.refresh();
           return;
-        case "decline":
+        case "decline": {
+          const verb = intent.dismiss ? "Dismissed" : "Declined";
           setOptimisticOutcome({
-            verb: "Declined",
+            verb,
             answer: currentModel.request.question,
-            message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+            message: intent.reason ? `${verb} · ${intent.reason}` : undefined,
           });
           router.refresh();
           return;
+        }
         case "approve_knowledge":
         case "decline_knowledge": {
           const value = result.value;

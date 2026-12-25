@@ -75,7 +75,10 @@ export function operationVerb(operation: string) {
     : undefined;
 }
 
-function verbForRequest(row: InboxRequest, operation: string) {
+export function verbForRequest(
+  row: Pick<InboxRequest, "kind">,
+  operation: string,
+) {
   if (row.kind === "question" && operation === "decline_request")
     return "Dismissed";
   return operationVerb(operation);

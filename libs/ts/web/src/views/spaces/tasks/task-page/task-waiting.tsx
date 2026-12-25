@@ -256,7 +256,10 @@ export function decisionReceipt(view: TaskView): DecisionReceipt | undefined {
     : undefined;
 }
 
-export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
+export function readOnlyRequest(
+  view: TaskView,
+  t: Translate,
+): WaitingAction | undefined {
   const { ask, viewer } = view.scene;
   if (
     view.historyRequest ||
@@ -272,15 +275,25 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
   const compactOtherParty = view.embedded && elsewhere && !unavailableReason;
-  const nonBlockingLabel =
-    ask.kind === "answer" ? "Open question" : "Open request";
   const heading =
     ask.blocking === false
       ? forReader
         ? view.availability === "read-only"
-          ? `${nonBlockingLabel} · Read-only`
-          : `${nonBlockingLabel} · View only`
-        : nonBlockingLabel
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionReadOnly"
+                : "web.tasks.openRequestReadOnly",
+            )
+          : t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionViewOnly"
+                : "web.tasks.openRequestViewOnly",
+            )
+        : t(
+            ask.kind === "answer"
+              ? "web.tasks.openQuestion"
+              : "web.tasks.openRequest",
+          )
       : forReader
         ? view.availability === "read-only"
           ? "Waiting on you · Read-only"
@@ -292,9 +305,21 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
     ask.blocking === false
       ? forReader
         ? view.availability === "read-only"
-          ? `${nonBlockingLabel} · Read-only`
-          : `${nonBlockingLabel} · View only`
-        : nonBlockingLabel
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionReadOnly"
+                : "web.tasks.openRequestReadOnly",
+            )
+          : t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionViewOnly"
+                : "web.tasks.openRequestViewOnly",
+            )
+        : t(
+            ask.kind === "answer"
+              ? "web.tasks.openQuestion"
+              : "web.tasks.openRequest",
+          )
       : forReader
         ? view.availability === "read-only"
           ? "Read-only"
@@ -425,9 +450,11 @@ export function currentAction(
       : ask.kind === "prompt"
         ? offerWords(t, view.scene.kind)
         : ask.blocking === false
-          ? ask.kind === "answer"
-            ? "Open question"
-            : "Open request"
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestion"
+                : "web.tasks.openRequest",
+            )
           : (waitingOnReviewer ?? "Waiting on you");
   return {
     id: ask.id,

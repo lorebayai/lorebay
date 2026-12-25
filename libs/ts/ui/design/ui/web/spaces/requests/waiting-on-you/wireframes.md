@@ -27,9 +27,22 @@ Stories in Storybook
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
 - Question · no target
+- Question on a finished task
+- Question on a finished task · phone
 - Approval
 - Approval · nothing left to change
 - You can also decide
+
+## Question on a finished task
+
+A question asked on a task that finished Done stays in Other requests, marked
+"Task finished" on the row and in the pane header. It no longer blocks the
+task. The person can answer it as usual or dismiss it with one tap via Dismiss.
+
+Stories in Storybook
+
+- Question on a finished task
+- Question on a finished task · phone
 
 ## The full review in the pane
 

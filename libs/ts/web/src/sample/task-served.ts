@@ -16,6 +16,7 @@ import type {
 import { projectTask } from "../next/pages/task-projection";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import { projectReading } from "../next/pages/task-reading";
+import { englishTranslator } from "./translator";
 import { formats } from "@lorebay/ui/format";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
@@ -626,6 +627,7 @@ const servedPassagesReading = projectReading({
   agent: "Harbor",
 });
 const servedPassagesProps = projectTask(servedPassagesTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -727,6 +729,7 @@ const servedFilesReading = projectReading({
   agent: "Harbor",
 });
 const servedFilesProps = projectTask(servedFilesTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -837,6 +840,7 @@ const servedPreReading = projectReading({
   agent: "Harbor",
 });
 const servedPreProps = projectTask(servedPreTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -931,6 +935,7 @@ const servedJsonReading = projectReading({
   agent: "Harbor",
 });
 const servedJsonProps = projectTask(servedJsonTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,

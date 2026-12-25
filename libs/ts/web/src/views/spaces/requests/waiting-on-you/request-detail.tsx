@@ -307,7 +307,7 @@ export function RequestDetail({
               }}
             />
           )}
-          {request.taskFinished && isDecisionAllowed("Dismissed") && (
+          {isDecisionAllowed("Dismissed") && (
             <Button
               variant="ghost"
               className={css.dismissAction}

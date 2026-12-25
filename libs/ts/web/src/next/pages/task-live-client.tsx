@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -91,6 +92,7 @@ export function TaskLiveClient({
   chapter: firstChapter,
   clock: pageClock,
 }: TaskLiveClientProps) {
+  const t = useTranslations();
   const router = useRouter();
   const context = useContext(CurrentLiveView);
   const device = useDevice();
@@ -379,13 +381,17 @@ export function TaskLiveClient({
   // this reader just settled has left the waits but still owes them its receipt.
   const asking = request && {
     ...task,
-    state: task.state === "working" ? ("waiting" as const) : task.state,
+    state:
+      task.state === "working" && request.blocking
+        ? ("waiting" as const)
+        : task.state,
     waiting_requests: [
       ...task.waiting_requests.filter(({ id }) => id !== request.id),
       waitingItem(request),
     ],
   };
   const projected = projectTask(asking ?? task, {
+    t,
     reader,
     space,
     writable: canAct,

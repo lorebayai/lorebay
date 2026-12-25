@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
   TaskCheckpoint,
@@ -140,6 +141,7 @@ function waitingLabel(
 }
 
 function waitFact(
+  t: Translate,
   request: WaitingRequest,
   reader: string | undefined,
   clock: TaskClock,
@@ -150,13 +152,13 @@ function waitFact(
   const label = request.blocking
     ? "Waiting on"
     : request.kind === "question"
-      ? "Open question"
-      : "Open request";
+      ? t("web.tasks.openQuestion")
+      : t("web.tasks.openRequest");
   const detail = taskFinished
-    ? "Task finished"
+    ? t("web.tasks.taskFinished")
     : request.blocking
       ? hold.kind
-      : "Doesn’t block task";
+      : t("web.tasks.doesNotBlockTask");
   return {
     id: `wait-${request.id}`,
     label,
@@ -195,6 +197,7 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
 }
 
 function taskFacts(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
@@ -208,7 +211,7 @@ function taskFacts(
       ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),
     ...extraWaits.map((request) =>
-      waitFact(request, reader, clock, requestHref?.(request.key)),
+      waitFact(t, request, reader, clock, requestHref?.(request.key)),
     ),
   ];
 }
@@ -846,6 +849,7 @@ export function waitingHoldAnswer(
 export function projectTask(
   task: TaskDetail,
   {
+    t,
     reader,
     space,
     writable,
@@ -865,6 +869,7 @@ export function projectTask(
     documents = [],
     files = task.files,
   }: {
+    t: Translate;
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
     space: TaskSpaceAccess;
@@ -946,12 +951,12 @@ export function projectTask(
         harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
-        ? [waitFact(task.review_request, reader, clock)]
+        ? [waitFact(t, task.review_request, reader, clock)]
         : []),
       ...task.waiting_requests
         .filter((req) => req.id !== task.review_request?.id)
         .map((req) =>
-          waitFact(req, reader, clock, requestHref?.(req.key), true),
+          waitFact(t, req, reader, clock, requestHref?.(req.key), true),
         ),
       ...parentFacts(task, linkHrefs),
     ];
@@ -1076,7 +1081,7 @@ export function projectTask(
     status: task.state,
     ...taskStatus(task, reader, clock, waitingRequest?.id),
     facts: [
-      ...taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
+      ...taskFacts(t, task, reader, clock, requestHref, waitingRequest?.id),
       ...parentFacts(task, linkHrefs),
     ],
     headline: result?.headline ?? undefined,

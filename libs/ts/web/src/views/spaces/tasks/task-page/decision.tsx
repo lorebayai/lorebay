@@ -310,14 +310,14 @@ export function Foot({ view }: { view: TaskView }) {
               ? offerWords(t, view.scene.kind)
               : ask.blocking === false
                 ? ask.kind === "answer"
-                  ? "Open question"
-                  : "Open request"
+                  ? t("web.tasks.openQuestion")
+                  : t("web.tasks.openRequest")
                 : "Waiting on you"
           : readOnlyAsk
             ? readOnlyAsk.blocking === false
               ? readOnlyAsk.kind === "answer"
-                ? "Open question"
-                : "Open request"
+                ? t("web.tasks.openQuestion")
+                : t("web.tasks.openRequest")
               : forReader
                 ? "Waiting on you"
                 : first

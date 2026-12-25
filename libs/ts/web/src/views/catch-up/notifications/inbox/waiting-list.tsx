@@ -154,7 +154,8 @@ export function WaitingList({
                         request={row}
                         note={
                           [
-                            row.taskFinished && t("web.requests.taskFinished"),
+                            row.taskFinished &&
+                              t("web.catchUp.inbox.taskFinished"),
                             notes?.[row.id] ?? row.note,
                           ]
                             .filter(Boolean)
