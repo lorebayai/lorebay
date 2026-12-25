@@ -965,7 +965,11 @@ async fn agent_ok_hands_off_without_wait_and_refuses_multi_space_or_non_lead() {
             .await,
     );
     let (agent_id, _, req_id) = server.pending_agent_join(&space, "Pending ok").await;
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     assert_agent_ok_no_wait(&server, &space, "Pending ok", &req_id, &inbox).await;
     let non_lead = server
         .run_as(
@@ -1050,7 +1054,11 @@ async fn agent_ok_opens_inbox_and_polls_until_web_decision() {
             .await,
     );
     let (opener, marker) = server.browser_opener();
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for (name, decision, expected_verb) in [
         ("Web approve", "ok", "approved"),
         ("Web decline", "decline", "declined"),

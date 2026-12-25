@@ -420,7 +420,7 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
         assert_eq!(
             link(&text),
             Some(format!(
-                "https://lorebay.example.com/team/agents/{HARBOR}?namespace=acme"
+                "https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}"
             ))
         );
         Ok(())
@@ -693,7 +693,7 @@ async fn agents_sign_in_unused_tells_sponsor_when_it_disconnects() -> Result<()>
         );
         assert_eq!(
             link(&text),
-            Some("https://lorebay.example.com/team/agents?namespace=acme".into())
+            Some(format!("https://lorebay.example.com/team/agents?namespace={TENANT}"))
         );
 
         let mut ny = context(&directory_names(), HashMap::from([(TENANT, "acme".into())]))?;
@@ -756,7 +756,7 @@ async fn agents_sign_in_cut_off_tells_sponsor_why_it_ended() -> Result<()> {
             action.link.as_ref().map(|link| (link.label.as_str(), link.url.as_str())),
             Some((
                 "Review sign-ins",
-                format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace=acme").as_str()
+                format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}").as_str()
             ))
         );
         Ok(())
@@ -777,8 +777,8 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
     let mut missing_agent = names.clone();
     missing_agent.remove(&HARBOR);
     let slugs = HashMap::from([(TENANT, "acme".into())]);
-    let agents_url = "https://lorebay.example.com/team/agents?namespace=acme".to_owned();
-    let harbor_url = format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace=acme");
+    let agents_url = format!("https://lorebay.example.com/team/agents?namespace={TENANT}");
+    let harbor_url = format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}");
     for (agents, names, expected_agent, named_for, tool) in [
         (
             vec![HARBOR, PAT],
@@ -843,7 +843,9 @@ fn agents_sign_in_links_open_agents_page_when_agent_view_is_off() -> Result<()> 
             .context("sign-in words")?;
         assert_eq!(
             link(&text),
-            Some("https://lorebay.example.com/team/agents?namespace=acme".into()),
+            Some(format!(
+                "https://lorebay.example.com/team/agents?namespace={TENANT}"
+            )),
             "{} falls back to the agents page when agent_view is off",
             notice.key
         );
@@ -1631,7 +1633,8 @@ async fn agents_new_sign_in_emails_agent_link() -> Result<()> {
         let [email] = emails.as_slice() else {
             anyhow::bail!("the sign-in sends one email");
         };
-        let expected = format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace=acme");
+        let expected =
+            format!("https://lorebay.example.com/team/agents/{HARBOR}?namespace={TENANT}");
         for part in [&email.text, &email.html] {
             assert!(
                 part.contains(&expected),

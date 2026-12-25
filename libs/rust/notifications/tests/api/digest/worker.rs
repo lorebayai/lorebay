@@ -99,8 +99,9 @@ async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Resu
         mail.tick(db, &directory, &clock, ("2026-12-05", DeliveryState::Sent))
             .await?;
 
-        assert_windows(&mail.asks(), first, second)?;
-        assert_messages(&mail.notifier.emails())?;
+        let asks = mail.asks();
+        assert_windows(&asks, first, second)?;
+        assert_messages(&mail.notifier.emails(), asks[0].tenant_id)?;
         Ok(())
     })
     .await
@@ -140,7 +141,7 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
             .collect();
         assert_eq!(digests.len(), 1);
         assert_eq!(digests[0].subject, "Acme: 4 updates · Dec 4");
-        assert_space_links(digests[0]);
+        assert_space_links(digests[0], tenant);
         for part in [&digests[0].text, &digests[0].html] {
             assert!(part.contains("You were added to Acme"));
             assert!(part.contains("new in Acme · Dec 4"));
@@ -151,7 +152,7 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
     .await
 }
 
-fn assert_space_links(email: &RenderedEmail) {
+fn assert_space_links(email: &RenderedEmail, tenant: Uuid) {
     let link = "href=\"https://lorebay.example.com/team/acme/";
     assert!(
         email.html.contains(&format!("{link}annual\"")),
@@ -167,7 +168,7 @@ fn assert_space_links(email: &RenderedEmail) {
     );
     assert!(email.text.contains("You were removed from Closed books"));
     assert!(email.text.contains("a space you were in"));
-    let all = "https://lorebay.example.com/team/inbox?namespace=acme&view=all";
+    let all = format!("https://lorebay.example.com/team/inbox?namespace={tenant}&view=all");
     assert!(email.text.contains(&format!("Open your Inbox: {all}")));
 }
 
@@ -517,7 +518,7 @@ impl DigestMail {
     }
 }
 
-fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
+fn assert_messages(mail: &[RenderedEmail], tenant: Uuid) -> Result<()> {
     assert_eq!(mail.len(), 4);
     for email in [&mail[1], &mail[3]] {
         let text = &email.text;
@@ -536,9 +537,9 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             assert!(part.contains("+2 more waiting on you"));
             assert!(!part.contains("Waiting request 6") && !part.contains("Waiting request 7"));
         }
-        assert!(text.contains(
-            "+2 more in your Inbox\nhttps://lorebay.example.com/team/inbox?namespace=acme&view=all"
-        ));
+        assert!(text.contains(&format!(
+            "+2 more in your Inbox\nhttps://lorebay.example.com/team/inbox?namespace={tenant}&view=all"
+        )));
         assert!(!text.contains("Next slot org"));
         assert!(
             email
@@ -551,9 +552,9 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             assert!(!part.contains("to answer them"), "the button says it all");
         }
         assert!(
-            text.contains(
-                "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace=acme"
-            ) && email.html.contains("/team/inbox?namespace=acme"),
+            text.contains(&format!(
+                "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace={tenant}"
+            )) && email.html.contains(&format!("/team/inbox?namespace={tenant}")),
             "the digest's one action opens Waiting on you in its namespace"
         );
         assert!(!text.contains("Open Home"));

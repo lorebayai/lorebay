@@ -749,10 +749,8 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
         let queued = list_deliveries(db.database.connection(), account).await?;
         assert_extra_policy_intents(&queued, &events[0]);
 
-        directory.slugs.insert(
-            events[0].tenant_id.context("missing tenant")?,
-            "acme".into(),
-        );
+        let tenant = events[0].tenant_id.context("missing tenant")?;
+        directory.slugs.insert(tenant, "acme".into());
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
         let jobs = run_worker(db, TypeRegistry::new(vec![notice])?, settings).await?;
@@ -771,7 +769,7 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
             settled.iter().all(|row| row.state == DeliveryState::Sent),
             "every extra-policy email including the batched summary must deliver, got {settled:?}"
         );
-        assert_extra_policy_emails(&notifier.emails())
+        assert_extra_policy_emails(&notifier.emails(), tenant)
     })
     .await
 }
@@ -903,7 +901,7 @@ fn assert_extra_policy_intents(queued: &[DeliveryIntent], never_event: &Event) {
     );
 }
 
-fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
+fn assert_extra_policy_emails(emails: &[RenderedEmail], tenant: Uuid) -> Result<()> {
     assert_eq!(emails.len(), 7);
     let transactional: Vec<_> = emails
         .iter()
@@ -930,11 +928,9 @@ fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
         .context("missing batched summary email")?;
     assert_eq!(summary.class, EmailClass::Activity);
     assert!(summary.unsubscribe.is_some());
-    assert!(
-        summary
-            .text
-            .contains("Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme")
-    );
+    assert!(summary.text.contains(&format!(
+        "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={tenant}"
+    )));
     Ok(())
 }
 

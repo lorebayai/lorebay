@@ -70,6 +70,7 @@ pub(super) struct QuestionKey {
 
 struct OpenContext<'a> {
     web_base: &'a str,
+    tenant_id: String,
     namespace_slug: Option<String>,
     tasks: HashMap<Uuid, (i64, String)>,
     goals: HashMap<Uuid, (i64, String)>,
@@ -227,6 +228,7 @@ async fn load_open_context<'a>(
     let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
+        tenant_id: tenant_id.to_string(),
         namespace_slug,
         tasks,
         goals,
@@ -405,7 +407,10 @@ fn build_open_facts(
             )
         }
         (Some(_), None) => return None,
-        (None, _) => inbox_with_request(&inbox_destination(context.web_base, namespace), row.id),
+        (None, _) => inbox_with_request(
+            &inbox_destination(context.web_base, &context.tenant_id),
+            row.id,
+        ),
     };
     let (waiting_since, passed_from) = context
         .assignments

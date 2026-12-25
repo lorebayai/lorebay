@@ -3,8 +3,8 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, MAX_PAGE_SIZE, PageOptions,
     PersonRequestError, PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords,
-    WaitingRequestFilters, list_waiting_requests, namespace_name, namespace_slugs_in,
-    notification_names_in, qualified_agent_name, space_address,
+    WaitingRequestFilters, list_waiting_requests, namespace_name, notification_names_in,
+    qualified_agent_name, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -38,14 +38,12 @@ impl ServerDigestSections {
         let namespace = (ask.tenant_id, ask.person_id);
         let caller = recipient_caller(&tx, ask.account_id, namespace).await?;
         let mut names = notification_names_in(&tx, &[ask.tenant_id]).await?;
-        let mut slugs = namespace_slugs_in(&tx, &[ask.tenant_id]).await?;
         tx.commit().await?;
         let Some(caller) = caller else {
             return Ok(Vec::new());
         };
         let name = names.remove(&ask.tenant_id).unwrap_or_default();
         let namespace = namespace_name(caller.tenant_kind, name).name;
-        let slug = slugs.remove(&ask.tenant_id).unwrap_or_default();
         let mut waiting = self.waiting(&caller).await?;
         // With the surface off, nobody can answer an Achievement request left open.
         let released = &self.library.settings().released;
@@ -57,7 +55,7 @@ impl ServerDigestSections {
         Ok(waiting
             .into_iter()
             .map(|item| {
-                let link = request_link(&item, self.web_base.as_str(), &slug);
+                let link = request_link(&item, self.web_base.as_str(), ask.tenant_id);
                 row(item, (ask.person_id, &namespace), link)
             })
             .collect())
@@ -100,17 +98,17 @@ impl DigestSections for ServerDigestSections {
 }
 
 /// The request's short link, or its own page where the server makes none.
-fn request_link(item: &PersonRequestListItem, web_base: &str, namespace: &str) -> Option<Url> {
+fn request_link(item: &PersonRequestListItem, web_base: &str, namespace_id: Uuid) -> Option<Url> {
     if let Some(link) = &item.short_link {
         return Url::parse(link).ok();
     }
     let address = match (&item.space, &item.key) {
         (Some(space), Some(key)) => {
-            let space = space_address(web_base, namespace, &space.slug);
+            let space = space_address(web_base, &namespace_id.to_string(), &space.id);
             format!("{space}/requests/{key}")
         }
         _ => format!(
-            "{}/inbox?namespace={namespace}&request={}",
+            "{}/inbox?namespace={namespace_id}&request={}",
             web_base.trim_end_matches('/'),
             item.id
         ),

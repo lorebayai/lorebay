@@ -361,7 +361,7 @@ fn collect_extra_asked(
             {
                 let (_, line) = generic_waiting_sentence(
                     &ctx.read.state.settings().web_base,
-                    &ctx.loaded.slugs.0,
+                    (&ctx.loaded.slugs.0, &ctx.read.caller.tenant_id),
                     Some(&ctx.loaded.slugs.1),
                     &id.to_string(),
                     Some(key),

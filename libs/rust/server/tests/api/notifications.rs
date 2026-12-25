@@ -492,6 +492,17 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     let (public, auth) = (public.context("no public listener")?, received.recv()?);
     let alice = browser_session(internal, "alice").await;
     let bob = browser_session(internal, "bob").await;
+    let team_id = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team"),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await["id"]
+        .as_str()
+        .context("missing team namespace ID")?
+        .to_owned();
     let path = "/v1/namespaces/team/people";
     let people = json_call(internal, ("GET", path), &alice, Value::Null, 200).await;
     let [alice_id, bob_id] = ["alice", "bob"].map(|name| {
@@ -527,7 +538,9 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
         mail.find("[Blocking] T-1 Refunds batch 3 · 1 min\nPlanner asks: \"Refund in full?\"");
     let other = mail.find("Team · 1 min\nPlanner asks: \"Which color?\"");
     ensure!(blocking.is_some() && blocking < other, "{mail}");
-    let linked = mail.matches("/team/team/requests/R-").count();
+    let linked = mail
+        .matches(&format!("/{team_id}/{space}/requests/R-"))
+        .count();
     ensure!(linked == 3, "each request links its own page: {mail}");
     ensure!(!mail.contains("delivered a result"), "said once: {mail}");
     ensure!(

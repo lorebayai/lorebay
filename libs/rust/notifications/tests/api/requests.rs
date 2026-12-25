@@ -436,9 +436,11 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
         let emails = deliver_all(db, directory, clock).await?;
         let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
-            summary.text.contains(
-                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme"
-            ) && summary.html.contains("/team/inbox?namespace=acme"),
+            summary.text.contains(&format!(
+                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={TENANT}"
+            )) && summary
+                .html
+                .contains(&format!("/team/inbox?namespace={TENANT}")),
             "the summary links to the Waiting on you page under the web prefix"
         );
         Ok(())
@@ -447,7 +449,7 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
 }
 
 #[tokio::test]
-async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result<()> {
+async fn batched_summary_links_by_id_when_namespace_slug_is_blank() -> Result<()> {
     with_database(async |db| {
         let hours = Hours::new()?;
         let mut directory = hours.directory()?;
@@ -459,9 +461,10 @@ async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result
         let emails = deliver_all(db, directory, clock).await?;
         let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
-            summary.text.contains("Open Waiting on you to answer them.")
-                && !summary.text.contains("namespace="),
-            "a blank slug names no namespace, so the summary keeps its sentence without a link"
+            summary.text.contains(&format!(
+                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={TENANT}"
+            )),
+            "a link uses the namespace's ID, so a blank slug still links to Waiting on you"
         );
         Ok(())
     })

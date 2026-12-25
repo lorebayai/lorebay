@@ -359,14 +359,11 @@ impl RenderContext {
         }
     }
 
-    /// A web link to a path in the tenant's namespace; absent without a web base or a non-blank slug.
+    /// A web link to a path in the tenant's namespace; absent without a web base.
     pub(crate) fn namespace_link(&self, tenant: Uuid, path: &str, label: &str) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
         let mut url = action_url(self.web_base.as_ref()?, path)?;
-        url.query_pairs_mut().append_pair("namespace", slug);
+        url.query_pairs_mut()
+            .append_pair("namespace", &tenant.to_string());
         Some(Link {
             label: label.into(),
             url,
