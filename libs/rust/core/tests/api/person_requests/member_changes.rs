@@ -3,9 +3,9 @@ use std::sync::Arc;
 use lorebay_core::{
     ApproveRequestOutcome, Event, PageOptions, PersonDetails, PersonRequestStatus,
     RemovalConfirmation, SpaceChanges, SpaceMemberError, SpaceMemberFilters, SpaceRole,
-    add_space_member, change_agent_member_role, change_person, change_space, list_arrivals,
-    list_space_members, read_person_request_by_id, read_space_agent_member, read_space_member,
-    remove_space_member, resolve_tenant_person_id,
+    WriteOperation, add_space_member, change_agent_member_role, change_person, change_space,
+    list_arrivals, list_space_members, read_person_request_by_id, read_space_agent_member,
+    read_space_member, remove_space_member, resolve_tenant_person_id,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -15,6 +15,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
     wait_for_events, with_postgres, with_sqlite,
 };
+use super::super::pins::RefuseWrite;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
 use super::writes::{member, person};
 
@@ -358,7 +359,39 @@ async fn refuses_who(fixture: &Fixture) -> anyhow::Result<()> {
     }
     change_space_member_role(state, owner, SPACE, "alice", SpaceRole::Contributor).await?;
     let leads = "Only Owners and Admins of Team can make this change.";
-    assert_refused(fixture, ("change_member", raise), leads).await;
+    // No one is looked up for a person who may not make the change.
+    for asked in [
+        ("change_member", raise),
+        (
+            "change_member",
+            json!({"member": "nobody", "role": "admin"}),
+        ),
+        (
+            "change_member",
+            json!({"member": "bot", "sponsor": "nobody", "role": "viewer"}),
+        ),
+        ("remove_member", json!({"member": "nobody"})),
+    ] {
+        assert_refused(fixture, asked, leads).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_answers_policy_refusal_when_person_to_add_is_unknown() {
+    with_postgres(async |fixture| refuses_policy(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_policy(fixture).await.unwrap()).await;
+}
+
+async fn refuses_policy(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let frozen = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseWrite(WriteOperation::AddMember))),
+        ..Gates::default()
+    });
+    let asked = ("add_member", json!({"person": "nobody"}));
+    let refused = ask_on(&frozen, &fixture.agent, SPACE, asked).await;
+    assert_eq!(refused.expect_err("a refused ask").code(), "test.frozen");
     Ok(())
 }
 

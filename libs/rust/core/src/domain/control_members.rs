@@ -2,7 +2,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -17,7 +17,9 @@ use super::control_operations::{
 use super::person_request_input::PersonRequestError;
 use super::request_ask::{ApprovalValue, invalid};
 use super::request_routing::lock_control_caller;
-use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space_membership};
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_membership,
+};
 use super::stored::require_stored_id;
 use crate::entity::{member, space_person, space_person_request};
 use crate::repository::{
@@ -115,30 +117,21 @@ impl ControlOperation for MemberChange {
         }
     }
 
-    fn refer<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<Map<String, Value>, PersonRequestError>> {
-        async move {
-            stored_map(match self {
-                Self::Add => refer_addition(write, ask).await?,
-                Self::Change => refer_role_change(write, ask).await?,
-                Self::Remove => refer_removal(write, ask).await?,
-            })
-        }
-        .boxed()
-    }
-
     fn resolve<'a>(
         &'a self,
         write: &'a Write<'_>,
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         async move {
-            let stored: StoredMember = parse(ask.arguments.clone())?;
-            let transaction = write.transaction();
-            let person = read_person(transaction, &ask.approver.tenant_id, stored.person).await?;
+            let (person, stored) = match self {
+                Self::Add => refer_addition(write, &ask).await?,
+                Self::Change => refer_role_change(write, &ask).await?,
+                Self::Remove => refer_removal(write, &ask).await?,
+            };
+            let space = ask.space.to_string();
+            let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
+            self.target_rights(write, ask.approver, &space, &arguments)
+                .await?;
             let (prompt, values) = match self {
                 Self::Add => addition_words(&ask, &person, stored.role()?),
                 Self::Change => role_change_words(write, &ask, (&person, &stored)).await?,
@@ -147,7 +140,7 @@ impl ControlOperation for MemberChange {
             let adds = matches!(self, Self::Add);
             // Adding someone already in the space asks the limits nothing, as the own call doesn't.
             let limited = !adds
-                || read_member(transaction, ask.space, person.id)
+                || read_member(write.transaction(), ask.space, person.id)
                     .await?
                     .is_none();
             Ok(ResolvedAsk::builder()
@@ -155,7 +148,7 @@ impl ControlOperation for MemberChange {
                 .values(values)
                 .limited(limited)
                 .subject(adds.then(|| OwnSubject::Person(person.id.to_string())))
-                .arguments(Value::Object(ask.arguments))
+                .arguments(arguments)
                 .removed(TextSanitizer::new())
                 .build())
         }
@@ -179,14 +172,33 @@ impl ControlOperation for MemberChange {
         arguments: &'a Value,
     ) -> BoxFuture<'a, Result<crate::CallTarget<'a>, PersonRequestError>> {
         async move {
-            let stored = stored_value(arguments)?;
             match self {
-                Self::Add => require_adder(write, approver, space, stored.role()?).await?,
+                Self::Add => {
+                    require_adder(write, approver, space, named_role(arguments)?).await?;
+                }
                 Self::Change | Self::Remove => {
-                    require_manager(write, approver, space, &stored).await?;
+                    require_manager(write, approver, space).await?;
                 }
             }
             Ok(crate::CallTarget::Space(space))
+        }
+        .boxed()
+    }
+
+    fn target_rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: &'a str,
+        arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            match self {
+                Self::Add => Ok(()),
+                Self::Change | Self::Remove => {
+                    require_over(write, approver, space, &stored_value(arguments)?).await
+                }
+            }
         }
         .boxed()
     }
@@ -306,34 +318,33 @@ async fn approve_removal(
 
 async fn refer_addition(
     write: &Write<'_>,
-    ask: ResolveAsk<'_>,
-) -> Result<StoredMember, PersonRequestError> {
-    let asked: AskedAdd = parse(ask.arguments)?;
+    ask: &ResolveAsk<'_>,
+) -> Result<(space_person::Model, StoredMember), PersonRequestError> {
+    let asked: AskedAdd = parse(ask.arguments.clone())?;
     let person = reference("person", &asked.person)?;
     let space = ask.space.to_string();
     let handle = OperationHandle::Read(write.transaction());
-    let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role)
-        .await
-        .map_err(|error| who_may_add(error, ask.space_name, asked.role))?;
+    let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role).await?;
     // The person approves the role they read, whatever the space's default becomes.
-    Ok(StoredMember {
+    let stored = StoredMember {
         person: addition.person.id,
         agent: None,
         role: Some(addition.role),
-    })
+    };
+    Ok((addition.person, stored))
 }
 
 async fn refer_role_change(
     write: &Write<'_>,
-    ask: ResolveAsk<'_>,
-) -> Result<StoredMember, PersonRequestError> {
-    let asked: AskedChange = parse(ask.arguments)?;
+    ask: &ResolveAsk<'_>,
+) -> Result<(space_person::Model, StoredMember), PersonRequestError> {
+    let asked: AskedChange = parse(ask.arguments.clone())?;
     let transaction = write.transaction();
     let tenant = &ask.approver.tenant_id;
     let (person, agent) = match &asked.sponsor {
         None => {
             let member = reference("member", &asked.member)?;
-            (find_person(transaction, tenant, member).await?.id, None)
+            (find_person(transaction, tenant, member).await?, None)
         }
         Some(sponsor) => {
             let target = AgentMemberTarget::builder()
@@ -342,29 +353,31 @@ async fn refer_role_change(
                 .build();
             let sponsor = find_person(transaction, tenant, target.sponsor).await?;
             let member = find_agent_member(transaction, ask.space, sponsor.id, target).await?;
-            (sponsor.id, member.agent_id)
+            (sponsor, member.agent_id)
         }
     };
-    Ok(StoredMember {
-        person,
+    let stored = StoredMember {
+        person: person.id,
         agent,
         role: Some(asked.role),
-    })
+    };
+    Ok((person, stored))
 }
 
 async fn refer_removal(
     write: &Write<'_>,
-    ask: ResolveAsk<'_>,
-) -> Result<StoredMember, PersonRequestError> {
-    let asked: AskedRemoval = parse(ask.arguments)?;
+    ask: &ResolveAsk<'_>,
+) -> Result<(space_person::Model, StoredMember), PersonRequestError> {
+    let asked: AskedRemoval = parse(ask.arguments.clone())?;
     let member = reference("member", &asked.member)?;
     let tenant = &ask.approver.tenant_id;
     let person = find_person(write.transaction(), tenant, member).await?;
-    Ok(StoredMember {
+    let stored = StoredMember {
         person: person.id,
         agent: None,
         role: None,
-    })
+    };
+    Ok((person, stored))
 }
 
 fn addition_words(
@@ -564,31 +577,40 @@ async fn require_adder(
     write: &Write<'_>,
     approver: &Caller,
     space: &str,
-    role: SpaceRole,
+    role: Option<SpaceRole>,
 ) -> Result<(), PersonRequestError> {
     let handle = OperationHandle::Read(write.transaction());
-    if let Err(error) = check_adder(handle, approver, space, role).await {
-        let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
-        return Err(who_may_add(error, &found.name, Some(role)));
+    match check_adder(handle, approver, space, role).await {
+        Err(SpaceMemberError::Access(SpaceAccessError::PermissionRequired)) => {
+            let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
+            let owner = role.filter(|role| *role == SpaceRole::Owner);
+            Err(role_required(owner.unwrap_or(SpaceRole::Admin), found.name))
+        }
+        checked => Ok(checked?),
     }
-    Ok(())
 }
 
-/// Core's role rules for changing or removing a member; an agent's row has no Owner rule.
+/// Only Owners and Admins change or remove a member.
 async fn require_manager(
+    write: &Write<'_>,
+    approver: &Caller,
+    space: &str,
+) -> Result<AuthorizedSpace, PersonRequestError> {
+    let found = check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
+    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(role_required(SpaceRole::Admin, found.space.name));
+    }
+    Ok(found)
+}
+
+/// Core's Owner rule about whom the change names; an agent's row has none.
+async fn require_over(
     write: &Write<'_>,
     approver: &Caller,
     space: &str,
     stored: &StoredMember,
 ) -> Result<(), PersonRequestError> {
-    let found = check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
-    let required = |role| {
-        let space = found.space.name.clone();
-        SpaceAccessError::MemberRoleRequired { role, space }.into()
-    };
-    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(required(SpaceRole::Admin));
-    }
+    let found = require_manager(write, approver, space).await?;
     let held = match stored.agent {
         None => read_member(write.transaction(), found.space.id, stored.person)
             .await?
@@ -599,30 +621,20 @@ async fn require_manager(
     };
     let wanted = stored.role.filter(|_| stored.agent.is_none());
     if !may_change_role(found.role, held, wanted) {
-        return Err(required(SpaceRole::Owner));
+        return Err(role_required(SpaceRole::Owner, found.space.name));
     }
     Ok(())
 }
 
-fn who_may_add(
-    error: SpaceMemberError,
-    space: &str,
-    role: Option<SpaceRole>,
-) -> PersonRequestError {
-    match error {
-        SpaceMemberError::Access(SpaceAccessError::PermissionRequired) => {
-            let role = match role {
-                Some(SpaceRole::Owner) => SpaceRole::Owner,
-                _ => SpaceRole::Admin,
-            };
-            SpaceAccessError::MemberRoleRequired {
-                role,
-                space: space.to_owned(),
-            }
-            .into()
-        }
-        error => error.into(),
-    }
+fn role_required(role: SpaceRole, space: String) -> PersonRequestError {
+    SpaceAccessError::MemberRoleRequired { role, space }.into()
+}
+
+/// The role the arguments name, as asked or as stored.
+fn named_role(arguments: &Value) -> Result<Option<SpaceRole>, PersonRequestError> {
+    let role = arguments.get("role").map(SpaceRole::deserialize);
+    role.transpose()
+        .map_err(|error| invalid("arguments", &error.to_string()))
 }
 
 /// A role left out takes the default; `null` is refused as the person's own call refuses it.
@@ -699,11 +711,6 @@ fn stored_row(row: &space_person_request::Model) -> Result<StoredMember, PersonR
 
 fn stored_value(arguments: &Value) -> Result<StoredMember, PersonRequestError> {
     Ok(StoredMember::deserialize(arguments).map_err(anyhow::Error::from)?)
-}
-
-fn stored_map(stored: StoredMember) -> Result<Map<String, Value>, PersonRequestError> {
-    let value = serde_json::to_value(stored).map_err(anyhow::Error::from)?;
-    Ok(Map::deserialize(value).map_err(anyhow::Error::from)?)
 }
 
 fn value(name: impl Into<String>, value: impl Into<String>) -> ApprovalValue {

@@ -335,22 +335,17 @@ async fn control_approval(
         channel: Some(ActorChannel::Web),
         ..caller.clone()
     };
+    let asked = Value::Object(input.arguments.clone());
+    // Before `resolve` looks anyone up: a person without the right learns nothing of whom they name.
+    let approver =
+        control_operations::authorize(write, control, &person, (space_id, &asked)).await?;
     let ask = ResolveAsk::builder()
         .tenant_kind(caller.tenant_kind)
         .space(space_id)
         .space_name(authorized.space.name.as_str())
-        .approver(&person)
+        .approver(&approver)
         .arguments(input.arguments)
         .build();
-    let arguments = control.refer(write, ask.clone()).await?;
-    let referred = Value::Object(arguments.clone());
-    let approver =
-        control_operations::authorize(write, control, &person, (space_id, &referred)).await?;
-    let ask = ResolveAsk {
-        approver: &approver,
-        arguments,
-        ..ask
-    };
     let resolved = control.resolve(write, ask).await?;
     open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let space = space_id.to_string();

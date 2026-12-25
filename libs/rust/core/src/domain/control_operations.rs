@@ -44,16 +44,7 @@ pub(super) trait ControlOperation: Send + Sync {
     /// The words after "asks Sam to approve"; `member` names whom the change is about, if anyone.
     fn asks(&self, space: &str, member: &str, arguments: &Value) -> String;
 
-    /// Turns the references an ask carries into the IDs its rights are judged on.
-    fn refer<'a>(
-        &'a self,
-        _write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<Map<String, Value>, PersonRequestError>> {
-        ready(Ok(ask.arguments)).boxed()
-    }
-
-    /// Reads the referred arguments, with the operation's refusals that need no lock.
+    /// Turns the references an ask carries into IDs, with the operation's refusals that need no lock.
     fn resolve<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -70,7 +61,8 @@ pub(super) trait ControlOperation: Send + Sync {
         lock_in_space(write, caller, observed).boxed()
     }
 
-    /// Judges Core's role rules for the approver and gives the target the caller policy hears.
+    /// Judges the role rules that need no one looked up, and gives the target the caller policy hears.
+    /// The arguments are as asked or as stored.
     fn rights<'a>(
         &'a self,
         write: &'a Write<'_>,
@@ -85,6 +77,17 @@ pub(super) trait ControlOperation: Send + Sync {
             Ok(CallTarget::Space(space))
         }
         .boxed()
+    }
+
+    /// Judges the role rules about whom the stored arguments name; only after `authorize`.
+    fn target_rights<'a>(
+        &'a self,
+        _write: &'a Write<'_>,
+        _approver: &'a Caller,
+        _space: &'a str,
+        _arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
     }
 
     /// Whether anything is left to change; takes no locks.
@@ -425,6 +428,9 @@ pub(super) fn prepare_change<'a>(
         let space = row_space(row)?;
         let arguments = row.arguments.clone().unwrap_or_default();
         let approver = authorize(write, control, caller, (space, &arguments)).await?;
+        control
+            .target_rights(write, &approver, &space.to_string(), &arguments)
+            .await?;
         let subject = match control.check(write.transaction(), row, caller).await? {
             Verdict::Ready(subject) => subject,
             Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),

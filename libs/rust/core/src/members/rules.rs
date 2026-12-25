@@ -769,14 +769,14 @@ pub(crate) async fn eligible_addition(
     })
 }
 
-/// The right to add someone with this role, without judging whom.
+/// The right to add someone with this role, or the joining role, without judging whom.
 pub(crate) async fn check_adder(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: &str,
-    role: SpaceRole,
+    role: Option<SpaceRole>,
 ) -> Result<(), SpaceMemberError> {
-    member_add_space(handle, caller, space, Some(role)).await?;
+    member_add_space(handle, caller, space, role).await?;
     Ok(())
 }
 
