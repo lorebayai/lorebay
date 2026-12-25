@@ -271,7 +271,7 @@ impl HomeError {
 impl PinError {
     /// Maps public pin refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),

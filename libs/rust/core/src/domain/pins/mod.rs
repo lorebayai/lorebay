@@ -1,4 +1,5 @@
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -9,7 +10,7 @@ use uuid::Uuid;
 use super::comments::PersonRef;
 use crate::entity::space_knowledge;
 use crate::repository::PinRepository;
-use crate::{CallerError, SpaceAccessError};
+use crate::{CallerError, SpaceAccessError, messages};
 
 pub use purge::pin_purge_functions;
 pub(super) use purge::purge_file_version_pins;
@@ -98,24 +99,53 @@ pub enum PinError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Send a cursor this list returned.")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("Choose a limit from 1 to 100.")]
+    #[error("{}", self.message().english())]
     InvalidLimit,
-    #[error("{0}")]
-    InvalidTarget(&'static str),
-    #[error("Choose one positive file version.")]
+    #[error("{}", self.message().english())]
+    InvalidTarget(Message),
+    #[error("{}", self.message().english())]
     InvalidVersion,
-    #[error("Record not found.")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Pins hold goals, Knowledge entries, live views, files and links.")]
+    #[error("{}", self.message().english())]
     NotOffered,
-    #[error("{target} isn't pinned in {space}.")]
+    #[error("{}", self.message().english())]
     NotPinned { target: String, space: String },
-    #[error("{space} has {count} {}; choose a place from 1 to {count}.", if *count == 1 { "pin" } else { "pins" })]
+    #[error("{}", self.message().english())]
     PlaceOutOfRange { space: String, count: i64 },
-    #[error("Pins are unavailable.")]
+    #[error("{}", self.message().english())]
     Unsupported,
+}
+
+impl PinError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidCursor => message!(messages, "core-validation-failed-cursor"),
+            Self::InvalidLimit => message!(messages, "core-validation-failed-pin-limit"),
+            Self::InvalidTarget(detail) => detail.clone(),
+            Self::InvalidVersion => message!(messages, "core-validation-failed-pin-version"),
+            Self::NotFound => message!(messages, "core-not-found-generic-pin"),
+            Self::NotOffered => message!(messages, "pin-not-offered"),
+            Self::NotPinned { target, space } => message!(
+                messages,
+                "pin-not-pinned",
+                target = Value::Text(target.clone()),
+                space = Value::Text(space.clone()),
+            ),
+            Self::PlaceOutOfRange { space, count } => message!(
+                messages,
+                "pin-place-out-of-range",
+                space = Value::Text(space.clone()),
+                count = Value::Count(*count),
+            ),
+            Self::Unsupported => message!(messages, "core-server-feature-unsupported-pins"),
+        }
+    }
 }
 
 pub(super) async fn remove_entry_pins(
