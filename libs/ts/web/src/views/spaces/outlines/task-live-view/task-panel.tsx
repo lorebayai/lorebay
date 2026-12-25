@@ -5,7 +5,11 @@ import { useMemo } from "react";
 import { ChapterBody } from "./chapter-body";
 import { fileAtVersion, FilePanel, FilesPanel } from "./files-panel";
 import { HistoryPanel } from "./history-panel";
-import { checkpointTally, type TaskLiveChapter } from "./model";
+import {
+  checkpointTally,
+  type TaskLiveChapter,
+  type TaskLiveScene,
+} from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame } from "./panel-frame";
 import { ProposalPanel } from "./proposal-panel";
@@ -44,16 +48,15 @@ function CheckpointPanel({
   );
 }
 
-export function TaskPanel(props: PanelProps) {
-  const { scene, target } = props;
-  const lookup = useMemo(() => {
-    const records = new Map<
+export function useTaskLiveLookup(scene: TaskLiveScene) {
+  const { records, latest } = useMemo(() => {
+    const recordMap = new Map<
       string,
       TaskPanelContext["records"] extends ReadonlyMap<string, infer Item>
         ? Item
         : never
     >();
-    const latest = new Map<
+    const latestMap = new Map<
       string,
       TaskPanelContext["latest"] extends ReadonlyMap<string, infer Item>
         ? Item
@@ -62,13 +65,13 @@ export function TaskPanel(props: PanelProps) {
     for (const chapter of scene.chapters) {
       for (const record of chapter.records) {
         const item = { record, chapter };
-        records.set(recordAddress(record.id, record.revision), item);
-        const previous = latest.get(record.id);
+        recordMap.set(recordAddress(record.id, record.revision), item);
+        const previous = latestMap.get(record.id);
         if (!previous || previous.record.revision <= record.revision)
-          latest.set(record.id, item);
+          latestMap.set(record.id, item);
       }
     }
-    return { records, latest };
+    return { records: recordMap, latest: latestMap };
   }, [scene.chapters]);
   const files = useMemo(() => {
     const index = new Map(scene.files.map((file) => [file.id, file]));
@@ -77,7 +80,13 @@ export function TaskPanel(props: PanelProps) {
         index.set(file.filename, file);
     return index;
   }, [scene.files]);
-  const view = { ...props, ...lookup, files };
+  return { records, latest, files };
+}
+
+export function TaskPanel(props: PanelProps) {
+  const { scene, target } = props;
+  const lookup = useTaskLiveLookup(scene);
+  const view = { ...props, ...lookup };
   switch (target.kind) {
     case "request": {
       if (props.requestCard)
@@ -96,7 +105,7 @@ export function TaskPanel(props: PanelProps) {
     case "files":
       return <FilesPanel view={view} />;
     case "file": {
-      const file = files.get(target.id);
+      const file = lookup.files.get(target.id);
       return (
         file && (
           <FilePanel

@@ -1,0 +1,343 @@
+"use client";
+
+import { useTranslations } from "#translator";
+import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
+import {
+  ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  ExternalLink,
+  FileText,
+  ListChecks,
+  MessageSquarePlus,
+  StickyNote,
+} from "lucide-react";
+import { OutlineActionMenu } from "../outline-menu";
+import { openThing } from "./chapter-panel";
+import { relatedWork } from "./record-panel";
+import { checkOf, type Chapter, type Step, type Thing } from "./records";
+import { moveToTaskDestination, taskNeighbors } from "./task-panel";
+import type { LiveView, Open } from "./view-model";
+
+export type OpenGoalPanel = (target: Open, origin?: HTMLElement) => void;
+export type OpenGoalSuggest = (
+  target: Open,
+  id: string,
+  origin?: HTMLElement,
+) => void;
+
+function isTaskThing(thing: Thing) {
+  return ["working", "waiting", "stopped"].includes(thing.kind);
+}
+
+export function GoalChapterMenu({
+  chapter,
+  view,
+  open,
+}: {
+  chapter: Chapter;
+  view: LiveView;
+  open: OpenGoalPanel;
+}) {
+  const t = useTranslations();
+  const at = view.scene.chapters.findIndex(({ id }) => id === chapter.id);
+  const before = at > 0 ? view.scene.chapters[at - 1] : undefined;
+  const after = at >= 0 ? view.scene.chapters[at + 1] : undefined;
+  const hasTasks =
+    chapter.tasksDone > 0 ||
+    (chapter.tasksOpen ?? 0) > 0 ||
+    (chapter.tasksFailed ?? 0) > 0 ||
+    chapter.things.some(isTaskThing);
+  return (
+    <OutlineActionMenu
+      label={t("web.outlines.menu.actionsFor", { title: chapter.name })}
+      title={chapter.name}
+      context={chapter.dates}
+    >
+      {(getOrigin) => (
+        <>
+          <PhoneSheetAction
+            icon={FileText}
+            onClick={() => {
+              open({ kind: "chapter", id: chapter.id }, getOrigin());
+            }}
+          >
+            {t("web.outlines.menu.openChapter")}
+          </PhoneSheetAction>
+          {view.scene.plan && (
+            <PhoneSheetAction
+              icon={ListChecks}
+              onClick={() => {
+                open({ kind: "plan" }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.openPlan")}
+            </PhoneSheetAction>
+          )}
+          {before && (
+            <PhoneSheetAction
+              icon={ChevronLeft}
+              onClick={() => {
+                open({ kind: "chapter", id: before.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.previousChapter")}
+            </PhoneSheetAction>
+          )}
+          {after && (
+            <PhoneSheetAction
+              icon={ChevronRight}
+              onClick={() => {
+                open({ kind: "chapter", id: after.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.nextChapter")}
+            </PhoneSheetAction>
+          )}
+          {chapter.notes > 0 && (
+            <PhoneSheetAction
+              icon={StickyNote}
+              onClick={() => {
+                open({ kind: "notes", id: chapter.id }, getOrigin());
+              }}
+            >
+              {t("web.outlines.menu.notes", { count: chapter.notes })}
+            </PhoneSheetAction>
+          )}
+          {hasTasks && view.tasksHref && (
+            <PhoneSheetAction
+              icon={ExternalLink}
+              onClick={() => {
+                if (view.tasksHref) view.navigate(view.tasksHref);
+              }}
+            >
+              {t("web.outlines.menu.openTasks")}
+            </PhoneSheetAction>
+          )}
+        </>
+      )}
+    </OutlineActionMenu>
+  );
+}
+
+export function GoalThingMenu({
+  thing,
+  view,
+  open,
+  onSuggest,
+}: {
+  thing: Thing;
+  view: LiveView;
+  open: OpenGoalPanel;
+  onSuggest: OpenGoalSuggest;
+}) {
+  const t = useTranslations();
+  const isTask = isTaskThing(thing);
+  const ask = view.askFor(thing.id);
+  const other = view.scene.otherAsks?.find(
+    (item) => item.id === thing.requestId || item.about.includes(thing.id),
+  );
+  const request = ask ?? other;
+  const { previous, next } = isTask
+    ? taskNeighbors(view.scene, thing)
+    : { previous: undefined, next: undefined };
+  const check = checkOf(view.scene, thing.check);
+  const related = relatedWork(view, thing.links);
+  return (
+    <OutlineActionMenu
+      label={t("web.outlines.menu.actionsFor", { title: thing.title })}
+      title={thing.title}
+      context={[thing.who, thing.date].filter(Boolean).join(" · ") || undefined}
+    >
+      {(getOrigin) => {
+        const openFromMenu = (target: Open) => {
+          open(target, getOrigin());
+        };
+        return (
+          <>
+            {request && (
+              <PhoneSheetAction
+                icon={ArrowUpRight}
+                onClick={() => {
+                  openFromMenu({ kind: "request", id: request.id });
+                }}
+              >
+                {ask?.act ?? t("web.outlines.menu.openRequest")}
+              </PhoneSheetAction>
+            )}
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                openFromMenu({
+                  kind: isTask ? "task" : "record",
+                  id: thing.id,
+                });
+              }}
+            >
+              {t("web.outlines.menu.openDetails")}
+            </PhoneSheetAction>
+            {isTask && thing.href && (
+              <PhoneSheetAction
+                icon={ExternalLink}
+                onClick={() => {
+                  if (thing.href) view.navigate(thing.href);
+                }}
+              >
+                {t("web.outlines.menu.openTask")}
+              </PhoneSheetAction>
+            )}
+            {isTask && previous && (
+              <PhoneSheetAction
+                icon={ChevronLeft}
+                onClick={() => {
+                  moveToTaskDestination(previous, view, openFromMenu);
+                }}
+              >
+                {t("web.outlines.menu.previousTask")}
+              </PhoneSheetAction>
+            )}
+            {isTask && next && (
+              <PhoneSheetAction
+                icon={ChevronRight}
+                onClick={() => {
+                  moveToTaskDestination(next, view, openFromMenu);
+                }}
+              >
+                {t("web.outlines.menu.nextTask")}
+              </PhoneSheetAction>
+            )}
+            {isTask && view.canSuggest && (
+              <PhoneSheetAction
+                icon={MessageSquarePlus}
+                onClick={() => {
+                  onSuggest(
+                    { kind: "task", id: thing.id },
+                    thing.id,
+                    getOrigin(),
+                  );
+                }}
+              >
+                {t("web.outlines.menu.suggestTo", {
+                  agent: thing.who ?? view.scene.agent,
+                })}
+              </PhoneSheetAction>
+            )}
+            {check && (
+              <PhoneSheetAction
+                icon={CircleCheck}
+                onClick={() => {
+                  openFromMenu({ kind: "check", id: check.id });
+                }}
+              >
+                {t("web.outlines.menu.openCheck")}
+              </PhoneSheetAction>
+            )}
+            {related.map((item) => (
+              <PhoneSheetAction
+                key={item.id}
+                icon={ArrowUpRight}
+                onClick={() => {
+                  if (item.kind === "thing")
+                    openThing(view, item.thing, openFromMenu);
+                  else openFromMenu({ kind: "step", id: item.id });
+                }}
+              >
+                {t("web.outlines.menu.openNamed", { title: item.title })}
+              </PhoneSheetAction>
+            ))}
+          </>
+        );
+      }}
+    </OutlineActionMenu>
+  );
+}
+
+export function GoalStepMenu({
+  step,
+  view,
+  open,
+  onSuggest,
+}: {
+  step: Step;
+  view: LiveView;
+  open: OpenGoalPanel;
+  onSuggest: OpenGoalSuggest;
+}) {
+  const t = useTranslations();
+  const verified = view.scene.checks.find(({ key }) => key === step.verifies);
+  const check = verified ?? checkOf(view.scene, step.check);
+  const related = relatedWork(view, step.links);
+  return (
+    <OutlineActionMenu
+      label={t("web.outlines.menu.actionsFor", { title: step.title })}
+      title={step.title}
+      context={step.line || undefined}
+    >
+      {(getOrigin) => {
+        const openFromMenu = (target: Open) => {
+          open(target, getOrigin());
+        };
+        return (
+          <>
+            <PhoneSheetAction
+              icon={FileText}
+              onClick={() => {
+                openFromMenu({ kind: "step", id: step.id });
+              }}
+            >
+              {t("web.outlines.menu.openStep")}
+            </PhoneSheetAction>
+            {view.canSuggest && (
+              <PhoneSheetAction
+                icon={MessageSquarePlus}
+                onClick={() => {
+                  onSuggest(
+                    { kind: "step", id: step.id },
+                    step.id,
+                    getOrigin(),
+                  );
+                }}
+              >
+                {t("web.outlines.menu.suggestTo", { agent: view.scene.agent })}
+              </PhoneSheetAction>
+            )}
+            {check && (
+              <PhoneSheetAction
+                icon={CircleCheck}
+                onClick={() => {
+                  openFromMenu({ kind: "check", id: check.id });
+                }}
+              >
+                {t("web.outlines.menu.openCheck")}
+              </PhoneSheetAction>
+            )}
+            {view.scene.plan && (
+              <PhoneSheetAction
+                icon={ListChecks}
+                onClick={() => {
+                  openFromMenu({ kind: "plan" });
+                }}
+              >
+                {t("web.outlines.menu.openPlan")}
+              </PhoneSheetAction>
+            )}
+            {related.map((item) => (
+              <PhoneSheetAction
+                key={item.id}
+                icon={ArrowUpRight}
+                onClick={() => {
+                  if (item.kind === "thing")
+                    openThing(view, item.thing, openFromMenu);
+                  else openFromMenu({ kind: "step", id: item.id });
+                }}
+              >
+                {t("web.outlines.menu.openNamed", { title: item.title })}
+              </PhoneSheetAction>
+            ))}
+          </>
+        );
+      }}
+    </OutlineActionMenu>
+  );
+}

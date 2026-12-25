@@ -10,7 +10,8 @@ import { Button } from "@lorebay/ui/button";
 import { ChevronRight, GitBranch } from "lucide-react";
 import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { OutlineActionRow } from "../outline-menu";
 import {
   laneFor,
   lanes,
@@ -25,8 +26,10 @@ export interface ChapterBodyProps {
   chapter: TaskLiveChapter;
   childrenAtChapter: readonly TaskLiveChild[];
   actor: (name: string, harness?: string) => RoadActor;
-  open: (selection: TaskLiveSelection) => void;
+  open: (selection: TaskLiveSelection, origin?: HTMLElement) => void;
   preview?: number;
+  recordAction?: (record: TaskLiveRecord) => ReactNode;
+  childAction?: (child: TaskLiveChild) => ReactNode;
 }
 
 export function recordSelection(record: TaskLiveRecord): TaskLiveSelection {
@@ -39,6 +42,8 @@ export function ChapterBody({
   actor,
   open,
   preview,
+  recordAction,
+  childAction,
 }: ChapterBodyProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const events = chapter.records.filter(({ kind }) => !laneFor(kind));
@@ -55,18 +60,20 @@ export function ChapterBody({
         <h3>{name}</h3>
         {(more ? records : records.slice(0, limit)).map((record) => (
           <div key={`${record.id}:${String(record.revision)}`}>
-            <DetailRequestRow
-              actor={actor(record.actor, record.harness)}
-              title={record.title}
-              label={record.title}
-              taskRecord={{
-                meta: record.mark,
-                date: dated ? record.when : undefined,
-              }}
-              onClick={() => {
-                open(recordSelection(record));
-              }}
-            />
+            <OutlineActionRow action={recordAction?.(record)}>
+              <DetailRequestRow
+                actor={actor(record.actor, record.harness)}
+                title={record.title}
+                label={record.title}
+                taskRecord={{
+                  meta: record.mark,
+                  date: dated ? record.when : undefined,
+                }}
+                onClick={() => {
+                  open(recordSelection(record));
+                }}
+              />
+            </OutlineActionRow>
             {record.deadEnd && (
               <p className={css.deadEnd}>
                 <Icon icon={GitBranch} /> {record.deadEnd}
@@ -161,16 +168,17 @@ export function ChapterBody({
           <section className={css.recordGroup}>
             <h3>Child tasks</h3>
             {childrenAtChapter.map((child) => (
-              <DetailRequestRow
-                key={child.id}
-                actor={actor(child.actor, child.harness)}
-                title={child.title}
-                label={child.title}
-                taskRecord={{ meta: child.status }}
-                onClick={() => {
-                  open({ kind: "child", id: child.id });
-                }}
-              />
+              <OutlineActionRow key={child.id} action={childAction?.(child)}>
+                <DetailRequestRow
+                  actor={actor(child.actor, child.harness)}
+                  title={child.title}
+                  label={child.title}
+                  taskRecord={{ meta: child.status }}
+                  onClick={() => {
+                    open({ kind: "child", id: child.id });
+                  }}
+                />
+              </OutlineActionRow>
             ))}
           </section>
         )}
