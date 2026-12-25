@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for_reader};
+use super::agent_names::{agent_name, agent_names_for_reader, qualifies_for_caller};
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -771,7 +771,7 @@ async fn bare_request_agents(
         &HashMap<Uuid, String>,
     ),
 ) -> Result<HashMap<Uuid, String>, PersonRequestError> {
-    if reader.is_some_and(Caller::is_agent) && !relays.is_empty() {
+    if reader.is_some_and(qualifies_for_caller) && !relays.is_empty() {
         request_agents(handle, tenant, None, rows).await
     } else {
         Ok(agents.clone())

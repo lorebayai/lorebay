@@ -388,7 +388,9 @@ async fn create_task_fails_when_person_is_viewer() {
     ] {
         assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
     }
-    assert_eq!(read(&server, &bob, &task_key(1)).await, original);
+    let mut bob_expected = original.clone();
+    bob_expected["agent_name"] = json!("Bob agent");
+    assert_eq!(read(&server, &bob, &task_key(1)).await, bob_expected);
     assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
 }
@@ -645,7 +647,10 @@ async fn read_task_returns_outline_page_when_requested() {
         .chain(outline_objects(&tail))
         .map(|row| without_marks(row["record"].clone()))
         .collect::<Vec<_>>();
-    let history = checkpoints.into_iter().map(without_marks);
+    let history = checkpoints.into_iter().map(|mut row| {
+        row["agent"]["name"] = json!("alice's Research agent");
+        without_marks(row)
+    });
     assert_eq!(records, history.collect::<Vec<_>>());
     assert_outline_caller_binding(&server, &person, &viewer, &outline, since).await;
     server.stop().await;

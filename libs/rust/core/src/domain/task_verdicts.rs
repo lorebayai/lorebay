@@ -10,7 +10,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names, agent_names_for_reader};
+use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -1373,7 +1373,7 @@ pub(super) async fn build_verdicts_by_result(
     } else {
         agent_names_for_reader(transaction, &space_ids, caller).await?
     };
-    let bare_agents = if caller.is_some_and(Caller::is_agent) && !space_ids.is_empty() {
+    let bare_agents = if caller.is_some_and(qualifies_for_caller) && !space_ids.is_empty() {
         agent_names(transaction, &space_ids).await?
     } else {
         agents.clone()
