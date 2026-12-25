@@ -28,7 +28,7 @@ pub(crate) const KEY_1: &str = "111111111111111111111111111111111111111111111111
 const KEY_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const KEY_3: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
-async fn post_grants(
+pub(crate) async fn post_grants(
     server: &Server,
     caller: &Value,
     namespace: &str,
@@ -86,7 +86,6 @@ pub(crate) async fn renew_ok(server: &Server, caller: &Value, tokens: &[&str]) -
 #[tokio::test]
 async fn issue_preview_grants_grants_renditions_and_refuses_other_purposes() {
     let server = Server::configured(|settings| {
-        settings["release"]["rich_previews"] = json!(true);
         settings["previews"]["grant_key"] = json!(KEY_1);
     })
     .await;
@@ -589,7 +588,7 @@ async fn retention_deletes_grants_a_day_after_they_lapse() {
     })
     .await;
     server
-        .wait_for_worker_event("retention sweep finished")
+        .wait_for_worker_event("preview grant retention sweep finished")
         .await;
     let body = renew_ok(&server, &browser, &[t1, t2]).await;
     assert_refused_item(&body["items"][0], "previews.grant_refused");
@@ -602,8 +601,8 @@ async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
     for rich in [false, true] {
         let server = Server::configured(|settings| {
             settings["previews"]["grant_key"] = json!(KEY_1);
-            if rich {
-                settings["release"]["rich_previews"] = json!(true);
+            if !rich {
+                settings["release"]["rich_previews"] = json!(false);
             }
         })
         .await;
@@ -628,6 +627,13 @@ async fn issue_preview_grants_handles_frame_by_surface_and_kind() {
             assert_refused_item(&issued["items"][0], "previews.purpose_not_offered");
         }
         assert_refused_item(&issued["items"][1], "previews.purpose_not_offered");
+        let tab = issue_ok(
+            &server,
+            &browser,
+            &[(svg_v["version_id"].as_str().unwrap(), "tab")],
+        )
+        .await;
+        assert_refused_item(&tab["items"][0], "previews.purpose_not_offered");
         server.stop().await;
     }
 }
@@ -651,6 +657,7 @@ fn assert_issued_grant(item: &Value, public_url: &str, expected_preview: &Value)
     assert_eq!(grant["address"], format!("{public_url}/previews/{token}/"));
     assert!(grant["expires_at"].is_string());
     assert!(grant.get("scripts").is_none(), "{grant}");
+    assert!(grant.get("tab_key").is_none(), "{grant}");
     assert_eq!(&grant["preview"], expected_preview);
 }
 
@@ -746,7 +753,7 @@ pub(crate) async fn add_viewer(server: &Server, owner: &Value, username: &str) {
     assert_eq!(response.status(), StatusCode::CREATED);
 }
 
-fn token_id(token: &str) -> Uuid {
+pub(crate) fn token_id(token: &str) -> Uuid {
     let raw = URL_SAFE_NO_PAD.decode(token).unwrap();
     Uuid::from_slice(&raw[..16]).unwrap()
 }

@@ -17,6 +17,7 @@ pub use preview_grants::{
 pub use preview_route::{
     LiveSettings, preview_image_routes, preview_live_routes, preview_media_routes,
 };
+pub use preview_tab::preview_tab_routes;
 pub use previews::preview_routes;
 pub use routes::*;
 pub use search::search_routes;
@@ -47,6 +48,7 @@ mod personal_context;
 mod pins;
 mod preview_grants;
 mod preview_route;
+mod preview_tab;
 mod previews;
 mod problems;
 mod routes;

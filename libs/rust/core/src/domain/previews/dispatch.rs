@@ -18,7 +18,7 @@ use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use super::super::agent_file_stores::scope_chain;
-use super::super::id::random_render_grant;
+use super::super::id::random_secret_hex;
 use super::super::request_decide::database_now;
 use super::csv_table;
 use super::image_process;
@@ -486,7 +486,7 @@ async fn claim(
                 ObjectKind::Renditions,
                 id,
             )?;
-            let grant = random_render_grant()?;
+            let grant = random_secret_hex()?;
             let attempt = (id, location.as_str(), sha256_hex(grant.expose()));
             let until = (now + CLAIM).fixed_offset();
             jobs.start_attempt(&job, attempt, (now.fixed_offset(), until))

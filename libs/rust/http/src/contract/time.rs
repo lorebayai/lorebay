@@ -30,7 +30,8 @@ impl ApiTime {
         Ok(())
     }
 
-    fn wire_value(self) -> String {
+    /// Formats the timestamp as RFC 3339 in UTC with `Z` and milliseconds.
+    pub fn wire_value(self) -> String {
         self.0.to_rfc3339_opts(SecondsFormat::Millis, true)
     }
 }
