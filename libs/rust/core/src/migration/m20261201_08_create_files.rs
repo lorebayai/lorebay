@@ -307,7 +307,7 @@ fn agent_file_version() -> TableCreateStatement {
         .col(uuid(Version::FileId))
         .col(big_integer_null(Version::VersionNumber))
         .col(timestamp_with_time_zone_null(Version::ErasedAt))
-        .col(text_null(Version::Tombstone))
+        .col(text_null(Version::TombstoneCode))
         .col(uuid_null(Version::AgentId))
         .col(uuid_null(Version::PersonId))
         .col(text_null(Version::Summary))
@@ -446,20 +446,24 @@ fn erased_version_check() -> Condition {
         CompletedAt,
         RefusedAt,
         EndCode,
-        EndDetail,
+        EndValues,
     ];
     let live = required.iter().fold(
         Condition::all()
             .add(Expr::col(ErasedAt).is_null())
-            .add(Expr::col(Tombstone).is_null()),
+            .add(Expr::col(TombstoneCode).is_null()),
         |condition, column| condition.add(Expr::col(*column).is_not_null()),
     );
     let erased = required.iter().chain(&optional).fold(
         Condition::all()
             .add(Expr::col(ErasedAt).is_not_null())
             .add(Expr::col(VersionNumber).is_not_null())
-            .add(Expr::col(Tombstone).is_not_null())
-            .add(length(Tombstone).between(1, LINE_CEILING)),
+            .add(Expr::col(TombstoneCode).is_not_null())
+            .add(Expr::col(TombstoneCode).is_in([
+                "file_gone.deleted",
+                "file_gone.erased",
+                "file_gone.removed",
+            ])),
         |condition, column| condition.add(Expr::col(*column).is_null()),
     );
     Condition::any().add(live).add(erased)
@@ -479,14 +483,12 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(Version::Multipart))
         .col(timestamp_with_time_zone_null(Version::ExpiresAt))
         .col(text_null(Version::EndCode))
-        .col(text_null(Version::EndDetail))
+        .col(json_binary_null(Version::EndValues))
         .check((
-            "space_agent_file_version_end_detail_check",
-            Expr::col(Version::EndDetail)
+            "space_agent_file_version_end_values_check",
+            Expr::col(Version::EndValues)
                 .is_null()
-                .or(Expr::col(Version::EndCode)
-                    .is_not_null()
-                    .and(length(Version::EndDetail).between(1, LINE_CEILING))),
+                .or(Expr::col(Version::EndCode).is_not_null()),
         ))
         .check((
             "space_agent_file_version_end_code_check",
@@ -571,7 +573,10 @@ fn task_result_deliverable() -> TableCreateStatement {
         .col(big_integer_null(
             SpaceTaskResultDeliverable::FileVersionNumber,
         ))
-        .col(text_null(SpaceTaskResultDeliverable::TombstoneLine))
+        .col(text_null(SpaceTaskResultDeliverable::TombstoneCode))
+        .col(json_binary_null(
+            SpaceTaskResultDeliverable::TombstoneValues,
+        ))
         .col(text_null(SpaceTaskResultDeliverable::DeletedName))
         .col(text(SpaceTaskResultDeliverable::Role))
         .col(timestamp_with_time_zone(
@@ -627,10 +632,20 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTaskResultDeliverable::FileNumber).gte(1),
         ))
         .check((
-            "space_task_result_deliverable_tombstone_line_check",
-            Expr::col(SpaceTaskResultDeliverable::TombstoneLine)
+            "space_task_result_deliverable_tombstone_code_check",
+            Expr::col(SpaceTaskResultDeliverable::TombstoneCode)
                 .is_null()
-                .or(length(SpaceTaskResultDeliverable::TombstoneLine).between(1, LINE_CEILING)),
+                .or(Expr::col(SpaceTaskResultDeliverable::TombstoneCode).is_in([
+                    "file_gone.deleted",
+                    "file_gone.erased",
+                    "file_gone.removed",
+                ])),
+        ))
+        .check((
+            "space_task_result_deliverable_tombstone_values_check",
+            Expr::col(SpaceTaskResultDeliverable::TombstoneValues)
+                .is_null()
+                .or(Expr::col(SpaceTaskResultDeliverable::TombstoneCode).is_not_null()),
         ))
         .check((
             "space_task_result_deliverable_deleted_name_check",
@@ -654,11 +669,11 @@ fn deliverable_checks(table: &mut TableCreateStatement) {
             "space_task_result_deliverable_tombstone_pair_check",
             Expr::col(SpaceTaskResultDeliverable::FileId)
                 .is_null()
-                .eq(Expr::col(SpaceTaskResultDeliverable::TombstoneLine).is_not_null())
+                .eq(Expr::col(SpaceTaskResultDeliverable::TombstoneCode).is_not_null())
                 .and(
-                    Expr::col(SpaceTaskResultDeliverable::FileId)
+                    Expr::col(SpaceTaskResultDeliverable::DeletedName)
                         .is_null()
-                        .eq(Expr::col(SpaceTaskResultDeliverable::DeletedName).is_not_null()),
+                        .or(Expr::col(SpaceTaskResultDeliverable::FileId).is_null()),
                 ),
         ));
 }

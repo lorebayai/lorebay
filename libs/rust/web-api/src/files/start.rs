@@ -15,6 +15,7 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ use super::INLINE_START_BODY;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
+use crate::messages;
 use crate::problems::ApiProblem;
 use crate::tasks::{ApiAgentFileRole, ApiFileVersionState, TaskPath, resolve_task_write};
 use crate::times::api_time;
@@ -160,28 +162,32 @@ impl StartRequest {
         let bytes = match (&self.content, self.encoding.as_deref()) {
             (None, None) => return Ok(None),
             (Some(content), Some("utf-8")) => content.as_bytes().to_vec(),
-            (Some(content), Some("base64")) => BASE64_STANDARD
-                .decode(content)
-                .map_err(|_| ApiProblem::invalid("content", "invalid", "Expected base64 bytes."))?,
+            (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
+                ApiProblem::invalid(
+                    "content",
+                    "invalid",
+                    message!(messages, "web-api-file-content-base64"),
+                )
+            })?,
             (None, Some(_)) => {
                 return Err(ApiProblem::invalid(
                     "content",
                     "required",
-                    "Content is required with encoding.",
+                    message!(messages, "web-api-file-content-required"),
                 ));
             }
             (Some(_), None) => {
                 return Err(ApiProblem::invalid(
                     "encoding",
                     "required",
-                    "Encoding is required with content.",
+                    message!(messages, "web-api-file-encoding-required"),
                 ));
             }
             (_, Some(_)) => {
                 return Err(ApiProblem::invalid(
                     "encoding",
                     "invalid",
-                    "Expected utf-8 or base64.",
+                    message!(messages, "web-api-file-encoding-invalid"),
                 ));
             }
         };
@@ -189,7 +195,7 @@ impl StartRequest {
             return Err(ApiProblem::invalid(
                 "content",
                 "too_large",
-                "Send this file's bytes to the upload address.",
+                message!(messages, "web-api-file-content-too-large"),
             ));
         }
         Ok(Some(bytes))
@@ -199,16 +205,20 @@ impl StartRequest {
     fn file(self, content: Option<&[u8]>) -> Result<NewAgentFileStore, ApiProblem> {
         let counted = content.map(|bytes| bytes.len() as u64);
         let size = counted.or(self.size).ok_or_else(|| {
-            ApiProblem::invalid("size", "required", "`size` is required without content.")
+            ApiProblem::invalid(
+                "size",
+                "required",
+                message!(messages, "web-api-file-size-required"),
+            )
         })?;
         let file = NewAgentFile::builder()
             .file_name(
                 AgentFileName::try_from(self.name)
-                    .map_err(|error| ApiProblem::invalid("name", "invalid", error.to_string()))?,
+                    .map_err(|error| ApiProblem::invalid("name", "invalid", error.message()))?,
             )
             .summary(
                 AgentFileSummary::try_from(self.description).map_err(|error| {
-                    ApiProblem::invalid("description", "invalid", error.to_string())
+                    ApiProblem::invalid("description", "invalid", error.message())
                 })?,
             )
             .role(self.role)
@@ -216,7 +226,7 @@ impl StartRequest {
                 self.text
                     .map(AgentFileText::try_from)
                     .transpose()
-                    .map_err(|error| ApiProblem::invalid("text", "invalid", error.to_string()))?,
+                    .map_err(|error| ApiProblem::invalid("text", "invalid", error.message()))?,
             )
             .build();
         Ok(NewAgentFileStore { file, size })
