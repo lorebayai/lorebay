@@ -21,6 +21,7 @@ import {
   disconnectSignInAction,
   removeAgentFromSpaceAction,
   type DisconnectActionValue,
+  type DisconnectGoalDetail,
   type DisconnectTaskDetail,
 } from "../actions/agents";
 import { registryDisconnection, taskTitleKey } from "./agents-data";
@@ -29,12 +30,15 @@ import { networkResult } from "./network-result";
 type TaskRef = { spaceId: string; key: string };
 
 type WorkSummary = {
+  goalEntries: TaskRef[];
+  privateGoals: number;
   workingEntries: TaskRef[];
   workingCount: number;
   plannedEntries: TaskRef[];
   plannedCount: number;
   requests: number;
   taskDetails: Record<string, DisconnectTaskDetail>;
+  goalDetails: Record<string, DisconnectGoalDetail>;
 };
 
 type AgentTarget = { id: string; name: string; confirmKey: string };
@@ -61,12 +65,15 @@ async function runPool<T, R>(
 
 function emptyWork(): WorkSummary {
   return {
+    goalEntries: [],
+    privateGoals: 0,
     workingEntries: [],
     workingCount: 0,
     plannedEntries: [],
     plannedCount: 0,
     requests: 0,
     taskDetails: {},
+    goalDetails: {},
   };
 }
 
@@ -74,16 +81,32 @@ function addEffects(
   summary: WorkSummary,
   effects: AgentEffects | null,
   taskDetails: Readonly<Record<string, DisconnectTaskDetail>> | undefined,
+  goalDetails: Readonly<Record<string, DisconnectGoalDetail>> | undefined,
+  seenGoals: Set<string>,
   seenWorking: Set<string>,
   seenPlanned: Set<string>,
 ) {
   if (taskDetails) {
     Object.assign(summary.taskDetails, taskDetails);
   }
+  if (goalDetails) {
+    Object.assign(summary.goalDetails, goalDetails);
+  }
   if (!effects) return;
+  summary.privateGoals += Math.max(
+    0,
+    effects.released_goals - effects.released_goal_keys.length,
+  );
   summary.workingCount += effects.working_tasks;
   summary.plannedCount += effects.planned_assignments;
   summary.requests += effects.requests;
+  for (const entry of effects.released_goal_keys) {
+    const id = taskTitleKey(entry.space_id, entry.key);
+    if (!seenGoals.has(id)) {
+      seenGoals.add(id);
+      summary.goalEntries.push({ spaceId: entry.space_id, key: entry.key });
+    }
+  }
   for (const entry of effects.canceled_task_keys) {
     const id = taskTitleKey(entry.space_id, entry.key);
     if (!seenWorking.has(id)) {
@@ -102,9 +125,17 @@ function addEffects(
 
 function finalizeWork(summary: WorkSummary) {
   const spaceIds = new Set<string>();
+  for (const entry of summary.goalEntries) spaceIds.add(entry.spaceId);
   for (const entry of summary.workingEntries) spaceIds.add(entry.spaceId);
   for (const entry of summary.plannedEntries) spaceIds.add(entry.spaceId);
   const multipleSpaces = spaceIds.size > 1;
+  const formatGoal = (entry: TaskRef) => {
+    const detail = summary.goalDetails[taskTitleKey(entry.spaceId, entry.key)];
+    if (!detail) return entry.key;
+    return multipleSpaces
+      ? `${entry.key} ${detail.title} in ${detail.spaceName}`
+      : `${entry.key} ${detail.title}`;
+  };
   const formatEntry = (entry: TaskRef) => {
     const detail = summary.taskDetails[taskTitleKey(entry.spaceId, entry.key)];
     if (!detail) return entry.key;
@@ -122,6 +153,8 @@ function finalizeWork(summary: WorkSummary) {
     : undefined;
   return {
     work: {
+      goals: summary.goalEntries.map(formatGoal),
+      goalsCount: summary.goalEntries.length + summary.privateGoals,
       working: summary.workingEntries.map(formatEntry),
       workingCount: summary.workingCount,
       planned: summary.plannedEntries.map(formatEntry),
@@ -183,7 +216,7 @@ export function useAgentDisconnect({
         };
         type Answer = Pick<
           DisconnectActionValue,
-          "outcome" | "effects" | "taskDetails"
+          "outcome" | "effects" | "taskDetails" | "goalDetails"
         >;
         return networkResult<ActionResult<Answer>>(() =>
           space
@@ -209,6 +242,8 @@ export function useAgentDisconnect({
           summary,
           preview.value.effects,
           preview.value.taskDetails,
+          preview.value.goalDetails,
+          new Set<string>(),
           new Set<string>(),
           new Set<string>(),
         );
@@ -296,6 +331,7 @@ export function useAgentDisconnect({
 
       const activeTargets: AgentTarget[] = [];
       const summary = emptyWork();
+      const seenGoals = new Set<string>();
       const seenWorking = new Set<string>();
       const seenPlanned = new Set<string>();
       let previewError: string | undefined;
@@ -318,6 +354,8 @@ export function useAgentDisconnect({
           summary,
           result.value.effects,
           result.value.taskDetails,
+          result.value.goalDetails,
+          seenGoals,
           seenWorking,
           seenPlanned,
         );
@@ -545,9 +583,31 @@ function formatStopTasks(
   return `${String(count)} ${label}: ${keys.join(", ")}${suffix}`;
 }
 
-function registryStops(effects: AgentEffects | null): string[] {
+function registryStops(
+  effects: AgentEffects | null,
+  goalDetails: Readonly<Record<string, DisconnectGoalDetail>> | undefined,
+): string[] {
   if (!effects) return [];
   const stops: string[] = [];
+  for (const entry of effects.released_goal_keys) {
+    const detail = goalDetails?.[taskTitleKey(entry.space_id, entry.key)];
+    stops.push(
+      detail
+        ? `${entry.key} ${detail.title} loses its agent`
+        : `${entry.key} loses its agent`,
+    );
+  }
+  const hiddenGoals = Math.max(
+    0,
+    effects.released_goals - effects.released_goal_keys.length,
+  );
+  if (hiddenGoals > 0) {
+    stops.push(
+      hiddenGoals === 1
+        ? "1 goal in a private space loses its agent"
+        : `${String(hiddenGoals)} goals in private spaces lose their agent`,
+    );
+  }
   if (effects.working_tasks > 0) {
     stops.push(
       formatStopTasks(
@@ -627,7 +687,9 @@ export function useRegistryDisconnect({
 
       const agents = responses.map(({ target, result }) => ({
         id: target.id,
-        stops: result.ok ? registryStops(result.value.effects) : [],
+        stops: result.ok
+          ? registryStops(result.value.effects, result.value.goalDetails)
+          : [],
       }));
       const first = responses[0]?.result;
       const stopPrompt =
