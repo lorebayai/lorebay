@@ -2,9 +2,9 @@
 
 `lorebay-database` opens SQLite and Postgres pools from `DatabaseOptions`. Pools
 wait up to `database.wait` for a connection; opening a pool gives up after 5
-seconds. `is_database_timeout` recognizes pool and backend write timeouts through
-an error's sources, and `rolled_back_code` returns the Postgres code of an error
-that rolled its transaction back, which can be tried again. Use
+seconds. `is_database_timeout` recognizes pool and backend write timeouts
+through an error's sources, and `rolled_back_code` returns the Postgres code of
+an error that rolled its transaction back, which can be tried again. Use
 `Database::connection` for reads and `cursor_timestamp` for keyset cursors.
 `one_unless_held` reads a row for a write, locked on Postgres, and finds nothing
 while another transaction holds it. `Database::write` gives work inside each
@@ -17,19 +17,18 @@ and `commit_write` bound work in a caller-managed transaction on the database
 side, without a client-side timeout. A write open past half the write time,
 however it was started and ended, adds one to `database.write_transactions.slow`
 and logs a warning with `open_ms` and `begin_ms`, the wait for a connection and,
-on SQLite, for the write lock. A write that waited as long to begin and never did
-is reported with `open_ms` 0.
-Migration code opens a separate read-write connection
-through `DatabaseOptions::connect_for_migrations`. `RetentionRule` specifies a
-table, its age column, and its retention window. `migrate` runs the supplied OSS
-migrator, then `HostMigrations::of::<M>()`, in one transaction under
-`MIGRATION_LOCK`, with awaited rollback on failure. The host's migrator names
-its own prefixed history table; the default descriptor runs no host set. OSS and
-host histories must differ. `MigrationSet::protected_tables` names the OSS
-tables a Host must not drop, change columns on, or reference with foreign keys;
-refusals use `MigrateError`. Implement `MigrationSet` to preserve typed refusal
-errors; SeaORM migrators are adapted automatically. Custom migration messages
-are returned without SeaORM's `Custom Error:` prefix. `begin_read` uses
+on SQLite, for the write lock. A write that waited as long to begin and never
+did is reported with `open_ms` 0. Migration code opens a separate read-write
+connection through `DatabaseOptions::connect_for_migrations`. `RetentionRule`
+specifies a table, its age column, and its retention window. `migrate` runs the
+supplied OSS migrator, then `HostMigrations::of::<M>()`, in one transaction
+under `MIGRATION_LOCK`, with awaited rollback on failure. The host's migrator
+names its own prefixed history table; the default descriptor runs no host set.
+OSS and host histories must differ. `MigrationSet::protected_tables` names the
+OSS tables a Host must not drop, change columns on, or reference with foreign
+keys; refusals use `MigrateError`. Implement `MigrationSet` to preserve typed
+refusal errors; SeaORM migrators are adapted automatically. Custom migration
+messages are returned without SeaORM's `Custom Error:` prefix. `begin_read` uses
 repeatable-read isolation on Postgres.
 
 ## Usage
