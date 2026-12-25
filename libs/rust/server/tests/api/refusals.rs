@@ -937,9 +937,8 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
             "database_url": database_url,
             "identity": {
                 "hash_key": TEST_HASH_KEY,
-                "device_request_lifetime_seconds": 600,
-                "device_poll_interval_seconds": 900,
             },
+            "sign_in": {"advanced": {"device": {"code": "30s", "poll": "1m"}}},
             "live": {"replay_seconds": 0},
         })
         .to_string(),
@@ -955,7 +954,7 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         .build();
     let message = ServerConfig::load(&sources).unwrap_err().to_string();
     for line in [
-        "identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because identity.device_request_lifetime_seconds is 600.",
+        "sign_in.advanced.device.poll is \"1m\". Allowed: less than 30s, because sign_in.advanced.device.code is 30s.",
         "live.replay_seconds is 0. Allowed: 1 or more.",
         "telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
@@ -967,7 +966,7 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     config.check(&mut checks.root().group("server"));
     let prefixed = checks.finish().unwrap_err().to_string();
     for line in [
-        "server.identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because server.identity.device_request_lifetime_seconds is 600.",
+        "server.sign_in.advanced.device.poll is \"1m\". Allowed: less than 30s, because server.sign_in.advanced.device.code is 30s.",
         "server.live.replay_seconds is 0. Allowed: 1 or more.",
         "server.telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
@@ -1039,6 +1038,45 @@ async fn load_refuses_wrong_agent_limits() {
         "timers.sign_in_disconnect isn't a setting.",
         "identity.agent_sign_in_limit isn't a setting.",
         "history.advanced.ended_sign_ins is \"0s\". Allowed: 1s to 3650d.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_wrong_sign_in_limits_beside_an_old_identity_key() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    let advanced = json!({
+        "access_token": "48h",
+        "step": "90500ms",
+        "password_tries": {"per_address": 1000},
+        "password_hash": {"rounds": 1, "memory": "20MB"},
+    });
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY, "device_rate_limit": 5},
+            "sign_in": {"advanced": advanced},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "identity.device_rate_limit isn't a setting.",
+        "sign_in.advanced.access_token is \"48h\". Allowed: 1s to 24h.",
+        "sign_in.advanced.step is \"90500ms\". Allowed: whole seconds, such as 90s.",
+        "sign_in.advanced.password_tries.per_address is 1000. Allowed: 1 to 100.",
+        "sign_in.advanced.password_hash.rounds is 1. Allowed: 2 to 10.",
+        "sign_in.advanced.password_hash.memory is \"20MB\". Allowed: whole KiB, such as 19531KiB.",
     ] {
         assert!(message.contains(line), "{message}");
     }

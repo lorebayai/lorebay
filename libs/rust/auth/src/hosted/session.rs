@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use lorebay_core::WriteOperation;
 use lorebay_http::ApiTime;
@@ -15,7 +17,7 @@ use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_a
 use crate::domain::primary_key;
 use crate::domain::recovery_proof::{RECOVERY_WINDOW, RecoveryProof, mint};
 use crate::domain::session::{DeviceSignIn, parse_client_agent, record_device, session_is_live};
-use crate::domain::stored::{stored_time, truncate_hour};
+use crate::domain::stored::stored_time;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::{account, session};
 use crate::fresh_sign_in::{FreshProof, bind_challenge};
@@ -116,9 +118,11 @@ pub(crate) async fn start_hosted_session(
         return Ok(recorded);
     }
 
+    let settings = &state.settings;
+    let skew = TimeDelta::from_std(settings.clock.skew).map_err(anyhow::Error::from)?;
+    let window = TimeDelta::from_std(settings.first_sign_in).map_err(anyhow::Error::from)?;
     let Some(signed_in_at) = token.signed_in_at.filter(|time| {
-        (0..=9999).contains(&time.year())
-            && (-FIRST_USE_CLOCK_SKEW..=FIRST_USE_WINDOW).contains(&(now - *time))
+        (0..=9999).contains(&time.year()) && (-skew..=window).contains(&(now - *time))
     }) else {
         return Err(HostedSessionError::SessionEnded);
     };
@@ -156,8 +160,6 @@ pub(crate) async fn start_hosted_session(
 }
 
 const RECOVERY_METHOD: &str = "recovery";
-const FIRST_USE_WINDOW: TimeDelta = TimeDelta::hours(24);
-const FIRST_USE_CLOCK_SKEW: TimeDelta = TimeDelta::seconds(60);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -223,7 +225,8 @@ async fn find_recorded_session(
         refuse_inactive_account(&transaction, identity.account_id)
             .await
             .map_err(InboundError::from)?;
-        recorded_session(&transaction, identity.account_id, session_key, now).await?
+        let used = (now, state.settings.browser_idle);
+        recorded_session(&transaction, identity.account_id, session_key, used).await?
     } else {
         refuse_deleted_identity(&transaction, issuer, subject)
             .await
@@ -238,7 +241,7 @@ async fn recorded_session(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     session_key: &str,
-    now: i64,
+    (now, idle): (i64, Duration),
 ) -> Result<Option<HostedSession>, HostedSessionError> {
     let Some(row) = SessionRepository::builder()
         .connection(transaction)
@@ -248,7 +251,7 @@ async fn recorded_session(
     else {
         return Ok(None);
     };
-    if !session_is_live(&row, now)? {
+    if !session_is_live(&row, now, idle)? {
         return Err(HostedSessionError::SessionEnded);
     }
     Ok(Some(
@@ -280,7 +283,7 @@ async fn prepare_hosted_session(
         transaction,
         account.id,
         &sign_in.session_key,
-        sign_in.now.timestamp_millis(),
+        (sign_in.now.timestamp_millis(), state.settings.browser_idle),
     )
     .await?
     {
@@ -364,6 +367,7 @@ async fn insert_session(
             now: now.timestamp(),
             qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
             auth_time: sign_in.auth_time,
+            step_skew: state.settings.clock.step_skew,
         },
     )
     .await?;
@@ -384,7 +388,11 @@ async fn insert_session(
             device_hash: Set(device.0.clone()),
             new_device: Set(device.1),
             signed_in_at: Set(sign_in.signed_in_at),
-            last_used_at: Set(stored_time(truncate_hour(sign_in.now.timestamp_millis()))?),
+            last_used_at: Set(stored_time(
+                state
+                    .settings
+                    .browser_use_at(sign_in.now.timestamp_millis()),
+            )?),
             ended_at: Set(None),
             end_reason: Set(None),
             second_step_passed_at: Set(None),

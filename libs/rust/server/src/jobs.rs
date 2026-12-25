@@ -34,9 +34,9 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
                 RetentionJob::new(oss_retention_rules(&identity, audit), clock.clone())
                     .with_precise_rules(lorebay_core::retention_rules(&core)),
             ),
-            Arc::new(PreviewGrantRetentionJob::new(clock)),
+            Arc::new(PreviewGrantRetentionJob::new(clock, identity.browser_idle)),
         ],
-        lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, identity.oauth_client_unused),
+        lorebay_auth::jobs(CREDENTIAL_CLEANUP_INTERVAL, &identity),
     ]
     .concat())
 }

@@ -648,8 +648,8 @@ async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person:
 
 async fn assert_mismatched_device_poll_preserves_interval() {
     let server = Server::configured(|config| {
-        config["identity"]["device_request_lifetime_seconds"] = json!(3_601);
-        config["identity"]["device_poll_interval_seconds"] = json!(3_600);
+        config["sign_in"]["advanced"]["device"]["code"] = json!("1h");
+        config["sign_in"]["advanced"]["device"]["poll"] = json!("1m");
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;

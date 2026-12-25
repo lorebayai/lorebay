@@ -279,7 +279,7 @@ pub(super) async fn method_not_allowed(
     post,
     path = "/v1/me/setup-links/{link}/confirm-links",
     operation_id = "create_confirm_link",
-    description = "Request a link by email that the signed-in account can use once, within 24 hours and while the addressed setup link lives. The answer is the same when no email is due.",
+    description = "Request a link by email that the signed-in account can use once, within 24 hours unless the server sets another time and while the addressed setup link lives. The answer is the same when no email is due.",
     params(
         ("link" = String, Path, description = "The setup link's ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request"),
@@ -776,7 +776,7 @@ fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
         SetupLinkError::InvalidEmail => {
             return field_problem("email", "invalid", error.message()).into();
         }
-        SetupLinkError::InvalidLifetime => {
+        SetupLinkError::InvalidLifetime { .. } => {
             return field_problem("lifetime", "out_of_range", error.message()).into();
         }
         SetupLinkError::InvalidSpaces => {

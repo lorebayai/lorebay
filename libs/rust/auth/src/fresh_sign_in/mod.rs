@@ -12,6 +12,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::Settings;
 use crate::caller::SignedInAccount;
 use crate::domain::person_sign_in::cli_sign_in_is_live;
 use crate::domain::session::session_is_live;
@@ -109,6 +110,8 @@ pub(crate) struct FreshParts<'a> {
     pub(crate) hash_key: &'a HashKey,
     pub(crate) window: Duration,
     pub(crate) cli_code_window: Duration,
+    /// The idle limits and the challenge's lifetime, present even without a time window.
+    pub(crate) limits: &'a Settings,
     pub(crate) clock: &'a dyn Clock,
 }
 
@@ -130,6 +133,8 @@ pub(crate) enum FreshProof {
         now: i64,
         qualifying_at: Option<i64>,
         auth_time: Option<i64>,
+        /// `sign_in.advanced.clock.step_skew`.
+        step_skew: Duration,
     },
     Password(i64),
 }
@@ -188,6 +193,7 @@ impl AuthState {
             hash_key: &self.identity.hash_key,
             window: self.settings.fresh_sign_in_for,
             cli_code_window: self.settings.cli_code_sign_in_within,
+            limits: &self.identity.settings,
             clock: self.clock.as_ref(),
         }
     }
@@ -204,7 +210,7 @@ impl FreshCaller {
             return Ok(Freshness::stale(None));
         };
         let now = DateTime::<Utc>::from(state.clock.now());
-        if !session_is_live(&row, now.timestamp_millis())? {
+        if !session_is_live(&row, now.timestamp_millis(), state.settings.browser_idle)? {
             return Ok(Freshness::stale(None));
         }
         let window = state.settings.fresh_sign_in_for;
@@ -236,7 +242,9 @@ impl FreshCaller {
         };
         let now = DateTime::<Utc>::from(parts.clock.now());
         match row {
-            Some(row) if session_is_live(&row, now.timestamp_millis())? => {
+            Some(row)
+                if session_is_live(&row, now.timestamp_millis(), parts.limits.browser_idle)? =>
+            {
                 Ok(within_window(&row, now, parts.cli_code_window))
             }
             _ => Ok(false),
@@ -304,7 +312,7 @@ pub(crate) async fn freshness(
             return Ok(Freshness::stale(None));
         };
         let now = DateTime::<Utc>::from(parts.clock.now());
-        if !cli_sign_in_is_live(&row, now.timestamp_millis()) {
+        if !cli_sign_in_is_live(&row, now.timestamp_millis(), parts.limits.cli_idle) {
             return Ok(Freshness::stale(None));
         }
         return action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp());
@@ -313,7 +321,7 @@ pub(crate) async fn freshness(
         return Ok(Freshness::stale(None));
     };
     let now = DateTime::<Utc>::from(parts.clock.now());
-    if !session_is_live(&row, now.timestamp_millis())? {
+    if !session_is_live(&row, now.timestamp_millis(), parts.limits.browser_idle)? {
         return Ok(Freshness::stale(None));
     }
     if !parts.window.is_zero() {
@@ -350,7 +358,8 @@ fn action_freshness(
     {
         return Ok(Freshness::Fresh);
     }
-    let challenge = FreshChallenge::issue(caller.account_id, sign_in, &ask, now)?;
+    let challenge =
+        FreshChallenge::issue(caller.account_id, sign_in, &ask, (now, parts.limits.step))?;
     let replaced = matches!(sign_in.1, ChallengeVia::Cli)
         && previous.is_some_and(|proof| !proof.same_command(&challenge));
     let challenge = Some(challenge.seal(parts.hash_key)?);
@@ -392,11 +401,11 @@ pub(crate) async fn bind_challenge(
 
 impl FreshProof {
     fn qualifies_after(self, refused_at: i64) -> bool {
-        const ISSUER_SKEW_SECONDS: i64 = 5;
         let Self::Hosted {
             now,
             qualifying_at,
             auth_time,
+            step_skew,
         } = self
         else {
             return true;
@@ -405,7 +414,7 @@ impl FreshProof {
             tracing::warn!("Hosted fresh sign-in proof omitted auth_time");
             return false;
         };
-        let latest = now + ISSUER_SKEW_SECONDS;
+        let latest = now.saturating_add_unsigned(step_skew.as_secs());
         if auth_time > latest || qualifying_at.is_some_and(|at| at > latest) {
             tracing::warn!("Hosted fresh sign-in proof is ahead of the server clock");
             return false;

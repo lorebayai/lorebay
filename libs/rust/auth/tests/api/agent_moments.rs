@@ -178,7 +178,7 @@ fn timers_disconnecting_after(config: &Config, after: &str) -> Result<AgentSignI
     let mut checks = Checks::new(Vec::new());
     let mut root = checks.root();
     let mut numbers = settings(config)?;
-    let ended = HistoryConfig::default().check(&mut root.group("history"), &mut numbers);
+    let [ended, _] = HistoryConfig::default().check(&mut root.group("history"), &mut numbers);
     let written = AgentsConfig::builder()
         .disconnect_unused_after(Some(DurationText::from(after)))
         .build();
@@ -191,8 +191,8 @@ fn timers_disconnecting_after(config: &Config, after: &str) -> Result<AgentSignI
 async fn sign_in_notices_name_unattended_run() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         harness.clock.set(aligned_now()?);

@@ -92,7 +92,7 @@ impl Server {
     }
 
     pub async fn configured(settings: Value) -> Self {
-        let mut polling = json!({"identity": {"device_poll_interval_seconds": 1}});
+        let mut polling = json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}});
         merge_settings(&mut polling, &settings);
         Self::launch(polling).await
     }
@@ -675,7 +675,7 @@ impl Server {
         self.stop();
         let path = self.directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["identity"]["access_token_lifetime_seconds"] = json!(seconds);
+        config["sign_in"]["advanced"]["access_token"] = json!(format!("{seconds}s"));
         fs::write(&path, config.to_string()).unwrap();
         self.process = Daemon::start(&self.directory);
         assert!(
@@ -923,7 +923,8 @@ fn server_config(
         "org": {"name":"Team", "slug":"team"},
         // Asks for approval need a web process. Nothing listens here, and no test reads its pages.
         "web_process_url": "http://127.0.0.1:9",
-        "identity": {"hash_key": TEST_HASH_KEY, "registration_rate_limit": 1000}});
+        "identity": {"hash_key": TEST_HASH_KEY},
+        "sign_in": {"advanced": {"registration": {"per_hour": 1000}}}});
     merge_settings(&mut config, settings);
     if let Some(api) = config["bases"]["api"].as_str() {
         let mut api = Url::parse(api).unwrap();

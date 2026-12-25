@@ -231,7 +231,8 @@ impl AccountInbound {
             .build()
             .end_others(&end)
             .await?;
-        let idle_cutoff = session_idle_cutoff(now.timestamp_millis())?;
+        let idle_cutoff =
+            session_idle_cutoff(now.timestamp_millis(), self.state.settings.browser_idle)?;
         let live_sessions = ended
             .iter()
             .filter(|(_, last_used)| *last_used > idle_cutoff)

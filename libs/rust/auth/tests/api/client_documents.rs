@@ -10,8 +10,8 @@ use axum::http::{Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join, join_all};
 use lorebay_auth::{
-    AuthState, ClientDocumentFetchError, ClientDocumentSource, default_client_document_source,
-    state as auth_state,
+    AppDocumentSettings, AuthState, ClientDocumentFetchError, ClientDocumentSource,
+    default_client_document_source, state as auth_state,
 };
 use lorebay_core::{NewSpace, create_space_as_owner, get_space_join_prompt};
 use serde_json::{Value, json};
@@ -99,8 +99,8 @@ impl Apps {
     /// Apps on a server where a sign-in of the last 15 minutes may add a run.
     async fn with_runs(db: &TestDatabase) -> Result<Self> {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         Self::on(harness).await
@@ -637,7 +637,7 @@ async fn default_client_document_source_connects_to_no_address_on_this_machine()
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let source = default_client_document_source()?;
+    let source = default_client_document_source(&AppDocumentSettings::default())?;
 
     for host in ["localhost", "127.0.0.1"] {
         let url = Url::parse(&format!("https://{host}:{port}/client.json"))?;

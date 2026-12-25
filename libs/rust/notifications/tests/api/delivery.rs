@@ -3,6 +3,7 @@ use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -22,8 +23,8 @@ use lorebay_notifications::{
     DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
     NOTIFICATIONS_CONSUMER, NotificationClass, NotificationConsumer, NotificationFacts,
     NotificationType, NotifierAdapter, NotifierCapabilities, NotifierConfig, PipelineSettings,
-    RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, core_types,
-    list_deliveries, list_inbox,
+    RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, confirm_link_type,
+    core_types, list_deliveries, list_inbox,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend};
@@ -159,6 +160,25 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
         Ok(())
     })
     .await
+}
+
+#[test]
+fn confirm_link_email_states_how_long_its_link_works() -> Result<()> {
+    let two_hours = Duration::from_secs(2 * 3600);
+    let notice = confirm_link_type(Arc::new(Confirmation), two_hours);
+    let tenant = Uuid::from_u128(900);
+    let fields = Fields(BTreeMap::from([("tenant_id".into(), json!(tenant))]));
+    let mut context = render_context()?;
+    context.names.insert(tenant, "Harbor".into());
+
+    let text = notice
+        .handler
+        .render(&fields, &context)
+        .context("no text")?;
+
+    let said = |line: &String| line.contains("within 2 hours");
+    assert!(text.lines.iter().any(said), "{text:?}");
+    Ok(())
 }
 
 #[tokio::test]

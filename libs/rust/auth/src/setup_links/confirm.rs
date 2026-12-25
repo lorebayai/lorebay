@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
@@ -33,7 +33,6 @@ use crate::repository::{
 };
 
 const CONFIRM_CODE_LABEL: &str = "setup-link-confirm";
-const CONFIRM_LINK_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 const CONFIRM_LINK_EVENT: &str = "setup_links.confirm_link";
 const OPERATION: WriteOperation = WriteOperation::CreateConfirmLink;
 
@@ -193,6 +192,7 @@ async fn prepare_confirm(
     ] {
         let key = identity.hash_key.limiter_key(prefix, &id.to_string());
         identity
+            .settings
             .sign_up_window
             .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
             .await?;
@@ -260,7 +260,7 @@ async fn record_confirm(
             setup_link_id: Set(link.id),
             account_id: Set(account_id),
             code_hash: Set(sha256_hex(code.expose())),
-            expires_at: Set((now + CONFIRM_LINK_LIFETIME).fixed_offset()),
+            expires_at: Set((now + state.settings.links.confirm).fixed_offset()),
             used_at: Set(None),
             created_at: Set(now.fixed_offset()),
             updated_at: Set(now.fixed_offset()),

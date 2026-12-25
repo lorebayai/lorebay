@@ -143,8 +143,8 @@ async fn join_space_suggests_plugin_beside_expired_second_organization() -> Resu
 async fn join_space_suggests_plugin_beside_run_in_second_organization() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         let (first, other) = (past_org_id(1), past_org_id(2));
@@ -170,8 +170,8 @@ async fn join_space_suggests_plugin_beside_run_in_second_organization() -> Resul
 async fn join_space_suggests_plugin_after_earlier_run_in_second_organization() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         let retention = timers_with_retention(Duration::from_secs(3_600));
         harness

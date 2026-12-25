@@ -77,6 +77,26 @@ impl Group<'_> {
         self.number(key, written, Bytes(default), allowed)
             .map(|bytes| bytes.0)
     }
+
+    /// Refuses a duration that isn't a whole number of seconds, naming the nearest one.
+    pub fn whole_seconds(&mut self, number: &Checked<Duration>) {
+        let value = number.value;
+        if value.subsec_nanos() != 0 {
+            let up = u64::from(value.subsec_millis() > 500);
+            let nearest = format_duration(Duration::from_secs(value.as_secs() + up));
+            self.refuse_number(number, format!("whole seconds, such as {nearest}"), &[]);
+        }
+    }
+
+    /// Refuses a size that isn't a whole number of KiB, naming the nearest one.
+    pub fn whole_kib(&mut self, number: &Checked<u64>) {
+        let rest = number.value % 1024;
+        if rest != 0 {
+            let up = if rest > 512 { 1024 } else { 0 };
+            let nearest = format_size(number.value - rest + up);
+            self.refuse_number(number, format!("whole KiB, such as {nearest}"), &[]);
+        }
+    }
 }
 
 const DAY_MILLIS: u64 = 86_400_000;

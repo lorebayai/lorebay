@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
 use base64::Engine;
@@ -10,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub(crate) const MAX_CHALLENGE_BYTES: usize = 2_048;
-const LIFETIME_SECONDS: i64 = 600;
 const MAX_TARGET_CHARS: usize = 60;
 const HASH_LABEL: &str = "fresh_challenge";
 const VERSION: &str = "v1.";
@@ -47,7 +47,7 @@ impl FreshChallenge {
         account: Uuid,
         (sign_in, via): (Uuid, ChallengeVia),
         ask: &FreshAsk<'_>,
-        refused_at: i64,
+        (refused_at, lifetime): (i64, Duration),
     ) -> Result<Self, serde_json::Error> {
         let (key, digest) = request_binding(ask.need)?;
         Ok(Self {
@@ -61,7 +61,7 @@ impl FreshChallenge {
             // Refusals in the same second must still bind independently.
             nonce: Uuid::now_v7(),
             refused_at,
-            until: refused_at + LIFETIME_SECONDS,
+            until: refused_at.saturating_add_unsigned(lifetime.as_secs()),
         })
     }
 

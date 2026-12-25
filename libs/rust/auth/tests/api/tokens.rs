@@ -2058,6 +2058,120 @@ async fn verify_agent_while_sign_in_is_held(db: &TestDatabase) -> Result<()> {
     Ok(())
 }
 
+async fn harness_ending_cli_after_61_minutes(db: &TestDatabase) -> Result<AuthHarness> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.cli_idle = Some("61m".into());
+    harness.sign_in.advanced.access_token = Some("1h".into());
+    harness.sign_in.advanced.clock.skew = Some("5m".into());
+    let config = harness.state.config.clone();
+    harness
+        .configure(config, harness.store.clone(), Vec::new())
+        .await?;
+    Ok(harness)
+}
+
+/// A server whose `sign_in.cli_idle` is `idle`, with alice signed in on a command line at `at`.
+async fn cli_signed_in_with_idle(
+    db: &TestDatabase,
+    idle: &str,
+    at: SystemTime,
+) -> Result<(AuthHarness, AuthState, Parts, Value)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.cli_idle = Some(idle.into());
+    let config = harness.state.config.clone();
+    harness
+        .configure(config, harness.store.clone(), Vec::new())
+        .await?;
+    harness.clock.set(at);
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let cli = cli_sign_in(&auth, "alice").await?;
+    Ok((harness, auth, parts, cli))
+}
+
+/// The start of this hour, from which a test names its own minutes.
+fn this_hour() -> Result<SystemTime> {
+    Ok(before_next_hour()? + Duration::from_secs(60))
+}
+
+#[tokio::test]
+async fn refresh_succeeds_within_cli_idle_and_ends_sign_in_left_unused_past_it() -> Result<()> {
+    with_database(async |db| {
+        let minutes = |count: u64| Duration::from_secs(count * 60);
+        let day = Duration::from_secs(86_400);
+        let ten = this_hour()?;
+        let (harness, auth, parts, cli) =
+            cli_signed_in_with_idle(db, "10d", ten + minutes(50)).await?;
+        harness.clock.set(ten + minutes(64));
+        verify_token(&parts, token(&cli)?)
+            .await?
+            .context("used sign-in")?;
+        harness.clock.set(ten + day * 10 + minutes(55));
+        let refresh = cli["refresh_token"].as_str().context("refresh token")?;
+        let (next, _) = rotate_str(&auth, Some("lorebay-cli"), refresh).await?;
+
+        harness.clock.set(ten + day * 21 + minutes(55));
+        let refused = refresh_oauth_response(&auth, "lorebay-cli", &next).await?;
+
+        let body = response_json(refused, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(body["error"], "invalid_grant");
+        let browser = create_browser_session(&auth, "alice").await?;
+        let path = (Method::GET, "/namespaces/org-a/tokens");
+        let listed = auth_json(
+            &auth,
+            path,
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::OK,
+        );
+        assert_eq!(listed.await?["items"], json!([]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refresh_succeeds_twice_within_one_hour_when_cli_idle_is_30_minutes() -> Result<()> {
+    with_database(async |db| {
+        let minutes = |count: u64| Duration::from_secs(count * 60);
+        let ten = this_hour()?;
+        let (harness, auth, _, cli) = cli_signed_in_with_idle(db, "30m", ten + minutes(10)).await?;
+        let refresh = cli["refresh_token"].as_str().context("refresh token")?;
+
+        harness.clock.set(ten + minutes(35));
+        let (next, _) = rotate_str(&auth, Some("lorebay-cli"), refresh).await?;
+        harness.clock.set(ten + minutes(55));
+        rotate_str(&auth, Some("lorebay-cli"), &next).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn request_ends_cli_sign_in_idle_for_61_minutes_while_its_token_is_valid() -> Result<()> {
+    with_database(async |db| {
+        let harness = harness_ending_cli_after_61_minutes(db).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let cli = cli_sign_in(&auth, "alice").await?;
+
+        harness.clock.set(t0 + Duration::from_secs(61 * 60));
+        let path = (Method::GET, "/me/profile");
+        let response = auth_request(&auth, path.0, path.1, Value::Null, Some(token(&cli)?)).await?;
+
+        let body = response_json(response, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(body["code"], "cli_sign_in.ended");
+        let detail = body["detail"].as_str().context("detail")?;
+        assert!(detail.contains("ended after 61 minutes unused"), "{body}");
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn verify_token_ends_idle_cli_sign_in_when_first_try_is_rolled_back() -> Result<()> {
     with_database(async |db| {
@@ -2065,14 +2179,7 @@ async fn verify_token_ends_idle_cli_sign_in_when_first_try_is_rolled_back() -> R
         let Some(observer) = db.observer.as_ref() else {
             return Ok(());
         };
-        let mut harness = AuthHarness::new(db).await?;
-        let config = Config::builder()
-            .hash_key(Secret::from("0".repeat(64)))
-            .access_token_lifetime_seconds(91_u64 * 86_400)
-            .build();
-        harness
-            .configure(config, harness.store.clone(), Vec::new())
-            .await?;
+        let harness = harness_ending_cli_after_61_minutes(db).await?;
         let t0 = aligned_now()?;
         harness.clock.set(t0);
         let org = past_org_id(1);
@@ -2080,7 +2187,7 @@ async fn verify_token_ends_idle_cli_sign_in_when_first_try_is_rolled_back() -> R
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let cli = cli_sign_in(&auth, "alice").await?;
 
-        harness.clock.set(t0 + Duration::from_secs(90 * 86_400));
+        harness.clock.set(t0 + Duration::from_secs(61 * 60));
         let held = hold_row(
             observer,
             "account",
@@ -2446,7 +2553,7 @@ pub(super) async fn run_cleanup(state: &AuthState) -> Result<lorebay_auth::Remov
         &state.database,
         &state.library,
         state.clock.as_ref(),
-        Duration::from_secs(7 * 86_400),
+        &state.settings,
         &state.agent_timers,
     )
     .await?)
@@ -4251,8 +4358,6 @@ type LimitConfig = (Config, u32, u32);
 fn cap_rate_config(limit: u32, rate_limit: u32) -> LimitConfig {
     let config = Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
-        .access_token_lifetime_seconds(40_u64 * 86_400)
-        .refresh_token_lifetime_seconds(90_u64 * 86_400)
         .build();
     (config, limit, rate_limit)
 }
@@ -6199,7 +6304,7 @@ async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() 
         expire_client_created_at(&auth, &pending).await?;
         let unused_input = authorize_input(&auth, &unused, "org-a");
         read_sign_in_request(&auth, bearer, &unused_input).await?;
-        let job = jobs(Duration::from_millis(50), Duration::from_secs(7 * 86_400))
+        let job = jobs(Duration::from_millis(50), &auth.settings)
             .into_iter()
             .find(|job| job.key() == "sign_in_cleanup")
             .context("missing sign_in_cleanup job")?;

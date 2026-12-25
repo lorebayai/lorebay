@@ -22,6 +22,7 @@ use serde_json::value::RawValue;
 use utoipa::ToSchema;
 
 use super::sessions::{CreateSessionResponse, device_headers};
+use crate::PasswordSettings;
 use crate::bot_check::verify_bot_check;
 use crate::database_accounts::{password_rule, prepare_password};
 use crate::domain::profile::{validate_name, validate_time_zone};
@@ -238,7 +239,7 @@ async fn read_sign_up(
         Some(key) => confirmed_address_in_use(&read, key).await?,
         None => false,
     };
-    let details = validate_details(request, address, email_taken)?;
+    let details = validate_details(request, address, (email_taken, &state.settings.password))?;
     let available = tenant_slug_availability(&read, &details.username, TenantKind::Personal)
         .await
         .map_err(anyhow::Error::from)?;
@@ -256,14 +257,14 @@ async fn read_sign_up(
 fn validate_details(
     request: &CreateAccountRequest,
     address: Option<(String, String)>,
-    email_taken: bool,
+    (email_taken, rule): (bool, &PasswordSettings),
 ) -> Result<SignUpDetails, AuthProblem> {
     let mut errors = Vec::new();
     let name = request.name.trim();
     if validate_name(name).is_err() {
         errors.push(invalid("name", name_length_message()));
     }
-    if let Err(error) = password_rule(&request.password) {
+    if let Err(error) = password_rule(&request.password, rule) {
         errors.push(invalid("password", error.message()));
     }
     let username = TenantSlug::try_from(request.username.clone()).map_err(|error| {
@@ -343,7 +344,7 @@ async fn limit_sign_up(state: &AuthState, address: IpAddr) -> Result<(), AuthPro
     match check_rate_limit(
         state.identity.rate_limits.as_ref(),
         &state.identity.address_limit_key(SIGN_UP_PREFIX, address),
-        &state.identity.sign_up_window,
+        &state.identity.settings.sign_up_window,
     )
     .await
     {

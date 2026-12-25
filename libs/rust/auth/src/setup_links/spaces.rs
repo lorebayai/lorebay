@@ -50,7 +50,7 @@ pub(super) async fn check_offers(
     let Some(offers) = offers else {
         return Ok(());
     };
-    let limit = state.settings.setup_link_space_limit;
+    let limit = state.settings.links.setup_spaces;
     if offers.len() > limit {
         return Err(SetupLinkError::TooManySpaces { limit });
     }

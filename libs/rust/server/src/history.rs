@@ -53,6 +53,8 @@ pub(crate) struct BuiltHistory {
     notifications: NotificationHistory,
     /// Checked, for the `agents` keys that follow it.
     pub(crate) ended_sign_ins: Checked<Duration>,
+    /// Checked, for the `sign_in` keys that follow it.
+    pub(crate) ended_sessions: Checked<Duration>,
     pub(crate) write_replay: Duration,
 }
 
@@ -67,7 +69,7 @@ impl History {
         let changes = self.core().check(group, core);
         let audit = AuditRetention::check(self.audit_log.as_ref(), group);
         let notifications = self.notifications().check(group, &changes);
-        let ended_sign_ins = self.auth().check(group, identity);
+        let [ended_sign_ins, ended_sessions] = self.auth().check(group, identity);
         let mut advanced = group.group("advanced");
         let write_replay = check_write_replay(self.advanced.write_replay.as_ref(), &mut advanced);
         core.write_replay = write_replay;
@@ -77,6 +79,7 @@ impl History {
             deletion_late,
             notifications,
             ended_sign_ins,
+            ended_sessions,
             write_replay,
         }
     }

@@ -2153,7 +2153,7 @@ async fn assert_private_reads_only_rows(server: &Server, alice: &Value, alice_vi
 async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_restart() {
     let server = Server::configured(|config| {
         config["history"]["advanced"]["ended_sign_ins"] = json!("1h");
-        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+        config["sign_in"]["advanced"]["access_token"] = json!("2h");
     })
     .await;
     let person = server.tokens().await;
@@ -2170,7 +2170,7 @@ async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_resta
     let dir = server.stop().await;
     let mut server = Server::restart_configured(dir, |config| {
         config["history"]["advanced"]["ended_sign_ins"] = json!("1h");
-        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+        config["sign_in"]["advanced"]["access_token"] = json!("2h");
     })
     .await;
     server

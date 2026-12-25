@@ -38,7 +38,7 @@ assert rows == [
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
 for name in ("docker/lorebayd.json", "native/install.py"):
-    assert "device_verification_rate_limit" not in (HERE.parent / name).read_text(), name
+    assert "wrong_codes_per_minute" not in (HERE.parent / name).read_text(), name
 dockerfile = (HERE.parent / "docker/Dockerfile").read_text()
 assert "&& node .moon/web-notices.mjs\n" in dockerfile, "Dockerfile must run .moon/web-notices.mjs without arguments"
 assert (

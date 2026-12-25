@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
@@ -42,7 +42,7 @@ use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
 use super::plugin_offer;
-use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
@@ -2148,6 +2148,7 @@ async fn execute_hand_off(
             allowance,
             now,
             web_base: state.library.settings().web_base.clone(),
+            hand_off_lifetime: state.settings.step,
         },
         input.decision,
     )
@@ -2496,8 +2497,6 @@ pub(crate) async fn disconnect_agent_keyed(
     .await
 }
 
-const HAND_OFF_LIFETIME_MILLIS: i64 = 600_000;
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct NamedJoinInput {
@@ -2517,6 +2516,7 @@ struct JoinIntent {
     allowance: Allowance,
     now: i64,
     web_base: String,
+    hand_off_lifetime: Duration,
 }
 
 enum JoinAttempt {
@@ -2614,6 +2614,7 @@ async fn run_join(
             allowance,
             now,
             web_base: state.library.settings().web_base.clone(),
+            hand_off_lifetime: state.settings.step,
         },
         &rows,
     ))
@@ -3068,6 +3069,7 @@ async fn complete_hand_off(
         allowance,
         now,
         web_base,
+        hand_off_lifetime,
         ..
     } = intent;
     if wire_time(row.expires_at) <= now {
@@ -3085,6 +3087,7 @@ async fn complete_hand_off(
                     allowance,
                     now,
                     web_base,
+                    hand_off_lifetime,
                 },
             )
             .await?
@@ -3638,6 +3641,7 @@ async fn attach_and_admit(
         now,
         graph_changed,
         web_base,
+        ..
     } = intent;
     if let Allowance::Refused(refusal) = allowance {
         return retain_policy_refusal(write, &named, refusal, now).await;
@@ -3785,7 +3789,12 @@ async fn hand_off(
     agent: Option<Uuid>,
     kind: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let JoinIntent { input, now, .. } = intent;
+    let JoinIntent {
+        input,
+        now,
+        hand_off_lifetime,
+        ..
+    } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let space = space_for_join(
         write.transaction(),
@@ -3809,7 +3818,7 @@ async fn hand_off(
         decision: Set(None),
         created_at: Set(stored_time(now)?),
         updated_at: Set(stored_time(now)?),
-        expires_at: Set(stored_time(now + HAND_OFF_LIFETIME_MILLIS)?),
+        expires_at: Set(stored_time(now + millis(hand_off_lifetime))?),
         taken_at: Set(None),
     };
     ConsentHandOffRepository::builder()
@@ -3850,6 +3859,7 @@ async fn confirm_link(
         allowance,
         now,
         web_base,
+        hand_off_lifetime,
         ..
     } = intent;
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -3897,6 +3907,7 @@ async fn confirm_link(
             allowance,
             now,
             web_base,
+            hand_off_lifetime,
         },
     )
     .await

@@ -17,6 +17,9 @@ use crate::helpers::{
     mcp_path, namespace_path, oauth,
 };
 
+// Past the size a registration takes at the default lengths.
+const OVER_BODY_LIMIT: usize = 64_000;
+
 #[tokio::test]
 async fn get_authorization_server_metadata_returns_endpoints_under_bases() {
     let server = Server::configured(|config| {
@@ -250,10 +253,7 @@ async fn register_client_fails_when_client_name_is_too_long() {
 
 #[tokio::test]
 async fn register_client_fails_when_registration_metadata_exceeds_limits() {
-    let server = Server::configured(|config| {
-        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
-    })
-    .await;
+    let server = Server::start().await;
     let mut body = registration("Codex", "http://127.0.0.1:46137/callback");
     body["redirect_uris"] = json!(vec!["https://client.example/callback"; 5]);
     assert_error(
@@ -273,7 +273,7 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
     )
     .await;
     body = registration("Codex", "http://127.0.0.1:46137/callback");
-    body["padding"] = json!("x".repeat(32_000));
+    body["padding"] = json!("x".repeat(OVER_BODY_LIMIT));
     assert_error(
         register(&server, &body).await,
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -306,8 +306,7 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
 #[tokio::test]
 async fn register_client_fails_when_rate_limit_is_exceeded() {
     let server = Server::configured(|config| {
-        config["identity"]["registration_rate_limit"] = json!(1);
-        config["identity"]["registration_rate_window_seconds"] = json!(3_600);
+        config["sign_in"]["advanced"]["registration"]["per_hour"] = json!(1);
     })
     .await;
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
@@ -354,12 +353,11 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
 #[tokio::test]
 async fn register_client_succeeds_after_refused_requests() {
     let server = Server::configured(|config| {
-        config["identity"]["registration_rate_limit"] = json!(7);
-        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+        config["sign_in"]["advanced"]["registration"]["per_hour"] = json!(7);
     })
     .await;
     let mut oversized = registration("Codex", "http://127.0.0.1:46137/callback");
-    oversized["padding"] = json!("x".repeat(32_000));
+    oversized["padding"] = json!("x".repeat(OVER_BODY_LIMIT));
     assert_eq!(
         register(&server, &oversized).await.status(),
         StatusCode::PAYLOAD_TOO_LARGE
@@ -391,8 +389,7 @@ async fn register_client_succeeds_after_refused_requests() {
 #[tokio::test]
 async fn register_client_refuses_address_over_limit_before_reading_body() {
     let server = Server::configured(|config| {
-        config["identity"]["registration_rate_limit"] = json!(1);
-        config["identity"]["registration_body_limit_bytes"] = json!(32_000);
+        config["sign_in"]["advanced"]["registration"]["per_hour"] = json!(1);
     })
     .await;
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
@@ -401,9 +398,9 @@ async fn register_client_refuses_address_over_limit_before_reading_body() {
     assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers().contains_key("retry-after"));
 
-    // Over the body limit and never sent: only a server that reads none of it can answer 429.
+    // Never sent: only a server that reads none of it can answer 429.
     let head = format!(
-        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 32001\r\nConnection: close\r\n\r\n",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n",
         oauth("/register"),
         server.address
     );

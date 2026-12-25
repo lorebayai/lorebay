@@ -13,7 +13,8 @@ use crate::helpers::{
 
 #[tokio::test]
 async fn login_device_saves_cli_sign_in_when_person_approves() {
-    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
+    let server =
+        Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
     server.login().await;
     let previous = server.credentials();
     let other = add_namespace(&server);
@@ -72,7 +73,8 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
 
 #[tokio::test]
 async fn login_device_fails_when_person_declines() {
-    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
+    let server =
+        Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
     let login = server.device_signing_in().await;
     server.decide_device(&login, "decline").await;
     assert_failure(&login.finish().await, "access_denied", "declined");
@@ -81,8 +83,8 @@ async fn login_device_fails_when_person_declines() {
 
 #[tokio::test]
 async fn login_device_fails_when_request_expires() {
-    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 2}}))
+    let server = Server::configured(json!({"sign_in": {"advanced": {"device":
+        {"poll": "1s", "code": "2s"}}}}))
     .await;
     let login = server.device_signing_in().await;
     let output = login.finish().await;
@@ -133,7 +135,8 @@ async fn login_device_succeeds_when_no_browser_is_also_given() {
 
 #[tokio::test]
 async fn login_uses_home_directory_when_override_is_absent() {
-    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
+    let server =
+        Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
     let child = server
         .cli(&["login", "--server", &server.url, "--device"])
         .env_remove("LOREBAY_HOME")

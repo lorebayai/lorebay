@@ -447,7 +447,7 @@ async fn produce_lifecycle(
             &harness.auth.database,
             &harness.auth.library,
             harness.auth.clock.as_ref(),
-            Duration::from_secs(7 * 86_400),
+            &harness.auth.settings,
             &harness.auth.agent_timers,
         )
         .await

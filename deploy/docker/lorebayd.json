@@ -2,8 +2,6 @@
   "data_directory": "/data",
   "users_file": "/etc/lorebay/users.yaml",
   "http": { "trusted_proxies": ["10.203.47.0/24"] },
-  "identity": {
-    "device_rate_limit": 1000
-  },
+  "sign_in": { "advanced": { "device": { "starts_per_minute": 1000 } } },
   "database_url": "sqlite:/data/lorebay.sqlite3"
 }

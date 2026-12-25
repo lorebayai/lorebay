@@ -362,13 +362,17 @@ function serverConfig(
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),
-    identity: {
-      hash_key: hashKey,
-      // Every journey signs its people in from one address.
-      registration_rate_limit: 1000,
-      device_rate_limit: 1000,
-      device_verification_rate_limit: 1000,
-      device_poll_interval_seconds: 1,
+    identity: { hash_key: hashKey },
+    sign_in: {
+      advanced: {
+        // Every journey signs its people in from one address.
+        registration: { per_hour: 1000 },
+        device: {
+          starts_per_minute: 1000,
+          wrong_codes_per_minute: 100,
+          poll: "1s",
+        },
+      },
     },
   };
 }

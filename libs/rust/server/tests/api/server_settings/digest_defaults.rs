@@ -87,7 +87,7 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     let mut checks = Checks::new(Vec::new());
     let mut settings = c.identity.check(&mut checks.root().group("identity"));
     let mut root = checks.root();
-    let ended = HistoryConfig::default().check(&mut root.group("history"), &mut settings);
+    let [ended, _] = HistoryConfig::default().check(&mut root.group("history"), &mut settings);
     let (timers, _) =
         AgentsConfig::default().check(&mut root.group("agents"), &ended, &mut settings);
     checks.finish()?;

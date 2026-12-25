@@ -42,10 +42,6 @@ pub use read::{
 pub use spaces::accepted_spaces_in;
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 
-pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
-/// A setup link given a longer lifetime is refused as `InvalidLifetime`.
-pub const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
-
 /// A signed-in account's offer and actual channel, supplied by a trusted Host.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -67,9 +63,12 @@ pub struct NewSetupLink {
     pub role: OrgRole,
     #[builder(default = None)]
     pub email: Option<String>,
-    #[builder(default = SETUP_LINK_LIFETIME)]
-    pub lifetime: Duration,
-    /// The spaces it adds its person to, at most `identity.setup_link_space_limit`.
+    /// How long it works, at most `sign_in.advanced.links.longest_setup`; `sign_in.setup_link`
+    /// when none.
+    #[builder(default = None)]
+    pub lifetime: Option<Duration>,
+    /// The spaces it adds its person to, at most
+    /// `sign_in.advanced.links.setup_spaces`.
     /// None keeps a renewed link's list.
     #[builder(default = None)]
     pub spaces: Option<Vec<SetupLinkSpaceOffer>>,
@@ -113,7 +112,7 @@ pub enum SetupLinkError {
     #[error("{}", self.message().english())]
     InvalidEmail,
     #[error("{}", self.message().english())]
-    InvalidLifetime,
+    InvalidLifetime { max: Duration },
     #[error("{}", self.message().english())]
     InvalidSpaces,
     #[error("{}", self.message().english())]
@@ -140,9 +139,11 @@ impl SetupLinkError {
             Self::Idempotency(error) => error.message(),
             Self::Internal(_) => Message::default(),
             Self::InvalidEmail => message!(messages, "auth-validation-failed-setup-link-email"),
-            Self::InvalidLifetime => {
-                message!(messages, "auth-validation-failed-setup-link-lifetime")
-            }
+            Self::InvalidLifetime { max } => message!(
+                messages,
+                "auth-validation-failed-setup-link-lifetime",
+                max = MessageValue::Duration(*max)
+            ),
             Self::InvalidSpaces => message!(messages, "auth-validation-failed-setup-link-spaces"),
             Self::NotFound => message!(messages, "auth-not-found-generic-short"),
             Self::NotOffered { org } => setup_links_not_offered_message(org),
@@ -173,7 +174,7 @@ impl SetupLinkError {
             }
             Self::Idempotency(IdempotencyError::TooManyItems)
             | Self::InvalidEmail
-            | Self::InvalidLifetime
+            | Self::InvalidLifetime { .. }
             | Self::InvalidSpaces
             | Self::TooManySpaces { .. } => VALIDATION_FAILED.code,
             Self::NotFound => NOT_FOUND_GENERIC.code,

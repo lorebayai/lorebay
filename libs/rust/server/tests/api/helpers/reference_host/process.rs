@@ -60,11 +60,11 @@ impl Process {
             "audit":true, "release":{"comments":true,"personal_spaces":true,"seen_state":true,"home":true,"overview":true,"achievement_requests":true},
             "bases":{"web":public}, "data_directory":directory.path().join("data"),
             "database_url":database_url, "org":{"bootstrap":false},
-            "identity":{"hash_key":TEST_HASH_KEY, "sign_up":"open", "issuers":[issuer],
-                "fresh_sign_in_for":fresh_sign_in_for,
-                "registration_rate_limit":AUTH_REQUESTS_PER_WINDOW,
-                "device_rate_limit":AUTH_REQUESTS_PER_WINDOW,
-                "device_verification_rate_limit":AUTH_REQUESTS_PER_WINDOW}}))?,
+            "identity":{"hash_key":TEST_HASH_KEY, "sign_up":"open", "issuers":[issuer]},
+            "sign_in":{"fresh_for":fresh_sign_in_for, "advanced":{
+                "registration":{"per_hour":AUTH_REQUESTS_PER_WINDOW},
+                "device":{"starts_per_minute":AUTH_REQUESTS_PER_WINDOW,
+                    "wrong_codes_per_minute":AUTH_REQUESTS_PER_WINDOW}}}}))?,
         )?;
         let (child, logs, address, internal) = spawn_child(&executable, &config).await?;
         let (address, receiver) = watch::channel(address);

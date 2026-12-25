@@ -10,8 +10,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    FlowMode, NewOrg, PasswordChangeReason, change_account_stop, create_org, delete_account,
-    deleting_accounts_in, give_server_admin_link, join_server_admins, keyed_hash,
+    FlowMode, NewOrg, PasswordChangeReason, SignInConfig, change_account_stop, create_org,
+    delete_account, deleting_accounts_in, give_server_admin_link, join_server_admins, keyed_hash,
 };
 use lorebay_core::{
     AccountCall, ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller,
@@ -472,6 +472,27 @@ async fn change_password_returns_validation_failed_for_setup_code_password_lengt
             let problem = assert_refused(response, status, "validation.failed").await?;
             assert_eq!(problem["errors"][0]["detail"], sentence, "{problem}");
         }
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_takes_setup_code_password_only_at_configured_min_length() -> Result<()> {
+    with_database(async |db| {
+        let sign_in = SignInConfig::builder().password_min_length(13_i64).build();
+        let driver = IdentityDriver::database_with(db, sign_in).await?;
+        driver.recording_store().set_recovery_mode(FlowMode::Run);
+        let code = setup_code(&driver).await?;
+
+        let response = patch_by_code(&driver, &code, &"p".repeat(12)).await?;
+
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let problem = assert_refused(response, status, "validation.failed").await?;
+        let detail = &problem["errors"][0]["detail"];
+        assert_eq!(detail, "Use at least 13 characters.", "{problem}");
+        let taken = patch_by_code(&driver, &code, &"p".repeat(13)).await?;
+        assert_eq!(taken.status(), StatusCode::OK);
         driver.finish().await
     })
     .await

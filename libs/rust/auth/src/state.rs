@@ -169,7 +169,9 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
 }
 
 fn client_document_source(parts: &Parts) -> Result<Arc<dyn ClientDocumentSource>> {
-    parts
-        .get::<Arc<dyn ClientDocumentSource>>()
-        .map_or_else(default_client_document_source, Ok)
+    if let Some(source) = parts.get::<Arc<dyn ClientDocumentSource>>() {
+        return Ok(source);
+    }
+    let settings = parts.get::<Settings>().context("missing auth Settings")?;
+    default_client_document_source(&settings.app_document)
 }

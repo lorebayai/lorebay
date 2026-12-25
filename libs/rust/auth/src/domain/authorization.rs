@@ -33,7 +33,7 @@ use super::oauth_client::{RegisteredClientMetadata, names_document};
 use super::resource::{ResourceError, resource_slug};
 use super::{primary_key, random_id};
 use crate::AuthState;
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::{millis, require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
@@ -351,7 +351,10 @@ async fn run_authorization_write(
                 account,
                 input,
                 target,
-                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                (
+                    unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                    state.settings.authorization_code,
+                ),
             )
             .await?;
             (201_u16, ("code", code))
@@ -598,8 +601,6 @@ pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> 
     Ok(())
 }
 
-const CODE_LIFETIME_MILLIS: i64 = 300_000;
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TargetAgent {
@@ -614,7 +615,7 @@ async fn issue_code<C: ConnectionTrait>(
     account_id: &str,
     input: &AuthorizationInput,
     target: TargetAgent,
-    now: i64,
+    (now, lifetime): (i64, Duration),
 ) -> Result<Secret<String>, AuthorizationError> {
     let code = Secret::from(random_id().map_err(anyhow::Error::from)?);
     let model = ActiveModel {
@@ -628,7 +629,7 @@ async fn issue_code<C: ConnectionTrait>(
         posts: Set(Some(target.posts)),
         posts_source: Set(Some(target.posts_source.to_value())),
         created_at: Set(stored_time(now)?),
-        expires_at: Set(stored_time(now + CODE_LIFETIME_MILLIS)?),
+        expires_at: Set(stored_time(now + millis(lifetime))?),
         exchanged_at: Set(None),
         agent_sign_in_id: Set(None),
     };

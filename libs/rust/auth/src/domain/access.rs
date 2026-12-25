@@ -305,6 +305,7 @@ async fn accept_agent_sign_in(
 fn use_saved_every(ctx: &AgentVerifyContext<'_>) -> anyhow::Result<i64> {
     let every = ctx
         .identity
+        .settings
         .agent_use_saved_every
         .min(ctx.timers.unused / 2)
         .min(ctx.timers.disconnect / 2);
