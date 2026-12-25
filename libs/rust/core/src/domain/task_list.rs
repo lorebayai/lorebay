@@ -5,7 +5,7 @@ use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
@@ -36,7 +36,8 @@ use crate::{
 };
 
 /// The sole eligible connected writing agent named by a copy prompt.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct TaskListPromptAgent {
     pub id: String,
     pub name: String,
@@ -154,12 +155,7 @@ async fn run_list_task_groups(
     let after = group_position(options, &binding)?;
     let group = selected_group(query.group, after.as_ref())?;
     let now = state.now_millis()?;
-    let now_utc = stored_time(now)?.with_timezone(&Utc);
-    let prompt = if group.is_none() {
-        task_list_prompt((state, handle), caller, &authorized, now_utc).await?
-    } else {
-        None
-    };
+    let prompt = task_list_prompt((state, handle), caller, &authorized, (group, now)).await?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(TaskGroups {
             space: Some(identity),
@@ -221,14 +217,16 @@ async fn task_list_prompt(
     (state, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
     authorized: &AuthorizedSpace,
-    now: DateTime<Utc>,
+    (group, now): (Option<TaskGroup>, i64),
 ) -> Result<Option<TaskListPrompt>, TaskError> {
-    if caller.is_agent()
+    if group.is_some()
+        || caller.is_agent()
         || authorized.role == SpaceRole::Viewer
         || authorized.space.state == "archived"
     {
         return Ok(None);
     }
+    let now = stored_time(now)?.with_timezone(&Utc);
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let reader_id = require_stored_id(&caller.person_id)?;
     let tx = handle.transaction();

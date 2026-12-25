@@ -22,7 +22,7 @@ use lorebay_core::{
     TaskListPromptAgent, TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult,
     TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState,
     TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome,
-    TaskVerdictPerson, TaskWrite, TombstoneDeliverableRole, VerifiedActorKind,
+    TaskVerdictPerson, TaskWrite, TenantError, TombstoneDeliverableRole, VerifiedActorKind,
     VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
     VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
     claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
@@ -999,7 +999,8 @@ pub(crate) struct SpaceTaskSummaryResponse {
 }
 
 /// The sole eligible connected writing agent named by a copy prompt.
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskListPromptAgentResponse {
     id: String,
     name: String,
@@ -2577,7 +2578,11 @@ pub(crate) async fn list<S: WebApiState>(
         query.try_into()?,
     )
     .await?;
-    fill_connect_prompt(&state, &caller, &path.space, &mut page.prompt).await?;
+    let space = page
+        .space
+        .as_ref()
+        .map_or(path.space.as_str(), |space| space.id.as_str());
+    fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
     Ok(Json(page.try_into()?))
 }
 
@@ -2630,7 +2635,8 @@ async fn fill_connect_prompt<S: WebApiState>(
             | AgentMembershipError::Space(
                 SpaceAccessError::Database(_)
                 | SpaceAccessError::Internal(_)
-                | SpaceAccessError::StalePlan,
+                | SpaceAccessError::StalePlan
+                | SpaceAccessError::Tenant(TenantError::Database(_) | TenantError::Internal(_)),
             )),
         ) => Err(error.into()),
         Err(_) => Ok(()),
