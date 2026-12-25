@@ -297,6 +297,7 @@ async fn render_preview_reads_no_preview_when_source_passes_renderer_limit() {
     let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
     assert_eq!(body["state"], "failed");
     assert_eq!(body["reason"], "no_preview");
+    assert_eq!(body["detail"], "too large to preview");
     assert!(renderer.calls.try_recv().is_err(), "a second try");
     server.stop().await;
 }

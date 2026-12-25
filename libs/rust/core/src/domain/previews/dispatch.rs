@@ -329,7 +329,7 @@ impl Attempt {
             AttemptFailure::Locked => (false, Reason::PasswordProtected),
             AttemptFailure::OverBound => (true, Reason::Failed),
             AttemptFailure::Refused => return Ok(()),
-            AttemptFailure::SourceTooLarge => (true, Reason::NoPreview),
+            AttemptFailure::SourceTooLarge => (true, Reason::SourceTooLarge),
             AttemptFailure::Unreached(_) => return self.hand_back(DOWN_WAIT).await,
         };
         let failing = Failing::Attempt {
