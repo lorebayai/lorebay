@@ -22,8 +22,7 @@ pub struct Config {
 }
 
 /// The `history.advanced` keys notifications reads, as written.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct NotificationHistoryConfig {
     /// How long an email's record is kept, `30d` or more; `90d` by default.

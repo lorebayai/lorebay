@@ -1,14 +1,12 @@
 use std::time::Duration;
 
 use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group, LONGEST_KEPT};
-use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
 use super::Settings;
 
 /// The `history` keys Core reads, as written.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct HistoryConfig {
     /// How far back events, the Inbox and activity go, `1d` or more; `90d` by default.
