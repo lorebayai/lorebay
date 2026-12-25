@@ -1,4 +1,4 @@
-use lorebay_types::{SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -63,24 +63,7 @@ pub async fn list_knowledge(
     filters: KnowledgeFilters,
 ) -> Result<Page<KnowledgeListItem>, KnowledgeError> {
     options.validate()?;
-    let scope = serde_json::to_string(&(
-        space,
-        &filters.prefix,
-        filters.keyword.as_ref().map(TaskKeyword::as_str),
-    ))
-    .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("knowledge:{}", sha256_hex(&scope)), 1, caller);
-    let after = match decode_keyset(
-        &binding,
-        options.cursor.as_deref(),
-        KnowledgeError::InvalidCursor,
-    )? {
-        Some(position) => match position.sort_key {
-            SortKey::Text(after) if !after.is_empty() => Some(after),
-            _ => return Err(KnowledgeError::InvalidCursor),
-        },
-        None => None,
-    };
+    let (binding, after) = decode_knowledge_cursor(caller, space, &options, &filters)?;
     state
         .run_read(
             caller,
@@ -127,6 +110,33 @@ pub async fn list_knowledge(
             },
         )
         .await
+}
+
+fn decode_knowledge_cursor(
+    caller: &Caller,
+    space: &str,
+    options: &PageOptions,
+    filters: &KnowledgeFilters,
+) -> Result<(CursorBinding, Option<String>), KnowledgeError> {
+    let scope = serde_json::to_string(&(
+        space,
+        &filters.prefix,
+        filters.keyword.as_ref().map(TaskKeyword::as_str),
+    ))
+    .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("knowledge:{}", sha256_hex(&scope)), 1, caller);
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        KnowledgeError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(after) if !after.is_empty() => Some(after),
+            _ => return Err(KnowledgeError::InvalidCursor),
+        },
+        None => None,
+    };
+    Ok((binding, after))
 }
 
 fn listed_item(

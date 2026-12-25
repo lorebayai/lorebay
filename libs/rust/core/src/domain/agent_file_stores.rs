@@ -368,8 +368,7 @@ pub async fn read_started_agent_file(
                             handle.transaction(),
                             state.settings(),
                             caller,
-                            parent,
-                            &row,
+                            (parent, &row),
                             (encode_task_id(task.random_id), task.title),
                         )
                         .await?,
@@ -545,8 +544,7 @@ pub async fn complete_agent_file(
             write.transaction(),
             write.state().settings(),
             caller,
-            parent,
-            &row,
+            (parent, &row),
             (encode_task_id(task.random_id), task.title),
         )
         .await;
@@ -566,6 +564,16 @@ pub async fn complete_agent_file(
         persist_completed_file(write.transaction(), parent, row, time, content).await?;
     let task_id = encode_task_id(task.random_id);
     let title = record_file_work(write, task, time).await?;
+    finish_completed_file(write, caller, (parent, &row), (id, size), (task_id, title)).await
+}
+
+async fn finish_completed_file(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, row): (file::Model, &version::Model),
+    (id, size): (Uuid, u64),
+    task: (String, String),
+) -> Result<AgentFileCompleted, AgentFileError> {
     write
         .settle_store(id, Some(size), StorageOrigin::Inline)
         .await?;
@@ -574,9 +582,8 @@ pub async fn complete_agent_file(
         write.transaction(),
         write.state().settings(),
         caller,
-        parent,
-        &row,
-        (task_id, title),
+        (parent, row),
+        task,
     )
     .await
 }

@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use chrono::{DateTime, FixedOffset};
 use uuid::Uuid;
+
+type CoveredMap = HashMap<lorebay_storage::Scope, (&'static str, DateTime<FixedOffset>)>;
 
 use super::{
     ChapterRecords, Content, OutlineExtras, OutlineOrder, OutlineRead, Target, TaskError,
@@ -127,8 +130,7 @@ impl OutlineRead<'_> {
                     file,
                     None,
                     self.task.number,
-                    &agents,
-                    &people,
+                    (&agents, &people),
                     self.state.settings(),
                 )
                 .map_err(anyhow::Error::from)?;
@@ -137,37 +139,52 @@ impl OutlineRead<'_> {
                 continue;
             }
             for version in by_file.remove(&file.id).into_iter().flatten() {
-                let Some(at) = version.completed_at.map(wire_time) else {
-                    continue;
-                };
-                let on_shelf = records.shelves() && file.latest_version == version.version_number;
-                if (!on_shelf && !records.contains(at))
-                    || FileVisibility::tombstone_at(&file, Some(version), &covered).is_some()
-                {
-                    continue;
-                }
-                let mut summary = file_summary(
-                    file.clone(),
-                    Some(version),
-                    self.task.number,
-                    &agents,
-                    &people,
-                    self.state.settings(),
-                )
-                .map_err(anyhow::Error::from)?;
-                summary.file.text = None;
-                turned_down.mark(file.id, &mut summary.file);
-                if on_shelf {
-                    header.files.push(summary.clone());
-                }
-                records.push(
-                    OutlineOrder::File,
-                    at,
-                    version.id,
-                    Content::File(Box::new(summary)),
-                );
+                self.push_file_version(
+                    (records, header),
+                    (&file, version),
+                    (&covered, &turned_down),
+                    (&agents, &people),
+                )?;
             }
         }
+        Ok(())
+    }
+
+    fn push_file_version(
+        &self,
+        (records, header): (&mut ChapterRecords<'_>, &mut TaskOutlineHeader),
+        (file, version): (&file::Model, &version::Model),
+        (covered, turned_down): (&CoveredMap, &TurnedDown),
+        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    ) -> Result<(), TaskError> {
+        let Some(at) = version.completed_at.map(wire_time) else {
+            return Ok(());
+        };
+        let on_shelf = records.shelves() && file.latest_version == version.version_number;
+        if (!on_shelf && !records.contains(at))
+            || FileVisibility::tombstone_at(file, Some(version), covered).is_some()
+        {
+            return Ok(());
+        }
+        let mut summary = file_summary(
+            file.clone(),
+            Some(version),
+            self.task.number,
+            (agents, people),
+            self.state.settings(),
+        )
+        .map_err(anyhow::Error::from)?;
+        summary.file.text = None;
+        turned_down.mark(file.id, &mut summary.file);
+        if on_shelf {
+            header.files.push(summary.clone());
+        }
+        records.push(
+            OutlineOrder::File,
+            at,
+            version.id,
+            Content::File(Box::new(summary)),
+        );
         Ok(())
     }
 }

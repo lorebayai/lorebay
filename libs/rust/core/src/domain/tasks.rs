@@ -1,7 +1,7 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
@@ -1881,11 +1881,7 @@ async fn create_new_task(
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
     let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
-    let number = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
-        .await?;
+    let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
     let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
     let now = write.now_millis()?;
@@ -1897,11 +1893,7 @@ async fn create_new_task(
     )?;
     model.brief = Set(brief);
     if matches!(creation, TaskCreation::Started(_)) {
-        model.claim_lease_started_at = Set(Some(stored_time(now)?));
-        model.claim_lapses_at = Set(Some(stored_time(
-            now + i64::try_from(write.task_settings().claim_lease.as_millis())
-                .map_err(anyhow::Error::from)?,
-        )?));
+        apply_started_lease(&mut model, now, write.task_settings().claim_lease)?;
     }
     let task = TaskRepository::builder()
         .connection(write.transaction())
@@ -1921,6 +1913,29 @@ async fn create_new_task(
     );
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+async fn take_task_number(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+) -> Result<i64, TaskError> {
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
+        .await?)
+}
+
+fn apply_started_lease(
+    model: &mut task::ActiveModel,
+    now: i64,
+    lease: Duration,
+) -> Result<(), TaskError> {
+    model.claim_lease_started_at = Set(Some(stored_time(now)?));
+    model.claim_lapses_at = Set(Some(stored_time(
+        now + i64::try_from(lease.as_millis()).map_err(anyhow::Error::from)?,
+    )?));
+    Ok(())
 }
 
 fn clean_text(

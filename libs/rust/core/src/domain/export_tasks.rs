@@ -340,16 +340,7 @@ impl TaskResults {
             last_accepted,
         };
         let result_ids = rows.iter().map(|row| row.id).collect();
-        let deliverable_scopes = rows
-            .iter()
-            .filter_map(|row| self.deliverables.remove(&row.id))
-            .flatten()
-            .flat_map(|(file, version)| {
-                [(ScopeKind::File, file)]
-                    .into_iter()
-                    .chain(version.map(|id| (ScopeKind::Version, id)))
-            })
-            .collect();
+        let deliverable_scopes = self.take_deliverable_scopes(&rows);
         let results = self.project_versions(&row, rows, &version_context)?;
         Ok(ExportTask {
             db_id: row.id,
@@ -360,6 +351,18 @@ impl TaskResults {
             checkpoints,
             results,
         })
+    }
+
+    fn take_deliverable_scopes(&mut self, rows: &[result::Model]) -> Vec<(ScopeKind, Uuid)> {
+        rows.iter()
+            .filter_map(|row| self.deliverables.remove(&row.id))
+            .flatten()
+            .flat_map(|(file, version)| {
+                [(ScopeKind::File, file)]
+                    .into_iter()
+                    .chain(version.map(|id| (ScopeKind::Version, id)))
+            })
+            .collect()
     }
 
     fn project_versions(

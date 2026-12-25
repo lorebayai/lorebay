@@ -27,6 +27,7 @@ use crate::domain::live::readable_live_tasks;
 use crate::domain::people::people_names;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::live_database_now;
+use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::task_leases::{
     TaskFlag, TaskFlagKind, cancel_target, finish_canceled_task, flags_by_task,
@@ -1392,11 +1393,7 @@ fn build_one_item(
     Ok(GoalPlanItem {
         task_id: encode_task_id(task.random_id),
         key,
-        short_link: crate::domain::short_links::short_link(
-            settings,
-            crate::domain::short_links::LinkKind::Task,
-            &task.link_token,
-        ),
+        short_link: short_link(settings, LinkKind::Task, &task.link_token),
         title: task.title.clone(),
         brief: task.brief.clone().or_else(|| item.brief.clone()),
         milestone: item.milestone_number.map(|n| format!("M{n}")),
@@ -1521,11 +1518,7 @@ fn task_ref(task: &space_task::Model, settings: &crate::LibrarySettings) -> Goal
     GoalPlanTaskRef {
         task_id: encode_task_id(task.random_id),
         key: format_key(KeyKind::Task, task.number),
-        short_link: crate::domain::short_links::short_link(
-            settings,
-            crate::domain::short_links::LinkKind::Task,
-            &task.link_token,
-        ),
+        short_link: short_link(settings, LinkKind::Task, &task.link_token),
         title: task.title.clone(),
     }
 }

@@ -145,7 +145,54 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
-        Some("f") => Ok(AgentFileRepository::builder()
+        Some(kind) => find_record_link(connection, kind, token).await,
+        None => Ok(None),
+    }
+}
+
+async fn find_record_link<C: ConnectionTrait>(
+    connection: &C,
+    kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    match kind {
+        "g" => Ok(GoalRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|goal| FoundLink::Goal {
+                tenant_id: goal.tenant_id.to_string(),
+                goal_id: goal.id.to_string(),
+            })),
+        "r" => Ok(PersonRequestRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|request| FoundLink::Request {
+                tenant_id: request.tenant_id.to_string(),
+                request_id: request.id.to_string(),
+            })),
+        "s" => Ok(SpaceRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|space| FoundLink::Space {
+                tenant_id: space.tenant_id.to_string(),
+            })),
+        _ => find_item_link(connection, kind, token).await,
+    }
+}
+
+async fn find_item_link<C: ConnectionTrait>(
+    connection: &C,
+    kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    match kind {
+        "f" => Ok(AgentFileRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
@@ -155,16 +202,7 @@ pub async fn find_link<C: ConnectionTrait>(
                 space_id: file.space_id.to_string(),
                 id: file.id.to_string(),
             })),
-        Some("g") => Ok(GoalRepository::builder()
-            .connection(connection)
-            .build()
-            .by_link_token(token)
-            .await?
-            .map(|goal| FoundLink::Goal {
-                tenant_id: goal.tenant_id.to_string(),
-                goal_id: goal.id.to_string(),
-            })),
-        Some("k") => Ok(KnowledgeRepository::builder()
+        "k" => Ok(KnowledgeRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
@@ -174,24 +212,7 @@ pub async fn find_link<C: ConnectionTrait>(
                 space_id: entry.space_id.to_string(),
                 id: entry.id.to_string(),
             })),
-        Some("r") => Ok(PersonRequestRepository::builder()
-            .connection(connection)
-            .build()
-            .by_link_token(token)
-            .await?
-            .map(|request| FoundLink::Request {
-                tenant_id: request.tenant_id.to_string(),
-                request_id: request.id.to_string(),
-            })),
-        Some("s") => Ok(SpaceRepository::builder()
-            .connection(connection)
-            .build()
-            .by_link_token(token)
-            .await?
-            .map(|space| FoundLink::Space {
-                tenant_id: space.tenant_id.to_string(),
-            })),
-        Some("t") => Ok(TaskRepository::builder()
+        "t" => Ok(TaskRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
@@ -563,20 +584,20 @@ pub async fn resolve_short_link(
         .await?;
     let web = &state.settings().web_base;
     match &found {
-        Some(FoundLink::File { tenant_id, .. })
+        Some(item @ FoundLink::File { tenant_id, .. })
             if expected_kind == "f" && tenant_id == &caller.tenant_id =>
         {
-            read_item_link(state, caller, found.as_ref().unwrap(), token, version).await
+            read_item_link(state, caller, item, token, version).await
         }
         Some(FoundLink::Goal { tenant_id, goal_id })
             if expected_kind == "g" && tenant_id == &caller.tenant_id =>
         {
             resolve_goal_short_link(state, caller, goal_id, version).await
         }
-        Some(FoundLink::Knowledge { tenant_id, .. })
+        Some(item @ FoundLink::Knowledge { tenant_id, .. })
             if expected_kind == "k" && tenant_id == &caller.tenant_id =>
         {
-            read_item_link(state, caller, found.as_ref().unwrap(), token, version).await
+            read_item_link(state, caller, item, token, version).await
         }
         Some(FoundLink::Space { tenant_id })
             if expected_kind == "s" && tenant_id == &caller.tenant_id =>
@@ -595,10 +616,10 @@ pub async fn resolve_short_link(
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             Ok(request_link_json(web, token, link))
         }
-        Some(FoundLink::Task { tenant_id, .. })
+        Some(item @ FoundLink::Task { tenant_id, .. })
             if expected_kind == "t" && tenant_id == &caller.tenant_id =>
         {
-            read_item_link(state, caller, found.as_ref().unwrap(), token, version).await
+            read_item_link(state, caller, item, token, version).await
         }
         _ => Err(LinkReadError::NotFound),
     }

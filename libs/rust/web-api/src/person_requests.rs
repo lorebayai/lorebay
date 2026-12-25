@@ -9,11 +9,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
-    Caller, LibrarySettings, LibraryState, RequestDecision, RequestHold, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, list_agent_waiting_requests, read_request_step_up,
-    record_step_up_opener, write_once,
+    ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
+    ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
+    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestStepUp, RequestWords,
+    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -944,19 +944,23 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
     }
 }
 
+fn agent_join_response(join: AgentAdmission) -> AgentJoinResponse {
+    AgentJoinResponse {
+        agent_id: join.agent_id,
+        space_id: join.space_id,
+        state: join.state,
+        request: join.request,
+        waiting_on: join.waiting_on,
+    }
+}
+
 impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
-            agent_join: item.agent_join.map(|join| AgentJoinResponse {
-                agent_id: join.agent_id,
-                space_id: join.space_id,
-                state: join.state,
-                request: join.request,
-                waiting_on: join.waiting_on,
-            }),
+            agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
             already_holds: item.already_holds,

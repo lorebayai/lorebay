@@ -414,7 +414,12 @@ fn task_checks(table: &mut TableCreateStatement) {
         .check((
             "space_task_link_token_check",
             length(SpaceTask::LinkToken).eq(8),
-        ))
+        ));
+    task_checkpoint_checks(table);
+}
+
+fn task_checkpoint_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_task_latest_checkpoint_headline_check",
             Expr::col(SpaceTask::LatestCheckpointHeadline)

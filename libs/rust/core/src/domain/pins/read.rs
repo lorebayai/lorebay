@@ -503,15 +503,17 @@ async fn file_targets(
         .collect())
 }
 
+type PinTargetMaps<'a> = (
+    &'a HashMap<Uuid, entry::Model>,
+    &'a HashMap<Uuid, FileTarget>,
+    &'a HashMap<Uuid, task::Model>,
+);
+
 fn render_target(
     kind: PinTargetKind,
     id: Uuid,
     settings: &crate::LibrarySettings,
-    (entries, files, tasks): (
-        &HashMap<Uuid, entry::Model>,
-        &HashMap<Uuid, FileTarget>,
-        &HashMap<Uuid, task::Model>,
-    ),
+    (entries, files, tasks): PinTargetMaps<'_>,
 ) -> Result<PinTarget, PinError> {
     use crate::domain::short_links::{LinkKind, short_link};
     let missing = || anyhow::anyhow!("Missing pin target");

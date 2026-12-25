@@ -225,10 +225,8 @@ pub async fn list_task_files(
             async |handle| {
                 list_task_file_page(
                     handle,
-                    state.settings(),
-                    caller,
-                    space,
-                    task_id,
+                    (state.settings(), caller),
+                    (space, task_id),
                     TaskFileRead {
                         options: &options,
                         after,
@@ -343,8 +341,7 @@ pub(super) async fn file_detail(
         file,
         version,
         task.number,
-        &names,
-        &people,
+        (&names, &people),
         state.settings(),
     )?;
     turned_down.mark(id, &mut summary.file);
@@ -503,8 +500,7 @@ pub(super) fn file_summary(
     file: space_agent_file::Model,
     stored: Option<&space_agent_file_version::Model>,
     task_number: i64,
-    names: &HashMap<Uuid, String>,
-    people: &HashMap<String, String>,
+    (names, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
     settings: &crate::LibrarySettings,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     let task_key = format_key(KeyKind::Task, task_number);
@@ -568,10 +564,8 @@ fn task_file_after(
 
 async fn list_task_file_page(
     handle: OperationHandle<'_>,
-    settings: &crate::LibrarySettings,
-    caller: &Caller,
-    space: &str,
-    task_id: &str,
+    (settings, caller): (&crate::LibrarySettings, &Caller),
+    (space, task_id): (&str, &str),
     read: TaskFileRead<'_>,
 ) -> Result<Page<SpaceFileSummary>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
@@ -612,7 +606,7 @@ async fn list_task_file_page(
         .map(|file| {
             let id = file.id;
             let version = versions.version(id);
-            file_summary(file, version, task.number, &names, &people, settings).map(
+            file_summary(file, version, task.number, (&names, &people), settings).map(
                 |mut summary| {
                     summary.space = Some(identity.clone());
                     turned_down.mark(id, &mut summary.file);
@@ -728,8 +722,7 @@ fn task_file_group(
                 file.clone(),
                 versions.version(file.id),
                 task.number,
-                names,
-                people,
+                (names, people),
                 settings,
             )?;
             summary.space = Some(identity.clone());

@@ -489,19 +489,7 @@ pub(super) async fn named_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     let space = super::space_identity(handle.transaction(), &entry.space_id.to_string()).await?;
-    let rule_notice = if version.rule
-        && matches!(kind, KnowledgeVersionKind::Content)
-        && entry.rule
-        && entry.deleted_at.is_none()
-        && entry.latest_version == Some(version.version)
-    {
-        Some(format!(
-            "Agents read this in full at the start of every session in {}.",
-            space.name
-        ))
-    } else {
-        None
-    };
+    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
     let audience = read_audience(state, handle, caller).await?;
     let mut sources = vec![ProvenanceSource::from(&version)];
     if entry.deleted_at.is_some() && entry.latest_version != Some(version.version) {
@@ -549,6 +537,20 @@ pub(super) async fn named_entry(
         provenance,
         removed,
     })
+}
+
+fn rule_notice_for(
+    space_name: &str,
+    entry: &entry::Model,
+    version: &version::Model,
+    kind: KnowledgeVersionKind,
+) -> Option<String> {
+    (version.rule
+        && matches!(kind, KnowledgeVersionKind::Content)
+        && entry.rule
+        && entry.deleted_at.is_none()
+        && entry.latest_version == Some(version.version))
+    .then(|| format!("Agents read this in full at the start of every session in {space_name}."))
 }
 
 fn removal_from_provenance(provenance: &KnowledgeProvenance) -> Option<KnowledgeRemoval> {

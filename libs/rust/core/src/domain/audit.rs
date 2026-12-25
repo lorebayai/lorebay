@@ -76,7 +76,7 @@ pub struct AuditTargetName {
     pub public_id: Option<String>,
     pub key: Option<String>,
     pub name: Option<String>,
-    /// A request's short-link token; `None` for other targets.
+    /// A request, task, entry, or file's short-link token; `None` for other targets.
     #[builder(default = None)]
     pub token: Option<String>,
 }
@@ -522,7 +522,7 @@ async fn read_knowledge_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(
+    type KnowledgeParentRow = (
         Uuid,
         Uuid,
         String,
@@ -530,7 +530,8 @@ async fn read_knowledge_names(
         i64,
         Option<chrono::DateTime<chrono::FixedOffset>>,
         String,
-    )> = space_knowledge::Entity::find()
+    );
+    let rows: Vec<KnowledgeParentRow> = space_knowledge::Entity::find()
         .select_only()
         .columns([
             space_knowledge::Column::Id,

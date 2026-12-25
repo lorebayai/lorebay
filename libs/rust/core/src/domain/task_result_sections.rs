@@ -1013,7 +1013,7 @@ fn file_deliverable(
     agents: &HashMap<Uuid, String>,
     (people, settings): (&HashMap<String, String>, &crate::LibrarySettings),
 ) -> Result<SpaceFileSummary, TaskError> {
-    file_summary(file, version, number, agents, people, settings).map_err(deliverable_file_error)
+    file_summary(file, version, number, (agents, people), settings).map_err(deliverable_file_error)
 }
 
 async fn snapshot_tombstones<'a>(

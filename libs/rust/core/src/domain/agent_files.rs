@@ -698,8 +698,7 @@ pub(super) async fn completed(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
     caller: &Caller,
-    file: agent_file::Model,
-    stored: &version::Model,
+    (file, stored): (agent_file::Model, &version::Model),
     (task_id, task_title): (String, String),
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let names = agent_names_for_caller(transaction, &[file.space_id], caller).await?;
@@ -716,13 +715,12 @@ pub(super) async fn replayed(
     transaction: &DatabaseTransaction,
     settings: &LibrarySettings,
     caller: &Caller,
-    file: agent_file::Model,
-    stored: &version::Model,
+    (file, stored): (agent_file::Model, &version::Model),
     task: (String, String),
 ) -> Result<AgentFileCompleted, AgentFileError> {
     let turned_down = TurnedDown::load(transaction, from_ref(&file)).await?;
     let id = file.id;
-    let mut answer = completed(transaction, settings, caller, file, stored, task).await?;
+    let mut answer = completed(transaction, settings, caller, (file, stored), task).await?;
     turned_down.mark(id, &mut answer.agent_file);
     Ok(answer)
 }

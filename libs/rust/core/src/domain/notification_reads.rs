@@ -219,7 +219,6 @@ pub async fn read_inbox_record(
     target: &InboxRecordRef,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
-        "file" => read_inbox_file(connection, settings, scope, target).await,
         "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
         "task" => read_inbox_task(connection, settings, scope, target).await,
         _ => Ok(target.key.clone().map(key_only_fact)),
@@ -698,75 +697,6 @@ async fn retained_space_slugs(
     Ok(slugs)
 }
 
-async fn read_inbox_file(
-    c: &impl ConnectionTrait,
-    settings: &crate::LibrarySettings,
-    scope: &InboxScope,
-    target: &InboxRecordRef,
-) -> Result<Option<InboxRecordFact>, DbErr> {
-    use crate::entity::space_agent_file as sf;
-    type FileRow = (
-        Uuid,
-        Uuid,
-        i64,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<DateTime<FixedOffset>>,
-        String,
-    );
-    let row: Option<FileRow> = sf::Entity::find_by_id(target.id)
-        .select_only()
-        .columns([
-            sf::Column::TenantId,
-            sf::Column::SpaceId,
-            sf::Column::Number,
-            sf::Column::FileName,
-            sf::Column::LinkTitle,
-            sf::Column::LinkAddress,
-            sf::Column::CompletedAt,
-            sf::Column::LinkToken,
-        ])
-        .into_tuple()
-        .one(c)
-        .await?;
-    let Some((tenant_id, space_id, number, file_name, link_title, link_address, done, token)) = row
-    else {
-        return missing_record_fact(c, "file", target).await;
-    };
-    let Some(space) = visible_space(scope, tenant_id, space_id) else {
-        return Ok(target.key.clone().map(key_only_fact));
-    };
-    let key = format_key(KeyKind::File, number);
-    if let Some(cause) = record_tombstone_cause(c, target.id).await? {
-        return Ok(Some(if cause == Erasure {
-            erased_fact("file", key)
-        } else {
-            removed_fact("file", key, "Removed".into())
-        }));
-    }
-    let link = done
-        .is_some()
-        .then(|| {
-            super::short_links::short_link(settings, super::short_links::LinkKind::File, &token)
-        })
-        .flatten();
-    Ok(Some(InboxRecordFact {
-        short_link: link,
-        id: Some(target.id.to_string()),
-        kind: Some("file".into()),
-        read_command: Some(read_command(
-            "file",
-            &key,
-            &scope.namespace.slug,
-            &space.slug,
-        )),
-        state: None,
-        title: file_name.or(link_title).or(link_address),
-        key,
-    }))
-}
-
 async fn read_inbox_task(
     c: &impl ConnectionTrait,
     settings: &crate::LibrarySettings,
@@ -869,24 +799,45 @@ async fn read_inbox_knowledge(
         let title = removed_knowledge_title(c, tenant_id, target.id, deleted_at).await?;
         return Ok(Some(removed_fact("knowledge", key, title)));
     }
-    Ok(Some(InboxRecordFact {
+    Ok(Some(live_knowledge_fact(
+        settings,
+        scope,
+        &space.slug,
+        (target.id, key, path, display_name, latest, token),
+    )))
+}
+
+fn live_knowledge_fact(
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    space_slug: &str,
+    (id, key, path, display_name, latest, token): (
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        Option<i64>,
+        String,
+    ),
+) -> InboxRecordFact {
+    InboxRecordFact {
         short_link: super::short_links::short_link(
             settings,
             super::short_links::LinkKind::Knowledge,
             &token,
         ),
-        id: Some(target.id.to_string()),
+        id: Some(id.to_string()),
         kind: Some("knowledge".into()),
         read_command: Some(read_command(
             "knowledge",
             &key,
             &scope.namespace.slug,
-            &space.slug,
+            space_slug,
         )),
         state: Some(inbox_knowledge_state(latest)),
         title: Some(display_name_or_derived(&path, display_name.as_deref())),
         key,
-    }))
+    }
 }
 
 async fn missing_record_fact(
