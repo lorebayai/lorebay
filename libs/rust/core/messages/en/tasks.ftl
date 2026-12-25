@@ -89,8 +89,8 @@ request-already-decided-result-former = Nothing new was recorded. { $task }'s re
 } by a former member.
 request-relay-not-allowed-accept = { $task }'s v{ $version } isn't accepted yet. { $agent } made it, so { $person } accepts it or through another of their agents.
 request-relay-not-allowed-accept-at = { $task }'s v{ $version } isn't accepted yet. { $agent } made it, so { $person } accepts it at { $link } or through another of their agents.
-request-version-changed-agent = Nothing new was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }. { $person } reviews v{ $latest }.
-request-version-changed-agent-at = Nothing new was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }. { $person } reviews v{ $latest } at { $link }.
+request-version-changed-agent = Nothing was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }. { $person } reviews v{ $latest }.
+request-version-changed-agent-at = Nothing was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }. { $person } reviews v{ $latest } at { $link }.
 task-goal-not-in-force = No task was { $action ->
     [planned] planned
    *[started] started
