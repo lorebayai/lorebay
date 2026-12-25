@@ -26,7 +26,6 @@ const unconverted = [
   //
   "src/product/requests/**",
   //
-  "src/product/files/**",
   //
   "src/product/spaces/**",
   //

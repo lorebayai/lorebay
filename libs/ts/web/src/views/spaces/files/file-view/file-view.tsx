@@ -111,7 +111,7 @@ import type {
 } from "./file-record";
 import css from "./file-view.module.css";
 
-import { fileRoutes, fileSource, tombstoneWords } from "./file-record";
+import { fileRoutes, fileSource, tombstoneText } from "./file-record";
 import { workState } from "./work-state";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 
@@ -191,12 +191,20 @@ function repeatsFileAction(kind: FileAction["kind"] | undefined) {
   return kind === "correct" || kind === "restore";
 }
 
-const verdictWords = {
-  "to review": "To review",
-  delivered: "Delivered",
-  returned: "Returned",
-  accepted: "Accepted",
-  declined: "Declined",
+const verdictKeys = {
+  "to review": "web.files.fileView.verdictToReview",
+  delivered: "web.files.fileView.verdictDelivered",
+  returned: "web.files.fileView.verdictReturned",
+  accepted: "web.files.fileView.verdictAccepted",
+  declined: "web.files.fileView.verdictDeclined",
+} as const;
+
+const verdictLowerKeys = {
+  "to review": "web.files.fileView.verdictLowerToReview",
+  delivered: "web.files.fileView.verdictLowerDelivered",
+  returned: "web.files.fileView.verdictLowerReturned",
+  accepted: "web.files.fileView.verdictLowerAccepted",
+  declined: "web.files.fileView.verdictLowerDeclined",
 } as const;
 
 function backingChecks(file: FileViewRecord, copy?: FileCopy) {
@@ -335,6 +343,7 @@ function Confirmation({
   outcome?: FileActionResult;
   presence: ConfirmationPresence;
 }) {
+  const t = useTranslations();
   const input = useId();
   const [words, setWords] = useState("");
   const size = phone ? "touch" : "lg";
@@ -345,7 +354,11 @@ function Confirmation({
       <Modal
         phone={phone}
         scrollBody
-        title={correcting ? "Correct description" : "Live view chapter"}
+        title={
+          correcting
+            ? t("web.files.fileView.correctTitle")
+            : t("web.files.fileView.chapterTitle")
+        }
         onClose={onClose}
         action={
           dialog.kind === "chapter" && file.task && taskHref ? (
@@ -361,12 +374,12 @@ function Confirmation({
                 />
               }
             >
-              Open {file.task.title}
+              {t("web.files.fileView.openTask", { title: file.task.title })}
             </Button>
           ) : correcting ? (
             <>
               <Button size={size} onClick={onClose}>
-                Cancel
+                {t("web.files.fileView.cancel")}
               </Button>
               <Button
                 size={size}
@@ -375,12 +388,12 @@ function Confirmation({
                 type="submit"
                 form={input + "-form"}
               >
-                Save description
+                {t("web.files.fileView.saveDescription")}
               </Button>
             </>
           ) : (
             <Button size={size} onClick={onClose}>
-              Done
+              {t("web.files.fileView.done")}
             </Button>
           )
         }
@@ -394,7 +407,7 @@ function Confirmation({
             }}
           >
             <label htmlFor={input}>
-              What should the description say?
+              {t("web.files.fileView.descriptionPrompt")}
               <Textarea
                 id={input}
                 value={words}
@@ -437,11 +450,11 @@ function Confirmation({
         presentation={phone ? "sheet" : "dialog"}
         tone="danger"
         variant="required-reason"
-        title={`Delete file v${String(version)}?`}
-        description="This permanently deletes this version’s contents. Any findings that link to it stay."
-        confirmLabel="Delete version"
-        cancelLabel="Keep version"
-        blockedLabel="Add a reason to delete"
+        title={t("web.files.fileView.deleteTitle", { version })}
+        description={t("web.files.fileView.deleteDescription")}
+        confirmLabel={t("web.files.fileView.deleteConfirm")}
+        cancelLabel={t("web.files.fileView.deleteCancel")}
+        blockedLabel={t("web.files.fileView.deleteBlocked")}
         reasonFilled={Boolean(words.trim())}
         confirmDisabled={pending}
         reason={
@@ -452,7 +465,7 @@ function Confirmation({
             }}
           >
             <label htmlFor={input}>
-              Reason
+              {t("web.files.fileView.reasonLabel")}
               <Textarea
                 id={input}
                 rows={1}
@@ -479,7 +492,11 @@ function Confirmation({
           <ul className={css.deleteFacts}>
             {versionRecord?.result && file.task && (
               <li>
-                Result {versionRecord.result} of <bdi>{file.task.title}</bdi>
+                {t.rich("web.files.fileView.resultOf", {
+                  result: versionRecord.result,
+                  title: file.task.title,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </li>
             )}
             {backingChecks(file, versionRecord)?.map(({ id, title }) => (
@@ -489,7 +506,10 @@ function Confirmation({
               ?.filter((pin) => pin.version === version)
               .map((pin) => (
                 <li key={pin.place}>
-                  Removes the pin from {pin.place} · pinned by {pin.by}
+                  {t("web.files.fileView.removesPin", {
+                    place: pin.place,
+                    by: pin.by,
+                  })}
                 </li>
               ))}
           </ul>
@@ -511,33 +531,40 @@ function Confirmation({
       presentation={phone ? "sheet" : "dialog"}
       title={
         removing
-          ? "Remove this attachment?"
+          ? t("web.files.fileView.removeTitle")
           : restoring
-            ? `Restore file v${String(version)}?`
-            : `Delete file v${String(version)}?`
+            ? t("web.files.fileView.restoreTitle", { version })
+            : t("web.files.fileView.deleteTitle", { version })
       }
       description={
-        removing ? (
-          `The finding stays on “${file.checks?.[0]?.title ?? "this check"}”. Its evidence link will say that the attachment was removed.`
-        ) : restoring ? (
-          "Restore a copy as the latest version. The earlier version stays in the trail."
-        ) : (
-          <>
-            <LtrValue>{file.filename}</LtrValue> · file{" "}
-            <LtrValue>v{version}</LtrValue> · <LtrValue>{copy.size}</LtrValue>
-          </>
-        )
+        removing
+          ? t("web.files.fileView.removeDescription", {
+              title:
+                file.checks?.[0]?.title ?? t("web.files.fileView.thisCheck"),
+            })
+          : restoring
+            ? t("web.files.fileView.restoreDescription")
+            : t.rich("web.files.fileView.deleteFallbackDescription", {
+                filename: file.filename,
+                version,
+                size: copy.size,
+                ltr: (chunks) => <LtrValue>{chunks}</LtrValue>,
+              })
       }
       tone={restoring ? "default" : "danger"}
       confirmLabel={
         removing
-          ? "Remove attachment"
+          ? t("web.files.fileView.removeConfirm")
           : restoring
-            ? "Restore version"
-            : "Delete version"
+            ? t("web.files.fileView.restoreConfirm")
+            : t("web.files.fileView.deleteConfirm")
       }
       cancelLabel={
-        removing ? "Keep attachment" : restoring ? "Cancel" : "Keep version"
+        removing
+          ? t("web.files.fileView.removeCancel")
+          : restoring
+            ? t("web.files.fileView.cancel")
+            : t("web.files.fileView.deleteCancel")
       }
       confirmDisabled={pending || (!removing && !restoring && !words.trim())}
       onConfirm={() => {
@@ -553,6 +580,7 @@ function Confirmation({
 }
 
 export function FileView(props: FileViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const scope = { ...props, webBase: props.webBase ?? frameBase };
   const {
@@ -598,7 +626,7 @@ export function FileView(props: FileViewProps) {
       state="unknown"
       phone={phone}
       headingLevel={headingLevel}
-      backLabel="Back to Spaces"
+      backLabel={t("web.files.fileView.backToSpaces")}
       onBack={onBack}
     />
   );
@@ -631,9 +659,9 @@ export function FileView(props: FileViewProps) {
   if (state === "error")
     return (
       <PageListState
-        title="Couldn’t load the file"
-        line="Try again in a moment."
-        action={{ label: "Try again", onClick: onRetry }}
+        title={t("web.files.fileView.errorTitle")}
+        line={t("web.files.fileView.errorLine")}
+        action={{ label: t("web.files.fileView.tryAgain"), onClick: onRetry }}
         pose="error"
       />
     );
@@ -925,13 +953,17 @@ function FileRecordView({
               file.filename.trim() !== link.host.trim()
                 ? file.filename
                 : undefined,
-              showVersions ? `File v${String(copy.number)}` : undefined,
-              copy.verdict,
-              workState(copy.state),
+              showVersions
+                ? t("web.files.fileView.fileVersion", { version: copy.number })
+                : undefined,
+              copy.verdict && t(verdictLowerKeys[copy.verdict]),
+              workState(t, copy.state),
             ]
               .filter(Boolean)
               .join(" · "),
-            backLabel: origin?.label ?? (libraryHref ? "All files" : undefined),
+            backLabel:
+              origin?.label ??
+              (libraryHref ? t("web.files.fileView.allFiles") : undefined),
             preview: previews ? copy.preview : undefined,
             onBack: origin?.onBack ?? onBack,
             role: file.role,
@@ -940,8 +972,11 @@ function FileRecordView({
               ? file.versions.map((version) => ({
                   number: version.number,
                   label: version.deleted
-                    ? tombstoneWords(version.deleted)
-                    : `File v${String(version.number)} · ${version.date}`,
+                    ? tombstoneText(t, version.deleted)
+                    : t("web.files.fileView.fileVersionDate", {
+                        version: version.number,
+                        date: version.date,
+                      }),
                   onOpen: () => {
                     change({ record: file.id, version: version.number });
                   },
@@ -964,7 +999,7 @@ function FileRecordView({
         state="unknown"
         phone={phone}
         headingLevel={headingLevel}
-        backLabel="Back to Spaces"
+        backLabel={t("web.files.fileView.backToSpaces")}
         onBack={onBack}
       />
     );
@@ -1031,7 +1066,9 @@ function FileRecordView({
       ? {
           namespaceId: commentNamespace,
           recordId: file.href,
-          recordLabel: `the file ${file.title}`,
+          recordLabel: t("web.files.fileView.commentRecordLabel", {
+            title: file.title,
+          }),
           comments: file.comments ?? [],
           viewerId: viewer,
           onRetry,
@@ -1041,9 +1078,7 @@ function FileRecordView({
             operations.commentOutcomes.get(commentThread),
           status: offline ? "offline" : (attachedComments?.status ?? "ready"),
           readOnlyReason:
-            (!opening
-              ? "This file is read-only. You can read along."
-              : undefined) ??
+            (!opening ? t("web.files.fileView.readOnlyComment") : undefined) ??
             attachedComments?.readOnlyReason ??
             blockedReason,
           onSend: canWriteComments
@@ -1090,32 +1125,44 @@ function FileRecordView({
     : undefined;
   const facts: Fact[] = [
     {
-      label: "Kind",
+      label: t("web.files.fileView.factKind"),
       value: file.kind,
       detail: file.detail && keepTogether(file.detail),
     },
     ...(copy.size
       ? [
           {
-            label: "Size",
+            label: t("web.files.fileView.factSize"),
             value: keepTogether(copy.size),
-            detail: copy.size === "Stored" ? undefined : "Stored",
+            detail:
+              copy.size === "Stored"
+                ? undefined
+                : t("web.files.fileView.stored"),
           },
         ]
       : []),
-    ...(file.role ? [{ label: "Role", value: file.role }] : []),
+    ...(file.role
+      ? [{ label: t("web.files.fileView.factRole"), value: file.role }]
+      : []),
     {
-      label: file.attached ? "Attached by" : "Made by",
+      label: file.attached
+        ? t("web.files.fileView.factAttachedBy")
+        : t("web.files.fileView.factMadeBy"),
       value: <Author actor={copy.author} />,
       detail: keepTogether(copy.date),
     },
     ...(task?.sponsor && !file.attached
-      ? [{ label: "For", value: <Person name={task.sponsor} /> }]
+      ? [
+          {
+            label: t("web.files.fileView.factFor"),
+            value: <Person name={task.sponsor} />,
+          },
+        ]
       : []),
     ...(task
       ? [
           {
-            label: "Task",
+            label: t("web.files.fileView.factTask"),
             value: asLink(taskHref, task.title),
             detail: task.key,
           },
@@ -1124,7 +1171,7 @@ function FileRecordView({
     ...(goal
       ? [
           {
-            label: "Goal",
+            label: t("web.files.fileView.factGoal"),
             value: asLink(goalHref, goal.title),
           },
         ]
@@ -1132,7 +1179,7 @@ function FileRecordView({
     ...(related
       ? [
           {
-            label: "Related",
+            label: t("web.files.fileView.factRelated"),
             value: asLink(relatedHref, related.title),
           },
         ]
@@ -1153,7 +1200,7 @@ function FileRecordView({
       state: entry.state,
       finding: [entry.words, entry.evidence].filter(Boolean).join(" — "),
       proof: proofHref
-        ? { href: proofHref, label: "See the proof" }
+        ? { href: proofHref, label: t("web.files.fileView.seeProof") }
         : undefined,
       summary: entry.when ?? "",
       badge: who ? { name: who, tint: checker?.tint } : undefined,
@@ -1170,7 +1217,7 @@ function FileRecordView({
             ? {
                 kind: "action",
                 actor: who,
-                action: "Checked",
+                action: t("web.files.fileView.checked"),
                 date: entry.when,
               }
             : undefined,
@@ -1203,10 +1250,14 @@ function FileRecordView({
         }))}
       />
       {showVersions && (
-        <section className={css.versions} aria-label="Versions">
+        <section
+          className={css.versions}
+          aria-label={t("web.files.fileView.versionsLabel")}
+        >
           <div className={css.sectionHead}>
             <h2>
-              Versions <span>{file.versions.length}</span>
+              {t("web.files.fileView.versionsLabel")}{" "}
+              <span>{file.versions.length}</span>
             </h2>
             {canCompare && previews && !comparing && versions.length >= 2 && (
               <Button
@@ -1216,8 +1267,11 @@ function FileRecordView({
                 onClick={openCompare}
               >
                 {phone
-                  ? "Compare"
-                  : `Compare v${String(versions[1]?.number)} and v${String(versions[0]?.number)}`}
+                  ? t("web.files.fileView.compare")
+                  : t("web.files.fileView.compareRange", {
+                      from: versions[1]?.number ?? "",
+                      to: versions[0]?.number ?? "",
+                    })}
               </Button>
             )}
           </div>
@@ -1229,15 +1283,35 @@ function FileRecordView({
                 href={routeHref(version.href, "file")}
                 title={
                   version.deleted
-                    ? `File v${String(version.number)} deleted`
-                    : `File v${String(version.number)}${version.result ? ` · in result ${String(version.result)}, ${version.verdict ?? ""}` : version.state ? ` · ${workState(version.state) ?? version.state}` : ""}`
+                    ? t("web.files.fileView.versionDeleted", {
+                        version: version.number,
+                      })
+                    : version.result
+                      ? version.verdict
+                        ? t("web.files.fileView.versionWithResultVerdict", {
+                            version: version.number,
+                            result: version.result,
+                            verdict: t(verdictLowerKeys[version.verdict]),
+                          })
+                        : t("web.files.fileView.versionWithResult", {
+                            version: version.number,
+                            result: version.result,
+                          })
+                      : version.state
+                        ? t("web.files.fileView.versionWithState", {
+                            version: version.number,
+                            state: workState(t, version.state) ?? version.state,
+                          })
+                        : t("web.files.fileView.fileVersion", {
+                            version: version.number,
+                          })
                 }
                 reason={
                   <span className={css.versionFacts}>
                     {version.tombstone ? (
                       <span>{version.tombstone}</span>
                     ) : version.deleted ? (
-                      <span>{tombstoneWords(version.deleted)}</span>
+                      <span>{tombstoneText(t, version.deleted)}</span>
                     ) : (
                       <>
                         <Author actor={version.author} />
@@ -1248,10 +1322,14 @@ function FileRecordView({
                           <LtrValue>{keepTogether(version.size)}</LtrValue>
                         </span>
                         {version.scanned === false && (
-                          <span>Not scanned for secrets</span>
+                          <span>{t("web.files.fileView.notScanned")}</span>
                         )}
                         {version.restoredFrom && (
-                          <span>Restored from v{version.restoredFrom}</span>
+                          <span>
+                            {t("web.files.fileView.restoredFrom", {
+                              version: version.restoredFrom,
+                            })}
+                          </span>
                         )}
                       </>
                     )}
@@ -1265,10 +1343,17 @@ function FileRecordView({
             ))}
           </RowGroup>
           {file.correctedDescription && originalDescription && (
-            <FoldRow label="Original description" variant="inline">
+            <FoldRow
+              label={t("web.files.fileView.originalDescription")}
+              variant="inline"
+            >
               <p>
-                <strong>Description by {original.name}</strong> ·{" "}
-                {originalDescription}
+                <strong>
+                  {t("web.files.fileView.descriptionBy", {
+                    name: original.name,
+                  })}
+                </strong>{" "}
+                · {originalDescription}
               </p>
             </FoldRow>
           )}
@@ -1276,20 +1361,27 @@ function FileRecordView({
       )}
       {pinned && (
         <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
-          Pinned to {pinned.place} by {pinned.by} · File v{copy.number}
+          {t("web.files.fileView.pinnedNote", {
+            place: pinned.place,
+            by: pinned.by,
+            version: copy.number,
+          })}
         </p>
       )}
       {(showVersions ||
         Boolean(checks?.length) ||
         Boolean(liveHref && file.live)) && (
-        <section className={css.evidence} aria-label="What it backs">
+        <section
+          className={css.evidence}
+          aria-label={t("web.files.fileView.whatItBacks")}
+        >
           <div className={css.sectionHead}>
-            <h2>What it backs</h2>
+            <h2>{t("web.files.fileView.whatItBacks")}</h2>
           </div>
           {checks?.length ? (
             <Evidence
               checks={checks}
-              title={goal?.title ?? "Goal checks"}
+              title={goal?.title ?? t("web.files.fileView.goalChecks")}
               fileFinding
               phone={phone}
               proofHref={(check) =>
@@ -1305,19 +1397,24 @@ function FileRecordView({
               }
             />
           ) : (
-            <p>No checks link to this file.</p>
+            <p>{t("web.files.fileView.noChecksLinked")}</p>
           )}
           {opening &&
             verifiedChecks.length > 0 &&
             !copy.restoredFrom &&
             copy.basis > 1 && (
               <FoldRow
-                label={`Verified items (${String(verifiedChecks.filter(({ state }) => state === "passed").length)} of ${String(verifiedChecks.length)} checked)`}
+                label={t("web.files.fileView.verifiedFoldLabel", {
+                  passed: verifiedChecks.filter(
+                    ({ state }) => state === "passed",
+                  ).length,
+                  total: verifiedChecks.length,
+                })}
                 variant="inline"
               >
                 <Evidence
                   checks={verifiedChecks}
-                  title={task?.title ?? "Verified items"}
+                  title={task?.title ?? t("web.files.fileView.verifiedItems")}
                   phone={phone}
                   proofHref={(check) => check.proof?.href}
                 />
@@ -1331,7 +1428,7 @@ function FileRecordView({
                 offer({ kind: "chapter" });
               }}
             >
-              Live view chapter
+              {t("web.files.fileView.chapterTitle")}
             </Link>
           )}
         </section>
@@ -1341,7 +1438,9 @@ function FileRecordView({
 
   const download = () => {
     onDownload?.(file, copy);
-    setAnnouncement(`Downloading ${file.filename}`);
+    setAnnouncement(
+      t("web.files.fileView.downloading", { filename: file.filename }),
+    );
   };
   const primary = opening && (reviewing || onDownload) && (
     <Button
@@ -1360,7 +1459,9 @@ function FileRecordView({
       }
       onClick={reviewing ? undefined : download}
     >
-      {reviewing ? "Open review" : "Download"}
+      {reviewing
+        ? t("web.files.fileView.openReview")
+        : t("web.files.fileView.download")}
     </Button>
   );
   const sourceText = (revision: FileCopy) => revision.source ?? "";
@@ -1386,8 +1487,12 @@ function FileRecordView({
   };
   const extension = file.filename.match(/\.[^.]+$/u)?.[0];
   const noPreview = previewMoment(
-    "No preview",
-    `${file.kind} (${extension ?? file.detail ?? file.filename}, ${copy.size}). No preview for this kind.`,
+    t("web.files.fileView.noPreviewTitle"),
+    t("web.files.fileView.noPreviewDescription", {
+      kind: file.kind,
+      extra: extension ?? file.detail ?? file.filename,
+      size: copy.size,
+    }),
   );
   if (commentRecord?.unavailableLink) {
     return (
@@ -1413,11 +1518,11 @@ function FileRecordView({
   if (!opening) {
     preview = previewMoment(
       file.removed
-        ? "Attachment removed"
-        : `File v${String(copy.number)} deleted`,
+        ? t("web.files.fileView.attachmentRemoved")
+        : t("web.files.fileView.versionDeleted", { version: copy.number }),
       copy.deleted
-        ? tombstoneWords(copy.deleted)
-        : "The check and its history are still available.",
+        ? tombstoneText(t, copy.deleted)
+        : t("web.files.fileView.removedDescription"),
     );
   } else if (!previews) {
     preview =
@@ -1430,14 +1535,16 @@ function FileRecordView({
             .join(" ")}
         >
           <CapabilityLine cause="unsupported">
-            This Lorebay server doesn't support file previews.
+            {t("web.files.fileView.previewsUnsupported", {
+              brand: t("brand"),
+            })}
           </CapabilityLine>
         </div>
       );
   } else if (file.preview === "preparing") {
     preview = previewMoment(
-      "Preparing preview",
-      "Download works now.",
+      t("web.files.fileView.preparingTitle"),
+      t("web.files.fileView.preparingDescription"),
       onPreviewReady && (
         <Button
           variant="secondary"
@@ -1446,7 +1553,7 @@ function FileRecordView({
             onPreviewReady(file);
           }}
         >
-          Refresh preview
+          {t("web.files.fileView.refreshPreview")}
         </Button>
       ),
       true,
@@ -1464,7 +1571,9 @@ function FileRecordView({
                 label={pictureLabel(version.picture)}
               />
             )}
-            <figcaption>File v{version.number}</figcaption>
+            <figcaption>
+              {t("web.files.fileView.fileVersion", { version: version.number })}
+            </figcaption>
           </figure>
         ))}
       </div>
@@ -1481,7 +1590,9 @@ function FileRecordView({
       <div className={css.sourcePair}>
         {[first, last].map((version) => (
           <section key={version.number}>
-            <h2>File v{version.number}</h2>
+            <h2>
+              {t("web.files.fileView.fileVersion", { version: version.number })}
+            </h2>
             <pre dir={textDir}>{sourceText(version)}</pre>
           </section>
         ))}
@@ -1513,8 +1624,8 @@ function FileRecordView({
     );
   else if (comparing)
     preview = previewMoment(
-      "No preview",
-      "This version pair has no rendered comparison.",
+      t("web.files.fileView.noPreviewTitle"),
+      t("web.files.fileView.noComparisonDescription"),
     );
   else if (source)
     preview = (
@@ -1538,7 +1649,7 @@ function FileRecordView({
           hidden &&
           file.hiddenText && (
             <div className={css.hiddenText}>
-              <h3>Hidden text</h3>
+              <h3>{t("web.files.fileView.hiddenText")}</h3>
               <blockquote>{file.hiddenText}</blockquote>
             </div>
           )
@@ -1560,7 +1671,7 @@ function FileRecordView({
     <IconButton
       className={css.phoneControl}
       icon={Ellipsis}
-      label="More file actions"
+      label={t("web.files.fileView.moreFileActions")}
       ref={fileMenu}
     />
   );
@@ -1594,7 +1705,7 @@ function FileRecordView({
     };
     void copyText(url.href).then(
       () => {
-        finish("Link copied");
+        finish(t("web.files.fileView.linkCopied"));
       },
       () => {
         finish("", url.href);
@@ -1604,11 +1715,16 @@ function FileRecordView({
   type FileMenuAction = { label: string; run: () => void; disabled?: boolean };
   const previewActions: FileMenuAction[] = [];
   if (opening && reviewing && onDownload)
-    previewActions.push({ label: "Download", run: download });
-  if (previews && opening && !file.preview && doc) {
-    const label = comparing ? "Rendered difference" : "Rendered preview";
     previewActions.push({
-      label: source ? label : "Source",
+      label: t("web.files.fileView.download"),
+      run: download,
+    });
+  if (previews && opening && !file.preview && doc) {
+    const label = comparing
+      ? t("web.files.fileView.renderedDifference")
+      : t("web.files.fileView.renderedPreview");
+    previewActions.push({
+      label: source ? label : t("web.files.fileView.source"),
       run: () => {
         setSource((shown) => !shown);
       },
@@ -1616,7 +1732,9 @@ function FileRecordView({
   }
   if (previews && opening && !file.preview && file.hiddenText && !source) {
     previewActions.push({
-      label: hidden ? "Hide hidden text" : "Show hidden text (1 HTML comment)",
+      label: hidden
+        ? t("web.files.fileView.hideHiddenText")
+        : t("web.files.fileView.showHiddenText"),
       run: () => {
         setHidden((shown) => !shown);
       },
@@ -1627,7 +1745,7 @@ function FileRecordView({
     fileActions.push({
       label: commentCount(commentRecord)
         ? commentLauncher(t, commentRecord)
-        : "Comments",
+        : t("web.files.fileView.comments"),
       run: () => {
         offer({ kind: "comments" });
       },
@@ -1640,14 +1758,14 @@ function FileRecordView({
     copy.number !== newest?.number
   )
     fileActions.push({
-      label: `Restore v${String(copy.number)}…`,
+      label: t("web.files.fileView.restoreMenu", { version: copy.number }),
       run: () => {
         offer({ kind: "restore", version: copy.number });
       },
     });
   if (canDelete)
     fileActions.push({
-      label: `Delete v${String(copy.number)}…`,
+      label: t("web.files.fileView.deleteMenu", { version: copy.number }),
       run: () => {
         offer({ kind: "delete", version: copy.number });
       },
@@ -1655,7 +1773,7 @@ function FileRecordView({
   if (opening && !inactive) {
     if (permissions.remove && file.attached)
       fileActions.push({
-        label: "Remove attachment…",
+        label: t("web.files.fileView.removeMenu"),
         disabled: inactive,
         run: () => {
           offer({ kind: "remove" });
@@ -1663,7 +1781,7 @@ function FileRecordView({
       });
     if (permissions.correct && !file.attached)
       fileActions.push({
-        label: "Correct description…",
+        label: t("web.files.fileView.correctMenu"),
         disabled: inactive,
         run: () => {
           offer({ kind: "correct" });
@@ -1691,7 +1809,7 @@ function FileRecordView({
       actions={
         <>
           <PhoneSheetAction icon={Copy} onClick={copyLink}>
-            Copy link
+            {t("web.files.fileView.copyLink")}
           </PhoneSheetAction>
           {[...previewActions, ...fileActions].map(
             ({ label, run, disabled }) => (
@@ -1706,10 +1824,10 @@ function FileRecordView({
   ) : (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger render={moreTrigger} />
-      <MenuContent aria-label="File actions">
+      <MenuContent aria-label={t("web.files.fileView.fileActions")}>
         {[
           ...previewActions,
-          { label: "Copy link", run: copyLink },
+          { label: t("web.files.fileView.copyLink"), run: copyLink },
           ...fileActions,
         ].map(({ label, run, disabled }) => (
           <MenuItem key={label} disabled={disabled} onSelect={run}>
@@ -1768,18 +1886,23 @@ function FileRecordView({
                 {(comparing || showVersions) && (
                   <span className={css.version}>
                     {comparing
-                      ? `Compare v${String(first.number)} and v${String(last.number)}`
-                      : `File v${String(copy.number)}`}
+                      ? t("web.files.fileView.compareRange", {
+                          from: first.number,
+                          to: last.number,
+                        })
+                      : t("web.files.fileView.fileVersion", {
+                          version: copy.number,
+                        })}
                   </span>
                 )}
                 {showVerdict && copy.verdict && (
                   <Dot
-                    word={verdictWords[copy.verdict]}
+                    word={t(verdictKeys[copy.verdict])}
                     tone={copy.verdict === "to review" ? "attention" : "quiet"}
                   />
                 )}
                 {showVersions && !comparing && copy.state && (
-                  <Dot word={workState(copy.state) ?? copy.state} />
+                  <Dot word={workState(t, copy.state) ?? copy.state} />
                 )}
                 {scanNotice}
                 {showLegend && (
@@ -1787,9 +1910,10 @@ function FileRecordView({
                     className={[ink, css.compareLegend]
                       .filter(Boolean)
                       .join(" ")}
-                    aria-label="Difference key"
+                    aria-label={t("web.files.fileView.differenceKey")}
                   >
-                    <ins>Added</ins> <del>Removed</del>
+                    <ins>{t("web.files.fileView.added")}</ins>{" "}
+                    <del>{t("web.files.fileView.removed")}</del>
                   </span>
                 )}
               </span>
@@ -1817,14 +1941,16 @@ function FileRecordView({
               key={copyState.generation}
               className={css.manualCopy}
               value={copyState.fallback}
-              label="File link to copy by hand"
+              label={t("web.files.fileView.manualCopyLabel")}
             />
           )}
         </>
       )}
       {!comparing && opening && newest && newest.number > copy.number && (
         <div className={css.versionLine}>
-          <p role="status">Version {newest.number} is newer</p>
+          <p role="status">
+            {t("web.files.fileView.newerVersion", { version: newest.number })}
+          </p>
           <div className={css.versionAction}>
             <Link
               render={<button type="button" />}
@@ -1832,7 +1958,9 @@ function FileRecordView({
                 change({ record: file.id, version: newest.number });
               }}
             >
-              Open version {newest.number}
+              {t("web.files.fileView.openNewerVersion", {
+                version: newest.number,
+              })}
             </Link>
           </div>
         </div>
@@ -1857,20 +1985,20 @@ function FileRecordView({
             }
           >
             {comparing
-              ? "Back to file"
+              ? t("web.files.fileView.backToFile")
               : (origin?.label ??
                 (libraryHref
-                  ? "All files"
+                  ? t("web.files.fileView.allFiles")
                   : taskBackHref
-                    ? "Back to Tasks"
-                    : "Go back"))}
+                    ? t("web.files.fileView.backToTasks")
+                    : t("web.files.fileView.goBack")))}
           </Button>
         )}
         <div className={css.toolActions}>
           <span className={css.steppers}>
             <IconButton
               className={css.phoneControl}
-              label="Previous file"
+              label={t("web.files.fileView.previousFile")}
               icon={ArrowUp}
               disabled={at <= 0}
               onClick={() => {
@@ -1879,7 +2007,7 @@ function FileRecordView({
             />
             <IconButton
               className={css.phoneControl}
-              label="Next file"
+              label={t("web.files.fileView.nextFile")}
               icon={ArrowDown}
               disabled={at >= files.length - 1}
               onClick={() => {
@@ -1901,7 +2029,7 @@ function FileRecordView({
               setFlipped((value) => !value);
             }}
           >
-            Flip
+            {t("web.files.fileView.flip")}
           </Button>
           <Button
             size={size}
@@ -1910,12 +2038,14 @@ function FileRecordView({
               setSideBySide(!sideBySide);
             }}
           >
-            Side by side
+            {t("web.files.fileView.sideBySide")}
           </Button>
           <span className={css.pictureLegend} aria-live="polite">
             {sideBySide
-              ? "Both versions"
-              : `Showing v${String(flipped ? first.number : last.number)}`}
+              ? t("web.files.fileView.bothVersions")
+              : t("web.files.fileView.showingVersion", {
+                  version: flipped ? first.number : last.number,
+                })}
           </span>
         </div>
       )}
@@ -1925,12 +2055,18 @@ function FileRecordView({
             file.text !== undefined &&
             (Boolean(file.hiddenRuns) || file.textCut) && (
               <Notice>
-                {Boolean(file.hiddenRuns) &&
-                  `${String(file.hiddenRuns)} hidden ${file.hiddenRuns === 1 ? "run" : "runs"} left out. `}
+                {file.hiddenRuns
+                  ? `${t("web.files.fileView.hiddenRunsLeftOut", {
+                      count: file.hiddenRuns,
+                    })} `
+                  : ""}
                 {file.textCut}
               </Notice>
             )}
-          <section className={css.preview} aria-label="File preview">
+          <section
+            className={css.preview}
+            aria-label={t("web.files.fileView.filePreviewLabel")}
+          >
             {preview}
           </section>
           {opening && description && (
@@ -1939,19 +2075,41 @@ function FileRecordView({
                 {file.correctedDescription ? (
                   <>
                     <Face name={file.correctedDescription.by} size="sm" />
-                    <span>Description by {file.correctedDescription.by},</span>
+                    <span>
+                      {t("web.files.fileView.descriptionByComma", {
+                        name: file.correctedDescription.by,
+                      })}
+                    </span>
                     {original.agent || original.harness ? (
-                      <Agent {...original} small label prefix="correcting" />
+                      <Agent
+                        {...original}
+                        small
+                        label
+                        prefix={t("web.files.fileView.correcting")}
+                      />
                     ) : (
-                      <span>correcting {original.name}</span>
+                      <span>
+                        {t("web.files.fileView.correctingName", {
+                          name: original.name,
+                        })}
+                      </span>
                     )}
                   </>
                 ) : copy.author.agent || copy.author.harness ? (
-                  <Agent {...copy.author} small label prefix="Description by" />
+                  <Agent
+                    {...copy.author}
+                    small
+                    label
+                    prefix={t("web.files.fileView.descriptionByPrefix")}
+                  />
                 ) : (
                   <>
                     <Face size="sm" name={copy.author.name} />
-                    <span>Description by {copy.author.name}</span>
+                    <span>
+                      {t("web.files.fileView.descriptionBy", {
+                        name: copy.author.name,
+                      })}
+                    </span>
                   </>
                 )}
               </div>
@@ -1964,7 +2122,10 @@ function FileRecordView({
           {phone && <div className={css.mobileRail}>{rail}</div>}
         </div>
         {!phone && (
-          <aside className={css.rail} aria-label="File details">
+          <aside
+            className={css.rail}
+            aria-label={t("web.files.fileView.fileDetailsLabel")}
+          >
             {rail}
           </aside>
         )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -61,6 +62,7 @@ export function FileListRow({
   secondaryLink,
   onOpen,
 }: FileListRowProps) {
+  const t = useTranslations();
   const words = useId();
   const facts = useId();
   const menu = useRef<HTMLButtonElement>(null);
@@ -71,7 +73,9 @@ export function FileListRow({
           <IconButton
             className={css.menu}
             icon={Ellipsis}
-            label={`More actions for ${title}`}
+            label={t("ui.files.fileListRow.moreActions", {
+              title: `\u2068${title}\u2069`,
+            })}
             ref={menu}
           />
         }

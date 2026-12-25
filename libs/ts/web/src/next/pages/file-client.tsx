@@ -1,9 +1,9 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ErrorState } from "@lorebay/ui/error-state";
-import { formats } from "@lorebay/ui/format";
+import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
@@ -30,6 +30,7 @@ import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-car
 import {
   duplicateStoredFileNames,
   fileBasename,
+  fileKindLabel,
   fileVersionHref,
   isSameSpacePanelHref,
   linkAudienceText,
@@ -38,7 +39,6 @@ import {
   spaceFileHref,
   spaceFileTargetPath,
   spaceFilesHref,
-  spaceFileKindLabel,
   spaceFileRoleLabel,
 } from "./files-data";
 import { useSpacePanelKept } from "../layouts/space-panel";
@@ -55,13 +55,16 @@ type FileScene = {
   navigation: RouteNavigation;
 };
 
+import type { Translate } from "@lorebay/ui/messages";
+
 const noop = () => {};
-const refusedAction = (): FileActionResult => ({
+const refusedAction = (t: Translate): FileActionResult => ({
   kind: "refused",
-  message: "That change isn’t available here.",
+  message: t("web.files.fileClient.unavailableAction"),
 });
 
 function siblingFileRecord(
+  t: Translate,
   locale: string,
   sibling: SpaceFileSummary,
   href: string,
@@ -75,11 +78,13 @@ function siblingFileRecord(
     filename: sibling.link
       ? (URL.parse(sibling.link.address)?.host ?? "")
       : fileBasename(sibling.name),
-    kind: sibling.link ? "Link" : spaceFileKindLabel(sibling.kind),
-    role: spaceFileRoleLabel(sibling),
+    kind: sibling.link
+      ? t("web.files.fileClient.link")
+      : fileKindLabel(t, sibling.kind),
+    role: spaceFileRoleLabel(t, sibling),
     scanReason:
       !sibling.link && sibling.scanned === false
-        ? "Lorebay doesn’t extract text from this file, so it can’t check it for secrets."
+        ? t("web.files.fileClient.notScannedReason", { brand: t("brand") })
         : undefined,
     description: sibling.summary,
     versions: [
@@ -147,14 +152,25 @@ export function FileUnavailable({
   version?: string;
   tombstone?: string;
 }) {
+  const t = useTranslations();
   const files = spaceFilesHref(webBase, scene);
   return (
     <ErrorState
       variant="generic"
       headingLevel={layout === "panel" ? 2 : 1}
-      title={version ? `File v${version}` : "File unavailable"}
-      detail={[tombstone ?? "This file couldn’t be read."]}
-      back={files && <Button render={<a href={files} />}>Back to Files</Button>}
+      title={
+        version
+          ? t("web.files.fileClient.fileVersion", { version })
+          : t("web.files.fileClient.fileUnavailable")
+      }
+      detail={[tombstone ?? t("web.files.fileClient.readError")]}
+      back={
+        files && (
+          <Button render={<a href={files} />}>
+            {t("web.files.fileClient.backToFiles")}
+          </Button>
+        )
+      }
     />
   );
 }
@@ -236,7 +252,9 @@ function FileDetailView({
   timeZone: string;
   layout: "page" | "panel";
 }) {
+  const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { panelOpen } = useSpacePanelKept();
@@ -273,11 +291,13 @@ function FileDetailView({
     filename: file.link
       ? (URL.parse(file.link.address)?.host ?? "")
       : fileBasename(file.name),
-    kind: file.link ? "Link" : spaceFileKindLabel(file.kind),
-    role: spaceFileRoleLabel(file),
+    kind: file.link
+      ? t("web.files.fileClient.link")
+      : fileKindLabel(t, file.kind),
+    role: spaceFileRoleLabel(t, file),
     scanReason:
       !file.link && file.scanned === false
-        ? "Lorebay doesn’t extract text from this file, so it can’t check it for secrets."
+        ? t("web.files.fileClient.notScannedReason", { brand: t("brand") })
         : undefined,
     task:
       file.task && taskHref
@@ -322,6 +342,7 @@ function FileDetailView({
     item.id === file.id
       ? record
       : siblingFileRecord(
+          t,
           locale,
           item,
           hrefById.get(item.id) ?? "",
@@ -358,16 +379,19 @@ function FileDetailView({
             : undefined,
         status: file.link.status
           ? linkStatusDate
-            ? `${file.link.status}, as of ${linkStatusDate}`
+            ? t("web.files.fileClient.statusAsOf", {
+                status: file.link.status,
+                date: linkStatusDate,
+              })
             : file.link.status
           : linkStatusDate
-            ? `As of ${linkStatusDate}`
+            ? t("web.files.fileClient.asOf", { date: linkStatusDate })
             : "",
         statusAge:
           file.link.status_at && linkStatusDays > 7
-            ? `${String(linkStatusDays)} days ago`
+            ? t("web.files.fileClient.daysAgo", { count: linkStatusDays })
             : undefined,
-        access: linkAudienceText(file.link.audience),
+        access: linkAudienceText(t, format, file.link.audience),
         task:
           file.task && taskHref
             ? { title: file.task.title, key: file.task.key, href: taskHref }
@@ -444,8 +468,8 @@ function FileDetailView({
               window.location.assign(downloadHref);
             }
       }
-      onAction={refusedAction}
-      onReportLink={refusedAction}
+      onAction={() => refusedAction(t)}
+      onReportLink={() => refusedAction(t)}
     />
   );
 }

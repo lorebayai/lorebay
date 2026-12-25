@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import {
   useId,
@@ -40,6 +41,7 @@ interface OpenLinkProps {
 }
 
 function OpenLink({ link, compact }: OpenLinkProps) {
+  const t = useTranslations();
   return (
     <Button
       className={styles.open}
@@ -47,10 +49,17 @@ function OpenLink({ link, compact }: OpenLinkProps) {
       render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
     >
       <span className={styles.openLabel}>
-        {compact ? "Open" : `Open in ${link.source}`}
+        {compact
+          ? t("ui.files.linkCard.open")
+          : t("ui.files.linkCard.openIn", { source: link.source })}
         <Icon icon={ExternalLink} className={styles.externalIcon} />
         <VisuallyHidden>
-          {compact && ` ${link.title} in ${link.source}`} (opens in a new tab)
+          {compact
+            ? ` ${t("ui.files.linkCard.openCompactSr", {
+                title: `\u2068${link.title}\u2069`,
+                source: link.source,
+              })}`
+            : ` ${t("ui.files.linkCard.openNewTab")}`}
         </VisuallyHidden>
       </span>
     </Button>
@@ -111,9 +120,10 @@ export type LinkCardProps = Omit<TrayProps, "children"> & {
 };
 
 function EvidenceLine({ check, copy }: LinkEvidence) {
+  const t = useTranslations();
   const label = (
     <span className={styles.copyLabel}>
-      copy as of {copy.asOf}
+      {t("ui.files.linkCard.copyAsOf", { date: copy.asOf })}
       <Icon icon={ChevronRight} className={styles.copyIcon} />
     </span>
   );
@@ -121,7 +131,9 @@ function EvidenceLine({ check, copy }: LinkEvidence) {
   return (
     <p className={styles.evidence}>
       <span className={styles.check}>
-        Backs <CheckPip state="says" />
+        {t.rich("ui.files.linkCard.backs", {
+          pip: () => <CheckPip state="says" />,
+        })}
       </span>
       <span>"{check}" ·</span>
       {copy.href !== undefined ? (
@@ -145,6 +157,7 @@ function LinkCardActions({
   reportAction,
   presentation = "auto",
 }: Pick<LinkCardProps, "link" | "reportAction" | "presentation">) {
+  const t = useTranslations();
   const actionsRef = useRef<HTMLDivElement>(null);
   const phoneOrder = useRef(false);
   const restoreFocus = useRef<HTMLElement | null>(null);
@@ -194,12 +207,14 @@ function LinkCardActions({
       aria-pressed={reportAction.reported}
       pendingAnnouncement={
         reportAction.reported
-          ? "Withdrawing report"
-          : "Reporting access problem"
+          ? t("ui.files.linkCard.withdrawingReport")
+          : t("ui.files.linkCard.reportingProblem")
       }
       onClick={() => reportAction.onChange(!reportAction.reported)}
     >
-      {reportAction.reported ? "Withdraw my report" : "I can't open this"}
+      {reportAction.reported
+        ? t("ui.files.linkCard.withdrawReport")
+        : t("ui.files.linkCard.cantOpen")}
     </Button>
   );
   const open = <OpenLink key="open" link={link} />;
@@ -226,6 +241,7 @@ export function LinkCard({
   className,
   ...props
 }: LinkCardProps) {
+  const t = useTranslations();
   const titleId = useId();
   const pullRequestTitle =
     link.source === "GitHub" && /^(PR #[\d,]+) "(.+)"$/u.exec(link.title);
@@ -259,44 +275,66 @@ export function LinkCard({
           )}
         </h3>
         <div className={styles.byline}>
-          <span>Recorded by</span>
+          <span>{t("ui.files.linkCard.recordedBy")}</span>
           <AgentMark {...agent} className={styles.agent} />
           <span>
-            for {recordedFor} · {recordedAt}
+            {t.rich("ui.files.linkCard.forDate", {
+              person: recordedFor,
+              date: recordedAt,
+              v: (value) => <bdi>{value}</bdi>,
+            })}
           </span>
         </div>
         {summary && (
           <p className={styles.summary}>
-            <span>{agent.name}'s summary:</span> "{summary}"
+            <span>
+              {t.rich("ui.files.linkCard.agentSummary", {
+                name: agent.name,
+                v: (value) => <bdi>{value}</bdi>,
+              })}
+            </span>{" "}
+            "{summary}"
           </p>
         )}
         <div className={styles.facts}>
           {version.kind === "live" ? (
             <p className={styles.version}>
-              <span>Live link · follows the latest ·</span>{" "}
+              <span>{t("ui.files.linkCard.liveLink")}</span>{" "}
               <span>
-                status as of {version.statusAsOf} ({version.statusAge})
+                {t("ui.files.linkCard.statusAsOf", {
+                  date: version.statusAsOf,
+                  age: version.statusAge,
+                })}
               </span>
             </p>
           ) : (
             <p className={styles.version}>
-              <span>At commit</span>{" "}
+              <span>{t("ui.files.linkCard.atCommit")}</span>{" "}
               <span className={styles.commit}>{version.commit}</span>{" "}
               <span>
-                · {version.state}, as of {recordedAt}
+                {t("ui.files.linkCard.commitStatus", {
+                  state: version.state,
+                  date: recordedAt,
+                })}
               </span>
             </p>
           )}
-          <p>Who can open it: {access}</p>
+          <p>{t("ui.files.linkCard.access", { access })}</p>
           {evidence && <EvidenceLine {...evidence} />}
         </div>
         <LinkReports
           reports={reports}
           action={reportAction}
-          reportedAnnouncement={`Reported that you can't open ${link.title}. ${recordedFor.split(" ")[0] ?? recordedFor} is told.`}
+          reportedAnnouncement={t("ui.files.linkCard.reportedAnnouncement", {
+            title: `\u2068${link.title}\u2069`,
+            person: `\u2068${recordedFor.split(" ")[0] ?? recordedFor}\u2069`,
+          })}
         />
         <p className={styles.location}>
-          Lives in {link.source}. Lorebay does not preview it.
+          {t("ui.files.linkCard.location", {
+            source: link.source,
+            brand: t("brand"),
+          })}
         </p>
         <LinkCardActions
           link={link}

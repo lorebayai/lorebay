@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useId,
@@ -7,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../../format";
 import {
   WidgetFrame,
   type WidgetFrameProps,
@@ -42,8 +44,6 @@ export type FileShelfItem = {
   };
 };
 
-const number = new Intl.NumberFormat("en-US");
-
 export function FileShelf({
   title,
   items,
@@ -53,6 +53,7 @@ export function FileShelf({
   items: readonly FileShelfItem[];
   variant?: "deliveries" | "attachments" | "compact-results";
 }) {
+  const format = useFormats();
   const shelfId = useId();
   const scrolling = useOverflowProps("inline");
   const [shelf, setShelf] = useState<HTMLUListElement | null>(null);
@@ -154,7 +155,7 @@ export function FileShelf({
                 draft={draft}
               />
               <span className={css.count}>
-                <LtrValue>+{number.format(stack.more)}</LtrValue>
+                <LtrValue>+{format.number(stack.more)}</LtrValue>
               </span>
             </span>
           ) : (
@@ -249,10 +250,11 @@ export function FileReviewQueue({
   menu,
   onOpen,
 }: FileReviewQueueProps) {
+  const t = useTranslations();
   const empty = !summary && !cards.length && !rows.length;
   return (
     <WidgetFrame
-      title="To review"
+      title={t("ui.files.fileReviewQueue.title")}
       headingLevel={2}
       size={size}
       cardClassName={empty ? undefined : css.reviewQueue}
@@ -263,20 +265,20 @@ export function FileReviewQueue({
             variant="ghost"
             size="sm"
             onClick={onOpen}
-            aria-label="See all · To review"
+            aria-label={t("ui.files.fileReviewQueue.seeAllLabel")}
           >
-            See all
+            {t("ui.files.fileReviewQueue.seeAll")}
           </Button>
         )
       }
     >
       {summary && <p className={css.queueSummary}>{summary}</p>}
-      {empty && <p>Nothing waiting for review</p>}
+      {empty && <p>{t("ui.files.fileReviewQueue.empty")}</p>}
       {size === "phone"
         ? rows.length > 0 && (
             <ul
               className={css.queueRows}
-              aria-label="Results waiting for review"
+              aria-label={t("ui.files.fileReviewQueue.resultsLabel")}
             >
               {rows.map((row) => (
                 <FileListRow key={row.id} {...row} phone />
@@ -284,7 +286,10 @@ export function FileReviewQueue({
             </ul>
           )
         : cards.length > 0 && (
-            <FileShelf title="Results waiting for review" items={cards} />
+            <FileShelf
+              title={t("ui.files.fileReviewQueue.resultsLabel")}
+              items={cards}
+            />
           )}
     </WidgetFrame>
   );
