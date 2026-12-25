@@ -25,7 +25,7 @@ impl crate::ExportError {
                     InvalidField::builder()
                         .field("Idempotency-Key")
                         .code("required")
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 ]));
             }
@@ -45,12 +45,20 @@ impl crate::ExportError {
             )) => lorebay_http::NOT_FOUND_GENERIC,
             _ => return None,
         };
+        let detail = if matches!(
+            self,
+            Self::Storage(_) | Self::File(crate::AgentFileError::Storage(_))
+        ) {
+            self.to_string().into()
+        } else {
+            self.message()
+        };
         Some(refusal(
             code.code,
             code.status,
             code.title,
             code.exit_code,
-            self.to_string(),
+            detail,
         ))
     }
 }
