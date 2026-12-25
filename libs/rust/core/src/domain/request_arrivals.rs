@@ -463,21 +463,11 @@ pub async fn record_session_start_floor(
     floor_seq: i64,
     named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
-    record_session_start(state, caller, (floor_seq, named), None).await
-}
-
-/// Also saves the space whose others' work the start read, and when, as the Session's mark.
-pub(super) async fn record_session_start(
-    state: &LibraryState,
-    caller: &Caller,
-    floor: (i64, &[Uuid]),
-    heard: Option<(Uuid, i64)>,
-) -> Result<(), PersonRequestError> {
     state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
-            record_session_start_floor_in(write, caller, floor, heard).await?;
+            record_session_start_floor_in(write, caller, floor_seq, named).await?;
             write.finish_without_record();
             Ok::<_, PersonRequestError>(())
         })
@@ -487,8 +477,8 @@ pub(super) async fn record_session_start(
 pub(super) async fn record_session_start_floor_in(
     write: &mut crate::Write<'_>,
     caller: &Caller,
-    (floor_seq, named): (i64, &[Uuid]),
-    heard: Option<(Uuid, i64)>,
+    floor_seq: i64,
+    named: &[Uuid],
 ) -> Result<(), PersonRequestError> {
     open_session_cursor(write, caller).await?;
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
@@ -496,13 +486,8 @@ pub(super) async fn record_session_start_floor_in(
         .connection(write.transaction())
         .build();
     let ack = required_ack(&repo, key).await?;
-    repo.advance_request_floor(ack.clone(), floor_seq, stored_time(write.now_millis()?)?)
+    repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
         .await?;
-    if let Some((space_id, began)) = heard {
-        let began = stored_time(began)?;
-        repo.save_news(ack, Some((space_id, began)), Some(began))
-            .await?;
-    }
     repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
         .await?;
     Ok(())
@@ -561,7 +546,7 @@ async fn read_session_arrivals(
 ) -> Result<ArrivalsList, PersonRequestError> {
     let agent_id = require_stored_id(caller.agent()?)?;
     let person_id = require_stored_id(caller.person_id())?;
-    state
+    let (items, ack, began) = state
         .run_write(async |write| {
             write.begin_server_operation()?;
             super::space_access::check_active_person(write.handle(), caller).await?;
@@ -594,18 +579,38 @@ async fn read_session_arrivals(
                 ack = repo.advance_ack(ack, seq, now).await?;
                 repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
             }
-            let news = match moment {
-                Some(moment) => {
-                    let at = (moment, began);
-                    answer_space_news(state, write.handle(), caller, (&repo, ack), at).await?
-                }
-                None => None,
-            };
             write.finish_without_record();
-            Ok(ArrivalsList {
-                items: rendered.items,
-                news,
-            })
+            Ok::<_, PersonRequestError>((rendered.items, ack, began))
+        })
+        .await?;
+    let news = match moment {
+        Some(moment) => answer_space_news(state, caller, &ack, (moment, began)).await,
+        None => None,
+    };
+    Ok(ArrivalsList { items, news })
+}
+
+/// Saves what a Session was told of others' work, in a short write of its own.
+pub(super) async fn save_news_mark(
+    state: &LibraryState,
+    caller: &Caller,
+    (read, called): (Option<(Uuid, i64)>, Option<i64>),
+) -> Result<(), PersonRequestError> {
+    let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let repo = AgentArrivalRepository::builder()
+                .connection(write.transaction())
+                .build();
+            let ack = required_ack(&repo, key).await?;
+            let read = read
+                .map(|(space_id, at)| Ok::<_, DbErr>((space_id, stored_time(at)?)))
+                .transpose()?;
+            repo.save_news(ack, read, called.map(stored_time).transpose()?)
+                .await?;
+            write.finish_without_record();
+            Ok::<_, PersonRequestError>(())
         })
         .await
 }

@@ -822,6 +822,20 @@ impl AuthHarness {
         )
     }
 
+    pub fn with_core_settings(
+        &self,
+        state: &AuthState,
+        core: lorebay_core::Settings,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                core: Some(core),
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn with_policy(
         &self,
         state: &AuthState,
@@ -2423,6 +2437,7 @@ struct LibraryOverrides {
     personal_spaces: bool,
     released: Option<Released>,
     step_up: bool,
+    core: Option<lorebay_core::Settings>,
 }
 
 impl Debug for LibraryOverrides {
@@ -2484,6 +2499,7 @@ fn build_library_state_with(
         personal_spaces,
         released,
         step_up,
+        core,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2528,6 +2544,7 @@ fn build_library_state_with(
     }
     settings.released = released.unwrap_or_else(|| Released::builder().surfaces(surfaces).build());
     settings.decision_pages.step_up = step_up;
+    settings.core = core.unwrap_or_default();
     LibraryState::new(settings, interfaces)
 }
 

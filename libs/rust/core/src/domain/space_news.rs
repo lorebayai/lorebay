@@ -3,10 +3,12 @@ use std::iter::once;
 use std::time::Duration;
 
 use chrono::Utc;
+use lorebay_database::WRITE_BOUND;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -16,23 +18,26 @@ use super::agent_names::agent_names_for;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::live::readable_live_tasks;
+use super::request_arrivals::save_news_mark;
 use super::session_delivery::tagged_session_key;
-use super::space_access::readable_space_roles;
+use super::space_access::{read_operation_allowed, readable_space_roles};
 use super::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::agent_arrival_ack::Model as AckModel;
 use crate::entity::space_task::{Column as TaskColumn, Model as TaskModel};
 use crate::repository::{
-    AgentArrivalRepository, CheckpointRepository, DeliveryKey, NewsTasks,
-    SpaceAgentDeliveryRepository, SpaceRepository, TaskRepository,
+    CheckpointRepository, DeliveryKey, NewsTasks, SpaceAgentDeliveryRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::text_safety::quote_for_agent;
-use crate::{Caller, LibraryState, OperationHandle, RequestAudience};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
 // A write has one second for its work, and the rest is for its commit and for clocks that differ
 // between servers, so a shorter reach back loses work.
 const NEWS_OVERLAP_MILLIS: i64 = 60_000;
 // The tools that print a session start cut it at about 10,000 characters in all.
 const NEWS_CHARACTERS: usize = 2_000;
+// Read once the arrivals or the start committed, so it may hold them back no longer than a write.
+const NEWS_READ_BOUND: Duration = WRITE_BOUND;
 const FORMER_AGENT: &str = "A former agent";
 
 /// What other tasks of one space did, as an agent reads it.
@@ -135,9 +140,7 @@ pub(super) async fn read_space_news(
     }
     // A sign-in that posts where others read gets nothing, not even a count.
     if state.request_audience(tx, caller).await? == RequestAudience::SharedChannel
-        || !readable_space_roles(tx, caller, &[space_id])
-            .await?
-            .contains_key(&space_id)
+        || !reads_space_tasks(state, tx, caller, space_id).await?
     {
         return Ok(SpaceNewsRead::NoAccess);
     }
@@ -158,63 +161,132 @@ pub(super) async fn read_space_news(
     Ok(SpaceNewsRead::Read(block))
 }
 
-/// Others' work for a session start in `space_id`, and when it was read where the caller may
-/// read it, for the Session's mark.
-pub(super) async fn start_space_news(
+async fn reads_space_tasks(
     state: &LibraryState,
-    handle: OperationHandle<'_>,
+    tx: &DatabaseTransaction,
     caller: &Caller,
     space_id: Uuid,
-) -> Result<(Option<SpaceNews>, Option<i64>), PersonRequestError> {
-    let began = state.now_millis()?;
-    let since = began - millis(state.settings().core.news_at_start_covers);
-    let window = (space_id, NewsRead::Whole, since);
+) -> anyhow::Result<bool> {
+    if !readable_space_roles(tx, caller, &[space_id])
+        .await?
+        .contains_key(&space_id)
+    {
+        return Ok(false);
+    }
+    let space = space_id.to_string();
+    let target = CallTarget::Space(&space);
     Ok(
-        match read_space_news(state, handle, caller, window).await? {
-            SpaceNewsRead::Read(news) => (news, Some(began)),
-            SpaceNewsRead::NoAccess => (None, None),
-        },
+        read_operation_allowed(tx, state, caller, target, "get_task").await?
+            && read_operation_allowed(tx, state, caller, target, "list_tasks").await?,
     )
 }
 
-/// Reads what one answer to a Session tells of the space it last worked in, and saves what it
-/// was told. `began` is when the read began, before the Session's row was locked.
+/// Others' work for a session start in `space_id` that committed, saved as the Session's mark.
+pub(super) async fn start_space_news(
+    state: &LibraryState,
+    caller: &Caller,
+    space_id: Uuid,
+) -> Option<SpaceNews> {
+    or_no_news(read_start_news(state, caller, space_id).await)
+}
+
+/// Reads what one answer to a Session tells of the space it last worked in, once the answer's
+/// arrivals committed. `ack` is the Session's row as that write left it, and `began` is when it
+/// began, before the row was locked.
 pub(super) async fn answer_space_news(
+    state: &LibraryState,
+    caller: &Caller,
+    ack: &AckModel,
+    (moment, began): (NewsMoment, i64),
+) -> Option<SpaceNews> {
+    or_no_news(read_answer_news(state, caller, ack, (moment, began)).await)
+}
+
+/// Others' work only adds to an answer, so failing to read it costs the answer nothing else.
+fn or_no_news(read: Result<Option<SpaceNews>, PersonRequestError>) -> Option<SpaceNews> {
+    read.unwrap_or_else(|error| {
+        tracing::warn!(%error, "Could not read others' work");
+        None
+    })
+}
+
+async fn bounded<T>(
+    read: impl Future<Output = Result<T, PersonRequestError>>,
+) -> Result<T, PersonRequestError> {
+    timeout(NEWS_READ_BOUND, read)
+        .await
+        .map_err(anyhow::Error::from)?
+}
+
+async fn read_start_news(
+    state: &LibraryState,
+    caller: &Caller,
+    space_id: Uuid,
+) -> Result<Option<SpaceNews>, PersonRequestError> {
+    let began = state.now_millis()?;
+    let since = began - millis(state.settings().core.news_at_start_covers);
+    let window = (space_id, NewsRead::Whole, since);
+    let read =
+        state.run_server_read(async |handle| read_space_news(state, handle, caller, window).await);
+    let SpaceNewsRead::Read(news) = bounded(read).await? else {
+        return Ok(None);
+    };
+    save_news_mark(state, caller, (Some((space_id, began)), Some(began))).await?;
+    Ok(news)
+}
+
+async fn read_answer_news(
+    state: &LibraryState,
+    caller: &Caller,
+    ack: &AckModel,
+    (moment, began): (NewsMoment, i64),
+) -> Result<Option<SpaceNews>, PersonRequestError> {
+    let read = state.run_server_read(async |handle| {
+        read_current_news(state, handle, caller, (ack, moment, began)).await
+    });
+    let (news, marked) = bounded(read).await?;
+    let mark = marked.map(|space_id| (space_id, began));
+    let pause = millis(state.settings().core.news_after_pause);
+    let called = (began - wire_time(ack.called_at) >= pause / 10).then_some(began);
+    if mark.is_some() || called.is_some() {
+        save_news_mark(state, caller, (mark, called)).await?;
+    }
+    Ok(news)
+}
+
+/// Others' work in the Session's current space, and that space where this read moves its mark.
+async fn read_current_news(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (repo, ack): (&AgentArrivalRepository<'_, DatabaseTransaction>, AckModel),
-    (moment, began): (NewsMoment, i64),
-) -> Result<Option<SpaceNews>, PersonRequestError> {
+    (ack, moment, began): (&AckModel, NewsMoment, i64),
+) -> Result<(Option<SpaceNews>, Option<Uuid>), PersonRequestError> {
+    let Some(space_id) = current_space(handle.transaction(), caller).await? else {
+        return Ok((None, None));
+    };
     let settings = &state.settings().core;
-    let pause = millis(settings.news_after_pause);
     let called_at = wire_time(ack.called_at);
-    let since_call = began - called_at;
-    let mut news = None;
-    let mut mark = None;
-    if let Some(space_id) = current_space(handle.transaction(), caller).await? {
-        let (read, since) = if ack.news_space_id != Some(space_id) {
-            let since = began - millis(settings.news_at_start_covers);
-            (NewsRead::Whole, since)
-        } else if matches!(moment, NewsMoment::Fetch) || since_call >= pause {
-            let since = wire_time(ack.news_read_at) - NEWS_OVERLAP_MILLIS;
-            (NewsRead::Whole, since)
-        } else {
-            (NewsRead::Linked, called_at - NEWS_OVERLAP_MILLIS)
-        };
-        let found = read_space_news(state, handle, caller, (space_id, read, since)).await?;
-        if let SpaceNewsRead::Read(found) = found {
-            news = found;
-            if matches!(read, NewsRead::Whole) {
-                mark = Some((space_id, stored_time(began)?));
+    let (read, since) = if ack.news_space_id != Some(space_id) {
+        let since = began - millis(settings.news_at_start_covers);
+        (NewsRead::Whole, since)
+    } else if matches!(moment, NewsMoment::Fetch)
+        || began - called_at >= millis(settings.news_after_pause)
+    {
+        let since = wire_time(ack.news_read_at) - NEWS_OVERLAP_MILLIS;
+        (NewsRead::Whole, since)
+    } else {
+        (NewsRead::Linked, called_at - NEWS_OVERLAP_MILLIS)
+    };
+    let window = (space_id, read, since);
+    Ok(
+        match read_space_news(state, handle, caller, window).await? {
+            SpaceNewsRead::Read(news) => {
+                let marked = matches!(read, NewsRead::Whole).then_some(space_id);
+                (news, marked)
             }
-        }
-    }
-    let called = (since_call >= pause / 10)
-        .then(|| stored_time(began))
-        .transpose()?;
-    repo.save_news(ack, mark, called).await?;
-    Ok(news)
+            SpaceNewsRead::NoAccess => (None, None),
+        },
+    )
 }
 
 /// The space of the Session's last session start or space context.
@@ -248,20 +320,21 @@ async fn find_tasks(
     caller: &Caller,
     (window, held, linked_only): (&Window<'_>, &[TaskModel], bool),
 ) -> Result<(Vec<TaskModel>, bool), PersonRequestError> {
-    let goals = held.iter().filter_map(|task| task.goal_id);
-    let parents = held.iter().filter_map(|task| task.parent_id);
+    let goals: Vec<_> = held.iter().filter_map(|task| task.goal_id).collect();
+    let parents: Vec<_> = held.iter().filter_map(|task| task.parent_id).collect();
     let held_ids: Vec<_> = held.iter().map(|task| task.id).collect();
     let most = state.settings().core.news_tasks_read.get();
+    let linked = (!goals.is_empty() || !parents.is_empty()).then(|| {
+        Condition::any()
+            .add(TaskColumn::GoalId.is_in(goals))
+            .add(TaskColumn::ParentId.is_in(parents))
+    });
     let query = NewsTasks::builder()
         .space_id(window.space_id)
         .since(window.since)
         .agent_id(window.reader.agent)
         .held(held_ids.as_slice())
-        .linked(
-            Condition::any()
-                .add(TaskColumn::GoalId.is_in(goals))
-                .add(TaskColumn::ParentId.is_in(parents)),
-        )
+        .linked(linked)
         .linked_only(linked_only)
         .limit(most as u64 + 1)
         .build();
@@ -270,10 +343,11 @@ async fn find_tasks(
         .build()
         .with_news_since(query)
         .await?;
-    let partial = tasks.len() > most;
-    tasks.truncate(most);
+    // Checked before counting, so no hidden task shows even as a count.
     let readable = readable_live_tasks(state, tx, Some(caller), &tasks).await?;
     tasks.retain(|task| readable.contains(&task.id));
+    let partial = tasks.len() > most;
+    tasks.truncate(most);
     Ok((tasks, partial))
 }
 

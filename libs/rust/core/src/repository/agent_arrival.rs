@@ -331,8 +331,8 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         active.update(self.connection).await
     }
 
-    /// Saves what a Session was told of others' work: the space read and when it began, a mark that
-    /// never moves back, and the Session's last call.
+    /// Saves what a Session was told of others' work: the space read and when it began, and the
+    /// Session's last call. No time moves back.
     pub async fn save_news(
         &self,
         ack: agent_arrival_ack::Model,
@@ -342,16 +342,16 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         let Some(changed) = read.map(|(_, at)| at).or(called) else {
             return Ok(());
         };
-        let marked = ack.news_read_at;
+        let (marked, last_called, saved) = (ack.news_read_at, ack.called_at, ack.updated_at);
         let mut active = ack.into_active_model();
         if let Some((space_id, at)) = read {
             active.news_space_id = Set(Some(space_id));
             active.news_read_at = Set(at.max(marked));
         }
         if let Some(at) = called {
-            active.called_at = Set(at);
+            active.called_at = Set(at.max(last_called));
         }
-        active.updated_at = Set(changed);
+        active.updated_at = Set(changed.max(saved));
         active.update(self.connection).await?;
         Ok(())
     }

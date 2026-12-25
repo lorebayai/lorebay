@@ -70,8 +70,8 @@ pub(crate) struct NewsTasks<'a> {
     pub agent_id: Uuid,
     /// The tasks the Session holds.
     pub held: &'a [Uuid],
-    /// Matches the tasks that share a goal or a parent with a held one.
-    pub linked: Condition,
+    /// Matches the tasks that share a goal or a parent with a held one, where one has either.
+    pub linked: Option<Condition>,
     pub linked_only: bool,
     pub limit: u64,
 }
@@ -615,7 +615,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
-    /// The linked tasks first, then the most recently worked on.
+    /// The linked tasks first, then the others, each the most recently worked on first.
     pub async fn with_news_since(&self, news: NewsTasks<'_>) -> Result<Vec<Model>, DbErr> {
         // A checkpoint of the reader's own agent counts only on a task it holds elsewhere.
         let checkpoints = Query::select()
@@ -640,22 +640,31 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .filter(Column::SpaceId.eq(news.space_id))
             .filter(Column::LastActivityAt.gte(news.since))
             .filter(Column::Id.is_not_in(news.held.iter().copied()))
+            .filter(Expr::not_exists(non_removal_tombstones(
+                ScopeKind::Record,
+                Expr::col((Entity, Column::Id)),
+            )))
             .filter(
                 Condition::any()
                     .add(Expr::exists(checkpoints))
                     .add(finished),
-            );
-        if news.linked_only {
-            query = query.filter(news.linked.clone());
-        }
-        let rank: Expr = CaseStatement::new().case(news.linked, 0).finally(1).into();
-        query
-            .order_by(rank, Order::Asc)
+            )
             .order_by_desc(Column::LastActivityAt)
-            .order_by_desc(Column::Id)
-            .limit(news.limit)
-            .all(self.connection)
-            .await
+            .order_by_desc(Column::Id);
+        // Two reads, as one ordered by a computed rank would read the whole window.
+        let mut tasks = match news.linked {
+            Some(linked) => {
+                let linked = query.clone().filter(linked).limit(news.limit);
+                linked.all(self.connection).await?
+            }
+            None => Vec::new(),
+        };
+        let left = news.limit.saturating_sub(tasks.len() as u64);
+        if !news.linked_only && left > 0 {
+            query = query.filter(Column::Id.is_not_in(tasks.iter().map(|task| task.id)));
+            tasks.extend(query.limit(left).all(self.connection).await?);
+        }
+        Ok(tasks)
     }
 
     pub async fn export_page(

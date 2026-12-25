@@ -1,3 +1,5 @@
+use std::future::ready;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -7,15 +9,19 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::AuthState;
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallTarget, Caller, CallerPolicy, DeliveryAgentSource,
-    DeliveryMode, DeliveryRequest, LinkAddress, NewAgentFileLink, NewGoal, NewGoalCheck, NewSpace,
-    NewTask, Refusal, RefusalKind, SessionDelivery, SpaceNews, TargetKind, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, change_task,
-    create_space_as_owner, create_task, deliver_ordinary_arrivals_with_news, deliver_session,
-    finish_task, get_space_join_prompt, link_agent_file, list_arrivals_with_news, remove_agent,
-    set_goal,
+    AllowAll, Allowance, AskQuestion, CallContext, CallTarget, Caller, CallerPolicy,
+    DeliveryAgentSource, DeliveryMode, DeliveryRequest, LinkAddress, NewAgentFileLink, NewGoal,
+    NewGoalCheck, NewSpace, NewTask, Refusal, RefusalKind, RequestAnswer, SessionDelivery,
+    Settings, SpaceNews, TargetKind, TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft,
+    TaskResultInput, TaskTarget, TaskTitle, answer_request, ask_question, change_task,
+    create_space_as_owner, create_task, decode_task_id, deliver_ordinary_arrivals_with_news,
+    deliver_session, finish_task, get_space_join_prompt, link_agent_file, list_arrivals_with_news,
+    remove_agent, set_goal,
 };
-use sea_orm::DatabaseTransaction;
+use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::helpers::{TestDatabase, cli_sign_in, past_org_id, resolve_agent, token, with_database};
@@ -78,9 +84,13 @@ impl Pair {
     }
 }
 
-struct HideTask(String);
+/// A Host's policy that answers each call by its target.
+struct ByTarget<F>(F);
 
-impl CallerPolicy for HideTask {
+impl<F> CallerPolicy for ByTarget<F>
+where
+    F: Fn(CallTarget<'_>) -> Result<Allowance> + Send + Sync,
+{
     fn permissions<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -94,19 +104,72 @@ impl CallerPolicy for HideTask {
         _transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        Box::pin(async move {
-            if call.target != CallTarget::Object(TargetKind::Task, &self.0) {
-                return Ok(Allowance::Allowed);
-            }
-            Ok(Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.hidden_task")
-                    .sentence("This Host hides the task.")
-                    .build(),
-            ))
-        })
+        Box::pin(ready((self.0)(call.target)))
     }
+}
+
+fn refused() -> Allowance {
+    Allowance::Refused(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("test.hidden")
+            .sentence("This Host hides it.")
+            .build(),
+    )
+}
+
+/// Leaves what a journal replay leaves on a restored backup: a tombstone beside the live task.
+async fn erase_task(pair: &Pair, task: &str) -> Result<()> {
+    let harness = &pair.team.harness;
+    let database = &harness.state.database;
+    let random = decode_task_id(task).context("task ID")?;
+    let query = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("space_task"))
+        .and_where(Expr::col(Alias::new("random_id")).eq(random))
+        .to_owned();
+    let row = database.connection().query_one(&query).await?;
+    let id: Uuid = row.context("task row")?.try_get_by_index(0)?;
+    let erasure = Erasure::builder()
+        .scope(Scope::builder().kind(ScopeKind::Record).id(id).build())
+        .tenant_id(Some(pair.reader.caller.tenant_id.parse()?))
+        .space_id(Some(pair.space.parse()?))
+        .cause(ErasureCause::Deletion)
+        .class(PurgeClass::Day)
+        .build();
+    let tx = database.begin_write().await?;
+    erase(
+        &tx,
+        &harness.state.erasure,
+        &[erasure],
+        &ErasureParts::new(),
+    )
+    .await?;
+    database.commit_write(tx).await?;
+    Ok(())
+}
+
+/// The reader asks its person a question, and the person answers it.
+async fn ask_and_answer(pair: &Pair) -> Result<()> {
+    let auth = &pair.team.auth;
+    let person = token_caller(auth, token(&pair.team.alice)?, "org-a").await?;
+    let question: AskQuestion =
+        serde_json::from_value(json!({"to": person.person_id, "question": "Go on?"}))?;
+    let asked = auth
+        .library
+        .run_write(async |write| {
+            ask_question(write, &pair.reader.caller, &pair.space, question).await
+        })
+        .await?;
+    let answer = RequestAnswer {
+        text: Some("Yes".into()),
+        ..RequestAnswer::default()
+    };
+    let id = &asked.request.details.id;
+    auth.library
+        .run_write(async |write| answer_request(write, &person, &pair.space, id, answer).await)
+        .await?;
+    Ok(())
 }
 
 async fn task(auth: &AuthState, caller: &Caller, space: &str, title: &str) -> Result<String> {
@@ -486,7 +549,11 @@ async fn session_start_names_five_tasks_and_counts_rest_policy_allows() -> Resul
         for number in 1..=9 {
             newest = pair.others_task(&format!("Job {number}")).await?;
         }
-        let policy = Arc::new(HideTask(newest.clone()));
+        let hidden = newest.clone();
+        let policy = Arc::new(ByTarget(move |target: CallTarget<'_>| {
+            let hides = target == CallTarget::Object(TargetKind::Task, &hidden);
+            Ok(if hides { refused() } else { Allowance::Allowed })
+        }));
         let limited = pair.team.harness.with_policy(&pair.team.auth, policy)?;
 
         let news = session_start(&limited, &pair.reader.caller, &pair.space).await?;
@@ -528,6 +595,69 @@ async fn session_start_tells_agent_of_another_organization_nothing() -> Result<(
         assert!(own.is_none(), "{own:?}");
         let error = across.expect_err("another organization's space");
         assert!(!format!("{error:?}").contains(OTHERS_TITLE), "{error:?}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_arrivals_tells_nothing_of_refused_space_or_erased_task() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        let (harness, auth) = (&pair.team.harness, &pair.team.auth);
+        pair.start().await?;
+        pair.clock(10);
+        let kept = pair.others_task(OTHERS_TITLE).await?;
+        pair.clock(11);
+        let mut newer = Vec::new();
+        for number in 0..=10 {
+            newer.push(pair.others_task(&format!("Job {number}")).await?);
+        }
+        pair.clock(15);
+        let space = pair.space.clone();
+        let policy = Arc::new(ByTarget(move |target: CallTarget<'_>| {
+            let hides = target == CallTarget::Space(&space);
+            Ok(if hides { refused() } else { Allowance::Allowed })
+        }));
+        let refusing = harness.with_policy(auth, policy)?;
+        let mut core = Settings::default();
+        core.news_tasks_read = NonZeroUsize::new(10).context("limit")?;
+        let reading_ten = harness.with_core_settings(auth, core)?;
+
+        let under_refusal = fetch(&refusing, &pair.reader.caller).await?;
+        for task in &newer {
+            erase_task(&pair, task).await?;
+        }
+        pair.clock(20);
+        let allowed = fetch(&reading_ten, &pair.reader.caller).await?;
+
+        assert!(under_refusal.is_none(), "{under_refusal:?}");
+        assert_eq!(named(allowed.as_ref()), [&kept]);
+        assert_eq!(allowed.and_then(|news| news.more_line), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn list_arrivals_delivers_arrivals_when_others_work_read_fails() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        pair.start().await?;
+        pair.others_task(OTHERS_TITLE).await?;
+        ask_and_answer(&pair).await?;
+        let policy = Arc::new(ByTarget(|target: CallTarget<'_>| match target {
+            CallTarget::Object(TargetKind::Task, _) => bail!("the task policy is down"),
+            _ => Ok(Allowance::Allowed),
+        }));
+        let broken = pair.team.harness.with_policy(&pair.team.auth, policy)?;
+
+        let caller = &pair.reader.caller;
+        let arrivals = list_arrivals_with_news(&broken.library, caller, None).await?;
+
+        let kinds: Vec<_> = arrivals.items.iter().map(|item| &item.kind).collect();
+        assert_eq!(kinds, ["answer"]);
+        assert!(arrivals.news.is_none(), "{:?}", arrivals.news);
         Ok(())
     })
     .await
