@@ -1,5 +1,6 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_messages::message;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -10,6 +11,7 @@ use super::agent_departure::lock_sponsor_work;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, stored_agent_names,
 };
+use super::agent_only;
 use super::control_operations::{
     ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
     lock_request_and_space, parse, row_space,
@@ -22,6 +24,7 @@ use super::space_access::{
 };
 use super::stored::require_stored_id;
 use crate::entity::{member, space_person, space_person_request};
+use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
@@ -633,7 +636,7 @@ fn role_required(role: SpaceRole, space: String) -> PersonRequestError {
 fn named_role(arguments: &Value) -> Result<Option<SpaceRole>, PersonRequestError> {
     let role = arguments.get("role").map(SpaceRole::deserialize);
     role.transpose()
-        .map_err(|error| invalid("arguments", &error.to_string()))
+        .map_err(|error| invalid("arguments", agent_only(error.to_string())))
 }
 
 /// A role left out takes the default; `null` is refused as the person's own call refuses it.
@@ -645,7 +648,7 @@ fn reference<'a>(field: &'static str, value: &'a str) -> Result<&'a str, PersonR
     if value.trim().is_empty() || value.contains('\0') {
         return Err(invalid(
             field,
-            "Send a nonblank name or ID without NUL characters.",
+            message!(messages, "core-validation-failed-nonblank-reference"),
         ));
     }
     Ok(value)

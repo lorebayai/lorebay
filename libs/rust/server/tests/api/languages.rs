@@ -6,7 +6,7 @@ use axum::routing::get;
 use lorebay_config::Checks;
 use lorebay_core::HostRequestKind;
 use lorebay_http::ProblemResponse;
-use lorebay_messages::{HostCatalogs, message};
+use lorebay_messages::{HostCatalogs, Locale, message, message_id};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, Server, ServerError, ServerListeners, catalogs};
 use serde_json::Value;
@@ -229,6 +229,29 @@ async fn startup_reports_language_settings_together() {
 #[test]
 fn catalogs_are_complete() {
     assert_eq!(catalogs(None).check(), Vec::<String>::new());
+}
+
+#[test]
+fn request_and_join_codes_have_titles() {
+    let catalogs = catalogs(None);
+    for (code, title) in [
+        ("agent.not_waiting", "Agent not waiting"),
+        ("knowledge.proposal_changed", "Proposal changed"),
+        ("knowledge.proposal_out_of_date", "Proposal out of date"),
+        ("knowledge.proposal_stale", "Proposal stale"),
+        ("request.already_decided", "Already decided"),
+        ("request.already_stale", "Request already stale"),
+        ("request.already_withdrawn", "Already withdrawn"),
+        ("request.not_decider", "Request waits on someone else"),
+        ("request.preview_changed", "Preview changed"),
+        ("request.relay_not_allowed", "Relay not allowed"),
+        ("request.version_changed", "Request version changed"),
+        ("space.join_code_invalid", "Invalid join code"),
+        ("space.sponsor_not_member", "Sponsor not a member"),
+    ] {
+        let found = catalogs.title(&message_id(code), &Locale::ENGLISH);
+        assert_eq!(found.as_deref(), Some(title), "{code}");
+    }
 }
 
 async fn gone() -> ProblemResponse {

@@ -12,6 +12,7 @@ use lorebay_core::{
     withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
+use lorebay_messages::Message;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -334,7 +335,7 @@ async fn waiting_body(
         "outcome": WriteOutcome::Waiting,
         "request": value(request)?,
         "waiting_on": wait.waiting_on,
-        "say": wait.detail,
+        "say": wait.detail.english(),
     }))
 }
 
@@ -537,7 +538,7 @@ enum ApproveExit {
     RuleRelay {
         request_id: uuid::Uuid,
         tool_name: String,
-        detail: String,
+        detail: Message,
     },
     Tool(ToolError),
 }

@@ -14,3 +14,187 @@ core-request-already-withdrawn = Request is already withdrawn.
 core-request-withdrawn-without-actor = Nothing was recorded. { $request } was withdrawn at { $time }.
 core-request-approved-without-decider = Nothing new was recorded. { $request } was already approved at { $time }: '{ $words }'.
 core-request-not-held-join = Only a request Core opened for a held join takes a server's approval.
+
+core-access-role-not-allowed-own-proposal = You proposed this, so an owner or admin approves it
+core-access-role-not-allowed-own-proposal-agent = Your agent proposed this, so an owner or admin approves it
+core-caller-browser-only-request-click = Only a click in your browser approves { $request }: { $link }.
+core-caller-browser-only-request-click-refused = Only a click in your browser approves { $request }: { $link }. Nothing was approved.
+core-server-feature-unsupported-approval-page = Nothing was asked. A person approves only on the web, and this Lorebay server shows no page for it. Don't do it on a yes in chat. Tell { $person } that whoever runs this server has to turn on its web pages first.
+core-server-feature-unsupported-rule-step-up = Rule changes can't be approved here yet. You can still decline this one.
+core-validation-failed-after-and-cursor = Send either after or cursor, not both.
+core-validation-failed-answered-approval = { $request } is an Approval. Only a click in your browser approves it: { $link }. To decline it, use lorebay request decline.
+core-validation-failed-as-of-future = Choose a time no later than the server's.
+core-validation-failed-as-of-position = Send the `as_of` from the position.
+core-validation-failed-as-of-time = Provide a valid time.
+core-validation-failed-batch-filter = Expected a request key or ID.
+core-validation-failed-blank-field = { $field } must contain text without NUL bytes.
+core-validation-failed-control-operation = Ask for change_space, rotate_join_code, add_member, change_member or remove_member here.
+core-validation-failed-decision-id = Provide a decision UUID.
+core-validation-failed-decline-text = Provide text of 1 to { $max } characters without NUL bytes.
+core-validation-failed-distinct-options = Option labels must be distinct.
+core-validation-failed-duplicate-of = Name a live published entry in this space.
+core-validation-failed-either-part = { $first } or { $second }
+core-validation-failed-field-too-long = { $field } has { $actual } characters; the limit is { $limit }.
+core-validation-failed-future-version = The answer names a future version.
+core-validation-failed-held-decision = { $request } already has a held decision; wait for it or undo it.
+core-validation-failed-held-quote = A held Not me takes no quote.
+core-validation-failed-hold-and-undo = Send hold or undo, not both.
+core-validation-failed-host-reason-code = Reason code must be 1 to 100 portable ASCII key characters.
+core-validation-failed-host-withdrawal = Host withdrawal applies only to host request kinds.
+core-validation-failed-kind-achievement = { $request } asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet.
+core-validation-failed-kind-agent-join = { $request } is an agent's request to join. Use lorebay request approve or lorebay request decline.
+core-validation-failed-kind-decision = This kind doesn't declare that decision.
+core-validation-failed-kind-form = The words must match the request kind's form.
+core-validation-failed-kind-knowledge = { $request } is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge { $no }.
+core-validation-failed-kind-people = A kind that changes people asks only for an Approval outside a space.
+core-validation-failed-kind-question = { $request } is a question. Use lorebay request answer.
+core-validation-failed-kind-result = { $request } is a result to review. Use lorebay task accept, lorebay task return or lorebay task decline.
+core-validation-failed-kind-unregistered = This request kind isn't registered.
+core-validation-failed-kind-unserved = This request's kind isn't served by this server.
+core-validation-failed-no-not-me = There is no active Not me of yours to undo.
+core-validation-failed-no-pick = There is no active pick of yours to undo.
+core-validation-failed-nonblank-reference = Send a nonblank name or ID without NUL characters.
+core-validation-failed-not-reversing-proposal = { $request } isn't a reversing proposal; only a reversing proposal is dismissed.
+core-validation-failed-one-answer = Provide exactly one option or written text; a held pick requires an option.
+core-validation-failed-one-recommended = Recommend at most one option.
+core-validation-failed-option-id = Provide an option UUID from this Question.
+core-validation-failed-option-unknown = Pick an option from this Question.
+core-validation-failed-own-decision = That { $noun } was yours; Not me takes back only a decision recorded in your name.
+core-validation-failed-people-kind-space = A kind that changes people is approved only outside a space.
+core-validation-failed-pick-held = This Question already has a held pick.
+core-validation-failed-pick-option = A held pick requires an option.
+core-validation-failed-preview-only = A { $kind ->
+    [goal] goal confirmation
+   *[verdict] verdict
+} cannot be held or undone; confirm its preview to take it back.
+core-validation-failed-proposal-grouping = Expected 'batch' or 'folder'.
+core-validation-failed-quote-agent-only = quote is only for an agent relaying its person's words.
+core-validation-failed-quote-not-relaying = Send the person's words only when relaying.
+core-validation-failed-recipient = Ask an active Owner, Admin, or Contributor in this space.
+core-validation-failed-recipient-listed = Ask an active Owner, Admin, or Contributor in this space. Eligible people: { $people }.
+core-validation-failed-recipient-more = Ask an active Owner, Admin, or Contributor in this space. Eligible people: { $people }, and { $count } more.
+core-validation-failed-recipient-namespace = Ask an active person in this workspace.
+core-validation-failed-recipient-required = Name who to ask.
+core-validation-failed-request-decline-reason = Choose duplicate, not_true, wrong_place or not_needed.
+core-validation-failed-required-part = Provide { $part }.
+core-validation-failed-reversing-proposal = { $request } reverses a change taken back by Not me; approve it or dismiss it.
+core-validation-failed-revision-proposal = Give the proposal's ID.
+core-validation-failed-step-up-decision = Send `approve`.
+core-validation-failed-take-back-confirm = Read what taking back the { $noun } does, then confirm.
+core-validation-failed-task-outside-space = Requests outside a space cannot hold a task.
+core-validation-failed-undo-alone = Undo cannot include hold, option, or text.
+core-validation-failed-wait-task = wait requires task_id.
+core-validation-failed-why-line = why must be a single line.
+core-validation-failed-withdraw-achievement = Achievement requests cannot be withdrawn.
+core-validation-failed-withdraw-result = Result requests cannot be withdrawn.
+knowledge-proposal-out-of-date = Needs redoing · the entry changed since.
+    .title = Proposal out of date
+knowledge-proposal-out-of-date-version = Needs redoing · the entry changed since (written for version { $version }).
+knowledge-proposal-stale = Entry was removed.
+    .title = Proposal stale
+person-request-not-found = Request not found
+request-already-decided = Request is already decided
+    .title = Already decided
+request-already-decided-at = Nothing new was recorded. { $request } was already { $decision ->
+    [answer_request] answered
+    [approve_request] approved
+    [accept_task] accepted
+    [return_task] returned
+   *[declined] declined
+} by { $decider } { $channel } at { $time }: '{ $words }'.
+request-already-decided-closed = Nothing new was recorded. { $request } is already closed.
+request-already-decided-taken-back = Nothing new was recorded. { $person } took back { $request }'s { $noun } (Not me) on the web at { $time }.
+request-already-stale =
+    .title = Request already stale
+request-already-stale-gone = Nothing was recorded. { $request } went stale.
+request-already-stale-result = Nothing was recorded. { $request } went stale: { $task }'s result is at v{ $latest }.
+request-already-withdrawn =
+    .title = Already withdrawn
+request-already-withdrawn-by = Nothing was recorded. { $actor } withdrew { $request } at { $time }.
+request-already-withdrawn-reason = Nothing was recorded. { $request } was withdrawn: { $reason }
+request-already-withdrawn-task-ended = Nothing was recorded. { $request } was withdrawn: { $task } ended.
+request-approval-rule-step-up = { $request } changes a Rule, so it steps up. Approve it on the step-up page: { $link }
+request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
+# What Not me calls a decision, inside another sentence.
+request-decision-noun = { $operation ->
+    [accept_task] acceptance
+    [answer_request] answer
+    [approve_request] approval
+    [confirm_goal] confirmation
+    [not_yet_goal] Not yet
+    [return_task] request for changes
+   *[decline] decline
+}
+# What a decision that carries no words of its own came to, quoted inside another sentence.
+request-decision-outcome = { $decision ->
+    [approve_request] Approved
+    [ok_agent] Approved
+    [accept_task] Accepted
+    [confirm_goal] Confirmed
+    [not_yet_goal] Not yet
+    [return_task] Returned
+   *[declined] Declined
+}
+request-invalid-body-empty-batch = Provide at least one proposal.
+request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-not-decider =
+    .title = Request waits on someone else
+request-not-decider-waits = This request waits on { $decider }; { $decider } decides it from the request in Lorebay.
+request-not-decider-waits-unnamed = This request waits on its decider; its decider decides it from the request in Lorebay.
+request-preview-changed = What taking back the { $noun } does changed; read the new preview, then confirm.
+    .title = Preview changed
+request-relay-not-allowed =
+    .title = Relay not allowed
+request-take-back-activates-goal = Makes { $goal } active again with its checks as they were
+request-take-back-and-removes = { $preview }; the Proposal removes the entry
+request-take-back-keeps-attempt = Keeps the next attempt on { $task } ({ $state })
+request-take-back-keeps-goal = Keeps { $goal } { $state ->
+    [proposed] proposed
+    [active] active
+    [achieved] achieved
+    [dropped] dropped
+   *[declined] declined
+}
+request-take-back-keeps-path = { $preview }; keeps its path, since { $path } is taken
+request-take-back-keeps-resolved = Keeps { $request } resolved
+request-take-back-leaves = Leaves { $task }'s v{ $version } { $verdict ->
+    [accepted] accepted
+    [changes_requested] returned
+   *[declined] declined
+} by { $who }
+request-take-back-removed = { $name } was removed since; takes back v{ $version }'s approval and changes nothing else
+request-take-back-removes = Removes { $name } and reopens { $asker }'s change
+request-take-back-reopens = Reopens { $request } waiting on { $person }
+request-take-back-reopens-owner = Reopens { $request } waiting on its owner
+request-take-back-restores = Restores v{ $version } of { $name } and reopens { $asker }'s change
+request-take-back-returns-agent = Returns { $agent } to { $goal }
+request-take-back-returns-pursuer = Returns the pursuing agent to { $goal }
+request-take-back-reverses = Keeps v{ $latest } of { $name } and opens a Proposal reversing v{ $version }'s change
+request-take-back-reverses-withdrawn = Keeps v{ $latest } of { $name } and opens a Proposal reversing it, since { $request } was withdrawn
+request-take-back-stale-state = Marks { $request } stale, since { $task } is { $state }
+request-take-back-stale-version = Marks { $request } stale, since { $task } is at v{ $version }
+request-take-back-unreviews = Makes { $task }'s v{ $version } unreviewed again
+# What names a request that has no key, inside another sentence.
+request-unnamed = { $place ->
+    [this] this request
+    [this-start] This request
+    [the-start] The request
+   *[the] the request
+}
+# A task's state, inside another sentence.
+request-task-state = { $state ->
+    [planned] planned
+    [working] working
+    [waiting] waiting
+    [done] done
+    [failed] failed
+   *[canceled] canceled
+}
+# A decider whose name isn't known, inside another sentence.
+request-unnamed-person = { $who ->
+    [former] a former member
+   *[person] a person
+}
+request-version-changed =
+    .title = Request version changed
+request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.

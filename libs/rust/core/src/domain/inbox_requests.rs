@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use lorebay_messages::message;
 use lorebay_types::SortKey;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, DbErr};
@@ -14,7 +15,7 @@ use super::waiting_requests::validate_request_filters;
 use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, PageOptions,
-    PersonRequestError, PersonRequestListItem,
+    PersonRequestError, PersonRequestListItem, messages,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -109,7 +110,7 @@ pub async fn list_inbox_requests(
     if options.cursor.is_some() && place.after.is_some() {
         return Err(super::request_ask::invalid(
             "after",
-            "Send either after or cursor, not both.",
+            message!(messages, "core-validation-failed-after-and-cursor"),
         ));
     }
     let scope =
@@ -136,7 +137,7 @@ pub async fn list_inbox_requests(
     {
         return Err(super::request_ask::invalid(
             "as_of",
-            "Send the `as_of` from the position.",
+            message!(messages, "core-validation-failed-as-of-position"),
         ));
     }
     state
@@ -153,15 +154,19 @@ pub async fn list_inbox_requests(
                     if as_of > db_ms {
                         return Err(super::request_ask::invalid(
                             "as_of",
-                            "Choose a time no later than the server's.",
+                            message!(messages, "core-validation-failed-as-of-future"),
                         ));
                     }
                     as_of
                 }
                 None => db_ms,
             };
-            let as_of_time = DateTime::from_timestamp_millis(as_of)
-                .ok_or_else(|| super::request_ask::invalid("as_of", "Provide a valid time."))?;
+            let as_of_time = DateTime::from_timestamp_millis(as_of).ok_or_else(|| {
+                super::request_ask::invalid(
+                    "as_of",
+                    message!(messages, "core-validation-failed-as-of-time"),
+                )
+            })?;
             let repository = WaitingRequestRepository::builder()
                 .now(db_now)
                 .connection(handle.transaction())

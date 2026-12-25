@@ -910,9 +910,13 @@ fn space_record_web_address(
 }
 
 fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {
-    id.and_then(|id| names.get(&id.to_string()))
-        .cloned()
-        .unwrap_or_else(|| "Someone".into())
+    id.map_or_else(
+        || "a person".to_owned(),
+        |id| {
+            let name = names.get(&id.to_string()).cloned();
+            name.unwrap_or_else(|| "a former member".to_owned())
+        },
+    )
 }
 
 fn decided_clock(

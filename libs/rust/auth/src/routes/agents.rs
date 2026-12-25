@@ -2006,9 +2006,10 @@ fn map_join_decision_error(
     scoped: bool,
 ) -> AuthProblem {
     let error = match error {
-        AgentMembershipError::NotWaiting(_) if !scoped => {
-            AgentMembershipError::NotWaiting(format!("{agent_name} isn't waiting for an OK."))
-        }
+        AgentMembershipError::NotWaiting { .. } if !scoped => AgentMembershipError::NotWaiting {
+            agent: agent_name.to_owned(),
+            space: None,
+        },
         error => error,
     };
     named_problem(error.into())
@@ -2102,7 +2103,7 @@ async fn ok_recorded(
     let library = caller.library_caller();
     let may_check_active = matches!(
         first_err,
-        AgentMembershipError::NotWaiting(_) | AgentMembershipError::NotFound
+        AgentMembershipError::NotWaiting { .. } | AgentMembershipError::NotFound
     );
     if key.is_none() && !may_check_active {
         return Err(named_problem(first_err.into()));

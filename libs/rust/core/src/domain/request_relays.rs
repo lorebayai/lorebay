@@ -1,3 +1,4 @@
+use lorebay_messages::{Value, message};
 use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
@@ -5,11 +6,14 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, browser_click_words, clean_text, inbox_with_request, invalid,
-    space_goal_destination, space_request_destination, space_task_destination, unapprovable,
+    approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
+    space_request_destination, space_task_destination, unapprovable,
 };
+use super::request_decide::named_request;
 use super::short_links::request_short_link;
-use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
+use super::{
+    CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, agent_only, people_names,
+};
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     space_goal, space_knowledge, space_person_request, space_request_relay, space_task,
@@ -17,7 +21,9 @@ use crate::entity::{
 use crate::repository::{
     PersonRepository, RequestRelayRepository, SpaceRepository, TaskRepository,
 };
-use crate::{ActorChannel, Caller, CallerError, LibraryState, RelaySignIn, TextSanitizer, Write};
+use crate::{
+    ActorChannel, Caller, CallerError, LibraryState, RelaySignIn, TextSanitizer, Write, messages,
+};
 
 /// Proposal, decision, act, the approved entry version and the mapped option.
 pub(super) type RelayedDecision = (
@@ -199,7 +205,7 @@ pub(super) async fn relay_gate_at(
         if has_quote {
             return Err(invalid(
                 "quote",
-                "quote is only for an agent relaying its person's words.",
+                message!(messages, "core-validation-failed-quote-agent-only"),
             ));
         }
         return Ok(None);
@@ -218,13 +224,13 @@ pub(super) async fn relay_gate_at(
     } else {
         format!("{} posts in a shared channel", words.agent)
     };
-    Err(PersonRequestError::RelayNotAllowed(format!(
+    Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
         "{} {why}, so {} {}{}.",
         words.prefix,
         words.person,
         act.does(),
         words.at()
-    )))
+    ))))
 }
 
 pub(super) async fn relay_words(
@@ -250,10 +256,10 @@ pub(super) async fn relay_words(
         };
         return Err(invalid(
             "quote",
-            &format!(
+            agent_only(format!(
                 "{} A relay needs {}'s own words, quoted, so {} answers in their own words{or_at}.",
                 words.prefix, words.person, words.person
-            ),
+            )),
         ));
     };
     clean_text(
@@ -537,13 +543,13 @@ pub(super) async fn kept_from_relay(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let target = RelayTarget::Entry(parent, entry);
     let words = refusal_words(write, caller, target, RelayAct::Approve).await?;
-    Ok(PersonRequestError::RelayNotAllowed(format!(
+    Ok(PersonRequestError::RelayNotAllowed(agent_only(format!(
         "{} {} raised it, so {} approves it{} or through another of their agents.",
         words.prefix,
         words.agent,
         words.person,
         words.at()
-    )))
+    ))))
 }
 
 /// Refuses a relay on a request only the web decides.
@@ -572,7 +578,7 @@ pub(super) async fn kept_for_web(
     } else {
         detail
     };
-    Ok(PersonRequestError::RelayNotAllowed(detail))
+    Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
 /// Refuses an approval that no browser click made, saying where its person clicks.
@@ -590,16 +596,21 @@ pub(super) async fn needs_click(
                 let target = RelayTarget::Request(row);
                 let act = RelayAct::ApproveRequest;
                 let RelayWords { prefix, .. } = refusal_words(write, caller, target, act).await?;
-                format!(
+                agent_only(format!(
                     "{prefix} Only {decider} can approve it, with a click at {link}. Give {decider} this link and wait. A yes in chat doesn't count, and trying again won't help."
-                )
+                ))
             }
             None => unapprovable(row),
         };
         return Ok(PersonRequestError::RelayNotAllowed(detail));
     }
     let detail = match &page {
-        Some(link) => format!("{} Nothing was approved.", browser_click_words(row, link)),
+        Some(link) => message!(
+            messages,
+            "core-caller-browser-only-request-click-refused",
+            request = named_request(row, "this"),
+            link = Value::Text(link.clone())
+        ),
         None => unapprovable(row),
     };
     let wait = StepUpWait::builder()

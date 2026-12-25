@@ -829,16 +829,16 @@ fn task_relay_error(error: PersonRequestError) -> TaskError {
         PersonRequestError::Caller(error) => TaskError::Caller(error),
         PersonRequestError::Database(error) => TaskError::Database(error),
         PersonRequestError::NotFound => TaskError::NotFound,
-        PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail.into()),
+        PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail),
         PersonRequestError::TooManyCharacters { field, .. } => TaskError::Validation {
             field,
             code: "too_long",
-            detail: error.to_string().into(),
+            detail: error.message(),
         },
         PersonRequestError::Validation { field, detail } => TaskError::Validation {
             field,
             code: "invalid",
-            detail: detail.into(),
+            detail,
         },
         other => TaskError::Internal(anyhow::anyhow!(other)),
     }

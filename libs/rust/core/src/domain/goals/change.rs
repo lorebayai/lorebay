@@ -16,6 +16,7 @@ use super::{
     GoalChanges, GoalCheckChange, GoalCheckKind, GoalError, GoalGateChanges, GoalWrite,
     NewGoalCheck, NewGoalTarget,
 };
+use crate::domain::agent_only;
 use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::request_decide::channel;
@@ -292,14 +293,6 @@ fn declined_state_message(key: &str, op: Option<WriteOperation>) -> Message {
             )
         }
     }
-}
-
-fn agent_only(sentence: String) -> Message {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "agent-only refusal stays English"
-    )]
-    Message::verbatim(sentence)
 }
 
 pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<Draft, GoalError> {
