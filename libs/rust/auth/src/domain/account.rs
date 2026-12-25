@@ -472,6 +472,7 @@ async fn insert_account(
                 signed_in_before: false,
                 signed_out_before: None,
                 stopped_at: None,
+                restarted_at: None,
                 display_revision: 0,
                 created_at: now,
                 updated_at: now,

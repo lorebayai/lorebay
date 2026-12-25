@@ -2,24 +2,24 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::Event;
+use lorebay_messages::{Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::spaces::{canceled_keys, canceled_note};
+use super::spaces::{canceled_keys, canceled_note, join_keys};
 use super::{
-    Action, EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext,
-    RenderedText, RowPlace, TypeHandler, UpdateKind,
+    Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
+    RenderContext, RenderedText, RowPlace, TypeHandler, UpdateKind, activity_policy,
 };
+use crate::messages;
+
+pub(crate) const REMOVED_FROM_ORG: &str = "tenancy.removed_from_org";
 
 /// Core's tenancy moments; a removal and an org's deletion reach the person's Personal namespace, which outlives them.
 pub(super) fn types() -> [NotificationType; 3] {
     [
         ("tenancy.added_to_org", "person.added", TenancyNotice::Added),
-        (
-            "tenancy.removed_from_org",
-            "person.removed",
-            TenancyNotice::Removed,
-        ),
+        (REMOVED_FROM_ORG, "person.removed", TenancyNotice::Removed),
         (
             "tenancy.org_deleted",
             "tenant.deleted",
@@ -33,12 +33,7 @@ pub(super) fn types() -> [NotificationType; 3] {
                 EmailRule::Never,
                 RowPlace::EventScope,
             ),
-            TenancyNotice::Removed => (
-                NotificationClass::Activity { category: None },
-                EmailRule::Never,
-                RowPlace::PersonalNamespace,
-            ),
-            TenancyNotice::Deleted => (
+            TenancyNotice::Deleted | TenancyNotice::Removed => (
                 NotificationClass::Transactional,
                 EmailRule::Always {
                     phrase: "emails about changes to your access".into(),
@@ -47,11 +42,16 @@ pub(super) fn types() -> [NotificationType; 3] {
                 RowPlace::PersonalNamespace,
             ),
         };
+        let extra_policies = match notice {
+            TenancyNotice::Removed => vec![activity_policy(UpdateKind::Org)],
+            TenancyNotice::Added | TenancyNotice::Deleted => Vec::new(),
+        };
         NotificationType::builder()
             .key(key)
             .class(class)
             .update_kind(Some(UpdateKind::Org))
             .email(email)
+            .extra_policies(extra_policies)
             .moments(BTreeMap::from([(moment.into(), vec![1])]))
             .row(row)
             .handler(Arc::new(notice))
@@ -94,40 +94,81 @@ impl TypeHandler for TenancyNotice {
         Some(Fields(fields))
     }
 
+    fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
+        // A person who leaves chose it, so only a removal by someone else is emailed.
+        (*self == Self::Removed && has_left(fields)).then(|| activity_policy(UpdateKind::Org))
+    }
+
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tenant_id = fields.0.get(TENANT_ID)?.as_str()?.parse::<Uuid>().ok()?;
-        let org = context
-            .names
-            .get(&tenant_id)
-            .map_or("an org you were in", String::as_str);
-        let actor = fields
-            .0
-            .get(ACTOR_PERSON_ID)
-            .and_then(Value::as_str)
-            .and_then(|id| id.parse::<Uuid>().ok())
-            .and_then(|id| context.names.get(&id))
-            .map(String::as_str);
-        let attributed_actor = actor.unwrap_or("someone");
-        let left = fields.0.get(LEFT).and_then(Value::as_bool) == Some(true);
-        let words = match self {
-            Self::Added => match actor {
-                Some(actor) => format!("You were added to {org} by {actor}"),
-                None => format!("You were added to {org}"),
-            },
-            Self::Deleted => format!("{org} was deleted by {attributed_actor}"),
-            Self::Removed if left => format!("You left {org}"),
-            Self::Removed => format!("You were removed from {org} by {attributed_actor}"),
-        };
-        let mut line = words;
+        let tenant_id = fields.uuid(TENANT_ID)?;
+        let mut line = self.headline(tenant_id, fields, context);
         if *self == Self::Removed
             && let Some(note) = canceled_note(&canceled_keys(fields), &context.task_names)
         {
             line.push_str(&note);
         }
         let link = match self {
-            Self::Added => context.namespace_page(tenant_id, format!("Open {org}")),
+            Self::Added => {
+                let org = org_name(tenant_id, context);
+                context.namespace_page(tenant_id, format!("Open {org}"))
+            }
             Self::Deleted | Self::Removed => context.home_link(),
         };
         Some(RenderedText::sentence(line, Action::button(link)))
     }
+
+    fn email_text(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        if *self != Self::Removed {
+            return self.render(fields, context);
+        }
+        let keys = canceled_keys(fields);
+        let lines = (!keys.is_empty()).then(|| {
+            let count = MessageValue::Count(i64::try_from(keys.len()).unwrap_or(i64::MAX));
+            let tasks = MessageValue::Text(join_keys(&keys));
+            message!(
+                messages,
+                "notifications-removed-tasks-canceled",
+                count = count,
+                tasks = tasks,
+            )
+            .english()
+        });
+        // No button: the account it goes to may not be able to sign in.
+        Some(RenderedText {
+            subject: self.headline(fields.uuid(TENANT_ID)?, fields, context),
+            preheader: None,
+            lines: lines.into_iter().collect(),
+            action: None,
+        })
+    }
+}
+
+impl TenancyNotice {
+    /// What happened to the reader, without what it canceled.
+    fn headline(self, tenant_id: Uuid, fields: &Fields, context: &RenderContext) -> String {
+        let org = org_name(tenant_id, context);
+        let actor = fields
+            .uuid(ACTOR_PERSON_ID)
+            .and_then(|id| context.name(Some(id)));
+        let attributed_actor = actor.unwrap_or("someone");
+        match self {
+            Self::Added => match actor {
+                Some(actor) => format!("You were added to {org} by {actor}"),
+                None => format!("You were added to {org}"),
+            },
+            Self::Deleted => format!("{org} was deleted by {attributed_actor}"),
+            Self::Removed if has_left(fields) => format!("You left {org}"),
+            Self::Removed => format!("You were removed from {org} by {attributed_actor}"),
+        }
+    }
+}
+
+fn has_left(fields: &Fields) -> bool {
+    fields.0.get(LEFT).and_then(Value::as_bool) == Some(true)
+}
+
+fn org_name(tenant_id: Uuid, context: &RenderContext) -> &str {
+    context
+        .name(Some(tenant_id))
+        .unwrap_or("an org you were in")
 }

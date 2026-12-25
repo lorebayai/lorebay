@@ -158,6 +158,7 @@ pub(super) enum Account {
     Name,
     NamespaceTenantId,
     PhotoObjectId,
+    RestartedAt,
     SignedInBefore,
     SignedOutBefore,
     StoppedAt,

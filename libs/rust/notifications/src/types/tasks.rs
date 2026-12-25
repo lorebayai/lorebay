@@ -113,9 +113,7 @@ impl TypeHandler for TaskNotice {
         let space = context
             .name(Some(space_id))
             .unwrap_or("a space you were in");
-        let agent = context
-            .name(Some(fields.uuid(AGENT_ID)?))
-            .unwrap_or("your agent");
+        let agent = context.agent_name(fields.uuid(AGENT_ID)?);
         let named = context.task_names.name(task)?;
         let words = match self {
             Self::Finished => match fields.text(STATE)? {
@@ -132,7 +130,7 @@ impl TypeHandler for TaskNotice {
             Self::Verdict => {
                 format!(
                     "{} · {space}",
-                    verdict_words(fields, context, agent, named)?
+                    verdict_words(fields, context, &agent, named)?
                 )
             }
         };
