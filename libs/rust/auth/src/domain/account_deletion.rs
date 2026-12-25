@@ -59,7 +59,7 @@ impl From<DbErr> for AccountDeletionError {
     }
 }
 
-/// Starts deleting an account, ending its sessions and refusing its sign-ins at once.
+/// Starts deleting an account, ending its sessions and setup links and refusing its sign-ins at once.
 pub async fn delete_account(
     state: &AuthState,
     account_id: Uuid,
@@ -311,6 +311,11 @@ async fn record_deletion_start(
             }
             .into_active_model(),
         )
+        .await?;
+    SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_for_account(account_id, now)
         .await?;
     copy_and_delete_identities(transaction, change_id, account_id, now).await?;
     AccountPasswordRepository::builder()

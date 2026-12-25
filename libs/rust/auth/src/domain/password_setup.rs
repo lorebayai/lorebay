@@ -117,6 +117,10 @@ async fn set_in_write(
         .lock_for_no_key_update(account_id)
         .await?
         .ok_or(PasswordChangeError::NotFound)?;
+    // A link ended meanwhile is refused as ended, before a Host's rule can say more. The read
+    // takes no lock: the Host's rule may lock the tenant, which comes before the link.
+    let link = links(transaction).by_code_hash(code_hash).await?;
+    live_account(state, link.as_ref())?;
     state
         .library
         .allow_account_write(transaction, account_id, WriteOperation::ChangePassword)

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::ready;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,8 +10,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    FlowMode, NewOrg, PasswordChangeReason, create_org, delete_account, deleting_accounts_in,
-    give_server_admin_link, keyed_hash,
+    FlowMode, NewOrg, PasswordChangeReason, change_account_stop, create_org, delete_account,
+    deleting_accounts_in, give_server_admin_link, join_server_admins, keyed_hash,
 };
 use lorebay_core::{
     AccountCall, ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller,
@@ -24,9 +25,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, answer_after, auth_json, auth_request, auth_request_with_headers,
-    create_browser_session, hold_row, probe_nowait, response_json, token, until,
-    wait_for_database_lock_waiters, with_database,
+    InMemoryAccountMap, TestDatabase, answer_after, auth_json, auth_request,
+    auth_request_with_headers, create_browser_session, hold_row, probe_nowait, response_json,
+    token, until, wait_for_database_lock_waiters, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
@@ -443,6 +444,71 @@ async fn delete_account_removes_setup_link_that_names_account() -> Result<()> {
         })
         .await?;
         job.stop().await;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn delete_account_ends_setup_link_at_once() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let alice = account_id(&driver, "alice").await?;
+        let code = setup_code(&driver).await?;
+
+        delete_account(driver.state(), alice).await?;
+
+        let response = patch_by_code(&driver, &code, PASSWORD).await?;
+        assert_refused(response, StatusCode::CONFLICT, "setup_link.ended").await?;
+        let state = driver.state_releasing(&["sign_in"])?;
+        let path = format!("/me/setup-links/by-code?code={code}");
+        let request = (Method::GET, path.as_str());
+        let status = StatusCode::CONFLICT;
+        let read = auth_json(&state, request, Value::Null, None, status).await?;
+        assert_eq!(read["code"], "setup_link.ended", "{read}");
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn give_server_admin_link_refuses_stopped_account() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let (org, _) = create_org_for_alice(&driver).await?;
+        let bob = account_id(&driver, "bob").await?;
+        let library = &driver.state().library;
+        library
+            .run_write(async |write| change_account_stop(write, bob, true).await)
+            .await?;
+
+        let given = give_server_admin_link(driver.state(), &org, bob, async |_| Ok(true)).await;
+
+        let error = given.err().context("a stopped account got a link")?;
+        assert_eq!(
+            error.to_string(),
+            "This account was stopped on this server."
+        );
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_server_admins_refuses_account_being_deleted() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let (org, _) = create_org_for_alice(&driver).await?;
+        let admins = BTreeMap::from([("dana".to_owned(), "Dana".to_owned())]);
+        let map = InMemoryAccountMap::default();
+        let joined = join_server_admins(driver.state(), &org, &admins, &map).await?;
+        delete_account(driver.state(), joined["dana"]).await?;
+
+        let again = join_server_admins(driver.state(), &org, &admins, &map).await;
+
+        let error = again.err().context("an account being deleted joined")?;
+        let sentence = "Server admin Dana (dana): this account is being deleted";
+        assert_eq!(error.to_string(), sentence);
         driver.finish().await
     })
     .await

@@ -60,7 +60,8 @@ pub(crate) async fn set_up(
                 .build();
             Ok(resets.insert_if_absent(reset).await?)
         })
-        .await?;
+        .await
+        .with_context(|| format!("could not give Server admin {name} ({username}) a setup link"))?;
         if let Some(code) = code {
             print_link(&state.bases, &name, &username, &code)?;
         }

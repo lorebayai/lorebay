@@ -10,10 +10,12 @@ use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
 use super::account::{join_org, promote_configured_admin, provision_account};
+use super::account_deletion::refuse_inactive_account;
 use super::password_setup::end_every_sign_in;
 use super::stored::{require_stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::repository::account::AccountRepository;
+use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::setup_link::SetupLinkRepository;
@@ -58,7 +60,8 @@ pub async fn join_server_admins(
 
 /// Gives the account a new setup link where it has no password and no live link, or where
 /// `reset_due` records a configured reset, which also deletes the password and ends every sign-in.
-/// Answers the new link's code.
+/// Answers the new link's code. A stopped account, or one being deleted, that would get a link is
+/// an error, and nothing is written.
 pub async fn give_server_admin_link(
     state: &AuthState,
     org_tenant_id: &str,
@@ -78,6 +81,8 @@ pub async fn give_server_admin_link(
         if !reset && has_way_in(state, &transaction, account_id).await? {
             return Ok::<_, anyhow::Error>(PreparedWrite::empty(None));
         }
+        // A link such an account could not use must not exist.
+        refuse_inactive_account(&transaction, account_id).await?;
         let given = give_link(state, &transaction, org_tenant_id, account_id).await?;
         if reset {
             reset_sign_in(state, &transaction, account_id).await?;
@@ -122,8 +127,32 @@ async fn find_server_admins(
         map.insert(&transaction, username, account, now).await?;
         found.insert(username.clone(), account);
     }
+    refuse_deleting_admins(&transaction, admins, &found).await?;
     transaction.commit().await?;
     Ok(found)
+}
+
+/// Refuses before the join, which would add an account being deleted back to the org.
+async fn refuse_deleting_admins(
+    transaction: &DatabaseTransaction,
+    admins: &BTreeMap<String, String>,
+    found: &BTreeMap<String, Uuid>,
+) -> Result<()> {
+    let accounts: Vec<_> = admins
+        .keys()
+        .filter_map(|username| found.get(username).copied())
+        .collect();
+    let deleting = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .deleting_by_accounts(&accounts)
+        .await?;
+    for (username, name) in admins {
+        if found.get(username).is_some_and(|id| deleting.contains(id)) {
+            bail!("Server admin {name} ({username}): this account is being deleted");
+        }
+    }
+    Ok(())
 }
 
 /// The account whose Personal namespace holds the username, if it is or was in the org.
