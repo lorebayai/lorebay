@@ -142,12 +142,7 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
     );
   if (state === "antigravity-connected")
     return (
-      <ConnectedNextCard
-        {...ways}
-        tool="antigravity"
-        label="Antigravity"
-        message={firstSpace.message("Antigravity")}
-      />
+      <ConnectedNextCard {...ways} tool="antigravity" label="Antigravity" />
     );
   if (state === "other-connected")
     return (

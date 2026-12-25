@@ -151,7 +151,7 @@ one line under the card, in its `inboxEmpty` place.
 
 The card offers Claude, Claude Code and Codex, with Cursor, Copilot CLI,
 Gemini CLI, Antigravity (with the generic plug mark) and Other compatible
-tool under More. More starts open while any of those is picked. A choice
+tool under More. More stays open once the person opens it to pick a tool. A choice
 opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
 with an address short enough to type there, and to copy. It shows no

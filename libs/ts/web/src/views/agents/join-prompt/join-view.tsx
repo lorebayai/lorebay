@@ -634,8 +634,8 @@ export function ToolList({
 }: {
   /** One full-width row per tool. */
   rows?: boolean;
-  tools: readonly Pick<Tool, "id" | "label" | "kind">[];
-  tool?: Pick<Tool, "id" | "kind">;
+  tools: readonly Pick<Tool, "id" | "label">[];
+  tool?: Pick<Tool, "id">;
   phone: boolean;
   offline: boolean;
   onToolChange: (id: string) => void;

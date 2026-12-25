@@ -32,12 +32,6 @@ import { useReadOnReturn } from "./use-read-on-return";
 const tools = joinToolCatalog.map(({ code, label }) => ({
   id: code,
   label,
-  kind:
-    code === "claude-app"
-      ? ("chat" as const)
-      : code === "claude-code" || code === "codex" || code === "antigravity"
-        ? ("message" as const)
-        : ("other" as const),
 }));
 
 type Read = {

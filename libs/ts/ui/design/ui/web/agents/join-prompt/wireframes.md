@@ -98,7 +98,6 @@ Stories in Storybook
 - Connect Codex on a phone
 - Connect Antigravity
 - Connect Antigravity on a phone
-- Antigravity, Do it by hand
 - Waiting for Antigravity
 - Antigravity connected, message shown
 - Antigravity connected, message shown on a phone

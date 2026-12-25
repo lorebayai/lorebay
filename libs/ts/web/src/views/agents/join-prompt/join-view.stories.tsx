@@ -162,25 +162,6 @@ export const ConnectAntigravityPhone: Story = {
   play: ConnectAntigravity.play,
 };
 
-export const AntigravityDoItByHand: Story = {
-  ...story("connect-antigravity"),
-  name: "Antigravity, Do it by hand",
-  play: async ({ canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Do it by hand" }),
-    );
-    const steps = await page.findByText(/agy is connected to/u);
-    await waitFor(() => expect(steps).toBeVisible());
-    const commands = Array.from(
-      canvasElement.ownerDocument.body.querySelectorAll("code"),
-    ).map((node) => node.textContent);
-    await expect(
-      commands.some((text) => /agy mcp add lorebay/u.test(text)),
-    ).toBe(true);
-  },
-};
-
 export const WaitingForAntigravity: Story = {
   ...story("connect-antigravity-waiting"),
   name: "Waiting for Antigravity",

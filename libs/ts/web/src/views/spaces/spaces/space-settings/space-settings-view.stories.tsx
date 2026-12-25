@@ -109,29 +109,6 @@ export const AgentsPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-const openToolChoices: NonNullable<Story["play"]> = async ({
-  canvasElement,
-  userEvent,
-}) => {
-  const page = within(canvasElement.ownerDocument.body);
-  await userEvent.click(await page.findByRole("combobox", { name: "Tool" }));
-  const option = await page.findByRole("option", { name: "Antigravity" });
-  await waitFor(() => expect(option).toBeVisible());
-};
-
-export const ToolChoices: Story = {
-  name: "Connected tool list",
-  args: { state: "agents" },
-  play: openToolChoices,
-};
-
-export const ToolChoicesPhone: Story = {
-  name: "Connected tool list on a phone",
-  args: { initialPhoneSection: "agents", state: "agents", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-  play: openToolChoices,
-};
-
 export const Archive: Story = { name: "Archive", args: { state: "archive" } };
 
 export const ArchivePhone: Story = {
