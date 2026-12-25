@@ -47,6 +47,7 @@ const environment = z.object({
   NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionsKey.optional(),
   WEB__CONNECT__CHECK_INTERVAL_SECONDS: seconds(3),
   WEB__CONNECT__CHECK_DURATION_SECONDS: seconds(900),
+  WEB__DELETED_NOTICE__LIFETIME_SECONDS: seconds(60),
   // Offers the test language `qaa`; only tests set it.
   WEB__LOCALE__FIXTURE: z.stringbool().optional(),
   NODE_ENV: z.string().optional(),
@@ -68,6 +69,8 @@ export interface Config {
     readonly checkIntervalSeconds: number;
     readonly checkDurationSeconds: number;
   };
+  /** How long a one-time deletion notice cookie stays valid before it expires. */
+  readonly deletedNotice: { readonly lifetimeSeconds: number };
   readonly actionsKey: string;
   readonly development: boolean;
   readonly localeFixture: boolean;
@@ -114,6 +117,9 @@ export function getConfig(): Config {
     connect: Object.freeze({
       checkIntervalSeconds: values.WEB__CONNECT__CHECK_INTERVAL_SECONDS,
       checkDurationSeconds: values.WEB__CONNECT__CHECK_DURATION_SECONDS,
+    }),
+    deletedNotice: Object.freeze({
+      lifetimeSeconds: values.WEB__DELETED_NOTICE__LIFETIME_SECONDS,
     }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
     development: values.NODE_ENV === "development",
