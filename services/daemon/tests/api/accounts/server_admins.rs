@@ -44,7 +44,7 @@ async fn start_refuses_a_username_another_account_holds() {
 }
 
 #[tokio::test]
-async fn start_adds_a_new_server_admin_to_the_org_as_admin() {
+async fn server_admins_join_the_org_as_admins() {
     let mut server = Server::configured(name_admin).await;
     let code = printed_codes(&mut server).remove(0);
 
