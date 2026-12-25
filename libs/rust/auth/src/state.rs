@@ -50,7 +50,7 @@ pub struct AgentSignInTimers {
     pub unused: Duration,
     pub disconnect: Duration,
     #[builder(default = DEFAULT_ENDED_SIGN_INS)]
-    pub retention: Duration,
+    pub ended_shown_for: Duration,
 }
 
 impl AgentSignInTimers {
@@ -61,7 +61,7 @@ impl AgentSignInTimers {
     }
 
     pub(crate) fn retention_cutoff(&self, clock: &dyn Clock) -> Result<i64> {
-        Ok(retention_cutoff_millis(clock.now(), self.retention)?)
+        Ok(retention_cutoff_millis(clock.now(), self.ended_shown_for)?)
     }
 }
 

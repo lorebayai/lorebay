@@ -440,11 +440,11 @@ struct AgentRetentionSeed {
 async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.audit = true;
-    fixture.config.identity.agent_sign_in_rate_limit = Some(50);
+    fixture.config.agents.advanced.sign_in_starts_per_hour = Some(50);
     let seed = seed_agent_retention_case(&fixture).await?;
 
     fixture.config.history.advanced.ended_sign_ins = Some("1h".into());
-    fixture.config.timers.oauth_client_unused = Some("7d".into());
+    fixture.config.agents.advanced.unused_app_after = Some("7d".into());
     with_auth(&fixture, async |auth, _| {
         verify_after_sweep(&auth, &seed).await
     })
@@ -462,7 +462,7 @@ async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<(
 #[tokio::test]
 async fn lapsed_run_code_frees_its_place() -> Result<()> {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.agent_sign_in_limit = Some(2);
+    fixture.config.agents.sign_ins_per_person = Some(2);
     fixture.config.identity.fresh_sign_in_for = Some("15m".into());
     with_auth(&fixture, async |auth, _| {
         let bearer = log_in(&auth).await?;
@@ -491,7 +491,7 @@ async fn lapsed_run_code_frees_its_place() -> Result<()> {
 async fn run_exchanged_after_waiting_outlives_the_next_cleanup() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.identity.fresh_sign_in_for = Some("15m".into());
-    fixture.config.timers.sign_in_disconnect = Some("1h".into());
+    fixture.config.agents.disconnect_unused_after = Some("1h".into());
     with_auth(&fixture, async |auth, _| {
         let bearer = log_in(&auth).await?;
         let client = join_claude_tool(&auth, &bearer, "Moss").await?;

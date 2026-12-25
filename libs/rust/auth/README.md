@@ -70,18 +70,18 @@ a 10 s retry on the token's own route returns the successor; later reuse on any
 refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
 record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
 delete them); writes: `CreateCliSignIn` (device), `DeleteCliSignIn` (by ID).
-OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
+OAuth exchange creates an unnamed connection, within the `agents` caps.
 Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh
 check only its format; a sign-in failure report counts once per key in an hour.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
 A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
 of Core membership. Connections keep first/last use, saved after the check at most
-every `agent_use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
-defaults unused, disconnect and retention to 45/90/30 days. Activity resets
+every `use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
+holds when a sign-in is flagged, disconnected and hidden. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it, yet tokens answer `agent_sign_in.ended`.
-Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
+Past `ended_shown_for`: reads/disconnects 404, unexpired tokens 401, no rows.
 `retention_rules(&Settings)` deletes ended `agent_sign_in` rows with dependents,
 ended or long-unused sessions with history, idle devices, expired setup links
 and their confirms at the `history` times, and attempt keys after 1h.

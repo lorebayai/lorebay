@@ -23,7 +23,7 @@ use url::Url;
 
 use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
-use crate::{Capacity, History, Timers, bases, catalogs};
+use crate::{Agents, Capacity, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -78,6 +78,8 @@ pub struct ServerConfig {
     pub tasks: lorebay_core::TasksConfig,
     /// How long requests wait, and how many are shown.
     pub requests: lorebay_core::RequestsConfig,
+    /// How fast agents may work, how many tools a person connects, and how much an agent is shown.
+    pub agents: Agents,
     /// How long each record is kept.
     pub history: History,
     pub timers: Timers,
@@ -202,7 +204,12 @@ impl ServerConfig {
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
         let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
-        let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
+        let mut agents = group.group("agents");
+        let (agent_timers, _) =
+            self.agents
+                .auth()
+                .check(&mut agents, &history.ended_sign_ins, &mut identity);
+        core.agents = self.agents.core().check(&mut agents);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {

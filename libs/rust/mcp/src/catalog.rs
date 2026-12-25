@@ -13,6 +13,7 @@ use lorebay_core::{
     TaskGroup, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+use lorebay_messages::{Locale, Value as MessageValue};
 
 use crate::arguments::parse_goal_id;
 use crate::error::ToolError;
@@ -344,7 +345,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         finish_task(),
         cancel_task(),
         list_tasks(settings.core.tasks.done_shown_for),
-        get_task(),
+        get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         add_checkpoint(),
         claim_task(),
@@ -387,10 +388,16 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
     ]
 }
 
-fn get_task() -> (ToolName, Tool) {
+fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
+    let preview = i64::try_from(checkpoint_preview).unwrap_or(i64::MAX);
+    let preview = MessageValue::Number(preview)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| checkpoint_preview.to_string());
     tool(
         ToolName::GetTask,
-        "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+        format!(
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
+        ),
         paged(
             json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
         ),

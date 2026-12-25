@@ -14,9 +14,6 @@ use crate::entity::space_task;
 use crate::repository::CheckpointRepository;
 use crate::{Caller, LibraryState};
 
-/// The most characters a checkpoint preview takes on the surface that returns it.
-pub const CHECKPOINT_PREVIEW_MAX_CHARACTERS: usize = 20_000;
-
 /// Returns the characters a surface writes for one checkpoint.
 pub type CheckpointSize = fn(&Checkpoint) -> anyhow::Result<usize>;
 
@@ -133,7 +130,7 @@ pub(super) async fn checkpoint_preview(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    size: CheckpointSize,
+    (size, limit): (CheckpointSize, usize),
 ) -> Result<AgentCheckpointPreview, TaskError> {
     let checkpoints = CheckpointRepository::builder()
         .connection(transaction)
@@ -156,11 +153,11 @@ pub(super) async fn checkpoint_preview(
             let omitted = preview.omitted.saturating_sub(1);
             let digits = omitted.to_string().len();
             let mut taken = comma + size(&checkpoint)?;
-            if used + taken + digits > CHECKPOINT_PREVIEW_MAX_CHARACTERS {
+            if used + taken + digits > limit {
                 if !preview.items.is_empty() {
                     return Ok(preview);
                 }
-                let room = CHECKPOINT_PREVIEW_MAX_CHARACTERS - used - digits;
+                let room = limit - used - digits;
                 let Some((line, cut_size)) = cut_body(&mut checkpoint, room, size)? else {
                     return Ok(preview);
                 };

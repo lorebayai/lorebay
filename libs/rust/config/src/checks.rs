@@ -1,7 +1,10 @@
 use std::fmt::{self, Display, Formatter};
-use std::ops::{Bound, RangeBounds};
+use std::ops::{Bound, RangeBounds, RangeInclusive};
 
 use crate::SectionsError;
+
+/// The range of a count that has none of its own.
+pub const COUNT_RANGE: RangeInclusive<u32> = 1..=10_000;
 
 /// Integer count accepted by `Group::count`.
 pub trait Count: sealed::Count {}
@@ -144,6 +147,13 @@ impl Group<'_> {
     pub fn at_most<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
         if number.value > limit.value {
             self.refuse_number(number, format!("{} or less", limit.text), &[limit]);
+        }
+    }
+
+    /// Refuses `number` at or above `limit`, naming both; does nothing if either already failed.
+    pub fn less_than<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
+        if number.value >= limit.value {
+            self.refuse_number(number, format!("less than {}", limit.text), &[limit]);
         }
     }
 

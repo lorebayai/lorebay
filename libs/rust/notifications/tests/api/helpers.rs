@@ -907,7 +907,7 @@ async fn auth_parts(
     parts.insert(lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(45 * 86_400),
         disconnect: Duration::from_secs(90 * 86_400),
-        retention: Duration::from_secs(30 * 86_400),
+        ended_shown_for: Duration::from_secs(30 * 86_400),
     });
     parts.insert(config.clone());
     let mut checks = Checks::new(Vec::new());

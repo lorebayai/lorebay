@@ -4,22 +4,28 @@ use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group};
+use lorebay_config::{Checked, DurationText, Group};
 use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
+use crate::SignUpMode;
 use crate::rate_limit::FixedRateLimit;
-use crate::{AgentSignInTimers, SignUpMode};
 
+pub use agents::*;
 pub use history::*;
 
+pub(crate) use agents::{
+    DEFAULT_AGENT_USE_SAVED_EVERY, DEFAULT_CHATS_PER_SIGN_IN, DEFAULT_OAUTH_CLIENT_UNUSED,
+    DEFAULT_SIGN_IN_STARTS_PER_HOUR, DEFAULT_SIGN_INS_PER_PERSON,
+};
 pub(crate) use history::{
     DEFAULT_ENDED_SESSIONS, DEFAULT_ENDED_SIGN_INS, DEFAULT_OLD_SETUP_LINKS, DEFAULT_UNUSED_DEVICES,
 };
 
+mod agents;
 mod history;
 
 /// A CLI sign-in unused for this long has ended.
@@ -93,18 +99,9 @@ pub struct Config {
     /// Outside issuers whose tokens the server takes beside its own.
     #[builder(default = Vec::new())]
     pub issuers: Vec<IssuerConfig>,
-    /// Maximum live agent sign-ins per account per tenant; positive, 25 by default.
-    #[builder(default = None)]
-    pub agent_sign_in_limit: Option<u32>,
-    /// Maximum new agent sign-in starts per account per fixed hour; positive, 20 by default.
-    #[builder(default = None)]
-    pub agent_sign_in_rate_limit: Option<u32>,
     /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
     #[builder(default = true)]
     pub client_metadata_documents: bool,
-    /// Least time between saves of an agent sign-in's last use, `1s` to `3650d`; `1m` by default.
-    #[builder(default = None)]
-    pub agent_use_saved_every: Option<DurationText>,
     /// Maximum spaces one setup link can name; positive, 20 by default.
     #[builder(default = None)]
     pub setup_link_space_limit: Option<usize>,
@@ -128,11 +125,12 @@ pub struct Settings {
     pub device_poll_interval: Duration,
     pub fresh_sign_in_for: Duration,
     pub cli_code_sign_in_within: Duration,
+    pub setup_link_space_limit: usize,
+    /// From `agents`: `AgentsConfig::check` sets these five over the defaults.
     pub agent_sign_in_limit: u32,
     pub agent_sign_in_rate_limit: NonZeroU32,
     pub agent_use_saved_every: Duration,
-    pub setup_link_space_limit: usize,
-    /// From `timers`: `TimersConfig::check` sets it over the default.
+    pub chats_per_sign_in: u64,
     pub oauth_client_unused: Duration,
     /// From `history`: `HistoryConfig::check` sets these four over the defaults.
     pub ended_sign_ins: Duration,
@@ -151,18 +149,6 @@ pub struct Settings {
 pub struct CapacityConfig {
     /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
     pub ipv6_group: Option<i64>,
-}
-
-/// The `timers` keys auth reads, as written; each `1s` to `3650d`.
-#[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TimersConfig {
-    #[builder(default = None)]
-    pub sign_in_unused: Option<DurationText>,
-    #[builder(default = None)]
-    pub sign_in_disconnect: Option<DurationText>,
-    #[builder(default = None)]
-    pub oauth_client_unused: Option<DurationText>,
 }
 
 /// Configures trust in one outside token issuer.
@@ -226,11 +212,7 @@ impl Config {
         if !key.is_some_and(|key| HashKey::from_hex(key).is_ok()) {
             group.refuse("hash_key", "64 lowercase hexadecimal characters");
         }
-        let [
-            fresh_sign_in_for,
-            cli_code_sign_in_within,
-            agent_use_saved_every,
-        ] = self.check_durations(group);
+        let [fresh_sign_in_for, cli_code_sign_in_within] = self.check_durations(group);
         self.check_issuers(group);
         let [
             registration_window,
@@ -247,7 +229,6 @@ impl Config {
             setup_link_space_limit,
         ] = self.check_sizes(group);
         let [device_request_lifetime, device_poll_interval] = self.check_device(group);
-        let (agent_sign_in_limit, agent_sign_in_rate_limit) = self.check_agent_limits(group);
         Settings {
             access_token_lifetime,
             refresh_token_lifetime,
@@ -263,10 +244,11 @@ impl Config {
             device_poll_interval,
             fresh_sign_in_for,
             cli_code_sign_in_within,
-            agent_sign_in_limit,
-            agent_sign_in_rate_limit,
-            agent_use_saved_every,
             setup_link_space_limit,
+            agent_sign_in_limit: DEFAULT_SIGN_INS_PER_PERSON.get(),
+            agent_sign_in_rate_limit: DEFAULT_SIGN_IN_STARTS_PER_HOUR,
+            agent_use_saved_every: DEFAULT_AGENT_USE_SAVED_EVERY,
+            chats_per_sign_in: DEFAULT_CHATS_PER_SIGN_IN,
             oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
             ended_sign_ins: DEFAULT_ENDED_SIGN_INS,
             ended_sessions: DEFAULT_ENDED_SESSIONS,
@@ -277,7 +259,7 @@ impl Config {
         }
     }
 
-    fn check_durations(&self, group: &mut Group<'_>) -> [Duration; 3] {
+    fn check_durations(&self, group: &mut Group<'_>) -> [Duration; 2] {
         [
             (
                 "fresh_sign_in_for",
@@ -289,12 +271,6 @@ impl Config {
                 "cli_code_sign_in_within",
                 &self.cli_code_sign_in_within,
                 DEFAULT_CLI_CODE_SIGN_IN_WITHIN,
-                SECOND,
-            ),
-            (
-                "agent_use_saved_every",
-                &self.agent_use_saved_every,
-                DEFAULT_AGENT_USE_SAVED_EVERY,
                 SECOND,
             ),
         ]
@@ -463,58 +439,6 @@ impl Config {
         }
         [lifetime, poll].map(|seconds| Duration::from_secs(seconds.value))
     }
-
-    /// The live sign-in limit and the hourly start limit.
-    fn check_agent_limits(&self, group: &mut Group<'_>) -> (u32, NonZeroU32) {
-        let live = group.count(
-            "agent_sign_in_limit",
-            self.agent_sign_in_limit,
-            DEFAULT_AGENT_SIGN_IN_LIMIT,
-            1..,
-        );
-        let starts = group.count(
-            "agent_sign_in_rate_limit",
-            self.agent_sign_in_rate_limit,
-            DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
-            1..,
-        );
-        (live.value, positive(starts.value))
-    }
-}
-
-impl TimersConfig {
-    /// Checks auth's timers through the `timers` group, sets `settings.oauth_client_unused` and builds
-    /// the agent sign-in timers, which list an ended sign-in for `settings.ended_sign_ins`.
-    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) -> AgentSignInTimers {
-        let [unused, disconnect, oauth_client_unused] = [
-            (
-                "sign_in_unused",
-                &self.sign_in_unused,
-                DEFAULT_SIGN_IN_UNUSED,
-            ),
-            (
-                "sign_in_disconnect",
-                &self.sign_in_disconnect,
-                DEFAULT_SIGN_IN_DISCONNECT,
-            ),
-            (
-                "oauth_client_unused",
-                &self.oauth_client_unused,
-                DEFAULT_OAUTH_CLIENT_UNUSED,
-            ),
-        ]
-        .map(|(key, written, default)| {
-            group
-                .duration(key, written.as_ref(), default, DURATION_RANGE)
-                .value
-        });
-        settings.oauth_client_unused = oauth_client_unused;
-        AgentSignInTimers::builder()
-            .unused(unused)
-            .disconnect(disconnect)
-            .retention(settings.ended_sign_ins)
-            .build()
-    }
 }
 
 impl CapacityConfig {
@@ -581,12 +505,7 @@ impl Default for Config {
 
 const SECOND: Duration = Duration::from_secs(1);
 const MAX_DURATION: Duration = Duration::from_secs(3650 * 86_400);
-const DEFAULT_SIGN_IN_UNUSED: Duration = Duration::from_secs(45 * 86_400);
-const DEFAULT_SIGN_IN_DISCONNECT: Duration = Duration::from_secs(90 * 86_400);
-const DEFAULT_OAUTH_CLIENT_UNUSED: Duration = Duration::from_secs(7 * 86_400);
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
-const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
-const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
 // A day past the unused limit, so an idle CLI sign-in ends as "unused", not "expired".
 const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = CLI_INACTIVITY_SECONDS + 86_400;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 200;
@@ -605,7 +524,6 @@ const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
-const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_IPV6_GROUP: u8 = 64;
 const IPV6_GROUP_RANGE: RangeInclusive<u8> = 48..=64;
 const MIN_CHANGE_CLAIM: Duration = Duration::from_secs(30);
@@ -627,6 +545,11 @@ const NONQUALIFYING_METHODS: &[&str] = &[
     "token_refresh",
     "totp",
 ];
+/// Half of `leader` in whole seconds, at least `1s`: the unset value of a key that stays below it.
+fn half_in_seconds(leader: Duration) -> Duration {
+    Duration::from_secs((leader.as_secs() / 2).max(1))
+}
+
 fn positive(value: u32) -> NonZeroU32 {
     NonZeroU32::new(value).unwrap_or(NonZeroU32::MIN)
 }

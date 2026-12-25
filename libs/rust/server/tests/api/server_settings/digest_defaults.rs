@@ -6,8 +6,8 @@ use axum::extract::FromRef;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_auth::{
-    AccountInbound, AuthState, Identity, OrgTenant, OutsideAccount, ProfileChange, SignUpMode,
-    TimersConfig, account_purge_functions, change_profile, default_account_store,
+    AccountInbound, AgentsConfig, AuthState, HistoryConfig, Identity, OrgTenant, OutsideAccount,
+    ProfileChange, SignUpMode, account_purge_functions, change_profile, default_account_store,
     default_sign_up_policy, delete_account, state as auth_state, token_verifier,
 };
 use lorebay_config::Checks;
@@ -86,7 +86,10 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     let (bases, org, mut p) = (c.bases.resolve()?, OrgTenant::default(), Parts::default());
     let mut checks = Checks::new(Vec::new());
     let mut settings = c.identity.check(&mut checks.root().group("identity"));
-    let timers = TimersConfig::default().check(&mut checks.root().group("timers"), &mut settings);
+    let mut root = checks.root();
+    let ended = HistoryConfig::default().check(&mut root.group("history"), &mut settings);
+    let (timers, _) =
+        AgentsConfig::default().check(&mut root.group("agents"), &ended, &mut settings);
     checks.finish()?;
     p.insert(c.identity.clone());
     p.insert(settings);

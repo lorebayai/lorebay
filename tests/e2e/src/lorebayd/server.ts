@@ -22,10 +22,10 @@ export const journeyTimers = {
   "requests.remind_after": 180_000,
   "tasks.lapse": 180_000,
   "timers.digest": 60_000,
-  "timers.sign_in_unused": 300_000,
-  "timers.sign_in_disconnect": 600_000,
+  "agents.advanced.flag_unused_after": 300_000,
+  "agents.disconnect_unused_after": 600_000,
   "history.advanced.ended_sign_ins": 600_000,
-  "timers.oauth_client_unused": 300_000,
+  "agents.advanced.unused_app_after": 300_000,
 } as const satisfies Record<CoreTimer, number>;
 
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */

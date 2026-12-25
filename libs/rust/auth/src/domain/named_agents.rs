@@ -1729,7 +1729,10 @@ pub(super) async fn bind_agent_session_for_space(
                 caller,
                 &agent,
                 session,
-                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                (
+                    unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                    state.settings.chats_per_sign_in,
+                ),
             )
             .await?;
             let mut session_caller = library_caller.clone();
@@ -3021,7 +3024,7 @@ async fn save_binding(
     caller: &AgentCaller,
     agent: &agent::Model,
     session: Option<&str>,
-    now: i64,
+    (now, chats_kept): (i64, u64),
 ) -> Result<(), NamedAgentError> {
     validate_session_key(session)?;
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -3046,7 +3049,8 @@ async fn save_binding(
         repo.update(model).await?;
     } else {
         // The held connection graph lock serializes eviction with other bindings.
-        repo.prune_for_new_binding(tenant, connection).await?;
+        repo.prune_for_new_binding(tenant, connection, chats_kept)
+            .await?;
         repo.insert(model).await?;
     }
     Ok(())

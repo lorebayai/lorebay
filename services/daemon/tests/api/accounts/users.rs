@@ -1384,8 +1384,8 @@ async fn sync_snapshot(database: &DatabaseConnection) -> BTreeMap<String, Vec<Va
 #[tokio::test]
 async fn restart_keeps_live_sign_ins_when_agent_sign_in_limit_is_lowered() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(3);
-        config["identity"]["agent_sign_in_rate_limit"] = json!(10);
+        config["agents"]["sign_ins_per_person"] = json!(3);
+        config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(10);
     })
     .await;
     let mut tokens_list = Vec::new();
@@ -1399,7 +1399,7 @@ async fn restart_keeps_live_sign_ins_when_agent_sign_in_limit_is_lowered() {
     }
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
-        config["identity"]["agent_sign_in_limit"] = json!(1);
+        config["agents"]["sign_ins_per_person"] = json!(1);
     })
     .await;
     verify_lowered_cap_restart(&server, &tokens_list).await;

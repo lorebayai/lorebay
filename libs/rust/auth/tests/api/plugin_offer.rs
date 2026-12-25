@@ -102,7 +102,7 @@ async fn join_space_suggests_plugin_when_earlier_sign_in_is_past_retention() -> 
         .await?;
         harness
             .clock
-            .set(auth.clock.now() + auth.agent_timers.retention + Duration::from_secs(1));
+            .set(auth.clock.now() + auth.agent_timers.ended_shown_for + Duration::from_secs(1));
         let alice = cli_sign_in(&auth, "alice").await?;
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = claude_code(&auth, &alice).await?;

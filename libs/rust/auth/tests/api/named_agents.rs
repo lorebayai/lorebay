@@ -12,6 +12,7 @@ use lorebay_core::StorageOrigin;
 use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::future::pending;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -4727,7 +4728,7 @@ async fn activity_and_racing_refresh_survive_cleanup(
     auth.agent_timers = lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
-        retention: Duration::from_secs(30 * 86_400),
+        ended_shown_for: Duration::from_secs(30 * 86_400),
     };
     let (client, code) = register_and_authorize(&auth, token(person)?, "Racing workbench").await?;
     let mut tool = response_json(
@@ -4997,12 +4998,14 @@ struct RetentionWindowSeed {
     c5: String,
 }
 
+/// Past the default, for scenarios that connect many tools in one hour.
+const MANY_STARTS: NonZeroU32 = NonZeroU32::new(50).unwrap();
+
 fn long_lived_auth_config() -> lorebay_auth::Config {
     lorebay_auth::Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
         .access_token_lifetime_seconds(40_u64 * 86_400)
         .refresh_token_lifetime_seconds(90_u64 * 86_400)
-        .agent_sign_in_rate_limit(50_u32)
         .build()
 }
 
@@ -5071,6 +5074,7 @@ async fn verify_retention_matrix_for_window(
             Vec::new(),
         )
         .await?;
+    harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
     let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
@@ -5121,7 +5125,7 @@ async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase
     .await?;
     sweep_auth_retention(&harness, &auth, "org-b", one_hour, (&person, &sid_old)).await?;
     let mut widened = auth.clone();
-    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    widened.agent_timers.ended_shown_for = Duration::from_secs(3_650 * 86_400);
     auth_json(
         &widened,
         (Method::GET, &format!("/namespaces/org-b/sign-ins/{sid_eq}")),
@@ -5606,6 +5610,7 @@ async fn setup_retention_org_with_window(
             Vec::new(),
         )
         .await?;
+    harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
     harness.create_org(org_id, slug).await?;
     let (auth, _) = harness.apply_org(org_id, slug, &["alice"]).await?;
     Ok((harness, auth))
@@ -5853,6 +5858,7 @@ async fn disconnect_sign_in_idempotency_replays_and_refusals() -> Result<()> {
                 Vec::new(),
             )
             .await?;
+        harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
@@ -6071,7 +6077,7 @@ async fn sweep_auth_retention(
     )
     .await?;
     let mut widened = auth.clone();
-    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    widened.agent_timers.ended_shown_for = Duration::from_secs(3_650 * 86_400);
     let path = format!("/namespaces/{org}/sign-ins/{deleted_sid}");
     timeout(Duration::from_secs(10), async {
         loop {

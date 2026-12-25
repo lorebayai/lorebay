@@ -271,7 +271,7 @@ async fn unattended_run_is_no_connected_tool_and_leaves_the_plugin_suggestion() 
 #[tokio::test]
 async fn add_run_is_refused() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(3);
+        config["agents"]["sign_ins_per_person"] = json!(3);
     })
     .await;
     let sponsor = sponsor_on(server).await;

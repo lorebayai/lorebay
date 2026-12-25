@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::num::NonZeroU32;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock, PoisonError};
@@ -4244,19 +4245,21 @@ async fn assert_removed_org_and_policy_refusal(
     Ok(())
 }
 
-fn cap_rate_config(limit: u32, rate_limit: u32) -> Config {
-    Config::builder()
+/// A server's config with its live sign-in limit and hourly start limit.
+type LimitConfig = (Config, u32, u32);
+
+fn cap_rate_config(limit: u32, rate_limit: u32) -> LimitConfig {
+    let config = Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
         .access_token_lifetime_seconds(40_u64 * 86_400)
         .refresh_token_lifetime_seconds(90_u64 * 86_400)
-        .agent_sign_in_limit(limit)
-        .agent_sign_in_rate_limit(rate_limit)
-        .build()
+        .build();
+    (config, limit, rate_limit)
 }
 
 async fn setup_limit_harness(
     db: &TestDatabase,
-    config: Config,
+    config: LimitConfig,
 ) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
     let harness = AuthHarness::new(db).await?;
     finish_limit_harness(harness, config).await
@@ -4264,12 +4267,15 @@ async fn setup_limit_harness(
 
 async fn finish_limit_harness(
     mut harness: AuthHarness,
-    config: Config,
+    (config, limit, rate_limit): LimitConfig,
 ) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
     let timers = timers_with_retention(Duration::from_secs(30 * 86_400));
     harness
         .configure_with_timers(config, timers, harness.store.clone(), Vec::new())
         .await?;
+    harness.state.settings.agent_sign_in_limit = limit;
+    harness.state.settings.agent_sign_in_rate_limit =
+        NonZeroU32::new(rate_limit).context("a positive start limit")?;
     let org_a = past_org_id(1);
     let org_b = past_org_id(2);
     harness.create_org(org_a, "org-a").await?;
@@ -4889,7 +4895,7 @@ async fn verify_default_cap_twenty_five_across_hours(db: &TestDatabase) -> Resul
     let default_cfg = Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
         .build();
-    let (harness, auth, _org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let (harness, auth, _org_b, browser) = setup_limit_harness(db, (default_cfg, 25, 20)).await?;
     let tok = token(&browser)?.to_owned();
     let t0 = aligned_now()?;
     harness.clock.set(t0);
@@ -5230,9 +5236,8 @@ async fn assert_rate_limit_exclusions_and_reset(
 async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Result<()> {
     let default_cfg = Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
-        .agent_sign_in_limit(50_u32)
         .build();
-    let (harness, auth, org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let (harness, auth, org_b, browser) = setup_limit_harness(db, (default_cfg, 50, 20)).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let tok = token(&browser)?.to_owned();

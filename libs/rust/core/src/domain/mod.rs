@@ -160,7 +160,6 @@ pub use tenants::*;
 pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
-use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_types::{
@@ -204,6 +203,8 @@ pub enum CallerError {
     AgentSponsorDeparted(Message),
     AgentTooManyWrites {
         agent: String,
+        /// The writes the agent may make in one minute.
+        limit: u32,
         retry_after: Duration,
         retry_at: ApiTime,
     },
@@ -289,12 +290,15 @@ impl CallerError {
             Self::AgentNotNamed => message!(messages, "core-agent-not-named"),
             Self::AgentRequired => message!(messages, "task-agent-only"),
             Self::AgentTooManyWrites {
-                agent, retry_at, ..
+                agent,
+                limit,
+                retry_at,
+                ..
             } => message!(
                 messages,
                 "agent-too-many-writes",
                 agent = Value::Text(agent.clone()),
-                limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
+                limit = Value::Count(i64::from(*limit)),
                 retry_at = Value::Time {
                     at: retry_at.0,
                     zone: None,

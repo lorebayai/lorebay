@@ -26,10 +26,10 @@ export const coreTimers = [
   "requests.remind_after",
   "tasks.lapse",
   "timers.digest",
-  "timers.sign_in_unused",
-  "timers.sign_in_disconnect",
+  "agents.advanced.flag_unused_after",
+  "agents.disconnect_unused_after",
   "history.advanced.ended_sign_ins",
-  "timers.oauth_client_unused",
+  "agents.advanced.unused_app_after",
 ] as const;
 
 export type CoreTimer = (typeof coreTimers)[number];

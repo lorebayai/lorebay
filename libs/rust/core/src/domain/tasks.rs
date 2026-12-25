@@ -2763,7 +2763,8 @@ async fn task_with(
             outline = Some(checkpoint_page(transaction, caller, &task, options).await?);
         }
         Some(TaskInclude::Preview(size)) => {
-            preview = Some(checkpoint_preview(transaction, caller, &task, size).await?);
+            let limit = state.settings().core.agents.checkpoint_preview;
+            preview = Some(checkpoint_preview(transaction, caller, &task, (size, limit)).await?);
         }
         Some(TaskInclude::Results(options)) => {
             results = Some(result_page(handle, (state, caller), &task, options).await?);

@@ -657,7 +657,7 @@ pub(super) fn timers_with_retention(retention: Duration) -> AgentSignInTimers {
     AgentSignInTimers {
         unused: Duration::from_secs(45 * 86400),
         disconnect: Duration::from_secs(90 * 86400),
-        retention,
+        ended_shown_for: retention,
     }
 }
 

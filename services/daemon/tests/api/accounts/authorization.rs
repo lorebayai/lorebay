@@ -1397,8 +1397,8 @@ pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {
 )]
 async fn create_sign_in_enforces_live_cap_idempotency_and_hourly_rate_limit() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(1);
-        config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+        config["agents"]["sign_ins_per_person"] = json!(1);
+        config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(2);
     })
     .await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
@@ -1546,14 +1546,14 @@ async fn assert_cap_blocked_and_key_replays(
 #[tokio::test]
 async fn authorization_rate_limit_shares_across_postgres_instances() {
     let primary = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(50);
-        config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+        config["agents"]["sign_ins_per_person"] = json!(50);
+        config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(2);
     })
     .await;
     let Some(peer) = primary
         .start_shared_postgres(|config| {
-            config["identity"]["agent_sign_in_limit"] = json!(50);
-            config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+            config["agents"]["sign_ins_per_person"] = json!(50);
+            config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(2);
         })
         .await
     else {

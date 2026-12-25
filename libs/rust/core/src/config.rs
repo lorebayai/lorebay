@@ -10,10 +10,12 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::PERSON_SUBTASKS_MAX;
 
+pub use agents::*;
 pub use history::*;
 pub use requests::*;
 pub use tasks::*;
 
+mod agents;
 mod history;
 mod requests;
 mod tasks;
@@ -78,6 +80,8 @@ pub struct Config {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    /// From `agents`: `AgentsConfig::check` sets it.
+    pub agents: AgentSettings,
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub export_record_kept: Duration,
@@ -291,6 +295,7 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            agents: AgentSettings::default(),
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,

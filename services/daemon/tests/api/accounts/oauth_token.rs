@@ -1178,8 +1178,8 @@ async fn assert_live(server: &Server, client: &str, tokens: &Value, expected: St
 #[tokio::test]
 async fn exchange_code_spends_code_terminally_when_live_cap_reached() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(1);
-        config["identity"]["agent_sign_in_rate_limit"] = json!(10);
+        config["agents"]["sign_ins_per_person"] = json!(1);
+        config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(10);
     })
     .await;
     let ca = server.register_client("CapTokA").await;
