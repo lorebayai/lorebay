@@ -12,7 +12,7 @@ const unconverted = [
   //
   //
   //
-  "src/product/widgets/**",
+  "src/product/widgets/{connected-tools,deadlines,done-lately,evidence-for-checks,feed,get-started,goals,knowledge-health,knowledge-to-review,latest-results,live-now,my-agents,my-goals,pinned,returned-and-failed,since-you-looked,storage,this-week,to-review,waiting-on-people,waiting-on-you}/**",
   //
   "src/product/comments/**",
   //
@@ -20,9 +20,7 @@ const unconverted = [
   //
   "src/product/goals/live-view/{chapter-strip,chapters-road,goal-outline,goal-road-canvas,live-road-camera,now-chapter-card,overview-layout,overview-road,records,road-parts,station-art,task-road-canvas}.{ts,tsx}",
   //
-  "src/product/knowledge/**",
   //
-  "src/product/requests/**",
   //
   //
   "src/product/spaces/**",
