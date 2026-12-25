@@ -84,6 +84,8 @@ CODEX_APPROX_BYTES_PER_TOKEN = 4
 SESSION_START_AGENT_PART_LIMIT = 1_000
 # Tasks and waiting requests each stay under 2,000.
 SESSION_START_LIST_PART_LIMIT = 1_999
+OTHERS_WORK_PART_LIMIT = 2_000
+OTHERS_WORK_CUT_LINE = "Others worked on more tasks · list_tasks"
 SESSION_START_TOO_LONG_LINE = (
     "This briefing is longer than this tool shows at once. If it was saved to a file, "
     "read the whole file before you work; otherwise call get_session_start."
@@ -1365,6 +1367,21 @@ def _render_part4_requests(data: dict[str, Any], harness: str) -> str:
     return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
 
 
+def _render_others_work(news: Any, harness: str) -> str:
+    if not news:
+        return ""
+    heading, server_more = news["heading"], news.get("more_line")
+    lines = [item["line"] + " (task_id: " + item["task_id"] + ")" for item in news["items"]]
+    if not heading or not (lines or server_more):
+        return ""
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = OTHERS_WORK_CUT_LINE if dropped else server_more
+        return "\n".join([heading, *kept, *([more] if more else [])])
+
+    return _shorten_list(lines, OTHERS_WORK_PART_LIMIT, harness, render)
+
+
 def _render_part5(data: dict[str, Any]) -> str:
     sections = [data.get("space_instruction")]
     for rule in data.get("rules") or []:
@@ -1392,6 +1409,7 @@ def _render_session_start_output(session_id: str, data: dict[str, Any], namespac
         "" if named else "Your spaces couldn't be read here · call list_spaces",
         _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
         _safe_text(_render_part4_requests, data, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _safe_text(_render_others_work, data.get("news"), harness),
         _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
         "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
         *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),
@@ -1711,6 +1729,8 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         params["agent_id"] = agent_id
     if isinstance(space, str) and space:
         params["space"] = space
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -2127,13 +2147,14 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     agent_obj = body.get("agent") if isinstance(body.get("agent"), dict) else None
     if agent_obj is None:
         if "connection" in body:
-            msg = _nonempty_str(body.get("next_step")) or "No agent is connected on this sign-in yet."
+            msg = _clean_line(_nonempty_str(body.get("next_step")) or "") or "No agent is connected on this sign-in yet."
             return _emit_command_result("choose", msg)
         if isinstance(body.get("agents"), list):
             names = [
-                a["name"]
+                cleaned
                 for a in body["agents"]
-                if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()
+                if isinstance(a, dict) and isinstance(a.get("name"), str)
+                if (cleaned := _clean_line(a["name"]))
             ]
             listed = ", ".join(names) if names else "multiple agents"
             return _emit_command_result(
@@ -2141,7 +2162,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
                 f"This sign-in carries {listed}; pass --agent <name>. Saved choices were not changed.",
             )
         if "joins" in body:
-            msg = _nonempty_str(body.get("status")) or "Space join is still pending approval."
+            msg = _clean_line(_nonempty_str(body.get("status")) or "") or "Space join is still pending approval."
             return _emit_command_result("choose", msg)
         return _emit_command_result("choose", "Could not verify the choice; saved choices were not changed.")
 
@@ -2551,6 +2572,8 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -2575,14 +2598,19 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
+    news = body.pop("news", None)
+    others_work = _safe_text(_render_others_work, _clean_response(news), harness)
     raw_items = body.get("items")
     dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-    if not dict_items:
+    if not dict_items and not others_work:
         return 0
 
     agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
+    blocks = [_format_arrivals(body, dict_items, agent_name)] if dict_items else []
+    if others_work:
+        blocks.append(others_work)
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
-    _emit_hook_context("UserPromptSubmit", _format_arrivals(body, dict_items, agent_name))
+    _emit_hook_context("UserPromptSubmit", "\n\n".join(blocks))
     newest_id = _newest_arrival_id(dict_items)
     resumed_refs = _resumed_task_refs_from_arrivals(dict_items)
     if (newest_id or resumed_refs[0] or resumed_refs[1]) and (deadline - time.monotonic()) >= 0.2:

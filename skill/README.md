@@ -75,8 +75,8 @@ and its token from `.credentials.json` or the macOS Keychain. With two organizat
 with two or none, shell `lorebay` refuses. `SessionStart` (start, resume, clear, compact and
 fork) loads the session's context and hands the CLI in its shells the agent's sign-in to run as
 the agent (in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds arrivals
-(`Arrived`) and answers the `/lorebay:` commands. `PreToolUse` puts the chat's `session_id` and
-any bound `agent_id` on Lorebay calls, but not in Codex or in Claude Code's auto mode, where the
+(`Arrived`), others' work in the space, and answers the `/lorebay:` commands. `PreToolUse` puts
+the chat's `session_id` and any bound `agent_id` on Lorebay calls, but not in Codex or in Claude
 skill has the agent pass them. `PostToolUse` runs after every tool call: it saves choices, notes
 that held tasks need a checkpoint and renews claims every 5 minutes without blocking. `Stop`
 reads the session transcript and holds a working task with no checkpoint, once per task every 30
