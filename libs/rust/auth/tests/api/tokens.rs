@@ -143,6 +143,8 @@ async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<(
             "mchen",
         ),
         (json!({"name": "maya@acme.com"}), "person", "person"),
+        (json!({"name": "maya@acme.com."}), "person", "person"),
+        (json!({"name": "maya@acme.com@broker"}), "person", "person"),
     ])
     .await
 }
@@ -178,6 +180,12 @@ async fn create_session_cleans_display_name_when_claim_holds_hidden_characters()
             "Maya 👩\u{200D}💻",
             "maya",
         ),
+        (
+            json!({"name": "\u{FE0F}\u{200D}\u{FE0F}"}),
+            "person",
+            "person",
+        ),
+        (json!({"name": "\u{17B4}"}), "person", "person"),
     ])
     .await
 }

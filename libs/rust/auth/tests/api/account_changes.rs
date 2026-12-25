@@ -5,7 +5,9 @@ lorebay_testkit::identity_fixture!();
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_auth::{AuthState, ProfileChange, ProfileError, change_profile, delete_account};
+use lorebay_auth::{
+    AuthState, OutsideAccount, ProfileChange, ProfileError, change_profile, delete_account,
+};
 use lorebay_core::{
     OperationWriteRecord, Person, PersonError, TenantError, TenantKind, TenantSlug, WriteOperation,
     WriteScope, person_by_id, tenant_slug_availability, tenants_by_id,
@@ -253,6 +255,30 @@ async fn change_profile_frees_only_a_username_the_person_never_chose() -> Result
         runner.stop().await;
         let personal = harness.personal_tenant("alice-2").await?.id;
         assert_claimed_slug(&harness, "alice", &personal, TenantKind::Personal).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_replaces_placeholder_name_when_confirming_username() -> Result<()> {
+    with_database(async |db| {
+        let harness = rename_harness(db).await?;
+        let inbound = open_sign_up(&harness);
+        let first = OutsideAccount::builder()
+            .issuer("https://issuer.example")
+            .subject("outside-first")
+            .email(Some("first@example.test".to_owned()))
+            .email_verified(true)
+            .build();
+        inbound.ensure_account(first).await?;
+        let account = inbound.ensure_account(outside_alice()).await?;
+        let confirm = ProfileChange::builder()
+            .username(TenantSlug::try_from("maya".to_owned())?)
+            .confirm_username(true)
+            .build();
+        change_profile(&harness.state, account, confirm).await?;
+        assert_eq!(harness.personal_tenant("maya").await?.name, "maya");
         Ok(())
     })
     .await

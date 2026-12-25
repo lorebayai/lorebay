@@ -29,7 +29,7 @@ import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
-// TODO(#1456): persist via appearance.time_zone_offered once the daemon releases appearance.
+// TODO: persist via appearance.time_zone_offered instead of local storage.
 const offeredZonePrefix = "lorebay:time-zone-offered:";
 
 function emptySubscribe() {
