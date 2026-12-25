@@ -1,4 +1,6 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import {
   Drawer,
@@ -34,7 +36,12 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
 import { homeWidgetLimit, type HomeEdit } from "./model";
-import { takesSpaces } from "./catalog";
+import {
+  groupName,
+  groupQuestion,
+  takesSpaces,
+  type WidgetGroup,
+} from "./catalog";
 
 type Size = "S" | "M" | "L";
 export type LayoutItem = {
@@ -55,25 +62,13 @@ export type TemplateOption = {
 export type GalleryOption = {
   kind: string;
   title: string;
-  group: string;
+  group: WidgetGroup;
   description: string;
 };
 
 type Space = { id: string; name: string };
 type Panel = "gallery" | "templates";
 const sizes = ["S", "M", "L"] as const;
-const questions = new Map([
-  ["Attention", "What is waiting on me?"],
-  ["Outcomes", "Are my goals getting done?"],
-  ["Agents", "What are my agents doing?"],
-  ["Catch-up", "What changed while I was away?"],
-  ["Knowledge", "Is the knowledge I rely on sound?"],
-  ["Shortcuts", "Where do I go next?"],
-  ["Upkeep", "Is it sound and within its limits?"],
-]);
-const categoryNames = new Map(
-  [...questions].map(([name, question]) => [question, name]),
-);
 
 function useHomeLabels() {
   return widgetGridLabels(useTranslations(), "home");
@@ -97,6 +92,7 @@ export function EditBar({
   onTemplates: () => void;
   onGallery: () => void;
 }) {
+  const t = useTranslations();
   const labels = useHomeLabels();
   return (
     <div className={css.editBar} aria-label={labels.edit} role="region">
@@ -109,7 +105,7 @@ export function EditBar({
           aria-haspopup="dialog"
           onClick={onTemplates}
         >
-          Templates
+          {t("web.home.edit.templates")}
         </Button>
         <Button variant="ghost" leadingIcon={RotateCcw} onClick={onReset}>
           {labels.resetToTemplate}
@@ -137,16 +133,12 @@ export function EditBar({
       )}
       {layoutChanged && (
         <Notice className={css.layoutConflict} tone="warning" role="alert">
-          Your Home changed on another device. Look it over and save again.
+          {t("web.home.edit.layoutChanged")}
         </Notice>
       )}
     </div>
   );
 }
-
-const pinZones = [
-  { id: "home-pins", label: "Pinned items", emptyLabel: "Nothing pinned yet." },
-];
 
 export function EditablePins({
   pins,
@@ -155,9 +147,17 @@ export function EditablePins({
   pins: readonly { id: string; title: string }[];
   onReorder: (pinIds: readonly string[]) => void;
 }) {
+  const t = useTranslations();
+  const pinZones = [
+    {
+      id: "home-pins",
+      label: t("web.home.edit.pinnedItems"),
+      emptyLabel: t("web.home.edit.nothingPinned"),
+    },
+  ];
   return (
     <SortableList
-      label="Home pin order"
+      label={t("web.home.edit.pinOrderLabel")}
       zoneHeadingLevel={2}
       zones={pinZones}
       items={pins.map(({ id, title }) => ({
@@ -185,6 +185,8 @@ function Templates({
   gallery: readonly GalleryOption[];
   preview: (kind: string) => ReactNode;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const titles = new Map(gallery.map(({ kind, title }) => [kind, title]));
   return (
     <div className={css.templates}>
@@ -197,9 +199,15 @@ function Templates({
             variant="ghost"
             className={css.template}
             aria-pressed={id === template}
-            aria-description={items
-              .map(({ kind, size }) => `${titles.get(kind) ?? kind} ${size}`)
-              .join(", ")}
+            aria-description={format.list(
+              items.map(({ kind, size }) =>
+                t("web.home.edit.templateItem", {
+                  title: titles.get(kind) ?? kind,
+                  size,
+                }),
+              ),
+              "comma",
+            )}
             onClick={() => {
               onTemplate(id);
             }}
@@ -231,7 +239,9 @@ function Templates({
               <span className={css.templateCopy}>
                 <b>{name}</b>
                 <span>{job}</span>
-                {id === template && <span className={css.inUse}>In use</span>}
+                {id === template && (
+                  <span className={css.inUse}>{t("web.home.edit.inUse")}</span>
+                )}
               </span>
             </span>
           </Button>
@@ -256,12 +266,13 @@ function Gallery({
   spaces: readonly Space[];
   homeUpkeep?: ReactNode;
 }) {
+  const t = useTranslations();
   const labels = useHomeLabels();
   const id = useId();
   const limitId = useId();
   const groups = [...new Set(gallery.map(({ group }) => group))];
-  const [selected, setSelected] = useState(groups[0] ?? "");
-  const group = groups.includes(selected) ? selected : (groups[0] ?? "");
+  const [selected, setSelected] = useState<WidgetGroup | undefined>(groups[0]);
+  const group = selected && groups.includes(selected) ? selected : groups[0];
   const [added, setAdded] = useState<string[]>([]);
   const [selectedSpace, setSelectedSpace] = useState("");
   const spaceId = spaces.some(({ id }) => id === selectedSpace)
@@ -283,11 +294,15 @@ function Gallery({
     <>
       {atLimit && (
         <Notice className={css.limit} id={limitId} role="status">
-          Home holds up to {homeWidgetLimit} widgets. Remove one to add another.
+          {t("web.home.edit.limitNotice", { limit: homeWidgetLimit })}
         </Notice>
       )}
       <div className={css.gallery} data-drawer-no-drag="">
-        <div className={css.categories} role="group" aria-label="Widget groups">
+        <div
+          className={css.categories}
+          role="group"
+          aria-label={t("web.home.edit.widgetGroups")}
+        >
           {groups.map((name) => (
             <Button
               key={name}
@@ -298,12 +313,12 @@ function Gallery({
                 setSelected(name);
               }}
             >
-              {categoryNames.get(name) ?? name}
+              {groupName(t, name)}
             </Button>
           ))}
         </div>
         <section className={css.results} aria-labelledby={id}>
-          <h3 id={id}>{group}</h3>
+          <h3 id={id}>{groupQuestion(t, group)}</h3>
           {spaces.length > 0 && (
             <Select
               value={spaceId}
@@ -311,9 +326,12 @@ function Gallery({
                 setSelectedSpace(value ?? "");
               }}
             >
-              <SelectTrigger aria-label="Gallery space" wrap />
+              <SelectTrigger
+                aria-label={t("web.home.edit.gallerySpace")}
+                wrap
+              />
               <SelectContent>
-                <SelectItem value="">All spaces</SelectItem>
+                <SelectItem value="">{t("web.home.edit.allSpaces")}</SelectItem>
                 {spaces.map(({ id, name }) => (
                   <SelectItem key={id} value={id}>
                     {name}
@@ -334,15 +352,19 @@ function Gallery({
                   added={isAdded}
                   disabled={atLimit || isAdded}
                   describedBy={atLimit ? limitId : undefined}
-                  addAriaLabel={`Add ${entry.title}`}
-                  addedAriaLabel={`${entry.title} added`}
+                  addAriaLabel={t("web.home.edit.addTitle", {
+                    title: entry.title,
+                  })}
+                  addedAriaLabel={t("web.home.edit.addedTitle", {
+                    title: entry.title,
+                  })}
                   onAdd={() => {
                     add(entry);
                   }}
                 />
               );
             })}
-            {categoryNames.get(group) === "Upkeep" && homeUpkeep}
+            {group === "upkeep" && homeUpkeep}
           </div>
         </section>
       </div>
@@ -378,6 +400,7 @@ export function EditPanels({
   homeUpkeep?: ReactNode;
   phone?: boolean;
 }) {
+  const t = useTranslations();
   const labels = useHomeLabels();
   const [lastPanel, setLastPanel] = useState<Panel>(panel ?? "gallery");
   if (panel && panel !== lastPanel) setLastPanel(panel);
@@ -392,7 +415,7 @@ export function EditPanels({
         }}
       >
         <PhoneSheetContent
-          title={showGallery ? labels.gallery : "Templates"}
+          title={showGallery ? labels.gallery : t("web.home.edit.templates")}
           finalFocus={() =>
             document.querySelector<HTMLElement>(
               `[data-home-edit-target="${lastPanel}"]`,
@@ -420,7 +443,9 @@ export function EditPanels({
                 />
               )}
             </div>
-            <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+            <PhoneSheetAction variant="primary">
+              {t("web.home.edit.done")}
+            </PhoneSheetAction>
           </div>
         </PhoneSheetContent>
       </PhoneSheet>
@@ -446,12 +471,16 @@ export function EditPanels({
       >
         <div className={css.panelHeader}>
           <DrawerTitle className={css.panelTitle}>
-            {showGallery ? labels.gallery : "Templates"}
+            {showGallery ? labels.gallery : t("web.home.edit.templates")}
           </DrawerTitle>
           <DrawerClose
             ref={close}
             className={css.close}
-            aria-label={showGallery ? "Close the gallery" : "Close templates"}
+            aria-label={
+              showGallery
+                ? t("web.home.edit.closeGallery")
+                : t("web.home.edit.closeTemplates")
+            }
           />
         </div>
         <div className={css.panelBody}>
@@ -481,6 +510,8 @@ export function EditPanels({
 
 /** Widget names, numbered where a kind repeats, so each control's name is its own. */
 function numbered(
+  t: Translate,
+  format: ReturnType<typeof useFormats>,
   items: readonly LayoutItem[],
   title: (kind: string) => string,
 ) {
@@ -488,7 +519,10 @@ function numbered(
     const same = items.filter((item) => item.kind === kind);
     if (same.length < 2) return title(kind);
     const position = same.findIndex((item) => item.id === id) + 1;
-    return `${title(kind)} ${String(position)}`;
+    return t("web.home.edit.numbered", {
+      title: title(kind),
+      position: format.number(position),
+    });
   };
 }
 
@@ -516,10 +550,12 @@ export function EditableWidgets({
     items: readonly LayoutItem[],
   ) => ReactNode;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const labels = useHomeLabels();
   const instructions = useId();
   const [announcement, say] = useState("");
-  const named = numbered(items, title);
+  const named = numbered(t, format, items, title);
   const {
     root,
     line,
@@ -564,7 +600,7 @@ export function EditableWidgets({
         <div className={css.moveSurface} data-column-surface="">
           <div
             className={css.controls}
-            aria-label={`Edit ${name}`}
+            aria-label={t("web.home.edit.editWidget", { name })}
             role="group"
           >
             <IconButton
@@ -606,7 +642,7 @@ export function EditableWidgets({
               disabled={active}
               onResize={(size) => {
                 patch({ size });
-                say(`${name}, size ${size}.`);
+                say(t("web.home.edit.resized", { name, size }));
               }}
               onScope={(scope) => {
                 patch({ scope, space: scope[0] });
@@ -615,7 +651,7 @@ export function EditableWidgets({
                 const index = items.indexOf(item);
                 recoverFocus((items[index + 1] ?? items[index - 1])?.id ?? "");
                 setItems(items.filter(({ id }) => id !== item.id));
-                say(`${name} removed.`);
+                say(t("web.home.edit.removed", { name }));
               }}
             />
           </div>
@@ -654,8 +690,7 @@ export function EditableWidgets({
         hidden={!lift}
       />
       <VisuallyHidden id={instructions}>
-        Press Space or Enter to lift. Use the arrow keys to move. Press Space or
-        Enter to drop, or Escape to cancel.
+        {t("web.home.edit.moveInstructions")}
       </VisuallyHidden>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </div>
@@ -693,6 +728,8 @@ export function PhoneEditLayout({
   onTemplates: () => void;
   onGallery: () => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const labels = useHomeLabels();
   const add = useRef<HTMLButtonElement>(null);
   const rows = editing.layout.items.map((item) => ({
@@ -703,7 +740,7 @@ export function PhoneEditLayout({
     <WidgetPhoneEditor
       title={labels.editing}
       items={rows}
-      name={numbered(rows, title)}
+      name={numbered(t, format, rows, title)}
       sizes={sizes}
       removable
       spacesFor={(item) => {
@@ -725,7 +762,7 @@ export function PhoneEditLayout({
             aria-haspopup="dialog"
             onClick={onTemplates}
           >
-            Templates
+            {t("web.home.edit.templates")}
           </Button>
           <Button
             variant="ghost"
@@ -757,7 +794,7 @@ export function PhoneEditLayout({
           )}
           {editing.layoutChanged && (
             <Notice className={css.layoutConflict} tone="warning" role="alert">
-              Your Home changed on another device. Look it over and save again.
+              {t("web.home.edit.layoutChanged")}
             </Notice>
           )}
         </>

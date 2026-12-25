@@ -3,8 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, authorize_for,
-    call_error, create_space, invoke, knowledge_key, list_page, mcp_path, request, request_body,
-    task_key,
+    call_error, create_space, invoke, knowledge_key, list_page, request, request_body, task_key,
 };
 use crate::requests::person_requests::helpers::{batch, requests_path, submit_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -243,9 +242,10 @@ async fn start_task_reports_body_when_json_is_not_object() {
     let (server, person, agent) = setup().await;
     let mut body = request_body("tools/call", NEWEST_VERSION);
     body["params"]["name"] = json!("start_task");
+    let mcp = server.mcp_path().await;
     let missing = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!("http://{}{mcp}", server.address))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, NEWEST_VERSION)

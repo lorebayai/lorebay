@@ -95,7 +95,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
 | `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
-| `home`, `knowledge`, `library` | by name `start*`; `knowledge*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
+| `home`, `knowledge`, `library` | by name `start*`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `spaces` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |

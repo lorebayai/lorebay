@@ -29,7 +29,7 @@ const textProps = [
   ["{Row,StatusLine}", "reason"],
   ["{MeterGauge,PhoneSheetContent}", "context"],
   ["{Row,RegistryAgentStatus,AccountFocused}", "status"],
-  ["{WithdrawnOutcome,Agent}", "prefix"],
+  ["Agent", "prefix"],
   ["Choice", "{search,empty}"],
   ["LatestFilesShelf", "empty"],
   ["{SettingsRow,SettingsPhoneRow}", "value"],

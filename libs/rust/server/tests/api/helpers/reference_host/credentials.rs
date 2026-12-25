@@ -107,7 +107,7 @@ impl ReferenceHost {
         let registered = self.register_client(&oauth).await?;
         let input = json!({"client_id":registered["client_id"],"redirect_uri":REDIRECT,
             "response_type":"code","code_challenge":CHALLENGE,"code_challenge_method":"S256",
-            "resource":format!("{}/mcp/{}",self.process.public,namespace.slug)});
+            "resource":format!("{}/mcp/{}/{}",self.process.public,namespace.slug,namespace.id)});
         let pairs = input
             .as_object()
             .context("OAuth request")?

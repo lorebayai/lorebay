@@ -16,8 +16,7 @@ Install the plugin from this repo's marketplace at the server's release tag (`v0
 `main`; a server built with `LOREBAY_SOURCE_REF=<ref>` names that ref. `<url>` is the
 server's HTTPS origin, such as `https://lorebay.example.com:8443` (OAuth rejects `http://`
 outside `localhost`, `127.0.0.1` and `::1`). `<mcp>` is your namespace's MCP address from
-Lorebay's connect step, or `bases.mcp` in `curl <url>/v1/discovery` plus `/` and your
-namespace slug.
+Lorebay's connect step.
 
 With a private CA, on each machine add `<server address> lorebay.example.com` to
 hosts, keep `ca.crt` at a fixed path (e.g. `~/.local/share/lorebay/ca.crt`),

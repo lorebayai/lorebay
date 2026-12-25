@@ -4,7 +4,6 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use lorebay_types::{Bases, Secret};
-use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
@@ -15,8 +14,8 @@ use crate::domain::oauth_token::{
     CodeExchange, RunCodeExchange, TokenGrant, TokenRefresh, grant_tokens,
 };
 use crate::domain::person_sign_in::Tokens;
-use crate::domain::resource::resolve_resource;
-use crate::domain::{authorization_server_metadata, mcp_resource, names_document};
+use crate::domain::resource::resource_target;
+use crate::domain::{authorization_server_metadata, names_document};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -49,13 +48,15 @@ impl TokenRequest {
     }
 
     fn validate(self, bases: &Bases) -> Result<TokenGrant, OAuthError> {
-        let mcp = mcp_resource(bases);
-        if self.resource.as_deref().is_some_and(|resource| {
-            resource != authorization_server_metadata(bases).issuer
-                && !resource.starts_with(&format!("{mcp}/"))
-        }) {
-            return Err(OAuthError::InvalidTarget);
-        }
+        let target_tenant = match self.resource.as_deref() {
+            None => None,
+            Some(resource) if resource == authorization_server_metadata(bases).issuer => None,
+            Some(resource) => Some(
+                resource_target(bases, resource)
+                    .ok_or(OAuthError::InvalidTarget)?
+                    .id,
+            ),
+        };
         let client_id = required(Some(self.client_id))?;
         match self.grant_type.as_str() {
             AUTHORIZATION_CODE_GRANT => {
@@ -73,27 +74,27 @@ impl TokenRequest {
                         .code(required_secret(self.code)?)
                         .redirect_uri(required(self.redirect_uri)?)
                         .code_verifier(code_verifier)
-                        .target_tenant(None)
+                        .target_tenant(target_tenant)
                         .build(),
                 ))
             }
             super::DEVICE_CODE_GRANT => Ok(TokenGrant::DeviceCode {
                 client_id,
                 device_code: required_secret(self.device_code)?,
-                target_tenant: None,
+                target_tenant,
             }),
             REFRESH_TOKEN_GRANT => Ok(TokenGrant::RefreshToken(
                 TokenRefresh::builder()
                     .client_id(client_id)
                     .refresh_token(required_secret(self.refresh_token)?)
-                    .target_tenant(None)
+                    .target_tenant(target_tenant)
                     .build(),
             )),
             RUN_CODE_GRANT => Ok(TokenGrant::RunCode(
                 RunCodeExchange::builder()
                     .client_id(client_id)
                     .code(required_secret(self.code)?)
-                    .target_tenant(None)
+                    .target_tenant(target_tenant)
                     .build(),
             )),
             "" => Err(OAuthError::InvalidTokenRequest(StatusCode::BAD_REQUEST)),
@@ -110,16 +111,7 @@ pub(super) async fn token(
     let Form(request) =
         body.map_err(|_| OAuthError::InvalidTokenRequest(StatusCode::BAD_REQUEST))?;
     request.refuse_credentials(&headers)?;
-    let resource = request.resource.clone();
-    let mut grant = request.validate(&state.bases)?;
-    if let Some(resource) = resource.as_deref()
-        && resource.starts_with(&format!("{}/", mcp_resource(&state.bases)))
-    {
-        let transaction = state.database.connection().begin().await?;
-        let tenant = resolve_resource(&transaction, &state.bases, resource).await?;
-        transaction.commit().await?;
-        grant.set_target_tenant(tenant);
-    }
+    let grant = request.validate(&state.bases)?;
     let tokens = grant_tokens(&state, &state.database, grant).await?;
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }

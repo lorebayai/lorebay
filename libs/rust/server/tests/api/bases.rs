@@ -134,11 +134,11 @@ async fn assert_topology(
 ) {
     let (public, serving) = serve(router).await;
     let call = caller(public);
-    let token = assert_api_and_mcp(bases, token, &call).await;
+    let team_id = assert_api_and_mcp(bases, token, &call).await;
     assert!(calls.try_recv().is_err());
-    assert_metadata_mirrors(bases, &call).await;
+    assert_metadata_mirrors(bases, &team_id, &call).await;
     if let Some(previews) = previews {
-        assert_preview_isolation(bases, previews, &token, &call).await;
+        assert_preview_isolation(bases, previews, token, &team_id, &call).await;
     }
     assert!(calls.try_recv().is_err());
     assert_web_fallback(&bases[0], &call, calls).await;
@@ -216,23 +216,37 @@ async fn assert_api_and_mcp(
         serde_json::from_slice::<Value>(&missing.2).unwrap()["code"],
         "not_found.generic"
     );
-    assert_mcp_endpoint(mcp, call).await;
-    token.to_owned()
+    let (status, _, body) = call(
+        "GET",
+        &format!("{api_path}/v1/namespaces/team"),
+        &api_host,
+        Some(token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let team_id = serde_json::from_slice::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_mcp_endpoint(mcp, &team_id, call).await;
+    team_id
 }
 
 async fn assert_metadata_mirrors(
     bases: &[Url; 3],
+    team_id: &str,
     call: &impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply,
 ) {
     let [web, api, mcp] = bases;
     let issuer = api.as_str().trim_end_matches('/');
-    let resource = format!("{}/team", mcp.as_str().trim_end_matches('/'));
+    let resource = format!("{}/team/{team_id}", mcp.as_str().trim_end_matches('/'));
     let as_path = format!(
         "/.well-known/oauth-authorization-server{}",
         api.path().trim_end_matches('/')
     );
     let pr_path = format!(
-        "/.well-known/oauth-protected-resource{}/team",
+        "/.well-known/oauth-protected-resource{}/team/{team_id}",
         mcp.path().trim_end_matches('/')
     );
     let mut canonical = None;
@@ -309,6 +323,7 @@ async fn assert_preview_isolation(
     bases: &[Url; 3],
     previews: &Url,
     token: &str,
+    team_id: &str,
     call: &impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply,
 ) {
     for (method, path, bearer) in [
@@ -323,7 +338,7 @@ async fn assert_preview_isolation(
         (
             "GET",
             format!(
-                "/.well-known/oauth-protected-resource{}/team",
+                "/.well-known/oauth-protected-resource{}/team/{team_id}",
                 bases[2].path().trim_end_matches('/')
             ),
             None,
@@ -338,7 +353,7 @@ async fn assert_preview_isolation(
         ),
         (
             "POST",
-            format!("{}/team", bases[2].path().trim_end_matches('/')),
+            format!("{}/team/{team_id}", bases[2].path().trim_end_matches('/')),
             None,
         ),
     ] {
@@ -355,6 +370,7 @@ async fn assert_preview_isolation(
 
 async fn assert_mcp_endpoint(
     mcp: &Url,
+    team_id: &str,
     call: &impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply,
 ) {
     let host = format!(
@@ -362,7 +378,7 @@ async fn assert_mcp_endpoint(
         mcp.host_str().unwrap(),
         mcp.port_or_known_default().unwrap()
     );
-    let path = format!("{}/team", mcp.path().trim_end_matches('/'));
+    let path = format!("{}/team/{team_id}", mcp.path().trim_end_matches('/'));
     let (status, headers, _) = call("POST", &path, &host, None, Value::Null).await;
     assert_eq!(status, 401);
     assert_eq!(

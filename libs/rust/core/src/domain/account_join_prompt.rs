@@ -41,7 +41,7 @@ pub async fn get_account_join_prompt(
         return Err(AgentMembershipError::InvalidTool);
     }
     let live_tools = live_tools.await?;
-    let address = state.settings().mcp_address(&namespace.slug);
+    let address = state.settings().mcp_address(&namespace.slug, &namespace.id);
     let live = request
         .tool
         .is_some_and(|tool| live_tools.iter().any(|live| live == tool));
@@ -60,9 +60,8 @@ pub async fn get_account_join_prompt(
             state,
             tool,
             &ConnectMessage {
-                goal: ConnectGoal::CreateFirstSpace {
-                    namespace_id: &namespace.id,
-                },
+                goal: ConnectGoal::CreateFirstSpace,
+                namespace_id: &namespace.id,
                 namespace_slug: &namespace.slug,
                 address: &address,
             },
