@@ -120,11 +120,12 @@ fn checkpoint_output(body: Value) -> Outcome {
         display_value(&body["key"]),
         display_value(&body["title"])
     );
-    let mut fields = vec![
-        Field::SingleLine("Task", task),
-        Field::SingleLine("Short link", display_value(&body["short_link"])),
-        Field::SingleLine("Checkpoint", display_value(&saved["headline"])),
-    ];
+    let mut fields = vec![Field::SingleLine("Task", task)];
+    push_short_link(&body, &mut fields);
+    fields.push(Field::SingleLine(
+        "Checkpoint",
+        display_value(&saved["headline"]),
+    ));
     if let Some(steps) = saved["steps"].as_object() {
         let steps = format!("{} of {}", steps["done"], steps["of"]);
         fields.push(Field::SingleLine("Steps", steps));

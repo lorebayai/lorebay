@@ -1,9 +1,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
+use lorebay_storage::Scope;
 use uuid::Uuid;
-
-type CoveredMap = HashMap<lorebay_storage::Scope, (&'static str, DateTime<FixedOffset>)>;
 
 use super::{
     ChapterRecords, Content, OutlineExtras, OutlineOrder, OutlineRead, Target, TaskError,
@@ -20,6 +19,8 @@ use crate::domain::turned_down::TurnedDown;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, ResultSectionTimes};
 use crate::{ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict};
+
+type CoveredMap = HashMap<Scope, (&'static str, DateTime<FixedOffset>)>;
 
 impl OutlineRead<'_> {
     pub(super) async fn work_records(
