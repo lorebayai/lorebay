@@ -8,6 +8,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { useFormats } from "../../format";
 import { Button } from "../../primitives/button";
 import { partClassName } from "../../styles/part-class-name";
 import { PageHeader, type PageHeaderProps } from "../page-header";
@@ -93,17 +94,17 @@ function Pager({
   onPageChange,
   labels,
 }: ListPagePagination) {
-  const format = new Intl.NumberFormat();
+  const { number } = useFormats();
   const lastPage = Math.max(1, Math.ceil(total / pageSize));
   const effectivePage = Math.min(Math.max(page, 1), lastPage);
-  const first = format.format((effectivePage - 1) * pageSize + 1);
-  const last = format.format(Math.min(effectivePage * pageSize, total));
+  const first = number((effectivePage - 1) * pageSize + 1);
+  const last = number(Math.min(effectivePage * pageSize, total));
 
   return (
     <nav className={styles.pager} aria-label={labels.pages}>
       <span className={styles.range} role="status">
         {total > 0
-          ? labels.range(`${first}–${last}`, format.format(total))
+          ? labels.range(`${first}–${last}`, number(total))
           : labels.empty}
       </span>
       <div className={styles.pagerActions}>
@@ -228,7 +229,7 @@ function TabbedPage({
   className,
   ...props
 }: TabbedListPageProps) {
-  const format = new Intl.NumberFormat();
+  const { number } = useFormats();
   const children = (
     <>
       {breadcrumb != null && (
@@ -257,9 +258,7 @@ function TabbedPage({
             {tabs.map((tab) => (
               <TabsTab key={tab.value} value={tab.value} className={styles.tab}>
                 {tab.label}
-                <span className={styles.tabCount}>
-                  {format.format(tab.count)}
-                </span>
+                <span className={styles.tabCount}>{number(tab.count)}</span>
               </TabsTab>
             ))}
           </TabsList>

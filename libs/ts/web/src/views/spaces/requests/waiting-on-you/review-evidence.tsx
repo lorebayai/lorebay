@@ -22,6 +22,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useFormats } from "@lorebay/ui/format";
 import {
   useContext,
   useRef,
@@ -578,10 +579,11 @@ function LargeText({
   size: number;
   budget: number;
 }) {
+  const { number } = useFormats();
   return (
     <p className={css.muted}>
-      {what} is {size.toLocaleString()} characters. The read can show up to{" "}
-      {budget.toLocaleString()}.
+      {what} is {number(size)} characters. The read can show up to{" "}
+      {number(budget)}.
     </p>
   );
 }
