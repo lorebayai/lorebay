@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
@@ -437,6 +438,45 @@ function FindingFormForCheck({
     v: (chunks) => <bdi>{chunks}</bdi>,
   });
   const receiptText = currentFinding ? findingWords(currentFinding) : "";
+  const receiptNode = currentFinding ? findingNode(currentFinding) : null;
+
+  function findingNode({ submission, receipt }: SavedFinding) {
+    const { reviewer, date } = receipt;
+    const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+    if (target && submission.reading) {
+      return t.rich("ui.goals.findingForm.readingSavedRich", {
+        value: formats.number(submission.reading.value, {
+          maximumSignificantDigits: 15,
+        }),
+        unit: target.unit,
+        direction: target.direction,
+        target: formats.number(target.target, {
+          maximumSignificantDigits: 15,
+        }),
+        reviewer,
+        date,
+        v: bdi,
+      });
+    }
+    if (evidenceOnly)
+      return t.rich("ui.goals.findingForm.evidenceOnlySavedRich", {
+        reviewer,
+        result: submission.result,
+        v: bdi,
+      });
+    if (judgment)
+      return t.rich("ui.goals.findingForm.judgmentSavedRich", {
+        reviewer,
+        result: submission.result,
+        date,
+        v: bdi,
+      });
+    return t.rich("ui.goals.findingForm.checkedSavedRich", {
+      reviewer,
+      date,
+      v: bdi,
+    });
+  }
 
   function findingWords({ submission, receipt }: SavedFinding) {
     const { reviewer, date } = receipt;
@@ -772,7 +812,7 @@ function FindingFormForCheck({
             aria-hidden="true"
           />
         )}
-        <span>{receiptText}</span>
+        <span>{receiptNode}</span>
         <Button
           className={styles.again}
           ref={again}

@@ -8,7 +8,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { CircleCheck, CircleX, RotateCcw } from "lucide-react";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
@@ -244,12 +244,23 @@ export function CheckPips({
             {" · "}
             {t.rich("ui.goals.checkPips.failed", {
               keys: () =>
-                failures.map(({ key }, index) => (
-                  <Fragment key={key}>
-                    {index > 0 && t("ui.goals.checkPips.keySeparator")}
-                    <span className={styles.key}>{key}</span>
-                  </Fragment>
-                )),
+                formats
+                  .listParts(
+                    failures.map(({ key }) => key),
+                    "comma",
+                  )
+                  .map((part, index) =>
+                    part.type === "element" ? (
+                      <span
+                        key={`${String(index)}-${part.value}`}
+                        className={styles.key}
+                      >
+                        {part.value}
+                      </span>
+                    ) : (
+                      part.value
+                    ),
+                  ),
             })}
           </>
         )}

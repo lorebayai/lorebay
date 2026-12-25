@@ -66,7 +66,7 @@ export interface ProposalRedline extends ProposalContext {
   checkKey: string;
   impact: "easier" | "harder";
   words: readonly { id: string; text: string; kind?: "added" | "removed" }[];
-  clears: string;
+  clearsBy: string;
 }
 
 export type ProposalApproval = {
@@ -290,17 +290,17 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
         {proposal.words.map(({ id, text, kind }) =>
           kind === "added" ? (
             <ins key={id}>
-              <VisuallyHidden>
-                {t("ui.goals.proposalCard.addedPrefix")}
-              </VisuallyHidden>
-              {text}
+              {t.rich("ui.goals.proposalCard.addedWord", {
+                text,
+                sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+              })}
             </ins>
           ) : kind === "removed" ? (
             <del key={id}>
-              <VisuallyHidden>
-                {t("ui.goals.proposalCard.removedPrefix")}
-              </VisuallyHidden>
-              {text}
+              {t.rich("ui.goals.proposalCard.removedWord", {
+                text,
+                sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+              })}
             </del>
           ) : (
             <span key={id}>{text}</span>
@@ -308,7 +308,13 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
         )}
       </p>
       <ProposalQuote proposal={proposal} />
-      <p className={styles.sentence}>{proposal.clears}.</p>
+      <p className={styles.sentence}>
+        {t.rich("ui.goals.proposalCard.clears", {
+          agent: proposal.clearsBy,
+          checkKey: proposal.checkKey,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
       <p className={styles.meta}>
         {t.rich("ui.goals.proposalCard.decider", {
           decider: proposal.decider.trim().split(/\s+/u)[0] ?? "",

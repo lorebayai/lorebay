@@ -35,7 +35,7 @@ const periods: readonly SpanStripPeriod[] = [
     headline: "Collected the partner list",
     tasksEnded: 3,
     checks: noChecks,
-    spend: { amount: "$60" },
+    spend: { amount: 60 },
   },
   {
     id: "nov-9",
@@ -43,7 +43,7 @@ const periods: readonly SpanStripPeriod[] = [
     headline: "List signed off; kit drafted",
     tasksEnded: 4,
     checks: oneCheck,
-    spend: { amount: "$75" },
+    spend: { amount: 75 },
   },
   {
     id: "nov-16",
@@ -56,7 +56,7 @@ const periods: readonly SpanStripPeriod[] = [
       task("T-48", "waiting", "Miles Carter"),
     ],
     checks: oneCheck,
-    spend: { amount: "$50", note: "so far" },
+    spend: { amount: 50, soFar: true },
   },
 ];
 
@@ -67,7 +67,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Listed the partners",
     tasksEnded: 2,
     checks: noChecks,
-    spend: { amount: "$20" },
+    spend: { amount: 20 },
   },
   {
     id: "sep-28",
@@ -75,7 +75,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Drafted the outreach",
     tasksEnded: 3,
     checks: noChecks,
-    spend: { amount: "$25" },
+    spend: { amount: 25 },
   },
   {
     id: "oct-5",
@@ -83,7 +83,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Sent the first partner messages",
     tasksEnded: 5,
     checks: noChecks,
-    spend: { amount: "$30" },
+    spend: { amount: 30 },
   },
   {
     id: "oct-12",
@@ -91,7 +91,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Chased the replies",
     tasksEnded: 2,
     checks: noChecks,
-    spend: { amount: "$25" },
+    spend: { amount: 25 },
     failed: 1,
   },
   {
@@ -100,7 +100,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Collected the replies",
     tasksEnded: 4,
     checks: noChecks,
-    spend: { amount: "$30" },
+    spend: { amount: 30 },
   },
   {
     id: "oct-26",
@@ -108,7 +108,7 @@ const earlier: readonly SpanStripEndedPeriod[] = [
     headline: "Cleaned the list",
     tasksEnded: 3,
     checks: noChecks,
-    spend: { amount: "$35" },
+    spend: { amount: 35 },
   },
 ];
 

@@ -18,8 +18,8 @@ import {
 import styles from "./span-strip.module.css";
 
 export type SpanStripSpend = {
-  amount: string;
-  note?: string;
+  amount: number;
+  soFar?: boolean;
 };
 
 type PeriodDetails = {
@@ -113,10 +113,19 @@ function ChecksBar({ checks: { passed, total } }: SpanStripPeriod) {
 }
 
 function Spend({ value }: { value: SpanStripSpend }) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const amount = formats.money(value.amount, {
+    maximumFractionDigits: 2,
+    minimumFractionDigits: 0,
+  });
+  if (!value.soFar) return <span className={styles.mono}>{amount}</span>;
   return (
     <>
-      <span className={styles.mono}>{value.amount}</span>
-      {value.note ? ` ${value.note}` : null}
+      {t.rich("ui.goals.spanStrip.spendSoFar", {
+        amount,
+        mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
+      })}
     </>
   );
 }

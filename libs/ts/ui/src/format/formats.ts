@@ -77,6 +77,12 @@ function create(tag: string, zone: string) {
   const number = (value: number, options?: NumberFormatOptions) =>
     intl.number(value, options);
 
+  const listFormatters = {
+    and: new Intl.ListFormat(locale, listStyles.and),
+    or: new Intl.ListFormat(locale, listStyles.or),
+    comma: new Intl.ListFormat(locale, listStyles.comma),
+  };
+
   function age(minutes: number, style?: "words") {
     const [count, unit] = largestUnit(minutes);
     if (english && !style && unit !== "minute")
@@ -145,6 +151,8 @@ function create(tag: string, zone: string) {
     size,
     list: (items: readonly string[], type: keyof typeof listStyles) =>
       intl.list(items, listStyles[type]),
+    listParts: (items: readonly string[], type: keyof typeof listStyles) =>
+      listFormatters[type].formatToParts(items),
     compare: (a: string, b: string) => collator.compare(a, b),
   };
 }

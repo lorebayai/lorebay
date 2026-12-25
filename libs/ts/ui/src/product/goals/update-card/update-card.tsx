@@ -7,7 +7,6 @@ import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import { HarnessLogo } from "../../agents/harness-logo";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
-import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./update-card.module.css";
 
 type GoalState = StatusState<"goal">;
@@ -229,10 +228,10 @@ export function UpdateCard(props: UpdateCardProps) {
     nowLine,
     ...cardProps
   } = props;
-  const reported = resolveStatusLabel(t, {
-    object: "goal",
-    state: update.reportedState,
-  });
+  const reportedState =
+    update.reportedState === "over-budget"
+      ? "overBudget"
+      : update.reportedState;
   const disagreement = derivedState !== update.reportedState;
 
   return (
@@ -248,7 +247,7 @@ export function UpdateCard(props: UpdateCardProps) {
           <span className={styles.report}>
             {t.rich("ui.goals.updateCard.authorSays", {
               author: update.author,
-              state: reported?.label.toLowerCase() ?? "",
+              state: reportedState,
               v: (chunks) => <bdi>{chunks}</bdi>,
               age: () => <UpdateAge update={update} />,
             })}

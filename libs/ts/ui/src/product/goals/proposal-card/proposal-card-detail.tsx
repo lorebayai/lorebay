@@ -134,7 +134,7 @@ export function checkEffect(
   current: ProposalCheckCount,
   sentence = false,
 ) {
-  return t(
+  return t.rich(
     sentence
       ? "ui.goals.proposalCard.checkEffectSentence"
       : "ui.goals.proposalCard.checkEffect",
@@ -143,6 +143,7 @@ export function checkEffect(
       passed: formats.number(current.passed),
       total: formats.number(current.total),
       nextTotal: formats.number(current.total + 1),
+      v: (chunks) => <bdi>{chunks}</bdi>,
     },
   );
 }
