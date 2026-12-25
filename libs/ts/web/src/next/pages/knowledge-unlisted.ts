@@ -1,5 +1,3 @@
-import { z } from "zod";
-
 import type {
   DecisionReview,
   KnowledgeReview,
@@ -10,12 +8,6 @@ import { call } from "../../server/caller";
 import { ownChangeRights } from "../../server/knowledge-own-change";
 import { namesOf, whoseChange } from "../../server/knowledge-review";
 import type { readSpace } from "../../server/space";
-
-const marks = z.object({
-  proposals: z.array(
-    z.object({ id: z.string(), difference: z.array(z.string()) }),
-  ),
-});
 
 /**
  * Adds the pending changes that the proposals list keeps from this reader, a Rule change above all.
@@ -30,18 +22,13 @@ export async function withUnlisted(
 ): Promise<DecisionReview | undefined> {
   const listed = review?.kind === "knowledge" ? review.proposals : [];
   const asked =
-    row.words && "proposals" in row.words ? row.words.proposals.length : 0;
-  if (asked <= listed.length) return review;
+    row.words && "proposals" in row.words ? row.words.proposals : [];
+  if (asked.length <= listed.length) return review;
   const scope = { namespace, space: space.slug };
   const request = await call(getKnowledgeRequest, {
     ...scope,
     request: row.id,
   });
-  const difference = new Map(
-    marks
-      .parse(request.words)
-      .proposals.map((change) => [change.id, change.difference]),
-  );
   const mine = whoseChange(request, viewerPersonId);
   const unlisted = await Promise.all(
     request.proposals
@@ -54,11 +41,13 @@ export async function withUnlisted(
           item.action === "create"
             ? undefined
             : await call(readKnowledge, { ...scope, entry: item.target.id });
+        // Like the server, compare a pending change with the entry as it is now.
         const { basePath, baseName, proposedPath, newName } = namesOf(
-          item,
+          live ? { ...item, base_path: live.path, base_name: live.name } : item,
           live,
         );
         const content = live?.content ?? "";
+        const words = asked.find(({ id }) => id === item.id);
         const forPerson = {
           id:
             request.asker.kind === "agent"
@@ -122,7 +111,7 @@ export async function withUnlisted(
                     rule: item.new_rule ?? live?.rule === true,
                     files: [],
                   },
-            difference: difference.get(item.id) ?? [],
+            difference: words && "difference" in words ? words.difference : [],
             folder: [],
             text_changed:
               item.action === "delete"

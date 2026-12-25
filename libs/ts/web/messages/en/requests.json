@@ -8,7 +8,7 @@
   },
   "whoDecides": {
     "rule": "An owner or admin decides this Rule change.",
-    "viewer": "Viewers can read this proposal."
+    "viewer": "An owner, admin or contributor decides this change."
   },
   "changeTag": {
     "incomplete": "Incomplete",

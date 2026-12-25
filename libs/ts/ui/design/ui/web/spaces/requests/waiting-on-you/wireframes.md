@@ -54,6 +54,7 @@ accept, above its actions.
   version in force.
 - A Rule change the reader can't decide still shows its why and its text, and
   says who decides it, with no decision. Whoever wrote it can take it back.
+  A Viewer reads any other change the same way.
 - One Knowledge change doesn't repeat the space, title, asker or why the pane
   already gives. Several each fold under their title, with their own actions.
   A long change keeps its actions in reach: at the foot of the pane, or of the
