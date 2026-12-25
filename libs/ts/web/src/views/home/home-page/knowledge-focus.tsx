@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { FocusedReview } from "../../spaces/knowledge/review/focused-review";
 import {
   changeRevision,
@@ -49,6 +50,7 @@ export function KnowledgeFocus({
   onEntry: (id: string) => void;
   onComplete: (title: string, decisions: Decisions) => void;
 }) {
+  const t = useTranslations();
   function settle(updates: Decisions) {
     if (
       Object.entries(updates).some(([id, decision]) => {
@@ -101,8 +103,12 @@ export function KnowledgeFocus({
       <DrawerBackdrop />
       <DrawerContent className={css.panel} initialFocus="[data-review-heading]">
         <header>
-          <DrawerTitle>Review Knowledge</DrawerTitle>
-          <IconButton icon={X} label="Close" onClick={onClose} />
+          <DrawerTitle>{t("web.home.knowledgeFocus.title")}</DrawerTitle>
+          <IconButton
+            icon={X}
+            label={t("web.home.knowledgeFocus.close")}
+            onClick={onClose}
+          />
         </header>
         <div className={css.knowledgePanel}>{focus}</div>
       </DrawerContent>
