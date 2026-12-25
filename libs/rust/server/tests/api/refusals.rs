@@ -1084,6 +1084,42 @@ async fn load_refuses_wrong_sign_in_limits_beside_an_old_identity_key() {
 }
 
 #[tokio::test]
+async fn load_suggests_a_value_that_starts_and_judges_no_key_by_a_refused_one() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    let advanced = json!({
+        "access_token": "1900ms",
+        "password_hash": {"memory": "20MB", "checks_at_once": 108},
+        "device": {"code": "3400ms", "poll": "3s"},
+    });
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "sign_in": {"cli_idle": "2s", "advanced": advanced},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "The configuration has 3 problems:",
+        "sign_in.advanced.access_token is \"1900ms\". Allowed: whole seconds, such as 1s.",
+        "sign_in.advanced.password_hash.memory is \"20MB\". Allowed: whole KiB, such as 19531KiB.",
+        "sign_in.advanced.device.code is \"3400ms\". Allowed: whole seconds, such as 4s.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn load_refuses_wrong_task_times_beside_an_old_timer_name() {
     let fixture = Fixture::new().await;
     let file = fixture.directory.path().join("config.json");

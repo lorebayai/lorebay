@@ -34,7 +34,7 @@ pub struct Checked<T> {
     path: String,
     text: String,
     quoted: bool,
-    failed: bool,
+    pub(crate) failed: bool,
 }
 
 /// One group of settings; knows its own path.

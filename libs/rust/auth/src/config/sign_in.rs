@@ -458,7 +458,7 @@ impl SignInAdvancedConfig {
         let shortest = limits
             .iter()
             .fold(Duration::MAX, |least, limit| least.min(limit.value));
-        let token = group.duration(
+        let mut token = group.duration(
             "access_token",
             self.access_token.as_ref(),
             settings
@@ -466,10 +466,10 @@ impl SignInAdvancedConfig {
                 .min(half_in_seconds(shortest)),
             seconds(1)..=hours(24),
         );
+        group.whole_seconds(&mut token, &[], &limits);
         for limit in limits {
             group.less_than(&token, limit);
         }
-        group.whole_seconds(&token);
         settings.access_token_lifetime = token.value;
     }
 
@@ -503,13 +503,13 @@ impl SignInAdvancedConfig {
                 seconds(30)..=minutes(10),
             )
             .value;
-        let step = group.duration(
+        let mut step = group.duration(
             "step",
             self.step.as_ref(),
             settings.step,
             minutes(1)..=hours(1),
         );
-        group.whole_seconds(&step);
+        group.whole_seconds(&mut step, &[], &[]);
         settings.step = step.value;
         let first = group.duration(
             "first_sign_in",
@@ -580,13 +580,17 @@ impl PasswordHashConfig {
     fn check(&self, advanced: &mut Group<'_>, settings: &mut Settings) {
         let mut group = advanced.group("password_hash");
         let hash = &mut settings.password.hash;
-        let memory = group.size(
+        let mut memory = group.size(
             "memory",
             self.memory.as_ref(),
             hash.memory,
             19 << 20..=1 << 30,
         );
-        group.whole_kib(&memory);
+        let written = self
+            .checks_at_once
+            .and_then(|count| u64::try_from(count).ok());
+        let most = written.and_then(|count| HASH_MEMORY_TOTAL.checked_div(count));
+        group.whole_kib(&mut memory, most.unwrap_or(u64::MAX));
         hash.memory = memory.value;
         hash.rounds = group
             .count("rounds", self.rounds, hash.rounds, 2..=10)
@@ -661,21 +665,21 @@ impl LinksConfig {
 impl DeviceConfig {
     fn check(&self, advanced: &mut Group<'_>, settings: &mut Settings) {
         let mut group = advanced.group("device");
-        let code = group.duration(
+        let mut code = group.duration(
             "code",
             self.code.as_ref(),
             settings.device.code,
             seconds(2)..=hours(1),
         );
-        let poll = group.duration(
+        let mut poll = group.duration(
             "poll",
             self.poll.as_ref(),
             settings.device.poll.min(half_in_seconds(code.value)),
             seconds(1)..=minutes(1),
         );
+        group.whole_seconds(&mut code, &[&poll], &[]);
+        group.whole_seconds(&mut poll, &[], &[&code]);
         group.less_than(&poll, &code);
-        group.whole_seconds(&code);
-        group.whole_seconds(&poll);
         settings.device.code = code.value;
         settings.device.poll = poll.value;
         let starts = group.count(
@@ -865,8 +869,9 @@ impl ClockConfig {
                 seconds(60),
             ),
         ] {
-            let checked = group.duration(key, written.as_ref(), *value, Duration::ZERO..=longest);
-            group.whole_seconds(&checked);
+            let mut checked =
+                group.duration(key, written.as_ref(), *value, Duration::ZERO..=longest);
+            group.whole_seconds(&mut checked, &[], &[]);
             *value = checked.value;
         }
     }
