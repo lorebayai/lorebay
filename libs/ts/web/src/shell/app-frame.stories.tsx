@@ -23,7 +23,7 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath, type RouteId } from "../routes";
 import {
@@ -915,19 +915,53 @@ export const NamespaceMenuManyEntriesPhone: Story = {
   args: { ...NamespaceMenuManyEntries.args, phone: true },
   globals: phone,
 };
-function HostFrameDialog({
-  open,
-  onOpenChange,
-  onSubmitName,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSubmitName: (name: string) => void;
-}) {
+const hostDialogListeners = new Set<() => void>();
+let hostDialogState = { open: false, saved: "" };
+
+function subscribeHostDialog(listener: () => void) {
+  hostDialogListeners.add(listener);
+  return () => {
+    hostDialogListeners.delete(listener);
+  };
+}
+
+function getHostDialogState() {
+  return hostDialogState;
+}
+
+function setHostDialogState(next: Partial<typeof hostDialogState>) {
+  hostDialogState = { ...hostDialogState, ...next };
+  for (const listener of hostDialogListeners) listener();
+}
+
+function HostNamespaceMenuItem() {
+  return (
+    <MenuItem
+      label="Edit label"
+      onSelect={() => {
+        setHostDialogState({ open: true });
+      }}
+    >
+      Edit label…
+    </MenuItem>
+  );
+}
+
+function HostFrameDialog() {
   const menuButton = useNamespaceMenuButton();
+  const { open } = useSyncExternalStore(
+    subscribeHostDialog,
+    getHostDialogState,
+    getHostDialogState,
+  );
   const [name, setName] = useState(world.org.name);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setHostDialogState({ open: next });
+      }}
+    >
       <DialogBackdrop />
       <DialogContent finalFocus={menuButton}>
         <DialogHeader>
@@ -937,8 +971,7 @@ function HostFrameDialog({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            onSubmitName(name);
-            onOpenChange(false);
+            setHostDialogState({ open: false, saved: name });
           }}
         >
           <DialogBody>
@@ -957,7 +990,7 @@ function HostFrameDialog({
               type="button"
               variant="ghost"
               onClick={() => {
-                onOpenChange(false);
+                setHostDialogState({ open: false });
               }}
             >
               Cancel
@@ -972,78 +1005,70 @@ function HostFrameDialog({
   );
 }
 
-function HostDialogFrameStory({ phone = false }: { phone?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [saved, setSaved] = useState("");
-  return (
-    <FrameStory
-      {...inbox}
-      phone={phone}
-      namespace={namespaceWithSettings}
-      namespaceMenuEnd={
-        <MenuItem
-          label="Edit label"
-          onSelect={() => {
-            setOpen(true);
-          }}
-        >
-          Edit label…
-        </MenuItem>
-      }
-      frameDialogs={
-        <HostFrameDialog
-          open={open}
-          onOpenChange={setOpen}
-          onSubmitName={setSaved}
-        />
-      }
-    >
-      <PageHeader title="Inbox" description={saved || "Waiting on you"} />
-    </FrameStory>
+function HostSavedDescription() {
+  const { saved } = useSyncExternalStore(
+    subscribeHostDialog,
+    getHostDialogState,
+    getHostDialogState,
   );
+  return <>{saved || "Waiting on you"}</>;
 }
+
+const playNamespaceMenuDialog: NonNullable<Story["play"]> = async ({
+  canvasElement,
+  userEvent,
+}) => {
+  setHostDialogState({ open: false, saved: "" });
+  const page = within(canvasElement.ownerDocument.body);
+  const trigger = await page.findByRole("button", {
+    name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
+  });
+  await userEvent.click(trigger);
+  const item = await page.findByRole("menuitem", { name: "Edit label…" });
+  await userEvent.click(item);
+  const dialog = await page.findByRole("dialog", { name: "Edit label" });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
+  await waitFor(async () => {
+    await expect(page.queryByRole("menu")).toBeNull();
+  });
+  const input = await within(dialog).findByRole("textbox", { name: "Label" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "Team space");
+  await userEvent.keyboard("{Home}");
+  await expect(input).toHaveValue("Team space");
+  await expect(input).toHaveProperty("selectionStart", 0);
+  await expect(dialog).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(async () => {
+    await expect(page.queryByRole("dialog")).toBeNull();
+  });
+  await expect(await page.findByText("Team space")).toBeVisible();
+  await waitFor(async () => {
+    await expect(trigger).toHaveFocus();
+  });
+};
 
 export const NamespaceMenuDialog: Story = {
   name: "A host dialog opened from the namespace menu",
-  render: () => <HostDialogFrameStory />,
-  play: async ({ canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const trigger = await page.findByRole("button", {
-      name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
-    });
-    await userEvent.click(trigger);
-    const item = await page.findByRole("menuitem", { name: "Edit label…" });
-    await userEvent.click(item);
-    const dialog = await page.findByRole("dialog", { name: "Edit label" });
-    await waitFor(async () => {
-      await expect(dialog).toBeVisible();
-    });
-    await waitFor(async () => {
-      await expect(page.queryByRole("menu")).toBeNull();
-    });
-    const input = await within(dialog).findByRole("textbox", { name: "Label" });
-    await userEvent.clear(input);
-    await userEvent.type(input, "Team space");
-    await userEvent.keyboard("{Home}");
-    await expect(input).toHaveValue("Team space");
-    await expect(input).toHaveProperty("selectionStart", 0);
-    await expect(dialog).toBeVisible();
-    await userEvent.keyboard("{Enter}");
-    await waitFor(async () => {
-      await expect(page.queryByRole("dialog")).toBeNull();
-    });
-    await expect(await page.findByText("Team space")).toBeVisible();
-    await waitFor(async () => {
-      await expect(trigger).toHaveFocus();
-    });
+  args: {
+    ...inbox,
+    namespace: namespaceWithSettings,
+    namespaceMenuEnd: <HostNamespaceMenuItem />,
+    frameDialogs: <HostFrameDialog />,
+    children: (
+      <PageHeader title="Inbox" description={<HostSavedDescription />} />
+    ),
   },
+  play: playNamespaceMenuDialog,
 };
 
 export const NamespaceMenuDialogPhone: Story = {
   name: "A host dialog opened from the namespace menu on a phone",
-  args: { ...InboxSelected.args, phone: true },
+  args: { ...NamespaceMenuDialog.args, phone: true },
   globals: phone,
-  render: () => <HostDialogFrameStory phone />,
+  play: playNamespaceMenuDialog,
 };
 
 export const SearchNoMatchLongName: Story = {
