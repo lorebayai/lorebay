@@ -769,6 +769,7 @@ macro_rules! __archived_write_cases {
             BindAgentSession => Refused(Case("archived_get_session_start")); held,
             CancelTask => Refused(Case("archived_CancelTask")),
             ChangeAccountStop => Unscoped("operates outside a single space"),
+            ChangeAppearance => Unscoped("operates outside a single space"),
             ChangeKnowledgeEntry => Refused(Case("archived_ChangeKnowledgeEntry")),
             ChangeLapsedClaims => Refused(Library("tenants archive scenario")),
             ChangeMember => Refused(Case("archived_ChangeMember")),

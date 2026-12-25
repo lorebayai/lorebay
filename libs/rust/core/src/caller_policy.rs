@@ -272,6 +272,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddRequestReminders
             | WriteOperation::ApprovePersonRequest
             | WriteOperation::ApprovePersonalContextProposal
+            | WriteOperation::ChangeAppearance
             | WriteOperation::ChangeKnowledgeEntry
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson

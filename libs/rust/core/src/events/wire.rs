@@ -632,6 +632,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeAccountStop => "ChangeAccountStop",
         WriteOperation::ChangeLapsedClaims => "ChangeLapsedClaims",
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
+        WriteOperation::ChangeAppearance => "ChangeAppearance",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
@@ -779,6 +780,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
         WriteOperation::ChangeAccountStop => Some(ACCOUNT_STOP_CHANGED),
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
+        WriteOperation::ChangeAppearance => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
@@ -1030,6 +1032,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::BindAgentSession
         | WriteOperation::CancelTask
         | WriteOperation::ChangeAccountStop
+        | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember
