@@ -4,6 +4,7 @@ use std::slice::from_ref;
 
 use crate::domain::previews::browser_only_refusal;
 use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order};
@@ -29,7 +30,7 @@ use crate::entity::{change_card as card, indexed_change as change, last_look, sp
 use crate::repository::{SpaceSlugRepository, TaskRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
-    TaskError, encode_task_id,
+    TaskError, encode_task_id, messages,
 };
 use change::Column as C;
 
@@ -192,7 +193,10 @@ impl SeenRead {
                 bars,
             } if space.is_none() || spaces.is_empty() => {
                 if !(1..=8).contains(&bars.unwrap_or(5)) {
-                    return Err(FeedError::Invalid("bars", "Choose from 1 to 8 bars."));
+                    return Err(FeedError::Invalid(
+                        "bars",
+                        message!(messages, "core-validation-failed-seen-bars"),
+                    ));
                 }
                 FeedFilters {
                     space: space.clone(),
@@ -220,7 +224,7 @@ impl SeenRead {
             _ => {
                 return Err(FeedError::Invalid(
                     "read",
-                    "Give the arguments for this seen-state read.",
+                    message!(messages, "core-validation-failed-seen-read"),
                 ));
             }
         };
@@ -846,8 +850,11 @@ impl Reader<'_> {
     }
 
     async fn halos(&self, ids: Vec<String>) -> Result<SeenState, FeedError> {
-        let filter = ObjectIds::parse(&ids, FeedError::Invalid("ids", "Give public object IDs."))?
-            .condition();
+        let filter = ObjectIds::parse(
+            &ids,
+            FeedError::Invalid("ids", message!(messages, "core-validation-failed-seen-ids")),
+        )?
+        .condition();
         let mut counts = Counts::new();
         for space in self.spaces {
             self.scan(space, (None, filter.clone(), Scan::Unseen), false, |row| {
