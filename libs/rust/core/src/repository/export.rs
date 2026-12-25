@@ -7,8 +7,8 @@ use sea_orm::sea_query::{
     Expr, ExprTrait, LockBehavior, LockType, NullOrdering, OnConflict, Order, Query,
 };
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, QueryTrait, Select, Set,
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, QueryTrait, Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -74,7 +74,6 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         tenant: Uuid,
         starter: Uuid,
         space: Option<Uuid>,
-        now: DateTime<Utc>,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
@@ -83,19 +82,9 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
                 Some(space) => Column::SpaceId.eq(space),
                 None => Column::SpaceId.is_null(),
             })
-            .filter(
-                Condition::any()
-                    .add(Column::ExpiresAt.gt(now.fixed_offset()))
-                    .add(
-                        Condition::all()
-                            .add(Column::RunningScope.is_not_null())
-                            .add(Column::RetainUntil.gt(now.fixed_offset())),
-                    ),
-            )
-            .filter(Column::RevokedAt.is_null())
-            .filter(export_is_voided().not())
-            // A scope's next export starts only after its last one finishes, so finish order is creation order.
-            .order_by_with_nulls(Column::ReadyAt, Order::Desc, NullOrdering::First)
+            // The one holding the scope is the newest; the rest rank by when they finished.
+            .order_by_asc(Column::RunningScope.is_null())
+            .order_by_with_nulls(Column::ReadyAt, Order::Desc, NullOrdering::Last)
             .order_by_desc(Column::StartedAt)
             .order_by_desc(Column::Id)
             .one(self.connection)

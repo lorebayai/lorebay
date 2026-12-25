@@ -237,6 +237,7 @@ pub(crate) async fn by_id<S: WebApiState>(
         (status = 403, description = "caller.person_only; export.not_starter; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "export.voided", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 410, description = "export.expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),

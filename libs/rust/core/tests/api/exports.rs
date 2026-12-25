@@ -664,6 +664,77 @@ async fn savable_exports_leaves_out_export_when_starter_is_no_longer_space_owner
     .await;
 }
 
+#[tokio::test]
+async fn read_export_content_says_expired_to_starter_of_expired_export() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let_time_out(store, export.id, "expires_at").await;
+        let id = export.id.to_string();
+        let refused = read_export_content(&state, &store.streams, person, &id, None).await;
+        let problem = refused.err().and_then(|error| error.problem()).unwrap();
+        assert_eq!(problem.code.code, "export.expired");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_export_content_gives_nothing_about_expired_export_to_another_member() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let owner = &store.fixture.person;
+        let resolver = TestCallerResolver::default();
+        let (member, _) = org_member(&state, &resolver, owner, "member", &[SPACE]).await;
+        let export = build_export(store, &state, owner, ExportScope::Space(SPACE)).await;
+        let_time_out(store, export.id, "expires_at").await;
+        let id = export.id.to_string();
+        let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
+        assert!(matches!(refused, Err(ExportError::NotFound)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_export_reports_export_never_built_as_failed() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let export = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        let_time_out(store, export.id, "retain_until").await;
+        let id = export.id.to_string();
+        let scope = ExportRead::Scope(ExportScope::Space(SPACE));
+        for read in [ExportRead::Id(&id), scope] {
+            let failed = get_export(&state, person, read).await.unwrap();
+            assert!(matches!(failed.state, ExportState::Failed));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_export_by_scope_reports_voided_export() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let record_id = create_knowledge(&state, person).await;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let space_id = space_uuid(&state, person, SPACE).await;
+        let removed = (ScopeKind::Record, record_id);
+        erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
+
+        let scope = ExportRead::Scope(ExportScope::Space(SPACE));
+        let read = get_export(&state, person, scope).await.unwrap();
+        assert_eq!(read.id, export.id);
+        assert!(matches!(read.state, ExportState::Voided));
+    })
+    .await;
+}
+
 /// Builds the caller's space export and returns whom its ready event tells.
 async fn ready_recipients(
     store: &StoreFixture,
@@ -857,6 +928,11 @@ async fn erase_scope(
     let tx = begin_write(&store.fixture.database).await;
     stage_erasure(&tx, scope, tenant_id, space_id).await;
     tx.commit().await.unwrap();
+}
+
+async fn let_time_out(store: &StoreFixture, id: Uuid, column: &str) {
+    let past = Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset());
+    update_export(&store.fixture.database, id, column, past).await;
 }
 
 async fn update_export(db: &DatabaseConnection, id: Uuid, column: &str, value: SimpleExpr) {
