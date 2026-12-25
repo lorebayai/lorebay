@@ -18,7 +18,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
-pub const LIVE_HINTS_HANDLER_VERSION: i32 = 2;
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 3;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
@@ -219,6 +219,14 @@ fn targets(event: &Event) -> Vec<Scope> {
             tenant_id,
             space_id,
         });
+    }
+    if event.kind == "member.added" {
+        scopes.extend(
+            event
+                .recipients
+                .iter()
+                .map(|&account_id| Scope::Account { account_id }),
+        );
     }
     let outermost = event.refs.outermost.as_ref().or(event.refs.record.as_ref());
     if let Some(record) = outermost.filter(|record| matches!(record.kind.as_str(), "goal" | "task"))
