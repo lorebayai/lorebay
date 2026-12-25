@@ -1,5 +1,6 @@
 "use server";
 
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import {
@@ -77,17 +78,21 @@ export type MemberRemovalAnswer =
 export type LeaveSpaceAnswer =
   { kind: "left" } | ({ kind: "preview" } & SpaceMemberPreview);
 
-const unavailableMessage =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailableMessage = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey:
+    "web.spaceManage.membersAction.unavailable" as const satisfies WebMessageKey,
+};
 
 async function ensureMembersPageReleased(): Promise<void> {
   await requireViewer(await requestAddress());
   if (!isReleased("space_pages", await readReleasedSurfaces())) {
+    const t = await getTranslations();
     throw new WebApiError(
       403,
       "access.denied",
       "problem",
-      "This space’s Members page is unavailable.",
+      t("web.spaceManage.membersAction.membersUnavailable"),
     );
   }
 }

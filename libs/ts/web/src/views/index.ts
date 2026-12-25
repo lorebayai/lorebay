@@ -356,8 +356,8 @@ export {
   SpaceOverviewView,
   type SpaceOverviewViewProps,
 } from "./spaces/spaces/space-overview/space-overview-view";
+export { SpaceSettingsLoading } from "./spaces/spaces/space-settings/space-settings-loading";
 export {
-  SpaceSettingsLoading,
   SpaceSettingsView,
   type SpaceSettingsViewProps,
 } from "./spaces/spaces/space-settings/space-settings-view";

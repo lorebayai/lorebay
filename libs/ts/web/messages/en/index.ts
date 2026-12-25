@@ -12,6 +12,8 @@ import outlines from "./outlines.json";
 import people from "./people.json";
 import requests from "./requests.json";
 import shell from "./shell.json";
+import spaceManage from "./space-manage.json";
+import spaceOverview from "./space-overview.json";
 import spaces from "./spaces.json";
 import tasks from "./tasks.json";
 
@@ -30,6 +32,8 @@ export default {
   people,
   requests,
   shell,
+  spaceManage,
+  spaceOverview,
   spaces,
   tasks,
 };
