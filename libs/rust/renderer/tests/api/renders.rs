@@ -479,7 +479,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     extract.rendition_kind = RenditionKind::Extract;
     extract.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
     assert_eq!(
-        refused_fields(base, &extract, SEVERAL_FIELDS).await?,
+        refused_fields(base, &extract, EXTRACT_RUNS).await?,
         ["hidden_runs"],
         "an extract takes no hidden runs, so it is not asked for their hash"
     );
@@ -530,6 +530,7 @@ async fn refused_fields(base: &Url, request: &RenderRequest, detail: &str) -> Re
 }
 
 const ARRAY_FACTS: &str = "W10";
+const EXTRACT_RUNS: &str = "An extract takes no hidden runs.";
 const EXTRACT_SOURCE_LIMIT: u64 = 100_000_000;
 const FACTS_TRAILER: &str = "lorebay-facts";
 const INCOMPLETE_RENDITION: &[u8] = b"rendition bytes before facts";
