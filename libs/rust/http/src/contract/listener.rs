@@ -53,7 +53,7 @@ pub enum ListenerKind {
     Render,
 }
 
-/// The namespace a request's address names: a slug or ID, and for the MCP address check a slug.
+/// The namespace a request's address names: a slug or ID.
 #[derive(Clone, Debug)]
 pub struct TargetNamespace(pub String);
 

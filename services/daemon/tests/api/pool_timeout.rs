@@ -13,9 +13,8 @@ use tokio::time::timeout;
 use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem,
-    create_password_session_ok, file_url, mcp_path, namespace_path, oauth,
-    pause_postgres_event_log, read_headers, request, request_body, upload_ok,
-    wait_for_postgres_locks,
+    create_password_session_ok, file_url, namespace_path, oauth, pause_postgres_event_log,
+    read_headers, request, request_body, upload_ok, wait_for_postgres_locks,
 };
 use crate::tasks::helpers::{SPACE, create, setup_on, tasks_path};
 
@@ -49,6 +48,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     wait_for_postgres_locks(&observer, 3).await;
     let probes = join_all(
         timeout_requests(&server, &person, &agent, &download)
+            .await
             .into_iter()
             .map(async |(seconds, exit_code, request)| {
                 let answer = request.timeout(Duration::from_secs(seconds)).send();
@@ -100,7 +100,7 @@ async fn request_timeout_answers_calls_held_by_lock_and_by_pool_on_postgres() {
     .await
     .unwrap();
     let mut held = JoinSet::new();
-    for (exit_code, call) in task_reads(&server, &agent, &browser, &task) {
+    for (exit_code, call) in task_reads(&server, &agent, &browser, &task).await {
         held.spawn(async move { assert_timeout(call.send().await.unwrap(), exit_code).await });
     }
     let observer = server.open_database().await;
@@ -132,13 +132,14 @@ async fn setup_with_pool(capacity: Value) -> (Server, Value, Value) {
 }
 
 /// A Web API, an MCP and a browser read of the task, each with the exit code its refusal holds.
-fn task_reads(
+async fn task_reads(
     server: &Server,
     agent: &Value,
     browser: &Value,
     task: &Value,
 ) -> [(Value, RequestBuilder); 3] {
     let agent = agent["access_token"].as_str().unwrap();
+    let mcp = server.mcp_path().await;
     let mut list = request_body("tools/call", NEWEST_VERSION);
     list["params"]["name"] = json!("list_tasks");
     list["params"]["arguments"] = json!({"space_id": server.space_id()});
@@ -159,7 +160,7 @@ fn task_reads(
             json!(8),
             server
                 .client
-                .post(format!("http://{}{}", server.address, mcp_path()))
+                .post(format!("http://{}{mcp}", server.address))
                 .bearer_auth(agent)
                 .header("accept", ACCEPT_TYPES)
                 .header(VERSION_HEADER, NEWEST_VERSION)
@@ -208,7 +209,7 @@ async fn authenticated_operations(
             format!("/api{}/{task_id}/checkpoints", tasks_path()),
             json!({"headline": "Web API timeout"}),
         ),
-        (mcp_path(), mcp),
+        (server.mcp_path().await, mcp),
     ] {
         let body = serde_json::to_vec(&body).unwrap();
         let mut stream = TcpStream::connect(server.address).await.unwrap();
@@ -277,17 +278,18 @@ fn block_pool(server: &Server, agent: &Value) -> JoinSet<Response> {
     requests
 }
 
-fn timeout_requests(
+async fn timeout_requests(
     server: &Server,
     person: &Value,
     agent: &Value,
     download: &Value,
 ) -> Vec<(u64, Value, RequestBuilder)> {
     let origin = format!("http://{}", server.address);
+    let mcp = server.mcp_path().await;
     vec![
         (40, json!(8), server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
             .bearer_auth(person["access_token"].as_str().unwrap())),
-        (40, json!(8), server.client.post(format!("{origin}{}", mcp_path()))
+        (40, json!(8), server.client.post(format!("{origin}{mcp}"))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .header("accept", ACCEPT_TYPES).header(VERSION_HEADER, NEWEST_VERSION)
             .header("mcp-method", "tools/list")

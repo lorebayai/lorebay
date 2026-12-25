@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lorebay_types::Secret;
+use lorebay_types::{Reference, Secret};
 use reqwest::Method;
 use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
 use rustix::io::Errno;
@@ -23,6 +23,7 @@ use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
+use crate::addressing::valid_username;
 use crate::commands::api_path;
 use crate::constants::{
     AGENT_SHELL_ENV, AGENT_SHELLS_DIR, ANTIGRAVITY_SESSION_ENV, CALLER_PERSON_ONLY,
@@ -163,10 +164,15 @@ pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
     let Some(pointer) = read_pointer()? else {
         return Ok(None);
     };
-    let pointer_namespace = parse_server_namespace(&pointer.server)?;
+    let (pointer_namespace, pointer_id) = parse_server_namespace(&pointer.server)?;
     let (token, agent_id, space) = read_command_answer(&pointer.command, &pointer.session).await?;
     let discovery = Http::new()?.discover(&pointer.server).await?;
-    verify_mcp_base(&discovery.bases.mcp, &pointer_namespace, &pointer.server)?;
+    verify_mcp_base(
+        &discovery.bases.mcp,
+        &pointer_namespace,
+        &pointer_id,
+        &pointer.server,
+    )?;
     let shell = Shell::builder()
         .tool(pointer.tool)
         .session(pointer.session)
@@ -412,22 +418,22 @@ fn required_str(value: &Value, field: &str) -> Result<String> {
         .ok_or_else(invalid_response)
 }
 
-fn parse_server_namespace(server: &str) -> Result<String> {
+fn parse_server_namespace(server: &str) -> Result<(String, String)> {
     let url = Url::parse(server).map_err(|_| sentence_c())?;
     if !allowed(&url) {
         return Err(sentence_c());
     }
-    url.path()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(sentence_c)
+    let trimmed = url.path().trim_end_matches('/');
+    let (prefix, id) = trimmed.rsplit_once('/').ok_or_else(sentence_c)?;
+    let (_, slug) = prefix.rsplit_once('/').ok_or_else(sentence_c)?;
+    if !valid_username(slug) || !matches!(Reference::parse(id), Reference::Id(_)) {
+        return Err(sentence_c());
+    }
+    Ok((slug.to_owned(), id.to_owned()))
 }
 
-fn verify_mcp_base(mcp_base: &str, namespace: &str, pointer_server: &str) -> Result<()> {
-    let expected = Url::parse(&format!("{}/{namespace}", mcp_base.trim_end_matches('/')))
+fn verify_mcp_base(mcp_base: &str, slug: &str, id: &str, pointer_server: &str) -> Result<()> {
+    let expected = Url::parse(&format!("{}/{slug}/{id}", mcp_base.trim_end_matches('/')))
         .map_err(|_| sentence_c())?;
     let actual = Url::parse(pointer_server.trim_end_matches('/')).map_err(|_| sentence_c())?;
     if expected != actual {

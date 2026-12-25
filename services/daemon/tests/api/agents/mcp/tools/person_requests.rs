@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    create_space, join_agent_in_space, knowledge_key, list_page, login, mcp_path, namespace_path,
+    create_space, join_agent_in_space, knowledge_key, list_page, login, namespace_path,
     namespace_space_path, request, request_body, request_key, task_key, with_millis,
 };
 use crate::knowledge::helpers::{
@@ -657,7 +657,11 @@ fn escaped_person_request(task: &Value) -> String {
 async fn raw(server: &Server, agent: &Value, method: &str, body: String) -> Response {
     let mut request = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .header("accept", ACCEPT_TYPES)
