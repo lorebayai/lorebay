@@ -27,6 +27,10 @@ const owners = [
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
+  [
+    /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
+    "library",
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -39,6 +43,7 @@ const owners = [
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
+  [/^next\/pages\/knowledge/, "library"],
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],

@@ -100,6 +100,7 @@ import {
   resolutionOutcome,
   reversalBinding,
   updateActivity,
+  verbForRequest,
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
@@ -1390,7 +1391,9 @@ export function InboxClient({
       }
       const hold = value.hold;
       const verb =
-        operationVerb(intent.operation) ?? t("web.catchUp.inbox.recorded");
+        (focusedRequest?.row
+          ? verbForRequest(focusedRequest.row, intent.operation)
+          : operationVerb(intent.operation)) ?? t("web.catchUp.inbox.recorded");
       const outcome: Outcome =
         intent.operation === "not_yet_goal"
           ? goalOutcome(t, intent.operation, {

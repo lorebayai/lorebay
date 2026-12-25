@@ -1,6 +1,7 @@
 .controls,
 .actions,
 .requestMeta,
+.metaChips,
 .reference,
 .outcome,
 .allTools {
@@ -9,6 +10,17 @@
   align-items: center;
   gap: var(--space-xs);
   min-width: 0;
+}
+
+.questionActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-xs);
+}
+
+.dismissAction {
+  align-self: flex-start;
 }
 
 .group h2 span,

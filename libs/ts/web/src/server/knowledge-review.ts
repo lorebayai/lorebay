@@ -591,8 +591,12 @@ export async function readKnowledgeReviewData({
     : undefined;
 
   let nextRoot = root;
+  const rootName = t("web.knowledge.name");
   for (const live of liveEntries.values()) {
-    nextRoot = mergeEntry(nextRoot, projectEntry(locale, live, timeZone)).root;
+    nextRoot = mergeEntry(
+      nextRoot,
+      projectEntry(t, locale, live, timeZone),
+    ).root;
   }
   const decisions: Record<string, Decision> = {};
   const bindings: Record<string, ProposalChangeBinding> = {};
@@ -648,7 +652,11 @@ export async function readKnowledgeReviewData({
       const newLeaf = leafOf(proposedPath);
       const leafChanged = newLeaf !== baseLeaf;
       const moves = kind === "move" || (kind === "rule" && moved);
-      const placementFolder = folderPathLabel(nextRoot, targetSegments);
+      const placementFolder = folderPathLabel(
+        nextRoot,
+        targetSegments,
+        rootName,
+      );
       const folderName = targetSegments.length
         ? placementFolder
         : t("web.knowledge.topLevel");
@@ -675,7 +683,7 @@ export async function readKnowledgeReviewData({
         before = baseName;
         after = newName;
       } else if (!bodyChanged && kind === "move") {
-        before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
+        before = `${folderPathLabel(nextRoot, fromSegments, rootName)} / ${leafChanged ? baseLeaf : baseName}`;
         after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
       } else {
         before = baseContent;

@@ -1,6 +1,7 @@
 "use client";
 
-import { formats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
+import { formats, useFormats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../shell/app-frame";
 import { useSampleCopy } from "./frame-search";
 import { sampleNavigation } from "./frame";
@@ -468,7 +469,13 @@ function versionsFor(
       relayApproval,
       kind: "approved",
       writer: writerOf(entry),
-      channel: relayed ? "in chat, relayed by Lark (ChatGPT)" : "on the web",
+      channel: relayed
+        ? {
+            code: "chat_relay",
+            values: { agent: "Lark", vendor: "ChatGPT" },
+            words: "in chat, relayed by Lark (ChatGPT)",
+          }
+        : { code: "web", values: {}, words: "on the web" },
       relayedBy: relayApproval?.name,
       reply: relayed ? "Yes, approve this change." : undefined,
       person: relayApproval?.forWhom.name ?? entry.approver?.name ?? who,
@@ -659,6 +666,8 @@ function KnowledgeRecordStory({
     onBack: () => void;
   };
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const formId = useId();
   const webBase = useContext(FrameWebBase);
   const routeSpace = suppliedLibrary?.space;
@@ -789,7 +798,7 @@ function KnowledgeRecordStory({
         ),
   );
   const [location, setLocation] = useState<Location>(fixture.location);
-  const folderOptions = knowledgeFolderOptions(root, formats("en").compare);
+  const folderOptions = knowledgeFolderOptions(root, format.compare);
   const selectedFolder = (path: readonly string[]) =>
     folderLabel(folderOptions, path) ?? root.name;
   const folderOf = (id: string) =>
@@ -1206,7 +1215,7 @@ function KnowledgeRecordStory({
         const address = entryAddress(tree, entry.id);
         const folder =
           folderLabel(
-            knowledgeFolderOptions(tree, formats("en").compare),
+            knowledgeFolderOptions(tree, format.compare),
             address?.path ?? [],
           ) ?? tree.name;
         tree = replaceInTree(
@@ -1273,7 +1282,7 @@ function KnowledgeRecordStory({
   );
   const publishedFolders = knowledgeFolderOptions(
     publishedRoot,
-    formats("en").compare,
+    format.compare,
   );
   const publishedFolderOf = (id: string) =>
     folderLabel(
@@ -1332,10 +1341,8 @@ function KnowledgeRecordStory({
       if (!approved?.approver) continue;
       const path = entryAddress(tree, entry.id)?.path ?? [];
       const folder =
-        folderLabel(
-          knowledgeFolderOptions(tree, formats("en").compare),
-          path,
-        ) ?? tree.name;
+        folderLabel(knowledgeFolderOptions(tree, format.compare), path) ??
+        tree.name;
       versions = [
         {
           n: (versions[0]?.n ?? 0) + 1,
@@ -1343,7 +1350,7 @@ function KnowledgeRecordStory({
           facts: versionFacts(approved),
           kind: approved.removed ? "removed" : "approved",
           writer: writerOf(approved),
-          channel: "on the web",
+          channel: { code: "web", values: {}, words: "on the web" },
           person: approved.approver.name,
           date: approved.approver.date,
         },
@@ -2309,6 +2316,8 @@ function KnowledgeRecordStory({
   };
   const ruleLimit = { used: ruleUse * 100, max: 10_000 };
   const editorImpact = ruleImpact(
+    t,
+    format,
     ruleLimit.used,
     ruleLimit.max,
     base.rule ? base.body : "",
@@ -2375,25 +2384,16 @@ function KnowledgeRecordStory({
         onClose={() => {
           setDialog(undefined);
           if (inlineConfirmation) {
-            const label =
+            const kind =
               dialog === "not-me"
-                ? "Not me"
+                ? "not-me"
                 : dialog === "restore"
-                  ? contributor
-                    ? "Propose restore"
-                    : "Restore"
-                  : contributor
-                    ? "Ask for approval"
-                    : "Publish";
+                  ? "restore"
+                  : "publish";
             requestAnimationFrame(() => {
-              const controls = document.querySelectorAll<HTMLButtonElement>(
-                "[data-knowledge-view] button",
-              );
-              Array.from(controls)
-                .find(
-                  (button) =>
-                    button.textContent.trim().startsWith(label) &&
-                    !button.disabled,
+              document
+                .querySelector<HTMLButtonElement>(
+                  `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
                 )
                 ?.focus({ preventScroll: true });
             });
