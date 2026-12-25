@@ -1,3 +1,5 @@
+use std::iter;
+
 use image::DynamicImage;
 use image::imageops::FilterType;
 use pdfium_render::prelude::{
@@ -5,7 +7,9 @@ use pdfium_render::prelude::{
 };
 
 use crate::Facts;
+use crate::config::OutputSettings;
 use crate::convert::{ConvertError, Converted, failed};
+use crate::job::SandboxJob;
 use crate::pack::{Pack, write_pack};
 use crate::raster::{STILL_WIDTH, add_still, encode, encode_png, fit_long_side};
 
@@ -27,23 +31,25 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
         .build())
 }
 
-pub(crate) fn pages(source: &[u8], bound: u64) -> Result<Converted, ConvertError> {
+/// Each page at `output.page_side` px on its long side, or at `output.small_page_side` px to fit the bound, with
+/// `output.strip_side` px strips.
+pub(crate) fn pages(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let pdfium = pdfium()?;
     let document = open(&pdfium, source)?;
-    let packed = fitted_pages(&document, bound, None)?;
+    let packed = fitted_pages(&document, job, None)?;
     let facts = Facts::builder().pages(page_count(&document)?).build();
     Ok(Converted::builder().pack(packed).facts(facts).build())
 }
 
 /// As `pages`, and the facts give each slide's difference hash, in 16 lowercase hex digits, when the deck has at most
 /// 500 slides.
-pub(crate) fn slide_pages(source: &[u8], bound: u64) -> Result<Converted, ConvertError> {
+pub(crate) fn slide_pages(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let pdfium = pdfium()?;
     let document = open(&pdfium, source)?;
     let count = page_count(&document)?;
     let hashed = count <= MAX_SLIDE_HASHES;
     let mut hashes = Vec::new();
-    let packed = fitted_pages(&document, bound, hashed.then_some(&mut hashes))?;
+    let packed = fitted_pages(&document, job, hashed.then_some(&mut hashes))?;
     let facts = Facts {
         pages: Some(count),
         slide_hashes: hashed.then(|| hashes.iter().map(|hash| format!("{hash:016x}")).collect()),
@@ -55,27 +61,32 @@ pub(crate) fn slide_pages(source: &[u8], bound: u64) -> Result<Converted, Conver
 /// Packs the pages at the first long side whose pack fits the bound; `hashes` gets each page's hash from that pass.
 fn fitted_pages(
     document: &PdfDocument<'_>,
-    bound: u64,
+    job: &SandboxJob,
     mut hashes: Option<&mut Vec<u64>>,
 ) -> Result<Vec<u8>, ConvertError> {
-    for long_side in PAGE_LONG_SIDES {
+    let output = &job.limits.output;
+    let small = output.small_page_side;
+    // Equal sides would draw the same pack twice.
+    for long_side in iter::once(output.page_side).chain((small < output.page_side).then_some(small))
+    {
         if let Some(hashes) = hashes.as_deref_mut() {
             hashes.clear();
         }
-        let Some(pack) = packed_pages(document, long_side, bound, hashes.as_deref_mut())? else {
+        let sizes = (long_side, output);
+        let Some(pack) = packed_pages(document, sizes, job.bound, hashes.as_deref_mut())? else {
             continue;
         };
         let packed = write_pack(pack).map_err(failed)?;
-        if u64::try_from(packed.len()).map_err(failed)? <= bound {
+        if u64::try_from(packed.len()).map_err(failed)? <= job.bound {
             return Ok(packed);
         }
     }
-    Err(failed("the pages pass their bound at 1,000 px"))
+    Err(failed(format!("the pages pass their bound at {small} px")))
 }
 
 fn packed_pages(
     document: &PdfDocument<'_>,
-    long_side: f32,
+    (long_side, output): (u32, &OutputSettings),
     bound: u64,
     mut hashes: Option<&mut Vec<u64>>,
 ) -> Result<Option<Pack>, ConvertError> {
@@ -85,12 +96,13 @@ fn packed_pages(
     for index in pages.as_range() {
         let page = pages.get(index).map_err(failed)?;
         let longest = page.width().value.max(page.height().value);
-        let image = draw(&page, long_side / longest)?;
+        let image = draw(&page, long_side as f32 / longest)?;
         if let Some(hashes) = hashes.as_deref_mut() {
             hashes.push(difference_hash(&image));
         }
-        let view = encode(&image).map_err(failed)?;
-        let strip = encode(&fit_long_side(&image, STRIP_LONG_SIDE)).map_err(failed)?;
+        let view = encode(&image, output.jpeg_quality).map_err(failed)?;
+        let strip = fit_long_side(&image, output.strip_side);
+        let strip = encode(&strip, output.jpeg_quality).map_err(failed)?;
         let number = index + 1;
         pack.part(number.to_string(), view.media_type, view.bytes);
         pack.part(format!("{number}/strip"), strip.media_type, strip.bytes);
@@ -152,5 +164,3 @@ fn difference_hash(image: &DynamicImage) -> u64 {
 const HASH_SIDE: u32 = 8;
 // Hyper caps a trailer section at 16 KiB; 500 hashes come to about 12.7 KB in the facts trailer's JSON and base64.
 const MAX_SLIDE_HASHES: u32 = 500;
-const PAGE_LONG_SIDES: [f32; 2] = [1600.0, 1000.0];
-const STRIP_LONG_SIDE: u32 = 160;
