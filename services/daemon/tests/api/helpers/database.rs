@@ -36,6 +36,23 @@ pub async fn grant_org_admin(server: &Server, person: &Value, username: &str) {
     promote_person_admin(&server.directory, id).await;
 }
 
+/// Leaves the space with no Owner, which no `lorebayd` operation does.
+pub async fn demote_space_owners(server: &Server, space_id: &str) {
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("member"))
+                .value(Alias::new("role"), "contributor")
+                .value(Alias::new("own_role"), "contributor")
+                .and_where(Expr::col(Alias::new("space_id")).eq(Uuid::parse_str(space_id).unwrap()))
+                .and_where(Expr::col(Alias::new("role")).eq("owner"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+}
+
 pub async fn grant_reach(server: &Server, person: &Value, username: &str) {
     let people = list_page(server, person, &namespace_path("/people"), &[]).await;
     let id = people["items"]

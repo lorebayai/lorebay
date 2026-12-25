@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, list_page, login,
-    millis, namespace_path, namespace_space_path, request, task_key, with_millis, without_marks,
+    Server, assert_problem, authorize_for, call, call_error, create_space, demote_space_owners,
+    list_page, login, millis, namespace_path, namespace_space_path, request, task_key, with_millis,
+    without_marks,
 };
 use crate::space_members;
 
@@ -1045,6 +1046,46 @@ async fn assert_solo_no_reviewer_and_idempotency(server: &Server, alice: &Value,
     .await
     .unwrap();
     assert_eq!(readback["review_words"], "No reviewer yet");
+    assert_named_reviewer_finds_no_reviewer(server, alice, harbor, &solo).await;
+}
+
+/// Naming the task's own person asks another lead, and there is none.
+async fn assert_named_reviewer_finds_no_reviewer(
+    server: &Server,
+    alice: &Value,
+    harbor: &Value,
+    solo: &Value,
+) {
+    let slug = solo["slug"].as_str().unwrap();
+    let task = create(server, harbor, slug, "Reviewed later").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/tasks/{key}", namespace_space_path(slug));
+    let done = json!({"state": "done", "result": {"headline": "Solo done"}});
+    let finished = request(
+        server,
+        harbor,
+        Method::POST,
+        &format!("{path}/finish"),
+        done,
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    demote_space_owners(server, solo["id"].as_str().unwrap()).await;
+    let (replayed, _) = idempotency::replay(
+        server,
+        alice,
+        (Method::POST, &format!("{path}/review")),
+        (json!({"reviewer": "alice"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(replayed["review"], "unreviewed");
+    assert_eq!(replayed["review_words"], "No reviewer yet");
+    assert_eq!(
+        replayed["review_reason"],
+        "No reviewer besides alice · ask an owner or admin of Solo"
+    );
+    assert!(replayed["request"].is_null());
 }
 
 async fn assert_result_withdraw_refused(server: &Server, alice: &Value, harbor: &Value) {
