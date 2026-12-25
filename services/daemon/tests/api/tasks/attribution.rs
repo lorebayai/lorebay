@@ -5,9 +5,8 @@ use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for, call, call_error,
     create_password_session_for, done_result, login, millis, namespace_path, request, task_key,
-    upload_ok, with_millis,
+    upload_ok, web_page, with_millis,
 };
-use crate::previews::internal_get;
 
 use super::helpers::{SPACE, append, create, outline, read, setup, space_member, tasks_path};
 
@@ -29,9 +28,9 @@ async fn task_answers_give_agent_person_beside_bare_name() {
     let path = format!("{}/{}", tasks_path(), task_key(1));
     for reader in [TEST_USERNAME, "bob"] {
         let web = create_password_session_for(&server, reader, DEVICE_A).await;
-        let row = web_read(&server, &web, &tasks_path()).await["items"][0].clone();
-        let page = web_read(&server, &web, &path).await;
-        let history = web_read(&server, &web, &format!("{path}/history")).await;
+        let row = web_page(&server, &web, &tasks_path(), &[]).await["items"][0].clone();
+        let page = web_page(&server, &web, &path, &[]).await;
+        let history = web_page(&server, &web, &format!("{path}/history"), &[]).await;
         let checkpoint = history["items"][0].clone();
         let names = [
             &row["agent_name"],
@@ -46,12 +45,6 @@ async fn task_answers_give_agent_person_beside_bare_name() {
     server.stop().await;
 }
 
-async fn web_read(server: &Server, web: &Value, path: &str) -> Value {
-    let response = internal_get(server, web, path).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.unwrap()
-}
-
 #[tokio::test]
 async fn task_answers_keep_removed_person_beside_agent_name() {
     let (server, _, sponsor) = work_by_bobs_agent().await;
@@ -59,9 +52,9 @@ async fn task_answers_keep_removed_person_beside_agent_name() {
     let users = [(TEST_USERNAME, TEST_PASSWORD)];
     let server = Server::restart_with_users(directory, &users).await;
     let web = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
-    let people = web_read(&server, &web, &namespace_path("/people")).await;
+    let people = web_page(&server, &web, &namespace_path("/people"), &[]).await;
     assert_eq!(people["items"].as_array().unwrap().len(), 1, "{people}");
-    let row = web_read(&server, &web, &tasks_path()).await["items"][0].clone();
+    let row = web_page(&server, &web, &tasks_path(), &[]).await["items"][0].clone();
     assert_eq!(row["agent_sponsor"], sponsor, "{row}");
     server.stop().await;
 }

@@ -10,15 +10,15 @@ use sea_orm::{
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use reqwest::{Method, Response, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use url::Url;
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     call, create_password_session_for, create_password_session_ok, create_space,
     exchange_client_with, join_agent_in_space, list, list_page, list_response, login,
-    namespace_path, namespace_space_path, password_session, request, two_people,
+    namespace_path, namespace_space_path, password_session, request, two_people, web_page,
+    web_response,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
@@ -368,29 +368,6 @@ async fn assert_demoted_rule_handoff(
     }
 }
 
-async fn web_inbox_response(
-    server: &Server,
-    web: &Value,
-    path: &str,
-    query: &[(&str, &str)],
-) -> Response {
-    let mut url = Url::parse(&format!("http://{}{path}", server.internal_listen_address)).unwrap();
-    url.query_pairs_mut().extend_pairs(query.iter().copied());
-    server
-        .client
-        .get(url)
-        .bearer_auth(web["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-}
-
-async fn web_inbox_page(server: &Server, web: &Value, path: &str, query: &[(&str, &str)]) -> Value {
-    let response = web_inbox_response(server, web, path, query).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    response.json().await.unwrap()
-}
-
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -435,7 +412,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
     )
     .await
     .0;
-    let inbox = web_inbox_page(
+    let inbox = web_page(
         &server,
         &web,
         &inbox_path,
@@ -479,7 +456,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         StatusCode::OK,
     )
     .await;
-    let next = web_inbox_page(
+    let next = web_page(
         &server,
         &web,
         &inbox_path,
@@ -503,14 +480,14 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
     for question in &asked {
         assert!(seen.contains(question["id"].as_str().unwrap()));
     }
-    let newest = web_inbox_page(
+    let newest = web_page(
         &server,
         &web,
         &inbox_path,
         &[("view", "inbox"), ("limit", "10")],
     )
     .await;
-    let oldest = web_inbox_page(
+    let oldest = web_page(
         &server,
         &web,
         &inbox_path,
@@ -534,7 +511,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         newest_ids.iter().rev().copied().collect::<Vec<_>>()
     );
     assert_problem(
-        web_inbox_response(
+        web_response(
             &server,
             &web,
             &inbox_path,
@@ -556,7 +533,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
     )
     .await;
     assert_problem(
-        web_inbox_response(
+        web_response(
             &server,
             &web,
             "/v1/namespaces/other/requests",
@@ -591,7 +568,7 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     .await;
     let alice_web = create_password_session_ok(&server, DEVICE_A).await;
     let team_inbox = namespace_path("/requests");
-    let visible = web_inbox_page(&server, &alice_web, &team_inbox, &[("view", "inbox")]).await;
+    let visible = web_page(&server, &alice_web, &team_inbox, &[("view", "inbox")]).await;
     assert_eq!(visible["items"].as_array().unwrap().len(), 1);
     assert_eq!(visible["items"][0]["id"], asked["id"]);
 
@@ -605,10 +582,10 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
         .await;
     assert_eq!(bob_resp.status(), StatusCode::CREATED);
     let bob_web: Value = bob_resp.json().await.unwrap();
-    let bob_team = web_inbox_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
+    let bob_team = web_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
     assert_eq!(bob_team["items"], json!([]));
     assert_problem(
-        web_inbox_response(
+        web_response(
             &server,
             &bob_web,
             &format!("/v1/namespaces/{TEST_USERNAME}/requests"),
@@ -890,7 +867,7 @@ async fn assert_agent_join_filter_rejected(server: &Server, owner: &Value, web: 
         "validation.failed",
     )
     .await;
-    let bad_inbox = web_inbox_response(
+    let bad_inbox = web_response(
         server,
         web,
         &ns_requests,
@@ -1052,10 +1029,10 @@ async fn join_request_action_names_agent_person_for_another_reader() {
     pending_member_join(&server, &bob, "Harbor").await;
 
     let web = create_password_session_ok(&server, DEVICE_A).await;
-    let pending = web_inbox_page(&server, &web, &requests_path(), &[]).await["items"][0].clone();
+    let pending = web_page(&server, &web, &requests_path(), &[]).await["items"][0].clone();
     let own_web = create_password_session_for(&server, "bob", DEVICE_A).await;
     let path = format!("{}/{}", requests_path(), pending["id"].as_str().unwrap());
-    let own = web_inbox_page(&server, &own_web, &path, &[]).await;
+    let own = web_page(&server, &own_web, &path, &[]).await;
     let arguments = json!({"space_id":space["id"]});
     let listed = call(&server, &reviewer, "list_requests", arguments).await;
 
