@@ -270,6 +270,9 @@ const baseVariants = {
     statusBy: "Elena Ortiz",
     why: "Link the plan sheet from answer 9, so support can show where it says Fleet only.",
     verdictChannel: "in chat, relayed by Lark (ChatGPT)",
+    verdictRelayBy: "Elena Ortiz",
+    verdictRelayQuote: "Link the plan sheet from answer 9 first.",
+    verdictRelayAttribution: "relayed by Lark, which made T-47",
     ask: review,
   },
   suggest: scenes.working,
@@ -1270,7 +1273,18 @@ function baseTaskSample(
           ? [
               {
                 ...secondReturn,
+                id: "verdict-relayed-voided",
+                sequence: 2,
+                review: "changes_requested" as const,
+                words: `returned v${String(secondReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
                 channel: "in chat, relayed by Lark (ChatGPT)",
+                relayBy: secondReturn.who,
+                relayQuote: "Hold off until answer 9 links the sheet.",
+                relayAttribution: "relayed by Lark, which made T-47",
+                voidedBy: {
+                  id: "019ba8d1-c480-7c12-82c9-001970990001",
+                  name: secondReturn.who,
+                },
               },
               firstReturn,
             ]

@@ -147,8 +147,13 @@ export interface EarlierVerdict {
   who: string;
   version: number;
   when: string;
+  at?: string;
   words: string;
   channel: string;
+  relayQuote?: string;
+  relayBy?: string;
+  relayAttribution?: string;
+  voidedBy?: { id: string; name: string };
   reason?: string;
   tag?: string;
   declineReason?: string;

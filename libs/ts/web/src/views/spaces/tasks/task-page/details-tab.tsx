@@ -215,7 +215,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
             meta: (
               <Who
                 name={latestRecord.who}
-                words={`Version ${String(latestRecord.version)}${voidedVerdict ? " taken back" : verdictSummaryVerb(latestRecord)}`}
+                words={`Version ${String(latestRecord.version)}${voidedVerdict || latestRecord.voidedBy ? " taken back" : verdictSummaryVerb(latestRecord)}`}
               />
             ),
             body: (
@@ -227,6 +227,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                     record={entry}
                     onNotMe={
                       view.canTakeBackVerdict &&
+                      !entry.voidedBy &&
                       entry.version === view.version &&
                       entry.channel === view.scene.verdictChannel
                         ? view.takeBackVerdict

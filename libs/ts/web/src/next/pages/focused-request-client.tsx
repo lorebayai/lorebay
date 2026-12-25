@@ -1,5 +1,6 @@
 "use client";
 
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -14,6 +15,8 @@ import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
+import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
+import { notMeRequestAction } from "../actions/request";
 import type {
   DecisionDetails,
   Outcome,
@@ -169,6 +172,21 @@ export function FocusedRequestClient({
   const [hold, setHold] = useState<ClientHold | undefined>(() =>
     clientHold(model?.hold),
   );
+  const [notMeHold, setNotMeHold] = useState<
+    { decisionId: string; until: number } | undefined
+  >(() =>
+    model?.notMeHold
+      ? {
+          decisionId: model.notMeHold.decisionId,
+          until: Date.now() + model.notMeHold.remainingMs,
+        }
+      : undefined,
+  );
+  const [notMePreview, setNotMePreview] = useState<{
+    items: unknown[];
+    changed?: boolean;
+  }>();
+  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<WriteOutcome>();
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     Outcome | undefined
   >();
@@ -187,16 +205,27 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setFailedWrite(undefined);
       setSettled({});
+      setNotMePreview(undefined);
+      setNotMeDialogOutcome(undefined);
     } else if (model?.status !== "pending") {
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
+    setNotMeHold(
+      model?.notMeHold
+        ? {
+            decisionId: model.notMeHold.decisionId,
+            until: Date.now() + model.notMeHold.remainingMs,
+          }
+        : undefined,
+    );
     setOptimisticOutcome(undefined);
   }
 
   const holdMove = useContext(HoldMove);
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
+    notMeHold !== undefined ||
     failedWrite !== undefined;
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
@@ -213,6 +242,17 @@ export function FocusedRequestClient({
       clearTimeout(timer);
     };
   }, [hold, refresh]);
+
+  useEffect(() => {
+    if (!notMeHold) return;
+    const timer = setTimeout(() => {
+      setNotMeHold(undefined);
+      refresh();
+    }, holdDelay(notMeHold.until));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notMeHold, refresh]);
 
   const closeDrawer = useCallback(() => {
     startLeaving(() => {
@@ -385,6 +425,94 @@ export function FocusedRequestClient({
     if (intent) submitIntent(intent);
   }
 
+  async function runNotMe(
+    decisionId: string,
+    phase: "preview" | "confirm" | "hold" | "undo",
+    preview?: unknown[],
+  ) {
+    const space = currentModel.spaceSlug;
+    if (!space || busy) return;
+    setBusy(true);
+    setError(undefined);
+    setErrorCode(undefined);
+    setNotMeDialogOutcome(undefined);
+    try {
+      const result = await notMeRequestAction({
+        namespace: currentModel.namespace,
+        space,
+        request: currentModel.id,
+        decision: decisionId,
+        phase,
+        preview,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!result.ok) {
+        const message =
+          result.detail ??
+          t("web.requests.notMe.unavailable", { brand: t("brand") });
+        if (phase === "confirm") {
+          setNotMeDialogOutcome({ kind: "failed", message });
+        } else {
+          setErrorCode(result.code);
+          setError(message);
+        }
+        if (refreshErrorCodes.has(result.code)) {
+          if (phase === "undo") setNotMeHold(undefined);
+          refresh();
+        }
+        return;
+      }
+      if (result.value.kind === "preview") {
+        setNotMePreview({ items: result.value.items });
+        return;
+      }
+      if (result.value.kind === "preview-changed") {
+        if (result.value.items) {
+          setNotMePreview({ items: result.value.items, changed: true });
+          setNotMeDialogOutcome({
+            kind: "refused",
+            message: t("web.requests.notMe.previewChanged"),
+          });
+        } else {
+          setNotMePreview(undefined);
+          void runNotMe(decisionId, "preview");
+        }
+        return;
+      }
+      const held = result.value.value.hold;
+      if (
+        phase === "hold" &&
+        held?.kind === "not_me" &&
+        held.state === "held"
+      ) {
+        const remainingMs = Math.max(
+          0,
+          Date.parse(held.deadline) - Date.parse(held.server_time),
+        );
+        setNotMeHold({ decisionId, until: Date.now() + remainingMs });
+        return;
+      }
+      if (phase === "undo") {
+        setNotMeHold(undefined);
+        refresh();
+        return;
+      }
+      setNotMePreview(undefined);
+      refresh();
+    } catch {
+      const message = t("web.requests.notMe.unavailable", {
+        brand: t("brand"),
+      });
+      if (phase === "confirm") {
+        setNotMeDialogOutcome({ kind: "failed", message });
+      } else {
+        setError(message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const request = withSettledProposals(
     currentModel.request,
     currentModel.status,
@@ -458,6 +586,30 @@ export function FocusedRequestClient({
         (error ? normalizeAlreadyDecidedText(error) : undefined))
       : error;
 
+  const receipt = notMeHold
+    ? {
+        words: t("web.requests.notMe.takenBack"),
+        when: currentModel.receipt?.when ?? "",
+        action: {
+          label: t("web.requests.notMe.undo"),
+          run: () => {
+            void runNotMe(notMeHold.decisionId, "undo");
+          },
+        },
+      }
+    : currentModel.receipt && currentModel.notMe
+      ? {
+          ...currentModel.receipt,
+          action: {
+            label: t("web.requests.notMe.notMe"),
+            run: () => {
+              const target = currentModel.notMe;
+              if (target) void runNotMe(target.decisionId, target.mode);
+            },
+          },
+        }
+      : currentModel.receipt;
+
   const view = (
     <FocusedRequestView
       variant={variant}
@@ -469,7 +621,7 @@ export function FocusedRequestClient({
       space={currentModel.space}
       provenance={currentModel.provenance}
       outcome={outcome}
-      receipt={currentModel.receipt}
+      receipt={receipt}
       notice={currentModel.notice}
       held={activeHold ? { until: activeHold.until } : undefined}
       onUndo={activeHold ? handleUndo : undefined}
@@ -506,6 +658,25 @@ export function FocusedRequestClient({
         />
       )}
       {view}
+      {notMePreview && currentModel.notMe && (
+        <TakeBackDialog
+          effects={notMePreview.items.filter(
+            (item): item is string => typeof item === "string",
+          )}
+          phone={phone}
+          pending={busy}
+          outcome={notMeDialogOutcome}
+          onConfirm={() => {
+            const target = currentModel.notMe;
+            if (target)
+              void runNotMe(target.decisionId, "confirm", notMePreview.items);
+          }}
+          onClose={() => {
+            setNotMePreview(undefined);
+            setNotMeDialogOutcome(undefined);
+          }}
+        />
+      )}
     </>
   );
 }

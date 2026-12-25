@@ -153,6 +153,17 @@ async function readTaskPage(
           ...(knowledge !== undefined ? { knowledge } : {}),
         })
       : undefined;
+  const verdictNotMe =
+    focusedRaw?.kind === "result" &&
+    focusedRaw.space?.id === task.space.id &&
+    focusedRaw.resolution?.not_me?.operation === "not_me_request" &&
+    focusedRaw.resolution.not_me.state === "available" &&
+    focusedRaw.resolution.not_me.mode === "preview"
+      ? {
+          requestId: focusedRaw.id,
+          decisionId: focusedRaw.resolution.not_me.decision,
+        }
+      : undefined;
   return {
     kind: "open",
     ...page,
@@ -160,6 +171,7 @@ async function readTaskPage(
     waitingRequest,
     waitingRequests,
     focusedRequest,
+    verdictNotMe,
     clock: { locale, now, timeZone },
   } as const;
 }
@@ -216,6 +228,7 @@ export async function TaskRoute({
     waitingRequest,
     waitingRequests,
     focusedRequest,
+    verdictNotMe,
     clock,
   } = result.value;
   redirectToCurrentSpace(address, "task", await params, space);
@@ -249,6 +262,7 @@ export async function TaskRoute({
         waitingRequest={waitingRequest}
         waitingRequests={waitingRequests}
         focusedRequest={focusedRequest}
+        verdictNotMe={verdictNotMe}
         clock={clock}
       />
     </>

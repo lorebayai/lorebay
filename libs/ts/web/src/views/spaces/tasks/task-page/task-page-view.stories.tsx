@@ -1418,6 +1418,18 @@ export const GateStepUpPhone: Story = {
 export const RelayedVerdict: Story = {
   name: "Returned · relayed verdict",
   args: { state: "relayed-verdict" },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(/in chat, relayed by Lark \(ChatGPT\)/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/relayed by Lark, which made T-47/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Link the plan sheet from answer 9 first/),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Not me" })).toBeVisible();
+  },
 };
 
 export const RelayedVerdictPhone: Story = {

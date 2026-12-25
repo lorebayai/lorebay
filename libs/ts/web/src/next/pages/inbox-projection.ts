@@ -455,8 +455,13 @@ export function requestRowActivity(
   const item = requestActivity(request, outcome);
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;
+  const alreadyTakenBack =
+    target?.state === "voided" &&
+    row.resolution.outcome
+      .toLowerCase()
+      .includes(`taken back by ${target.voided_by.name.toLowerCase()}`);
   const taken =
-    target?.state === "voided"
+    target?.state === "voided" && !alreadyTakenBack
       ? t("web.catchUp.inbox.takenBackBy", {
           name: `\u2068${target.voided_by.name}\u2069`,
         })
@@ -472,6 +477,8 @@ export function requestRowActivity(
     receipt: {
       ...item.receipt,
       reply: row.resolution.relay?.quote ?? undefined,
+      replyBy: row.resolution.relay?.sponsor.name ?? row.resolution.by?.name,
+      attribution: row.resolution.relay?.attribution ?? undefined,
       ...(canReverse ? receiptReversal(target) : {}),
     },
   };

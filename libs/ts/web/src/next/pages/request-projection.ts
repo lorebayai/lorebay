@@ -44,6 +44,16 @@ export type FocusedRequestHold = {
   remainingMs: number;
 };
 
+export type FocusedRequestNotMeHold = {
+  decisionId: string;
+  remainingMs: number;
+};
+
+export type FocusedRequestNotMe = {
+  decisionId: string;
+  mode: "hold" | "preview";
+};
+
 export type FocusedRequestModel = {
   id: string;
   key?: string;
@@ -61,6 +71,8 @@ export type FocusedRequestModel = {
     decline?: number;
   }>;
   hold?: FocusedRequestHold;
+  notMe?: FocusedRequestNotMe;
+  notMeHold?: FocusedRequestNotMeHold;
   outcome?: Outcome;
   receipt?: Receipt;
   notice?: Receipt;
@@ -245,7 +257,13 @@ function buildResolvedState(
   t: Translate,
   req: PersonRequestDetail,
   ctx: Times & { reader?: string },
-): { outcome?: Outcome; receipt?: Receipt; staleDecisionText?: string } {
+): {
+  outcome?: Outcome;
+  receipt?: Receipt;
+  staleDecisionText?: string;
+  notMe?: FocusedRequestNotMe;
+  notMeHold?: FocusedRequestNotMeHold;
+} {
   const res = req.resolution;
   if (!res) return {};
 
@@ -293,12 +311,57 @@ function buildResolvedState(
         : t("web.requests.resolved.decided", decided);
   }
 
+  const target = res.not_me;
+  const alreadyTakenBack =
+    target?.state === "voided" &&
+    res.outcome
+      .toLowerCase()
+      .includes(`taken back by ${target.voided_by.name.toLowerCase()}`);
+  const detail = [
+    t("web.requests.channel.words", where),
+    target?.state === "voided" &&
+      !alreadyTakenBack &&
+      t("web.requests.notMe.takenBackBy", {
+        name: `\u2068${target.voided_by.name}\u2069`,
+      }),
+    res.relay?.attribution,
+    res.relay?.quote &&
+      t("web.requests.notMe.said", {
+        name: `\u2068${res.relay.sponsor.name}\u2069`,
+        quote: `\u2068${res.relay.quote}\u2069`,
+      }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const notMe =
+    req.space !== null &&
+    target?.operation === "not_me_request" &&
+    target.state === "available"
+      ? { decisionId: target.decision, mode: target.mode }
+      : undefined;
+  const notMeHold =
+    req.space !== null &&
+    target?.operation === "not_me_request" &&
+    target.state === "held"
+      ? {
+          decisionId: target.decision,
+          remainingMs: Math.max(
+            0,
+            Date.parse(target.hold.deadline) -
+              Date.parse(target.hold.server_time),
+          ),
+        }
+      : undefined;
+
   return {
     outcome,
+    notMe,
+    notMeHold,
     staleDecisionText: buildStaleDecisionText(t, req, said),
     receipt: {
       words,
-      detail: t("web.requests.channel.words", where),
+      detail,
       when,
       trail:
         req.kind === "question" &&
@@ -485,6 +548,8 @@ export function projectFocusedRequest(
   }
 
   let hold: FocusedRequestHold | undefined;
+  let notMe: FocusedRequestNotMe | undefined;
+  let notMeHold: FocusedRequestNotMeHold | undefined;
   let notice: Receipt | undefined;
   let outcome: Outcome | undefined;
   let receipt: Receipt | undefined;
@@ -510,7 +575,8 @@ export function projectFocusedRequest(
     req.status === "approved" ||
     req.status === "rejected"
   ) {
-    ({ outcome, receipt, staleDecisionText } = buildResolvedState(t, req, ctx));
+    ({ outcome, receipt, staleDecisionText, notMe, notMeHold } =
+      buildResolvedState(t, req, ctx));
     if (req.hold?.kind === "pick" && req.hold.state === "beaten") {
       const beatenByReader = Boolean(
         ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
@@ -608,6 +674,8 @@ export function projectFocusedRequest(
     allowedVerbs,
     decisionVersions,
     hold,
+    notMe,
+    notMeHold,
     outcome,
     receipt,
     notice,

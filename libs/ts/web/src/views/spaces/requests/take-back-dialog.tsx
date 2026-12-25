@@ -5,8 +5,8 @@ import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { ConsequenceList } from "@lorebay/ui/consequence-list";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReactNode } from "react";
-import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import css from "./inbox-view.module.css";
+import type { ConfirmationPresence } from "../../../shell/confirm-dialog-presence";
+import css from "./take-back-dialog.module.css";
 
 export function TakeBackDialog({
   effects,
@@ -32,14 +32,14 @@ export function TakeBackDialog({
     <ConfirmDialog
       open={open}
       presentation={phone ? "sheet" : "dialog"}
-      title={t("web.catchUp.inbox.takeBackTitle")}
+      title={t("web.requests.notMe.takeBackTitle")}
       description={effects.length > 1 ? undefined : effects[0]}
       consequences={
         effects.length > 1 && (
           <ConsequenceList
             variant="counts"
             className={css.effects}
-            summary={t("web.catchUp.inbox.takeBackSummary")}
+            summary={t("web.requests.notMe.takeBackSummary")}
             items={effects.map((content) => {
               const occurrence = (occurrences.get(content) ?? 0) + 1;
               occurrences.set(content, occurrence);
@@ -50,12 +50,12 @@ export function TakeBackDialog({
       }
       confirmLabel={
         pending
-          ? t("web.catchUp.inbox.takingItBack")
+          ? t("web.requests.notMe.takingItBack")
           : outcome?.kind === "failed"
-            ? t("web.catchUp.inbox.tryAgain")
-            : t("web.catchUp.inbox.takeItBack")
+            ? t("web.requests.notMe.tryAgain")
+            : t("web.requests.notMe.takeItBack")
       }
-      cancelLabel={t("web.catchUp.inbox.cancel")}
+      cancelLabel={t("web.requests.notMe.cancel")}
       confirmLoading={pending}
       onOpenChange={(next, details) => {
         if (next) return;

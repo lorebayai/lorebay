@@ -39,8 +39,9 @@ export function PriorVerdict({
     record.declineReason ||
     record.declineOfKey,
   );
+  const takenBack = Boolean(record.mark || record.voidedBy);
   const subject =
-    structured && !record.mark
+    structured && !takenBack
       ? leadingSubject(record.words, record.who)
       : undefined;
   const dup = duplicateLabel(record);
@@ -56,7 +57,11 @@ export function PriorVerdict({
     dup,
     record.when,
     record.channel,
+    record.relayAttribution,
   ].filter(Boolean);
+  const relayBy = record.relayBy ?? record.who;
+  const showMark = record.mark && !containsPhrase(record.words, record.mark);
+  const allowNotMe = takenBack ? undefined : onNotMe;
 
   return (
     <div className={css.earlier}>
@@ -71,7 +76,7 @@ export function PriorVerdict({
                   label={subject}
                   channel={record.channel}
                   version={record.version}
-                  onNotMe={onNotMe}
+                  onNotMe={allowNotMe}
                 />
                 {record.words.slice(subject.length)}
               </>
@@ -89,10 +94,11 @@ export function PriorVerdict({
           <q>{record.words}</q>
         )}
         <small>
-          {record.mark ? (
+          {takenBack ? (
             <>
               {record.who}, Version {record.version} · {record.when} ·{" "}
               {record.channel}
+              {record.relayAttribution && ` · ${record.relayAttribution}`}
             </>
           ) : subject ? (
             metaParts.join(" · ")
@@ -102,13 +108,18 @@ export function PriorVerdict({
                 name={record.who}
                 channel={record.channel}
                 version={record.version}
-                onNotMe={onNotMe}
+                onNotMe={allowNotMe}
               />
               {metaParts.length > 0 && ` · ${metaParts.join(" · ")}`}
             </>
           )}
         </small>
-        {record.mark && <small>{record.mark}</small>}
+        {record.relayQuote && (
+          <small>
+            <bdi>{relayBy}</bdi>’s reply: <q dir="auto">{record.relayQuote}</q>
+          </small>
+        )}
+        {showMark && <small>{record.mark}</small>}
         {children}
       </span>
     </div>

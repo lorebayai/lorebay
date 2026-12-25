@@ -45,5 +45,9 @@
     "updateFailed": "Couldn’t update this pin. Try again.",
     "pinned": "Pinned {key} to {space}",
     "unpinned": "Unpinned {key} from {space}"
+  },
+  "notMe": {
+    "previewChanged": "What this undoes changed. Review it and take it back again.",
+    "unavailable": "{brand} couldn’t take this back. Try again."
   }
 }

@@ -66,6 +66,21 @@
   "read": {
     "unavailable": "{brand} couldn’t load this request. Try again."
   },
+  "notMe": {
+    "notMe": "Not me",
+    "takenBack": "Taken back",
+    "takenBackBy": "Taken back by {name}",
+    "undo": "Undo",
+    "said": "{name} said “{quote}”",
+    "takeBackTitle": "Take back your decision?",
+    "takeBackSummary": "Taking it back:",
+    "takingItBack": "Taking it back…",
+    "takeItBack": "Take it back",
+    "cancel": "Cancel",
+    "tryAgain": "Try again",
+    "previewChanged": "What this undoes changed. Review it and take it back again.",
+    "unavailable": "{brand} couldn’t take this back. Try again."
+  },
   "stepUp": {
     "channel": "on the step-up page",
     "channelFrom": "on the step-up page, opened from {from}",
