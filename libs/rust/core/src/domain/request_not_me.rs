@@ -805,7 +805,12 @@ async fn not_me_decision(
     let at = write.now_millis()?;
     let before = row.clone();
     let parent = if row.kind == "achievement" {
-        Box::pin(super::goals::reopen_achievement(write, row, relay.person_id)).await?
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
     } else {
         reopen_request(write, row, relay.person_id).await?
     };

@@ -347,10 +347,9 @@ async fn refusal_destination(
             ..
         } => space_task_destination(tx, base, &caller.tenant_id, task.space_id, task.number).await,
         RelayTarget::Request(parent) if parent.space_id.is_none() => {
-            let inbox =
-                agent_join_destination(tx, base, &caller.tenant_id, &parent.id.to_string())
-                    .await
-                    .map_err(anyhow::Error::from)?;
+            let inbox = agent_join_destination(tx, base, &caller.tenant_id, &parent.id.to_string())
+                .await
+                .map_err(anyhow::Error::from)?;
             Ok(inbox_with_request(&inbox, parent.id))
         }
         RelayTarget::Entry(parent, _)

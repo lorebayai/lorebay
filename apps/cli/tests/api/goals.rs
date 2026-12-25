@@ -1001,13 +1001,8 @@ async fn assert_shell_goal_relays(
     )
     .await;
     assert_json_error(&person_quote, 2, "validation.failed");
-    let preview_quote = goal_command(
-        server,
-        space,
-        "confirm",
-        &["--quote", "Nope", "--json"],
-    )
-    .await;
+    let preview_quote =
+        goal_command(server, space, "confirm", &["--quote", "Nope", "--json"]).await;
     let preview_err = assert_json_error(&preview_quote, 2, "validation.failed");
     assert_eq!(preview_err["errors"][0]["field"], "quote");
     let req_key = get(server, &format!("{}/goals/G-1", space_path(space))).await["waiting"][0]

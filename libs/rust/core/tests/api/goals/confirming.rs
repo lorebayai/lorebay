@@ -1417,7 +1417,11 @@ async fn already_answered_checks_agent_quote_and_asking_agent() {
                     not_yet_goal(w, &r.juno, at("G-1"), ny(Some(req1.clone()), blank)).await
                 })
                 .await;
-            assert_refused(res, "validation.failed", "G-1 isn't answered yet. A relay needs");
+            assert_refused(
+                res,
+                "validation.failed",
+                "G-1 isn't answered yet. A relay needs",
+            );
         }
         assert_already_answered_confirm_checks(f, &r).await;
     })
@@ -1457,7 +1461,11 @@ async fn assert_already_answered_confirm_checks(f: &Fixture, r: &RelayTeam) {
         .state
         .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), no_quote).await)
         .await;
-    assert_refused(res, "validation.failed", "G-1 isn't confirmed yet. A relay needs");
+    assert_refused(
+        res,
+        "validation.failed",
+        "G-1 isn't confirmed yet. A relay needs",
+    );
     let res = r
         .state
         .run_write(async |w| confirm_goal(w, &asker, at("G-1"), confirm).await)
@@ -1475,7 +1483,12 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
         let goal = read(&r.state, &r.sam, "G-1").await;
         let goal_id = goal.id.to_string();
-        let ny_key = decision_key(&r.juno, "not_yet_goal", &goal_id, json!({"reason": NOT_YET}));
+        let ny_key = decision_key(
+            &r.juno,
+            "not_yet_goal",
+            &goal_id,
+            json!({"reason": NOT_YET}),
+        );
         let ny = GoalNotYetAnswer {
             request: None,
             reason: NOT_YET.into(),
@@ -1489,7 +1502,14 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
         };
         write_once(&r.state, ny_call(&r.juno), async |w| {
             let out = not_yet_goal(w, &r.juno, at("G-1"), ny.clone()).await?;
-            Ok::<_, anyhow::Error>((out, RecordedOutcome { status: 200, result_ids: vec![goal.id], erasure_entry_id: None }))
+            Ok::<_, anyhow::Error>((
+                out,
+                RecordedOutcome {
+                    status: 200,
+                    result_ids: vec![goal.id],
+                    erasure_entry_id: None,
+                },
+            ))
         })
         .await
         .unwrap();
@@ -1502,12 +1522,23 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
             .await
             .err()
             .unwrap();
-            assert_eq!(err.downcast::<lorebay_core::SpaceError>().unwrap().code(), "request.relay_not_allowed");
+            assert_eq!(
+                err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
+                "request.relay_not_allowed"
+            );
         }
-        r.state.run_write(async |w| lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await).await.unwrap();
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
+            })
+            .await
+            .unwrap();
         let rev = relay_preview_rev(&r.state, &r.juno).await;
         let c_key = confirm_key(&r.juno, &goal_id, json!({"revision": rev, "quote": "Yes"}));
-        let confirm = GoalConfirm { quote: Some("Yes".into()), ..confirming(rev) };
+        let confirm = GoalConfirm {
+            quote: Some("Yes".into()),
+            ..confirming(rev)
+        };
         let c_call = |caller| WriteCall {
             caller,
             operation: WriteOperation::ConfirmGoal,
@@ -1516,18 +1547,30 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
         };
         write_once(&r.state, c_call(&r.juno), async |w| {
             let out = confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await?;
-            Ok::<_, anyhow::Error>((out, RecordedOutcome { status: 200, result_ids: vec![goal.id], erasure_entry_id: None }))
+            Ok::<_, anyhow::Error>((
+                out,
+                RecordedOutcome {
+                    status: 200,
+                    result_ids: vec![goal.id],
+                    erasure_entry_id: None,
+                },
+            ))
         })
         .await
         .unwrap();
         for blocked in [&posted, &unattended] {
             let err = write_once(&r.state, c_call(blocked), async |_| {
-                Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!("repeat should not run"))
+                Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!(
+                    "repeat should not run"
+                ))
             })
             .await
             .err()
             .unwrap();
-            assert_eq!(err.downcast::<lorebay_core::SpaceError>().unwrap().code(), "request.relay_not_allowed");
+            assert_eq!(
+                err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
+                "request.relay_not_allowed"
+            );
         }
     })
     .await;
