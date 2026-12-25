@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
 import { Button } from "@lorebay/ui/button";
@@ -220,6 +220,7 @@ export function AuditLogView({
   ...navigation
 }: AuditLogViewProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const frameBase = useContext(FrameWebBase);
   const dateLabel = useId();
   const whoChoice = useRef<HTMLDivElement>(null);
@@ -441,7 +442,7 @@ export function AuditLogView({
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>
               <time dateTime={event.occurred_at}>
-                {auditDate(event.occurred_at, today)}
+                {auditDate(event.occurred_at, today, locale)}
               </time>
               <AuditActor actor={auditActor(event.actor)}>
                 {`\u00a0· ${peopleText(event.action)}`}

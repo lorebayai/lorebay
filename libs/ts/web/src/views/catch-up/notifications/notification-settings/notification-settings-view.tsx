@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "#translator";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
@@ -249,6 +250,7 @@ function Preferences({
     setTimeDraft(undefined);
     setTimeError(undefined);
   }
+  const locale = useLocale();
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -413,7 +415,9 @@ function Preferences({
                     aria-invalid={Boolean(timeError) || undefined}
                     className={styles.control}
                     appearance="settings"
-                    clock="24"
+                    clock={
+                      new Intl.Locale(locale).language === "en" ? "12" : "24"
+                    }
                     value={timeDraft !== undefined ? timeDraft : digest.time}
                     required
                     disabled={disabled}

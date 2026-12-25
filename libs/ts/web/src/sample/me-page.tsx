@@ -1,3 +1,4 @@
+import { useLocale } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
@@ -664,6 +665,7 @@ export function NotificationSettingsStory({
   released?: ReadonlySet<string>;
   scenario: NotificationScenario;
 }) {
+  const locale = useLocale();
   const [state, setState] = useState(scenario);
   const [shortcuts, setShortcuts] = useState(true);
   const [preferences, setPreferences] = useState(() => ({
@@ -798,7 +800,7 @@ export function NotificationSettingsStory({
                     ? "weekly"
                     : "daily") +
                   " digest at " +
-                  digestTime(preferences.digest.time)
+                  digestTime(preferences.digest.time, locale)
                 : "Digest off",
             ].join(" · ")
           : undefined

@@ -533,7 +533,7 @@ fn line(comment: &Value) -> String {
     let mut parts = vec![
         number.to_string(),
         name(&comment["author"]),
-        local_time(&comment["created_at"], "%b %-d, %H:%M"),
+        local_time(&comment["created_at"], "%b %-d, %-I:%M %p"),
     ];
     if comment["version"]["is_latest"] == false {
         parts.push(format!("on v{}", comment["version"]["number"]));
