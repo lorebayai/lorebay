@@ -27,9 +27,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
-use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug,
-};
+use super::space_slug::{checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug};
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
@@ -222,11 +220,9 @@ impl SpaceInputError {
                 "core-validation-failed-space-slug",
                 max = count(TENANT_SLUG_MAX_BYTES)
             ),
-            Self::ReservedSlug => message!(
-                messages,
-                "core-validation-failed-space-slug-reserved",
-                reserved = MessageValue::Text(SETTINGS_SLUG.to_owned())
-            ),
+            Self::ReservedSlug => {
+                message!(messages, "core-validation-failed-space-slug-reserved")
+            }
             Self::InvalidVisibility => {
                 message!(messages, "core-validation-failed-space-visibility")
             }

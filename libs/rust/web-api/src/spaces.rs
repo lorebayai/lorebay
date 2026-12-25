@@ -111,7 +111,7 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false, value_type = Option<SpaceAdders>)]
     adders: Option<String>,
-    /// When set, refuses the change with `space.name_changed` if the space's name differs.
+    /// When set by a person, refuses the change with `space.name_changed` if the space's name differs. Not accepted from agents.
     #[serde(
         default,
         deserialize_with = "present_string",
@@ -1007,6 +1007,13 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
+        if request.expected_name.is_some() {
+            return Err(ApiProblem::invalid(
+                "expected_name",
+                "unsupported",
+                "Agents cannot send expected_name.",
+            ));
+        }
         let route = (path.space.as_str(), key, SPACE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
         return ask_for_change(&state, &caller, route, ("change_space", arguments)).await;
