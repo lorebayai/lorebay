@@ -1,21 +1,24 @@
+use std::collections::BTreeMap;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentMemberTarget, Caller, KnowledgeProposalVendor, LibraryState, RemovalConfirmation,
-    SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters,
-    SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole, SpaceVisibility, TaskKeyword,
-    add_space_member_at_in, add_space_member_in, change_agent_member_role_in,
-    change_space_member_role_in, list_space_members, read_space_agent_member, read_space_member,
-    remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
-    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
+    AgentMemberTarget, Caller, KnowledgeProposalVendor, LeaveRecipients, LibraryState,
+    RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts,
+    SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole,
+    SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
+    change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
+    read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
+    resolve_leave_space, resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan,
+    write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, PageQuery};
+use lorebay_http::{ApiTime, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
@@ -32,8 +35,7 @@ use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
-use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse, present_string};
-use crate::tasks::present;
+use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -44,7 +46,7 @@ pub(crate) struct AddMemberRequest {
     #[builder(default = None)]
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -707,8 +709,109 @@ pub(crate) async fn remove<S: WebApiState>(
     Ok(Json(OutcomeResponse::done()).into_response())
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LeaveSpaceRequest {
+    /// Person ID or username to take each goal, keyed by goal ID or key.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub goals: Option<BTreeMap<String, String>>,
+    /// Person ID or username to take open requests.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub requests: Option<String>,
+    /// True confirms leaving the space. Without it, the answer previews what changes.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub confirm: Option<bool>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/leave",
+    operation_id = "leave_space",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    request_body = LeaveSpaceRequest,
+    responses(
+        (status = 200, body = OutcomeResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed with leave preview; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn leave<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<LeaveSpaceRequest>,
+) -> Result<Json<OutcomeResponse>, ApiProblem> {
+    let library = state.library();
+    let (space, ids) = if key.is_some() {
+        let space = resolve_leave_space(library, &caller, &path.space).await?;
+        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+        (space, vec![id])
+    } else {
+        (path.space, Vec::new())
+    };
+    let keyed = keyed_write(&caller, key, ("POST", LEAVE_ROUTE, ids), Some(&request))?;
+    let recipients = LeaveRecipients {
+        goals: request.goals.unwrap_or_default(),
+        requests: request.requests,
+    };
+    let confirmation = if request.confirm.unwrap_or_default() {
+        RemovalConfirmation::Confirmed
+    } else {
+        RemovalConfirmation::Preview
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::LeaveSpace,
+        target: CallTarget::Space(&space),
+    };
+    write_once(library, call, async |write| {
+        leave_space_in(write, &caller, &space, &recipients, confirmation).await?;
+        Ok::<_, ApiProblem>((
+            (),
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await?;
+    Ok(Json(OutcomeResponse::done()))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/leave",
+            post(leave::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/members",
             get(list::<S>).post(add::<S>),
@@ -729,6 +832,7 @@ fn parse_role(role: &str) -> Result<SpaceRole, ApiProblem> {
     })
 }
 
+const LEAVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/leave";
 const MEMBERS_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members";
 const MEMBER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}";
 

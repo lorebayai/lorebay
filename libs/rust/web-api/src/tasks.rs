@@ -1,30 +1,32 @@
 use std::fmt::{self, Formatter};
 
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, Caller,
-    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
-    CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
-    DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
-    NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
-    ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
-    ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
-    TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
-    TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
-    TaskFlag, TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskNote,
-    TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
-    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
-    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
-    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
-    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
-    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
-    decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
+    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
+    AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
+    CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
+    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput,
+    JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
+    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
+    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput,
+    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
+    TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
+    TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskListPromptAgent, TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult,
+    TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState,
+    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome,
+    TaskVerdictPerson, TaskWrite, TenantError, TombstoneDeliverableRole, VerifiedActorKind,
+    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
+    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_verdict, read_verified_item, record_task_opening_if_needed,
     resolve_result_passages, return_task as core_return_task, review_task, verify_task,
@@ -32,7 +34,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
+use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, present, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
@@ -115,6 +117,9 @@ pub(crate) struct TaskLinkResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -620,6 +625,9 @@ pub(crate) struct TaskVerdictResponse {
     by: TaskVerdictPersonResponse,
     at: ApiTime,
     channel: String,
+    #[schema(required = true)]
+    channel_code: Option<String>,
+    channel_values: serde_json::Map<String, Value>,
     own_party: bool,
     words: String,
     #[schema(required = true)]
@@ -677,6 +685,8 @@ pub(crate) struct DeliverableTombstoneResponse {
     name: String,
     role: ApiTombstoneDeliverableRole,
     tombstone: String,
+    tombstone_code: String,
+    tombstone_values: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -772,6 +782,9 @@ pub(crate) struct VerifiedActorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -950,6 +963,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     holder_id: Option<String>,
     holder: Option<String>,
@@ -963,6 +979,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     planner_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    planner_agent_sponsor: Option<PersonRef>,
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<LatestCheckpointResponse>,
@@ -980,6 +999,42 @@ pub(crate) struct SpaceTaskSummaryResponse {
     state_changed_at: ApiTime,
 }
 
+/// The sole eligible connected writing agent named by a copy prompt.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskListPromptAgentResponse {
+    id: String,
+    name: String,
+}
+
+/// The action the Tasks list offers its reader for starting work in the space.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum TaskListPromptResponse {
+    Connect {
+        /// The message to paste into a live Claude Code, Codex, or Antigravity tool, or null.
+        #[schema(required = true)]
+        connect_message: Option<String>,
+        /// Always null until a person's last-named tool is stored.
+        #[schema(required = true)]
+        connect_step: Option<String>,
+        /// The reader's most recently used live tool, or null.
+        #[schema(required = true)]
+        connected_tool: Option<String>,
+        /// The space's join prompt for a live tool, or null.
+        #[schema(required = true)]
+        join_prompt: Option<String>,
+        label: String,
+    },
+    Copy {
+        /// The sole eligible agent, or null when there are several.
+        #[schema(required = true)]
+        agent: Option<TaskListPromptAgentResponse>,
+        label: String,
+        text: String,
+    },
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskGroupsResponse {
@@ -993,6 +1048,10 @@ pub(crate) struct TaskGroupsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     groups: Option<Vec<TaskGroupResponse>>,
+    /// The prompt or connect action for a non-Viewer person reader in an active space.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    prompt: Option<TaskListPromptResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -1037,6 +1096,9 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     state_changed_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    state_changed_agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
     result_version: i64,
@@ -1144,6 +1206,9 @@ pub(crate) struct CheckpointResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     headline: String,
     #[schema(required = true)]
     body: Option<String>,
@@ -1180,6 +1245,9 @@ pub(crate) struct TaskResultVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     created_at: ApiTime,
     review: ApiTaskReviewState,
     review_words: String,
@@ -1300,6 +1368,8 @@ impl TryFrom<TaskVerdict> for TaskVerdictResponse {
             .by(verdict.by)
             .at(api_time(verdict.at)?)
             .channel(verdict.channel)
+            .channel_code(verdict.channel_code)
+            .channel_values(verdict.channel_values)
             .own_party(verdict.own_party)
             .words(verdict.words)
             .reason(verdict.reason)
@@ -1470,6 +1540,7 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
     type Error = ApiProblem;
 
     fn try_from(outcome: VerifiedOutcome) -> Result<Self, Self::Error> {
+        let (vendor, sponsor) = mark_fields(outcome.by.mark);
         Ok(Self::builder()
             .id(outcome.id)
             .pass(outcome.pass)
@@ -1477,7 +1548,8 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
                 .kind(outcome.by.kind)
                 .id(outcome.by.id)
                 .name(outcome.by.name)
-                .vendor(outcome.by.vendor.map(|mark| *mark))
+                .vendor(vendor)
+                .sponsor(sponsor)
                 .build())
             .evidence(outcome.evidence)
             .note(outcome.note)
@@ -1731,6 +1803,8 @@ impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
         Self::builder()
             .key(tombstone.key)
             .tombstone(tombstone.tombstone)
+            .tombstone_code(tombstone.tombstone_code)
+            .tombstone_values(tombstone.tombstone_values)
             .name(tombstone.name)
             .role(tombstone.role)
             .build()
@@ -1882,9 +1956,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
     type Rejection = ApiProblem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiProblem::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         if values.iter().any(|(key, _)| key == "own_open") {
             return Err(ApiProblem::invalid(
                 "own_open",
@@ -1987,6 +2060,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
     type Error = ApiProblem;
 
     fn try_from(task: TaskSummary) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(task.agent_mark);
+        let (planner_agent_vendor, planner_agent_sponsor) = mark_fields(task.planner_agent_mark);
         Ok(Self::builder()
             .claim(task.claim.map(TryInto::try_into).transpose()?)
             .flags(task.flags)
@@ -2007,14 +2082,16 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
-            .agent_vendor(task.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
-            .planner_agent_vendor(task.planner_agent_vendor.map(|mark| *mark))
+            .planner_agent_vendor(planner_agent_vendor)
+            .planner_agent_sponsor(planner_agent_sponsor)
             .last_activity_at(api_time(task.last_activity_at)?)
             .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
@@ -2044,6 +2121,40 @@ impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
     }
 }
 
+impl From<TaskListPromptAgent> for TaskListPromptAgentResponse {
+    fn from(agent: TaskListPromptAgent) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+        }
+    }
+}
+
+impl From<TaskListPrompt> for TaskListPromptResponse {
+    fn from(prompt: TaskListPrompt) -> Self {
+        match prompt {
+            TaskListPrompt::Connect {
+                connect_message,
+                connect_step,
+                connected_tool,
+                join_prompt,
+                label,
+            } => Self::Connect {
+                connect_message,
+                connect_step,
+                connected_tool,
+                join_prompt,
+                label,
+            },
+            TaskListPrompt::Copy { agent, label, text } => Self::Copy {
+                agent: agent.map(Into::into),
+                label,
+                text,
+            },
+        }
+    }
+}
+
 impl TryFrom<TaskGroups> for TaskGroupsResponse {
     type Error = ApiProblem;
 
@@ -2063,6 +2174,7 @@ impl TryFrom<TaskGroups> for TaskGroupsResponse {
                     .map(TaskGroupResponse::from)
                     .collect::<Vec<_>>()
             }))
+            .prompt(page.prompt.map(TaskListPromptResponse::from))
             .build())
     }
 }
@@ -2104,6 +2216,7 @@ pub(crate) struct TaskWaitingRequestResponse {
     id: String,
     key: String,
     kind: String,
+    blocking: bool,
     #[schema(required = true)]
     waits_on: Option<TaskWaitingPersonResponse>,
     asked_at: ApiTime,
@@ -2117,6 +2230,7 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
             id: request.id,
             key: request.key,
             kind: request.kind,
+            blocking: request.blocking,
             asked_at: request.asked_at,
             short_link: request.short_link,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
@@ -2127,16 +2241,26 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
     }
 }
 
+fn waiting_responses(
+    requests: Vec<lorebay_core::TaskWaitingRequest>,
+) -> Vec<TaskWaitingRequestResponse> {
+    requests.into_iter().map(Into::into).collect()
+}
+
 fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
     links
         .into_iter()
-        .map(|link| TaskLinkResponse {
-            task_id: link.task_id,
-            key: link.key,
-            title: link.title,
-            state: link.state.into(),
-            agent_name: link.agent_name,
-            agent_vendor: link.agent_vendor.map(|mark| *mark),
+        .map(|link| {
+            let (agent_vendor, agent_sponsor) = mark_fields(link.agent_mark);
+            TaskLinkResponse {
+                task_id: link.task_id,
+                key: link.key,
+                title: link.title,
+                state: link.state.into(),
+                agent_name: link.agent_name,
+                agent_vendor,
+                agent_sponsor,
+            }
         })
         .collect()
 }
@@ -2161,19 +2285,17 @@ impl TryFrom<TaskRead> for TaskResponse {
         summary.flags = flags;
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
+        let (state_changed_agent_vendor, state_changed_agent_sponsor) =
+            mark_fields(task.state_changed_agent_mark.clone());
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
-            .waiting_requests(
-                read.waiting_requests
-                    .into_iter()
-                    .map(TaskWaitingRequestResponse::from)
-                    .collect::<Vec<_>>(),
-            )
+            .waiting_requests(waiting_responses(read.waiting_requests))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .state_changed_agent_vendor(task.state_changed_agent_vendor.as_deref().cloned())
+            .state_changed_agent_vendor(state_changed_agent_vendor)
+            .state_changed_agent_sponsor(state_changed_agent_sponsor)
             .result(
                 task.result
                     .clone()
@@ -2276,6 +2398,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
     type Error = ApiProblem;
 
     fn try_from(checkpoint: Checkpoint) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(checkpoint.agent_mark);
         Ok(Self::builder()
             .id(checkpoint.id)
             .at(api_time(checkpoint.at)?)
@@ -2285,7 +2408,8 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
                     .name(checkpoint.agent.name)
                     .build(),
             )
-            .agent_vendor(checkpoint.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .headline(checkpoint.headline)
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
@@ -2321,13 +2445,15 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
     type Error = ApiProblem;
 
     fn try_from(version: TaskResultVersion) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(version.agent_mark);
         Ok(Self::builder()
             .version(version.version)
             .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
-            .agent_vendor(version.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .created_at(api_time(version.created_at)?)
             .review(version.review)
             .review_words(version.review_words)
@@ -2336,6 +2462,13 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .verdicts(api_items(version.verdicts)?)
             .build())
     }
+}
+
+/// The two fields an answer gives for an agent's mark.
+pub(crate) fn mark_fields(
+    mark: Option<Box<AgentMark>>,
+) -> (Option<KnowledgeProposalVendor>, Option<PersonRef>) {
+    mark.map(|mark| (mark.vendor, mark.sponsor)).unzip()
 }
 
 fn agent_identity(agent: AgentIdentity) -> AgentIdentityResponse {
@@ -2440,7 +2573,7 @@ pub(crate) async fn list<S: WebApiState>(
         .page_size(u64::from(page.limit_or(DEFAULT_TASK_PAGE_LIMIT)))
         .cursor(page.cursor().map(str::to_owned))
         .build();
-    let page = list_task_groups(
+    let mut page = list_task_groups(
         state.library(),
         &caller,
         &path.space,
@@ -2448,7 +2581,69 @@ pub(crate) async fn list<S: WebApiState>(
         query.try_into()?,
     )
     .await?;
+    let space = page
+        .space
+        .as_ref()
+        .map_or(path.space.as_str(), |space| space.id.as_str());
+    fill_connect_prompt(&state, &caller, space, &mut page.prompt).await?;
     Ok(Json(page.try_into()?))
+}
+
+async fn fill_connect_prompt<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    prompt: &mut Option<TaskListPrompt>,
+) -> Result<(), ApiProblem> {
+    let Some(TaskListPrompt::Connect {
+        connect_message,
+        connect_step,
+        connected_tool,
+        join_prompt,
+        ..
+    }) = prompt
+    else {
+        return Ok(());
+    };
+    let tools = state
+        .live_agent_tools(&caller.tenant_id, caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    // TODO(#774): no last-named tool is stored yet, so readers with no live tool get null fields.
+    if tools.is_empty() {
+        return Ok(());
+    }
+    match get_space_join_prompt_for_tool(
+        state.library(),
+        caller,
+        space,
+        JoinPromptRequest::builder()
+            .tool(None)
+            .connect_step(ConnectStep::UnlessLive)
+            .build(),
+        &tools,
+    )
+    .await
+    {
+        Ok(join) => {
+            *connect_message = join.connect_message;
+            *connect_step = join.connect_step;
+            *connected_tool = join.connected_tool;
+            *join_prompt = Some(join.prompt);
+            Ok(())
+        }
+        Err(
+            error @ (AgentMembershipError::Database(_)
+            | AgentMembershipError::Internal(_)
+            | AgentMembershipError::Space(
+                SpaceAccessError::Database(_)
+                | SpaceAccessError::Internal(_)
+                | SpaceAccessError::StalePlan
+                | SpaceAccessError::Tenant(TenantError::Database(_) | TenantError::Internal(_)),
+            )),
+        ) => Err(error.into()),
+        Err(_) => Ok(()),
+    }
 }
 
 #[utoipa::path(
@@ -2601,7 +2796,7 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task(
@@ -2646,7 +2841,7 @@ pub(crate) async fn read_by_id<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceTaskPath>,
     page: Result<PageQuery, ProblemResponse>,
-    query: Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+    query: Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
@@ -3191,7 +3386,7 @@ fn read_arguments<S: WebApiState>(
     caller: &Caller,
     (page, query): (
         Result<PageQuery, ProblemResponse>,
-        Result<ApiQuery<ReadTaskQuery>, ApiProblem>,
+        Result<ApiQuery<ReadTaskQuery>, ProblemResponse>,
     ),
 ) -> Result<(Option<TaskInclude>, Option<Uuid>), ApiProblem> {
     let opening = match &query {
@@ -4037,12 +4232,6 @@ fn parse_cancel_duplicate_of(
             "Name another task in this space.",
         )),
     }
-}
-
-pub(crate) fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
 }
 
 fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {

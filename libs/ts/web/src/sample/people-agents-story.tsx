@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
@@ -81,6 +82,7 @@ import {
   stopPrompt,
   namespaceTarget,
   pluginRequest,
+  codexPluginRequest,
   tern,
 } from "./people";
 
@@ -140,6 +142,7 @@ const historyItem = (record: AgentRecord): History => ({
 const pluginStates: Readonly<Record<string, string>> = {
   "plugin-join": "join-prompt",
   "plugin-connected": "connected",
+  "plugin-codex-join": "join-prompt",
   "plugin-row": "list",
 };
 
@@ -171,6 +174,9 @@ function startingSelection(
       "join-prompt-ready",
       "connect-codex",
       "connect-codex-waiting",
+      "connect-antigravity",
+      "connect-antigravity-waiting",
+      "antigravity-message-shown",
       "connect-cursor",
       "connect-claude",
       "message-shown",
@@ -193,6 +199,7 @@ function startingSelection(
 function startingDisconnect(mode: string): DisconnectPick | undefined {
   switch (mode) {
     case "disconnect-one":
+    case "disconnect-private-goal":
       return { kind: "agent", recordId: moss.id };
     case "disconnect-space":
       return { kind: "space", recordId: moss.id, itemId: agentSpaces[0].id };
@@ -209,8 +216,13 @@ function startingDisconnect(mode: string): DisconnectPick | undefined {
 
 function startingConnection(mode: string): ToolConnection {
   if (mode === "connected") return "connected";
-  if (mode === "message-shown") return "shown";
-  if (mode === "connect-waiting" || mode === "connect-codex-waiting")
+  if (mode === "message-shown" || mode === "antigravity-message-shown")
+    return "shown";
+  if (
+    mode === "connect-waiting" ||
+    mode === "connect-codex-waiting" ||
+    mode === "connect-antigravity-waiting"
+  )
     return "waiting";
   if (mode === "connect-expired") return "expired";
   if (mode === "admin-waiting") return "admin";
@@ -244,6 +256,7 @@ function disconnectSubject(
   records: readonly AgentRecord[],
   namespaceId: string,
   sponsorId: string,
+  privateGoalOnly = false,
 ): DisconnectSubject | undefined {
   if (pick.kind === "all")
     return {
@@ -303,7 +316,7 @@ function disconnectSubject(
     namespace,
     name: record.name,
     stopPrompt: stopPrompt(record),
-    work: activeWork([record]),
+    work: privateGoalOnly ? { goals: [], goalsCount: 1 } : activeWork([record]),
     remaining: record.signsIn.flatMap(
       (item) =>
         item.sharedWith?.map((name) => `${name} keeps its shared sign-in.`) ??
@@ -432,6 +445,7 @@ export function PeopleAgentsStory({
 }: StoryProps) {
   const mode = pluginStates[named] ?? named;
   const suggestsPlugin = mode !== named;
+  const codexPlugin = named.startsWith("plugin-codex-");
   const [pluginDismissed, setPluginDismissed] = useState(false);
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
@@ -446,8 +460,14 @@ export function PeopleAgentsStory({
   const phone = useStoryPhone(forcePhone);
   const initial = rosterSample(mode).map((sample) => {
     const record =
-      suggestsPlugin && sample.id === moss.id
-        ? { ...sample, pluginRequest }
+      suggestsPlugin && sample.id === (codexPlugin ? cedar.id : moss.id)
+        ? {
+            ...sample,
+            pluginRequest: codexPlugin ? codexPluginRequest : pluginRequest,
+            pluginTool: codexPlugin
+              ? ("codex" as const)
+              : ("claude-code" as const),
+          }
         : sample;
     const refusal = refusals?.[record.id];
     return refusal ? { ...record, refusal } : record;
@@ -528,6 +548,12 @@ export function PeopleAgentsStory({
       return "claude-app";
     if (mode === "connect-codex" || mode === "connect-codex-waiting")
       return "codex";
+    if (
+      mode === "connect-antigravity" ||
+      mode === "connect-antigravity-waiting" ||
+      mode === "antigravity-message-shown"
+    )
+      return "antigravity";
     if (mode === "connect-cursor") return "cursor";
     if (
       [
@@ -556,14 +582,20 @@ export function PeopleAgentsStory({
       "join-prompt-ready",
       "connect-codex",
       "connect-codex-waiting",
+      "connect-antigravity",
+      "connect-antigravity-waiting",
       "connect-cursor",
       "connect-claude",
     ].includes(mode),
   );
   const [connectedToolId, setConnectedToolId] = useState(
-    ["connected", "join-prompt", "message-shown"].includes(mode)
-      ? "claude-code"
-      : "claude-app",
+    codexPlugin
+      ? "codex"
+      : ["connected", "join-prompt", "message-shown"].includes(mode)
+        ? "claude-code"
+        : mode === "antigravity-message-shown"
+          ? "antigravity"
+          : "claude-app",
   );
   const viewer =
     mode === "viewer" ||
@@ -585,7 +617,12 @@ export function PeopleAgentsStory({
       : [];
   const activeRecords = ownsOrganization ? records : personalRecords;
   const pagedMatches =
-    paged && sortAgents(matchingAgents(activeRecords, filters, search), order);
+    paged &&
+    sortAgents(
+      matchingAgents(activeRecords, filters, search),
+      order,
+      formats("en").compare,
+    );
   const pagedRecords = pagedMatches?.slice(0, loaded);
   const inPersonalSample =
     !ownsOrganization && (personalOnly || personalRecords.length > 0);
@@ -639,6 +676,7 @@ export function PeopleAgentsStory({
           records,
           world.org.slug,
           signedIn?.access.id ?? world.me.person,
+          mode === "disconnect-private-goal",
         )
       : undefined;
 
@@ -1131,9 +1169,14 @@ export function PeopleAgentsStory({
               plugin:
                 suggestsPlugin &&
                 !pluginDismissed &&
-                connectedToolId === "claude-code"
+                (connectedToolId === "claude-code" ||
+                  connectedToolId === "codex")
                   ? {
-                      request: pluginRequest,
+                      request:
+                        connectedToolId === "codex"
+                          ? codexPluginRequest
+                          : pluginRequest,
+                      tool: connectedToolId,
                       onDismiss: () => {
                         setPluginDismissed(true);
                       },

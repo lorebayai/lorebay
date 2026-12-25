@@ -13,7 +13,7 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
 };
 use lorebay_database::{Database, WriteError};
-use lorebay_storage::{KeyMaterial, KeyProvider, TOKEN_SIGNING_CONTEXT, WrappedKey};
+use lorebay_storage::{KeyMaterial, KeyProvider, TOKEN_SIGNING_CONTEXT, WrappedKey, key_call};
 use lorebay_types::{Clock, Secret, unix_millis};
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,13 @@ pub(crate) struct Claims {
     pub aud: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tenant_id: Option<String>,
+}
+
+/// The claims of a token whose signature, issuer, audience and IDs hold.
+#[derive(Debug)]
+pub(crate) enum DecodedToken {
+    Expired(Claims),
+    Live(Claims),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -106,7 +113,7 @@ impl SigningKey {
             .master_key_id(row.master_key_id)
             .bytes(row.wrapped_key)
             .build();
-        let unwrapped = KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
+        let unwrapped = key_call(|| KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped))
             .await
             .context("could not unwrap token-signing key")?;
         let kid = row.id.to_string();
@@ -199,7 +206,7 @@ impl LocalTokens {
         Ok(Secret::from(encode(&header, &claims, &key.signing)?))
     }
 
-    pub(crate) fn decode(&self, bearer: &str, clock: &dyn Clock, skew: Duration) -> Result<Claims> {
+    pub(crate) fn decode(&self, bearer: &str, clock: &dyn Clock, skew: Duration) -> Result<DecodedToken> {
         let header = decode_header(bearer)?;
         let kid = header.kid.as_deref().context("missing token key id")?;
         let kid_id = stored_id(kid).context("unexpected token key id")?;
@@ -219,11 +226,6 @@ impl LocalTokens {
         validation.set_audience(&[&self.issuer]);
         validation.set_issuer(&[&self.issuer]);
         let data = decode::<Claims>(bearer, &verifying, &validation)?;
-        let now_secs = u64::try_from((now / 1000).max(0))?;
-        ensure!(
-            data.claims.exp.saturating_add(skew.as_secs()) > now_secs,
-            "token expired"
-        );
         ensure!(
             stored_id(&data.claims.sub).is_some()
                 && stored_id(&data.claims.sid).is_some()
@@ -234,7 +236,12 @@ impl LocalTokens {
                     .is_none_or(|id| stored_id(id).is_some()),
             "invalid token subject, session, or tenant id"
         );
-        Ok(data.claims)
+        let now_secs = u64::try_from((now / 1000).max(0))?;
+        if data.claims.exp.saturating_add(skew.as_secs()) > now_secs {
+            Ok(DecodedToken::Live(data.claims))
+        } else {
+            Ok(DecodedToken::Expired(data.claims))
+        }
     }
 
     pub(crate) fn key_set(&self, now: i64) -> JwkSet {
@@ -505,11 +512,10 @@ async fn generate_wrapped_key(keys: &dyn KeyProvider) -> Result<WrappedKey> {
                 .map_err(|_| anyhow!("could not generate token-signing key"))?;
         KeyMaterial::new(pkcs8.as_ref().to_vec())
     };
-    let wrapped = keys
-        .wrap(TOKEN_SIGNING_CONTEXT, &material)
+    let wrapped = key_call(|| keys.wrap(TOKEN_SIGNING_CONTEXT, &material))
         .await
         .context("could not wrap token-signing key")?;
-    let unwrapped = KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped)
+    let unwrapped = key_call(|| KeyProvider::unwrap(keys, TOKEN_SIGNING_CONTEXT, &wrapped))
         .await
         .context("could not unwrap newly wrapped token-signing key")?;
     ensure!(

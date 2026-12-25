@@ -1,7 +1,7 @@
-use std::future::Future;
+use std::future::{Future, pending};
 use std::num::NonZeroU32;
 use std::slice::from_ref;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -41,7 +41,10 @@ use lorebay_http::{
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
-use lorebay_storage::{KeyProvider, LocalKeyFile};
+use lorebay_storage::{
+    GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
+    LocalKeyFile, WrappedKey,
+};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
 use sea_orm::{
@@ -150,6 +153,12 @@ async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()>
     assert_first_names(&[
         (json!({"name": "José García"}), "José García", "jose-garcia"),
         (json!({"name": "陈美"}), "陈美", "person"),
+        (
+            json!({"name": "Großbäckerei"}),
+            "Großbäckerei",
+            "grossbackerei",
+        ),
+        (json!({"name": "Łódź Ærø"}), "Łódź Ærø", "lodz-aero"),
     ])
     .await
 }
@@ -250,13 +259,28 @@ async fn assert_org_free_me_routes(auth: &AuthState, bearer: &str) -> Result<()>
     )
     .await?;
     assert_eq!(profile["username"], "carol");
+    let spaces = response_json(
+        auth_request(auth, Method::GET, "/namespaces", Value::Null, Some(bearer)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let carol_id = spaces["items"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["slug"] == "carol"))
+        .and_then(|row| row["id"].as_str())
+        .context("missing carol namespace id")?
+        .to_owned();
+    let org_id = past_org_id(1).to_string();
     let reg = response_json(auth_request(auth, Method::POST, "/oauth/register", json!({
                 "client_name":"Org-free agent", "redirect_uris":[OAUTH_REDIRECT], "token_endpoint_auth_method":"none"}), None).await?, StatusCode::CREATED).await?;
     let input = json!({"client_id":reg["client_id"],"redirect_uri":OAUTH_REDIRECT,"response_type":"code",
-                "code_challenge":super::helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{MCP_BASE}/carol")});
-    for (namespace, expected) in [("carol", StatusCode::OK), ("org-a", StatusCode::FORBIDDEN)] {
+                "code_challenge":super::helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{MCP_BASE}/carol/{carol_id}")});
+    for (namespace, id, expected) in [
+        ("carol", carol_id.as_str(), StatusCode::OK),
+        ("org-a", org_id.as_str(), StatusCode::FORBIDDEN),
+    ] {
         let mut query = input.clone();
-        query["resource"] = json!(format!("{MCP_BASE}/{namespace}"));
+        query["resource"] = json!(format!("{MCP_BASE}/{namespace}/{id}"));
         let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
         for (key, value) in query.as_object().context("missing query")? {
             url.query_pairs_mut()
@@ -2602,7 +2626,10 @@ async fn refresh_reuse_cross_client_and_endpoint_rules_preserve_in_grace_and_rev
             .context("ta0")?
             .to_owned();
         let (ta1, ta1_tok) = rotate_str(&auth, Some(&target_agent.0), &ta0).await?;
-        let wrong_resource = format!("{}/org-b", auth.bases.mcp.as_str().trim_end_matches('/'));
+        let wrong_resource = format!(
+            "{}/org-b/{org_b}",
+            auth.bases.mcp.as_str().trim_end_matches('/')
+        );
 
         harness.clock.set(t0 + Duration::from_secs(5));
         assert_wrong_resource_preserves_agent(&auth, &target_agent.0, (&ta0, &wrong_resource))
@@ -4415,15 +4442,16 @@ async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
     Ok(reg["client_id"].as_str().context("client_id")?.to_owned())
 }
 
-fn auth_input_for(auth: &AuthState, namespace: &str, client_id: &str) -> Value {
-    json!({
+fn auth_input_for(auth: &AuthState, namespace: &str, client_id: &str) -> Result<Value> {
+    let org_id = auth.org_tenant.get().context("missing org tenant")?;
+    Ok(json!({
         "client_id": client_id,
         "redirect_uri": OAUTH_REDIRECT,
         "response_type": "code",
         "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": format!("{}/{namespace}", auth.bases.mcp.as_str().trim_end_matches('/'))
-    })
+        "resource": format!("{}/{namespace}/{org_id}", auth.bases.mcp.as_str().trim_end_matches('/'))
+    }))
 }
 
 async fn post_sign_in_decision(
@@ -4486,8 +4514,8 @@ async fn verify_cap_slot_categories_and_handoffs(db: &TestDatabase) -> Result<()
     let tok = token(&browser)?.to_owned();
     let c1 = register_named_client(&auth, "CapShared").await?;
     let c2 = register_named_client(&auth, "CapShared").await?;
-    let i1 = auth_input_for(&auth, "org-a", &c1);
-    let i2 = auth_input_for(&auth, "org-a", &c2);
+    let i1 = auth_input_for(&auth, "org-a", &c1)?;
+    let i2 = auth_input_for(&auth, "org-a", &c2)?;
     read_sign_in_request(&auth, &tok, &i1).await?;
     read_sign_in_request(&auth, &tok, &i2).await?;
     let k1 = Uuid::now_v7().to_string();
@@ -4563,7 +4591,7 @@ async fn assert_cap_402(
     limit: u32,
     client: &str,
 ) -> Result<()> {
-    let input = auth_input_for(auth, ns, client);
+    let input = auth_input_for(auth, ns, client)?;
     read_sign_in_request(auth, tok, &input).await?;
     let body = decide_json(
         auth,
@@ -4598,7 +4626,7 @@ async fn verify_cancel_and_handoff_idempotency(
     create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let c3 = register_named_client(auth, "CapCancel").await?;
-    let i3 = auth_input_for(auth, "org-a", &c3);
+    let i3 = auth_input_for(auth, "org-a", &c3)?;
     read_sign_in_request(auth, tok, &i3).await?;
     let k_cancel = Uuid::now_v7().to_string();
     let canceled = decide_json(
@@ -4818,7 +4846,7 @@ async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) 
         StatusCode::OK,
     )
     .await?;
-    let i_over = auth_input_for(&auth, "org-a", &c_over);
+    let i_over = auth_input_for(&auth, "org-a", &c_over)?;
     read_sign_in_request(&auth, &tok, &i_over).await?;
     let rate_limited = decide_json(
         &auth,
@@ -4899,7 +4927,7 @@ async fn verify_other_tenant_independent_and_disconnect(
     b_auth.org_tenant = lorebay_auth::OrgTenant::default();
     b_auth.org_tenant.set(org_b.to_string())?;
     let (_cb, _code_b) = register_and_authorize(&b_auth, tok, "OrgB").await?;
-    let i_a = auth_input_for(auth, "org-a", c2);
+    let i_a = auth_input_for(auth, "org-a", c2)?;
     read_sign_in_request(auth, tok, &i_a).await?;
     disconnect_org_a_agents(auth, tok).await?;
     let dc_path = format!("/namespaces/org-a/sign-ins/{live_sid}/disconnect");
@@ -4951,7 +4979,7 @@ async fn verify_cap_refusal_does_not_charge_rate_limit(db: &TestDatabase) -> Res
         StatusCode::OK,
     )
     .await?;
-    let i2 = auth_input_for(&auth, "org-a", &c2);
+    let i2 = auth_input_for(&auth, "org-a", &c2)?;
     read_sign_in_request(&auth, &tok, &i2).await?;
     response_json(
         post_sign_in_decision(
@@ -4975,7 +5003,7 @@ async fn connect_client_times(
     count: usize,
 ) -> Result<()> {
     for _ in 0..count {
-        let input = auth_input_for(auth, "org-a", client);
+        let input = auth_input_for(auth, "org-a", client)?;
         read_sign_in_request(auth, tok, &input).await?;
         let d = response_json(
             post_sign_in_decision(
@@ -5232,7 +5260,10 @@ async fn assert_rate_limited(
     };
     assert_eq!(
         body["detail"],
-        format!("You've started {noun} this hour. Try again at {retry_str}.")
+        format!(
+            "You've started {noun} this hour. Try again at {} UTC.",
+            lorebay_messages::english_clock(lorebay_messages::ceil_minute(parsed_retry))
+        )
     );
     Ok(())
 }
@@ -5243,7 +5274,7 @@ async fn verify_rate_limit_singular_and_exclusions(db: &TestDatabase) -> Result<
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let c1 = register_named_client(&auth, "RateOne").await?;
-    let i1 = auth_input_for(&auth, "org-a", &c1);
+    let i1 = auth_input_for(&auth, "org-a", &c1)?;
     read_sign_in_request(&auth, &tok, &i1).await?;
     let k1 = Uuid::now_v7().to_string();
     let d1 = decide_json(
@@ -5261,10 +5292,10 @@ async fn verify_rate_limit_singular_and_exclusions(db: &TestDatabase) -> Result<
     .await?;
     harness.clock.set(t0 + Duration::from_secs(1_800));
     let c2 = register_named_client(&auth, "RateTwo").await?;
-    let i2 = auth_input_for(&auth, "org-b", &c2);
     let mut b_auth = auth.clone();
     b_auth.org_tenant = lorebay_auth::OrgTenant::default();
     b_auth.org_tenant.set(org_b.to_string())?;
+    let i2 = auth_input_for(&b_auth, "org-b", &c2)?;
     assert_rate_limited(
         &b_auth,
         ("org-b", &tok),
@@ -5350,7 +5381,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
     let tok = token(&browser)?.to_owned();
     let client = register_named_client(&auth, "RateDefClient").await?;
     for _ in 0..12 {
-        let input = auth_input_for(&auth, "org-a", &client);
+        let input = auth_input_for(&auth, "org-a", &client)?;
         read_sign_in_request(&auth, &tok, &input).await?;
         decide_json(
             &auth,
@@ -5365,7 +5396,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
     b_auth.org_tenant = lorebay_auth::OrgTenant::default();
     b_auth.org_tenant.set(org_b.to_string())?;
     for _ in 12..20 {
-        let input = auth_input_for(&b_auth, "org-b", &client);
+        let input = auth_input_for(&b_auth, "org-b", &client)?;
         read_sign_in_request(&b_auth, &tok, &input).await?;
         decide_json(
             &b_auth,
@@ -5377,7 +5408,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
         .await?;
     }
     harness.clock.set(t0 + Duration::from_secs(600));
-    let i21 = auth_input_for(&auth, "org-a", &client);
+    let i21 = auth_input_for(&auth, "org-a", &client)?;
     assert_rate_limited(
         &auth,
         ("org-a", &tok),
@@ -5431,7 +5462,7 @@ async fn verify_second_account_and_one_remaining_handoff_rate(db: &TestDatabase)
     .await?;
     confirm_second_sign_in_handoff(&auth, &tok, (&t_last, &prompt), (&alpha, "Alpha")).await?;
     let c_over = register_named_client(&auth, "RateOver").await?;
-    let i_over = auth_input_for(&auth, "org-a", &c_over);
+    let i_over = auth_input_for(&auth, "org-a", &c_over)?;
     read_sign_in_request(&auth, &tok, &i_over).await?;
     assert_eq!(
         post_sign_in_decision(
@@ -5508,18 +5539,6 @@ async fn second_sign_in_request_id(
     name: &str,
 ) -> Result<String> {
     let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &join_path,
-            json!({"name": name, "code": prompt.join_code}),
-            Some(token(agent_tok)?),
-        )
-        .await?,
-        StatusCode::CONFLICT,
-    )
-    .await?;
     let wait = auth_json(
         auth,
         (Method::POST, &join_path),
@@ -5654,6 +5673,48 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     .await
 }
 
+#[tokio::test]
+async fn register_client_leaves_attempt_when_dropped_request_saves_nothing() -> Result<()> {
+    with_database(async |db| {
+        // A server on Postgres counts in the transaction, so a rollback already counts nothing.
+        if db.database.backend() != Backend::Sqlite {
+            return Ok(());
+        }
+        let mut harness = AuthHarness::new(db).await?;
+        let (debited, released) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        harness.set_rate_limits(Arc::new(SynchronizedRateLimitStore {
+            inner: Arc::new(MemoryRateLimitStore::new(harness.clock.clone())),
+            debited: Arc::clone(&debited),
+            released: Arc::clone(&released),
+        }))?;
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .registration_rate_limit(1_u32)
+            .build();
+        harness
+            .configure(config, harness.store.clone(), Vec::new())
+            .await?;
+        let auth = harness.state.clone();
+        install_commit_failure(db, "oauth_client").await?;
+        {
+            let request = register_named_client(&auth, "Dropped");
+            tokio::pin!(request);
+            tokio::select! {
+                biased;
+                () = debited.notified() => {}
+                answer = &mut request => anyhow::bail!("finished before the count: {answer:?}"),
+            }
+        }
+        timeout(Duration::from_secs(5), released.notified())
+            .await
+            .context("the dropped request's attempt stayed counted")?;
+        remove_commit_failure(db, "oauth_client").await?;
+        register_named_client(&auth, "Next").await?;
+        Ok(())
+    })
+    .await
+}
+
 struct SynchronizedRateLimitStore {
     inner: Arc<dyn RateLimitStore>,
     debited: Arc<Notify>,
@@ -5719,20 +5780,21 @@ enum CommitFailureHook {
     Remove,
 }
 
-async fn install_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
-    configure_oauth_code_commit_failure(db, CommitFailureHook::Install).await
+async fn install_commit_failure(db: &TestDatabase, table: &str) -> Result<()> {
+    configure_commit_failure(db, table, CommitFailureHook::Install).await
 }
 
-async fn remove_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
-    configure_oauth_code_commit_failure(db, CommitFailureHook::Remove).await
+async fn remove_commit_failure(db: &TestDatabase, table: &str) -> Result<()> {
+    configure_commit_failure(db, table, CommitFailureHook::Remove).await
 }
 
 #[expect(
     clippy::disallowed_methods,
     reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
 )]
-async fn configure_oauth_code_commit_failure(
+async fn configure_commit_failure(
     db: &TestDatabase,
+    table: &str,
     action: CommitFailureHook,
 ) -> Result<()> {
     let conn = db
@@ -5740,28 +5802,29 @@ async fn configure_oauth_code_commit_failure(
         .as_ref()
         .unwrap_or_else(|| db.database.connection());
     let backend = conn.get_database_backend();
-    let stmts: Vec<&str> = match (action, backend) {
+    let hook = format!("test_fail_commit_on_{table}");
+    let stmts: Vec<String> = match (action, backend) {
         (CommitFailureHook::Install, DbBackend::Sqlite) => vec![
-            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
-            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
-            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END",
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)".to_owned(),
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)".to_owned(),
+            format!("CREATE TRIGGER {hook} AFTER INSERT ON {table} BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END"),
         ],
         (CommitFailureHook::Install, DbBackend::Postgres) => vec![
-            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
-            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
-            "CREATE FUNCTION test_fail_commit_on_oauth_code() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql",
-            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code FOR EACH ROW EXECUTE FUNCTION test_fail_commit_on_oauth_code()",
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)".to_owned(),
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)".to_owned(),
+            format!("CREATE FUNCTION {hook}() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql"),
+            format!("CREATE TRIGGER {hook} AFTER INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION {hook}()"),
         ],
         (CommitFailureHook::Remove, DbBackend::Sqlite) => vec![
-            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code",
-            "DROP TABLE IF EXISTS test_commit_guard",
-            "DROP TABLE IF EXISTS test_commit_parent",
+            format!("DROP TRIGGER IF EXISTS {hook}"),
+            "DROP TABLE IF EXISTS test_commit_guard".to_owned(),
+            "DROP TABLE IF EXISTS test_commit_parent".to_owned(),
         ],
         (CommitFailureHook::Remove, DbBackend::Postgres) => vec![
-            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code ON oauth_code",
-            "DROP FUNCTION IF EXISTS test_fail_commit_on_oauth_code()",
-            "DROP TABLE IF EXISTS test_commit_guard",
-            "DROP TABLE IF EXISTS test_commit_parent",
+            format!("DROP TRIGGER IF EXISTS {hook} ON {table}"),
+            format!("DROP FUNCTION IF EXISTS {hook}()"),
+            "DROP TABLE IF EXISTS test_commit_guard".to_owned(),
+            "DROP TABLE IF EXISTS test_commit_parent".to_owned(),
         ],
         (_, other) => anyhow::bail!("unsupported backend {other:?}"),
     };
@@ -5789,7 +5852,7 @@ async fn assert_retried_start_uses_last_slot(
     .await?;
     assert!(code_from_redirect(&retried).is_ok());
     let next = register_named_client(auth, next_client).await?;
-    let next_input = auth_input_for(auth, "org-a", &next);
+    let next_input = auth_input_for(auth, "org-a", &next)?;
     read_sign_in_request(auth, tok, &next_input).await?;
     let limited = decide_json(
         auth,
@@ -5807,9 +5870,9 @@ async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> 
     let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(10, 1)).await?;
     let tok = token(&browser)?.to_owned();
     let c1 = register_named_client(&auth, "AbortCommit").await?;
-    let i1 = auth_input_for(&auth, "org-a", &c1);
+    let i1 = auth_input_for(&auth, "org-a", &c1)?;
     read_sign_in_request(&auth, &tok, &i1).await?;
-    install_oauth_code_commit_failure(db).await?;
+    install_commit_failure(db, "oauth_code").await?;
     let key = Uuid::now_v7().to_string();
     decide_json(
         &auth,
@@ -5819,7 +5882,7 @@ async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> 
         StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await?;
-    remove_oauth_code_commit_failure(db).await?;
+    remove_commit_failure(db, "oauth_code").await?;
     assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "AbortNext").await
 }
 
@@ -5840,9 +5903,9 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
         finish_limit_harness(harness, cap_rate_config(10, 1)).await?;
     let tok = token(&browser)?.to_owned();
     let c1 = register_named_client(&auth, "DropCommit").await?;
-    let i1 = auth_input_for(&auth, "org-a", &c1);
+    let i1 = auth_input_for(&auth, "org-a", &c1)?;
     read_sign_in_request(&auth, &tok, &i1).await?;
-    install_oauth_code_commit_failure(db).await?;
+    install_commit_failure(db, "oauth_code").await?;
     // Registering the client debited too; take the permit it left.
     debited.notified().now_or_never();
 
@@ -5871,7 +5934,7 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
     timeout(Duration::from_secs(5), released.notified())
         .await
         .context("dropped request failed to release rate-limit reservation")?;
-    remove_oauth_code_commit_failure(db).await?;
+    remove_commit_failure(db, "oauth_code").await?;
     assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "DropNext").await
 }
 
@@ -5891,7 +5954,7 @@ async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) 
     for idx in 0..10 {
         let name = format!("PoolC{idx}");
         let cid = register_named_client(&auth, &name).await?;
-        read_sign_in_request(&auth, &tok, &auth_input_for(&auth, "org-a", &cid)).await?;
+        read_sign_in_request(&auth, &tok, &auth_input_for(&auth, "org-a", &cid)?).await?;
         names.push(name);
         clients.push(cid);
     }
@@ -5911,7 +5974,7 @@ async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) 
         let (a, t, i) = (
             auth.clone(),
             tok.clone(),
-            auth_input_for(&auth, "org-a", cid),
+            auth_input_for(&auth, "org-a", cid)?,
         );
         tasks.push(tokio::spawn(async move {
             post_sign_in_decision(
@@ -5951,7 +6014,7 @@ async fn verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(
     let org_a = Uuid::parse_str(auth.org_tenant.get().context("org-a")?)?;
     let alice_person = person_id_in(&harness, org_a, "alice").await?;
     let c1 = register_named_client(&auth, "CancelRace").await?;
-    let i1 = auth_input_for(&auth, "org-a", &c1);
+    let i1 = auth_input_for(&auth, "org-a", &c1)?;
     read_sign_in_request(&auth, &tok, &i1).await?;
     let k_race =
         race_removal_before_cancel(observer, &auth, (&tok, &cli), alice_person, &i1).await?;
@@ -6244,6 +6307,70 @@ async fn refresh_retry_returns_same_successor_across_key_rotation() -> Result<()
     .await
 }
 
+/// A provider that never answers its first `unwrap`.
+struct SilentOnceKeys {
+    inner: Arc<dyn KeyProvider>,
+    answered_nothing: AtomicBool,
+}
+
+impl KeyProvider for SilentOnceKeys {
+    fn capabilities(&self) -> KeyProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn generate<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
+        self.inner.generate(context)
+    }
+
+    fn unwrap<'a>(
+        &'a self,
+        context: &'a str,
+        wrapped: &'a WrappedKey,
+    ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
+        if !self.answered_nothing.swap(true, Ordering::Relaxed) {
+            return Box::pin(pending());
+        }
+        self.inner.unwrap(context, wrapped)
+    }
+
+    fn wrap<'a>(
+        &'a self,
+        context: &'a str,
+        key: &'a KeyMaterial,
+    ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
+        self.inner.wrap(context, key)
+    }
+}
+
+#[tokio::test]
+async fn rotate_signing_key_succeeds_when_provider_leaves_first_call_unanswered() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let provider = harness.parts.get::<Arc<dyn KeyProvider>>();
+        let keys = SilentOnceKeys {
+            inner: provider.context("missing KeyProvider")?.clone(),
+            answered_nothing: AtomicBool::new(false),
+        };
+        let rotation = rotate_signing_key(
+            &db.database,
+            &keys,
+            &harness.state.settings,
+            harness.clock.as_ref(),
+        );
+        timeout(Duration::from_secs(5), rotation)
+            .await
+            .context("rotation waited on the unanswered call")??;
+        let key_file = Some(harness.key_file.clone());
+        let reopened = AuthHarness::open_with(db, key_file, default_bases()?, None, None).await?;
+        assert_eq!(read_jwks(&reopened.state).await?.keys.len(), 2);
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn rotate_signing_key_refuses_without_a_current_key_it_can_open() -> Result<()> {
     with_database(async |db| {
@@ -6304,7 +6431,7 @@ async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() 
         let (pending, code) = register_and_authorize(&auth, bearer, "Pending").await?;
         expire_client_created_at(&auth, &unused).await?;
         expire_client_created_at(&auth, &pending).await?;
-        let unused_input = authorize_input(&auth, &unused, "org-a");
+        let unused_input = authorize_input(&auth, &unused, "org-a")?;
         read_sign_in_request(&auth, bearer, &unused_input).await?;
         let job = jobs(Duration::from_millis(50), &auth.settings)
             .into_iter()
@@ -6319,7 +6446,7 @@ async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() 
             Ok::<_, anyhow::Error>(())
         }).await??;
         runner.stop().await;
-        read_sign_in_request(&auth, bearer, &authorize_input(&auth, &pending, "org-a")).await?;
+        read_sign_in_request(&auth, bearer, &authorize_input(&auth, &pending, "org-a")?).await?;
         response_json(
             auth_request(&auth, Method::POST, "/oauth/token", json!({
                 "grant_type":"authorization_code", "client_id":pending, "code":code,
@@ -6360,7 +6487,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() -> Result<()>
         wait_for_database_lock_waiters(auth.database.connection(), 1, |w| w[0].contains("refresh_token_history")).await?;
         let bearer = token(&browser)?.to_owned();
         let approval_auth = auth.clone();
-        let approval_input = authorize_input(&auth, &client, "team");
+        let approval_input = authorize_input(&auth, &client, "team")?;
         let approval_task = spawn(async move {
             auth_request(&approval_auth, Method::POST, "/namespaces/team/sign-ins",
                 json!({"request": approval_input, "decision": "connect", "posts": false}), Some(&bearer)).await
@@ -6389,12 +6516,13 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() -> Result<()>
     }).await
 }
 
-fn authorize_input(auth: &AuthState, client_id: &str, namespace: &str) -> Value {
-    json!({
+fn authorize_input(auth: &AuthState, client_id: &str, namespace: &str) -> Result<Value> {
+    let org_id = auth.org_tenant.get().context("missing org tenant")?;
+    Ok(json!({
         "client_id": client_id, "redirect_uri": OAUTH_REDIRECT, "response_type": "code",
         "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
-        "resource": format!("{}/{}", auth.bases.mcp.as_str().trim_end_matches('/'), namespace)
-    })
+        "resource": format!("{}/{}/{org_id}", auth.bases.mcp.as_str().trim_end_matches('/'), namespace)
+    }))
 }
 
 fn authorize_query_path(input: &Value) -> Result<String> {

@@ -206,7 +206,7 @@ async function readWaiting(context: HomeContext) {
     ...answer.items.map((row, index) =>
       knowledgeBatch(row, queue[index] as Request, {
         id: context.personId,
-        name: "You",
+        name: "",
       }),
     ),
     ...answer.also_decide.map(
@@ -243,19 +243,18 @@ const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
   agent: { group: "People and spaces" },
 };
 
-const requestKinds: Partial<Record<string, Activity["kind"]>> = {
-  question: "Question",
-  approval: "Approval",
-  proposal: "Review",
-  result: "Review",
-};
-
 // A request card names its kind only in the line that opened it.
-function requestKind(card: FeedCard) {
-  const opened = card.lines
-    .map(({ text }) => /^request opened: (\w+)/u.exec(text))
-    .find(Boolean);
-  return requestKinds[opened?.[1] ?? ""];
+function requestKind(card: FeedCard): Activity["kind"] | undefined {
+  for (const { kind, text } of card.lines) {
+    if (kind !== "request_opened") continue;
+    if (/^Asked for review of\b/u.test(text)) return "Review";
+    if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
+      return "Approval";
+    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
+    if (/^Proposed\b/u.test(text)) return "Review";
+    if (/^Asked\b/u.test(text)) return "Question";
+  }
+  return undefined;
 }
 
 function feedRow(
@@ -312,7 +311,9 @@ async function readActivity(context: HomeContext) {
 const agentStates = {
   "Waiting on you": "Waiting",
   "Waiting on another person": "Waiting",
+  Failed: "Failed",
   Quiet: "Quiet",
+  "Blocked by a task": "Working",
   Working: "Working",
   Idle: "Idle",
 } as const;
@@ -375,13 +376,8 @@ function agentTools(
   agent: HomeAgent,
   context: HomeContext,
 ): ConnectedToolRecord[] {
-  const day = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: context.timeZone,
-  });
-  const date = (iso: string | null) =>
-    iso ? day.format(new Date(iso)) : undefined;
+  const { monthDay } = formats(context.locale, context.timeZone);
+  const date = (iso: string | null) => (iso ? monthDay(iso) : undefined);
   return item.sign_ins.map((signIn) => ({
     id: signIn.id,
     name: signIn.tool.name,
@@ -560,4 +556,31 @@ export async function readPersonalUpdates(context: HomeContext) {
       detail: activity.note,
     };
   });
+}
+
+/** Reads the lost-access moment update for a personal landing page when `?notice=lost` is present. */
+export async function readLostAccessNotice(
+  address: string,
+  namespace: Pick<PageNamespace, "slug" | "kind">,
+  released: ReadonlySet<string>,
+): Promise<{ message?: string } | undefined> {
+  if (namespace.kind !== "personal") return undefined;
+  const query = new URL(address, host.bases.web).searchParams;
+  if (!query.getAll("notice").includes("lost")) return undefined;
+  const lostId = query.get("org") ?? query.get("lost");
+  if (!lostId || !isReleased("inbox", released)) return {};
+  try {
+    const { items } = await call(listInbox, {
+      namespace: namespace.slug,
+      kind: "people_and_spaces",
+      limit: 20,
+    });
+    const match = items.find((item) => item.org?.id === lostId);
+    const text = match?.text.trim();
+    return { message: text || undefined };
+  } catch (error) {
+    unstable_rethrow(error);
+    endSessionOnRefusal(error, address);
+    return {};
+  }
 }

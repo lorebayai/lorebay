@@ -1,4 +1,5 @@
-import { useLocale, useTranslations } from "#translator";
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import type { Activity } from "../../catch-up/notifications/inbox/activity";
 import { routePath, type RouteId } from "../../../routes";
 import type { Request } from "../../spaces/requests/request";
@@ -14,8 +15,8 @@ import type { CantOpenProps } from "@lorebay/ui/cant-open";
 import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
 import {
   signInAgents,
+  toolStateLabel,
   toolStates,
-  toolStateWords,
   type HomeTool,
 } from "./widget-order";
 import {
@@ -45,7 +46,6 @@ import {
   Person,
   Rows,
   WidgetBody,
-  date,
   day,
   inScope,
   minute,
@@ -59,6 +59,38 @@ import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { agentEntry, healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
+import { requestKindText } from "./widgets";
+
+function activityKindLabel(
+  t: Translate,
+  kind: NonNullable<Activity["kind"]>,
+): string {
+  switch (kind) {
+    case "Question":
+    case "Approval":
+    case "Review":
+    case "Goal decision":
+      return requestKindText(t, kind);
+    case "Result":
+      return t("web.home.secondary.activityResult");
+    case "Task":
+      return t("web.home.secondary.activityTask");
+    case "Goal":
+      return t("web.home.secondary.activityGoal");
+    case "Space":
+      return t("web.home.secondary.activitySpace");
+    case "Org":
+      return t("web.home.secondary.activityOrg");
+    case "Knowledge":
+      return t("web.home.secondary.activityKnowledge");
+    case "Comment":
+      return t("web.home.secondary.activityComment");
+    case "Reply":
+      return t("web.home.secondary.activityReply");
+    case "Security":
+      return t("web.home.secondary.activitySecurity");
+  }
+}
 
 export type { ResultCard } from "@lorebay/ui/latest-results";
 type SecondaryKind =
@@ -166,6 +198,7 @@ function Asked({
   order,
   filters,
 }: BodyProps) {
+  const format = useFormats();
   const records = data.askedByYou
     .filter(
       ({ request }) =>
@@ -174,9 +207,9 @@ function Asked({
     )
     .sort(
       (a, b) =>
-        (order === "person" ? a.person.localeCompare(b.person) : 0) ||
+        (order === "person" ? format.compare(a.person, b.person) : 0) ||
         (order === "space"
-          ? a.request.target.spaceId.localeCompare(b.request.target.spaceId)
+          ? format.compare(a.request.target.spaceId, b.request.target.spaceId)
           : 0) ||
         b.request.minutes - a.request.minutes,
     );
@@ -250,6 +283,7 @@ function Done({
   order,
   filters,
 }: BodyProps) {
+  const format = useFormats();
   const today = preview ? data.done.today : data.today;
   const accepted = preview ? [] : acceptedThisWeek(data, scope, followAlong);
   const decided =
@@ -311,7 +345,7 @@ function Done({
   const records = events.sort(
     (a, b) =>
       (order === "space"
-        ? spaceName(a.spaceId).localeCompare(spaceName(b.spaceId))
+        ? format.compare(spaceName(a.spaceId), spaceName(b.spaceId))
         : 0) || b.time - a.time,
   );
   return (
@@ -341,6 +375,7 @@ function Feed({
   order,
   filters,
 }: BodyProps) {
+  const t = useTranslations();
   const records = data.feed
     .filter(
       (record) =>
@@ -359,8 +394,8 @@ function Feed({
   if (!records.length)
     return (
       <Empty
-        name="Feed"
-        message="Updates from people and agents will appear here."
+        name={t("web.home.catalog.widgets.feed.title")}
+        message={t("web.home.secondary.feedEmpty")}
       />
     );
   return (
@@ -383,7 +418,7 @@ function Feed({
         ) : (
           record.note
         ),
-        mark: record.kind,
+        mark: record.kind && activityKindLabel(t, record.kind),
         open: () => {
           onOpen(
             record.object ?? record.title ?? record.text ?? record.note,
@@ -412,6 +447,7 @@ function Knowledge({
   order,
   filters,
 }: BodyProps) {
+  const t = useTranslations();
   const format = useFormats();
   const waitingRequests = preview ? undefined : waiting;
   const currentRequests = new Map(
@@ -453,15 +489,15 @@ function Knowledge({
       (a, b) =>
         Number(b.waitingOn.id === data.knowledge.reader.id) -
           Number(a.waitingOn.id === data.knowledge.reader.id) ||
-        (order === "space" ? a.space.name.localeCompare(b.space.name) : 0) ||
+        (order === "space" ? format.compare(a.space.name, b.space.name) : 0) ||
         (order === "most" ? b.changeCount - a.changeCount : 0) ||
         b.ageMinutes - a.ageMinutes,
     );
   if (!records.length)
     return (
       <Empty
-        name="Knowledge to review"
-        message="Knowledge changes will appear here when an agent asks you to review them."
+        name={t("web.home.catalog.widgets.knowledge.title")}
+        message={t("web.home.secondary.knowledgeEmpty")}
       />
     );
   const total = records.reduce((sum, batch) => sum + batch.changeCount, 0);
@@ -469,9 +505,11 @@ function Knowledge({
   return (
     <>
       <StatFigure
-        name="Knowledge changes to decide"
-        value={String(total)}
-        label={`to decide · oldest ${format.age(oldest)}`}
+        name={t("web.home.secondary.knowledgeStatName")}
+        value={format.number(total)}
+        label={t("web.home.secondary.knowledgeOldest", {
+          age: format.age(oldest),
+        })}
       />
       {(phone || preview || size !== "S") && (
         <Rows
@@ -483,7 +521,11 @@ function Knowledge({
             )
             .map((batch) => {
               const title = batch.entryTitles.join(" · ");
-              const mark = `${batch.space.name} · ${String(batch.changeCount)} ${batch.changeCount === 1 ? "change" : "changes"} · ${batch.age}`;
+              const mark = t("web.home.secondary.knowledgeMark", {
+                space: `\u2068${batch.space.name}\u2069`,
+                count: batch.changeCount,
+                age: batch.age,
+              });
               return {
                 id: batch.id,
                 title,
@@ -529,6 +571,7 @@ function homePinRecords(
   visibleSpaces: BodyProps["visibleSpaces"],
   order: BodyProps["order"],
   filters: BodyProps["filters"],
+  compare: (a: string, b: string) => number,
 ) {
   return pins
     .filter(
@@ -543,7 +586,7 @@ function homePinRecords(
       (a, b) =>
         Number(a.access === "unavailable") -
           Number(b.access === "unavailable") ||
-        (order === "name" ? a.title.localeCompare(b.title) : 0),
+        (order === "name" ? compare(a.title, b.title) : 0),
     );
 }
 
@@ -560,7 +603,9 @@ function Pinned({
   filters,
   offline,
 }: BodyProps) {
-  const words = healthWords(useTranslations());
+  const t = useTranslations();
+  const words = healthWords(t);
+  const format = useFormats();
   const feedback = usePinUndoFeedback();
   const removePin = data.pinned.onUnpin;
   const records = homePinRecords(
@@ -569,12 +614,13 @@ function Pinned({
     visibleSpaces,
     order,
     filters,
+    format.compare,
   ).slice(0, fullList ? undefined : preview ? 2 : phone ? 3 : sizeLimit[size]);
   if (!records.length)
     return (
       <Empty
-        name="Pinned"
-        message="Pin goals, entries or live views you open often"
+        name={t("web.home.catalog.widgets.pinned.title")}
+        message={t("web.home.secondary.pinnedEmpty")}
       />
     );
   return (
@@ -586,13 +632,15 @@ function Pinned({
           ? {
               id: pin.id,
               title: pin.title,
-              note: "Can’t open",
+              note: t("web.home.secondary.cantOpenNote"),
               icon: <Icon icon={Link2Off} />,
               mark: !preview && !offline && removePin && feedback && (
                 <Button
                   type="button"
                   size="sm"
-                  aria-label={`Unpin ${pin.title}`}
+                  aria-label={t("web.home.secondary.unpinLabel", {
+                    title: `\u2068${pin.title}\u2069`,
+                  })}
                   ref={(button) => {
                     feedback.focusHomePin(pin.id, button);
                   }}
@@ -605,7 +653,7 @@ function Pinned({
                     );
                   }}
                 >
-                  Unpin
+                  {t("web.home.secondary.unpin")}
                 </Button>
               ),
             }
@@ -622,7 +670,12 @@ function Pinned({
               ),
               note:
                 pin.kind === "goal"
-                  ? `${pin.space?.name ?? "Goal"} · ${words[pin.state] ?? pin.state}`
+                  ? t.rich("web.home.secondary.pinnedGoalNote", {
+                      space:
+                        pin.space?.name ?? t("web.home.secondary.goalFallback"),
+                      state: words[pin.state] ?? pin.state,
+                      spaceMark: (chunks) => <bdi>{chunks}</bdi>,
+                    })
                   : pin.kind === "live-view"
                     ? pin.summary
                     : pin.space?.name,
@@ -656,15 +709,24 @@ function GetStarted({
   namespaceHref,
   setupCardLine,
 }: BodyProps) {
+  const t = useTranslations();
   return (
     <HomeGetStarted
       preview={preview}
       hidden={readOnly || offline}
       onConnect={() => {
-        onOpen("Connect your tool", "Paste the join prompt", agentsHref);
+        onOpen(
+          t("web.home.secondary.connectTitle"),
+          t("web.home.secondary.connectDetail"),
+          agentsHref,
+        );
       }}
       onSetGoal={() => {
-        onOpen("Set a goal", "Choose a space for your goal", namespaceHref);
+        onOpen(
+          t("web.home.secondary.setGoalTitle"),
+          t("web.home.secondary.setGoalDetail"),
+          namespaceHref,
+        );
       }}
       onHide={onHide}
       setupCardLine={setupCardLine}
@@ -673,16 +735,18 @@ function GetStarted({
 }
 
 /** A sign-in nobody has used yet has no dates to show. */
-function usedWords({
-  firstUsed,
-  lastUsed,
-}: ConnectedToolsProps["records"][number]) {
-  return [
-    firstUsed && `First used ${firstUsed}`,
-    lastUsed && `Last used ${lastUsed}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+function usedWords(
+  t: Translate,
+  { firstUsed, lastUsed }: ConnectedToolsProps["records"][number],
+) {
+  if (firstUsed && lastUsed)
+    return t("web.home.secondary.usedBoth", {
+      first: firstUsed,
+      last: lastUsed,
+    });
+  if (firstUsed) return t("web.home.secondary.firstUsed", { date: firstUsed });
+  if (lastUsed) return t("web.home.secondary.lastUsed", { date: lastUsed });
+  return "";
 }
 
 function Connected({
@@ -699,6 +763,8 @@ function Connected({
   order,
   filters,
 }: BodyProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const records = data.tools
     .filter(
       (record) =>
@@ -713,9 +779,9 @@ function Connected({
     )
     .sort((a, b) =>
       order === "tool"
-        ? a.name.localeCompare(b.name)
+        ? format.compare(a.name, b.name)
         : order === "agent"
-          ? a.agent.name.localeCompare(b.agent.name)
+          ? format.compare(a.agent.name, b.agent.name)
           : toolStates.indexOf(a.status.state) -
             toolStates.indexOf(b.status.state),
     );
@@ -723,7 +789,12 @@ function Connected({
     ({ status }) => status.state !== "live",
   );
   if (!needsAttention.length)
-    return <Empty name="Connected tools" message="Nothing to fix" />;
+    return (
+      <Empty
+        name={t("web.home.catalog.widgets.tools.title")}
+        message={t("web.home.secondary.toolsEmpty")}
+      />
+    );
   const connected = records.filter(
     ({ status }) => status.state !== "disconnected",
   );
@@ -733,9 +804,12 @@ function Connected({
   return (
     <>
       <StatFigure
-        name="Connected tools and agents"
-        value={String(connected.length)}
-        label={`${connected.length === 1 ? "connected tool" : "connected tools"} · ${String(agents)} ${agents === 1 ? "agent" : "agents"}`}
+        name={t("web.home.secondary.toolsStatName")}
+        value={format.number(connected.length)}
+        label={t("web.home.secondary.toolsStatLabel", {
+          tools: connected.length,
+          agents,
+        })}
       />
       <Rows
         preview={preview}
@@ -760,11 +834,11 @@ function Connected({
                     contributors={contributors}
                   />
                 ))}
-                {size === "L" && <span>{usedWords(record)}</span>}
+                {size === "L" && <span>{usedWords(t, record)}</span>}
                 {size === "M" && "note" in record && <span>{record.note}</span>}
               </>
             ),
-            mark: record.status.label ?? toolStateWords[record.status.state],
+            mark: record.status.label ?? toolStateLabel(t, record.status.state),
             open: offline
               ? undefined
               : () => {
@@ -773,7 +847,7 @@ function Connected({
                     [
                       record.machine,
                       "note" in record && record.note,
-                      usedWords(record),
+                      usedWords(t, record),
                     ]
                       .filter(Boolean)
                       .join(" · "),
@@ -798,37 +872,38 @@ function CantOpen({
   contributors,
   order,
 }: BodyProps) {
-  const dayFormat = date(useLocale());
+  const t = useTranslations();
+  const format = useFormats();
   const records = data.inaccessible
     .filter((record) => inScope(scope, record.spaceId))
     .sort(
       (a, b) =>
         (order === "source"
-          ? a.source.localeCompare(b.source)
+          ? format.compare(a.source, b.source)
           : order === "goal"
-            ? (a.backingCheck?.goalId ?? "").localeCompare(
+            ? format.compare(
+                a.backingCheck?.goalId ?? "",
                 b.backingCheck?.goalId ?? "",
               )
             : Number(Boolean(b.backingCheck)) -
-              Number(Boolean(a.backingCheck))) || b.date.localeCompare(a.date),
+              Number(Boolean(a.backingCheck))) ||
+        format.compare(b.date, a.date),
     );
   if (!records.length)
     return (
       <Empty
-        name="Can't open"
-        message="Links will appear here when someone reports they can’t open them."
+        name={t("web.home.catalog.widgets.cantOpen.title")}
+        message={t("web.home.secondary.cantOpenEmpty")}
       />
     );
   return (
     <>
-      <Figure name="Links with access problems">
+      <Figure name={t("web.home.secondary.cantOpenStatName")}>
         <Count
-          value={records.length}
-          label={
-            records.length === 1
-              ? "link with an access problem"
-              : "links with access problems"
-          }
+          value={format.number(records.length)}
+          label={t("web.home.secondary.cantOpenCount", {
+            count: records.length,
+          })}
         />
       </Figure>
       <Rows
@@ -838,47 +913,63 @@ function CantOpen({
             0,
             fullList ? undefined : phone || preview ? 1 : sizeLimit[size],
           )
-          .map((record) => ({
-            id: record.id,
-            title: record.name,
-            note:
-              record.access === "reported" && record.reporter ? (
-                <>
-                  <Person
-                    name={record.reporter.name}
-                    contributors={contributors}
-                  />{" "}
-                  can’t open this
-                  {record.contact && (
-                    <span>
-                      {" "}
-                      · Ask{" "}
-                      <Person
-                        name={record.contact.name}
-                        contributors={contributors}
-                      />
-                    </span>
-                  )}
-                </>
-              ) : (
-                "Access unknown"
+          .map((record) => {
+            const reporter =
+              record.access === "reported" ? record.reporter : undefined;
+            const contact =
+              record.access === "reported" ? record.contact : undefined;
+            return {
+              id: record.id,
+              title: record.name,
+              note: reporter
+                ? contact
+                  ? t.rich("web.home.secondary.cantOpenReportedAsk", {
+                      reporter: reporter.name,
+                      contact: contact.name,
+                      reporterMark: () => (
+                        <Person
+                          name={reporter.name}
+                          contributors={contributors}
+                        />
+                      ),
+                      contactMark: () => (
+                        <Person
+                          name={contact.name}
+                          contributors={contributors}
+                        />
+                      ),
+                      ask: (chunks) => <span>{chunks}</span>,
+                    })
+                  : t.rich("web.home.secondary.cantOpenReported", {
+                      reporter: reporter.name,
+                      reporterMark: () => (
+                        <Person
+                          name={reporter.name}
+                          contributors={contributors}
+                        />
+                      ),
+                    })
+                : t("web.home.secondary.accessUnknown"),
+              mark: (
+                <time dateTime={record.date}>
+                  {format.monthDay(record.date)}
+                </time>
               ),
-            mark: (
-              <time dateTime={record.date}>
-                {dayFormat.format(new Date(record.date))}
-              </time>
-            ),
-            icon: <Icon icon={Link2Off} />,
-            open: () => {
-              onOpen(
-                record.name,
-                record.access === "reported" && record.contact
-                  ? `${record.source} · Ask ${record.contact.name}`
-                  : record.source,
-                routeToSpace(record.spaceId, "files"),
-              );
-            },
-          }))}
+              icon: <Icon icon={Link2Off} />,
+              open: () => {
+                onOpen(
+                  record.name,
+                  contact
+                    ? t("web.home.secondary.cantOpenDetailAsk", {
+                        source: record.source,
+                        contact: `\u2068${contact.name}\u2069`,
+                      })
+                    : record.source,
+                  routeToSpace(record.spaceId, "files"),
+                );
+              },
+            };
+          })}
       />
     </>
   );

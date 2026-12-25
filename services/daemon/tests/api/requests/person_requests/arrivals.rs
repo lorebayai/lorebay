@@ -491,9 +491,9 @@ async fn join_space_continues_agent_when_same_tool_signs_in_again() {
     let client = server.register_client("Arrival agent (lorebay-acme)").await;
     let second = exchange_client_with(&server, &client, &owner, REDIRECT_URI, Some(false)).await;
     let join = json!({"name":"Arrival agent","code":prompt["join_code"]});
-    let error = call_error(&server, &second, "join_space", join.clone()).await;
-    assert_eq!(error["code"], "agent.name_taken", "{error}");
     let waiting = call(&server, &second, "join_space", join).await;
+    assert_eq!(waiting["outcome"], "waiting", "{waiting}");
+    assert!(waiting["short_link"].as_str().unwrap().contains("/c/"));
     confirm_agent_join(&server, &owner, &waiting).await;
     let args = json!({"request_id":question["id"],"session_id":"sess-b"});
     let read = call(&server, &second, "get_request", args).await;
@@ -549,6 +549,153 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
     assert!(words.starts_with("A task was returned · open in Lorebay: "));
     assert!(!words.contains("error cases") && item.get("key").is_none());
     server.stop().await;
+}
+
+#[tokio::test]
+async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() {
+    let (server, owner, creator) = fixture().await;
+    let shared_agent = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &creator, "team", "Shared channel outline").await;
+    call(
+        &server,
+        &creator,
+        "add_checkpoint",
+        json!({"task_id": task["task_id"], "headline": "Initial work", "body": "Working"}),
+    )
+    .await;
+    let answered = ask_question(&server, &creator, "shared", Some(&task), "alice").await;
+    answer_question(&server, &owner, &answered).await;
+    let waiting = ask_question(&server, &creator, "shared", Some(&task), "alice").await;
+    let mut prop = creation("Secret guide");
+    prop["task_id"] = task["task_id"].clone();
+    prop["rationale"] = json!("Secret rationale words");
+    let proposed = submit(&server, &creator, prop).await;
+
+    let outline = call(
+        &server,
+        &shared_agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    let text = outline["text"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("/requests/{}", waiting["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("/requests/{}", proposed["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("/requests/{}", answered["key"].as_str().unwrap())),
+        "{text}"
+    );
+    assert!(text.contains("A request is waiting"), "{text}");
+    for secret in [
+        "Which lane?",
+        "Use north lane",
+        "Secret guide",
+        "Secret rationale words",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked in {text}");
+    }
+    let ch2 = call(
+        &server,
+        &shared_agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"], "chapter": 2}),
+    )
+    .await;
+    let ch2_text = ch2["text"].as_str().unwrap();
+    assert!(ch2_text.contains(&format!("/requests/{}", waiting["key"].as_str().unwrap())));
+    assert!(!ch2_text.contains(&format!("/requests/{}", answered["key"].as_str().unwrap())));
+    assert!(!ch2_text.contains("Which lane?"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_task_outline_shared_channel_shows_decisions_and_tail_for_ended_task() {
+    let (server, owner, creator) = fixture().await;
+    let shared_agent = connect_shared_agent(&server, &owner).await;
+    let task = create_task(&server, &creator, "team", "Ended shared task").await;
+    call(
+        &server,
+        &creator,
+        "add_checkpoint",
+        json!({"task_id": task["task_id"], "headline": "Work step", "body": "Ready"}),
+    )
+    .await;
+    let child = call(
+        &server,
+        &creator,
+        "create_task",
+        json!({"space_id": server.space_id(), "title": "Waiting child", "parent": task["task_id"]}),
+    )
+    .await;
+    ask_question(&server, &creator, "shared", Some(&child), "alice").await;
+    call(
+        &server,
+        &creator,
+        "finish_task",
+        json!({
+            "task_id": task["task_id"],
+            "state": "done",
+            "result": {
+                "headline": "Shipped",
+                "decisions": [{"choice": "Keep rollout small"}]
+            }
+        }),
+    )
+    .await;
+    let review = call(
+        &server,
+        &creator,
+        "review_task",
+        json!({"task_id": task["task_id"], "reviewer": person_id(&server, &creator, "alice").await}),
+    )
+    .await;
+    let review_key = review["request"]["key"].as_str().unwrap();
+    assert_shared_ended_view(
+        &server,
+        &shared_agent,
+        task["task_id"].as_str().unwrap(),
+        review_key,
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_shared_ended_view(
+    server: &Server,
+    shared: &Value,
+    task_id: &str,
+    review_key: &str,
+) {
+    for args in [
+        json!({"task_id": task_id}),
+        json!({"task_id": task_id, "chapter": 2}),
+    ] {
+        let text = call(server, shared, "get_task_outline", args.clone()).await["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            text.contains("Asked and decided:") && text.contains("Keep rollout small"),
+            "{text}"
+        );
+        assert!(text.contains(&format!("/requests/{review_key}")), "{text}");
+        assert!(
+            !text.contains("Which lane?") && !text.contains("Meanwhile:"),
+            "{text}"
+        );
+        if args.get("chapter").is_none() {
+            assert!(
+                text.contains("Ended: Done") && text.contains("Waiting child"),
+                "{text}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

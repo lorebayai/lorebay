@@ -1,6 +1,7 @@
 # The refusals lorebay-core words.
 
 core-not-found-generic = It doesn't exist or you don't have access.
+core-not-found-generic-record = Record not found.
 core-not-found-generic-short = Not found
 
 core-tenant-personal-namespace = { $name }'s org is only for { $name }, so no one else can join it.
@@ -15,7 +16,8 @@ request-invalid-body-person-name = Username and name must be nonempty without NU
 request-invalid-query-invalid-cursor = Invalid cursor
 request-invalid-query-invalid-page-size = Invalid pagination parameter.
 core-server-feature-unsupported-personal-spaces = Personal spaces are not released on this server.
-core-space-slug-taken = { $slug } is taken in this namespace. Try { $suggestion }.
+core-space-name-changed = Another change renamed this space to { $name }.
+core-space-slug-taken = { $slug } is already taken. Try { $suggestion }.
 core-validation-failed-empty = Must not be empty.
 core-validation-failed-id-shaped-slug = Must not have the shape of an ID.
 core-validation-failed-nul-byte = Must not contain NUL bytes.
@@ -31,7 +33,8 @@ core-validation-failed-space-name-mismatch = Type the space's name exactly.
 core-validation-failed-space-no-changes = Provide a name, slug, about, visibility, joining_role, adders, agent_ok or agent_role.
 core-validation-failed-space-personal-adders = Spaces in a person's own org don't choose who adds people.
 core-validation-failed-space-personal-visibility = Spaces in a person's own org don't have visibility.
-core-validation-failed-space-slug = Use 1 to { $max } lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than { $reserved } or the shape of an ID.
+core-validation-failed-space-slug = Use 1 to { $max } lowercase letters (a–z), numbers or hyphens, starting and ending with a letter or number, not shaped like an ID.
+core-validation-failed-space-slug-reserved = Settings uses this address. Choose another.
 core-validation-failed-space-slug-required = Give a slug: the name has no letters or digits to make one.
 core-validation-failed-space-visibility = Use open or private.
 core-validation-failed-tenant-slug = Use 1 to { $max } lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit.
@@ -48,6 +51,9 @@ agent-declined-withdrawn = { $agent }'s request to join { $space } was withdrawn
 agent-declined-withdrawn-reason = { $agent }'s request to join { $space } was withdrawn: { $reason }
 agent-disconnected = { $agent } was removed from { $space }. Join again with its current code.
     .title = Agent connection refused
+agent-join-waiting = { $agent } waits for { $waiters } to OK it.
+    .title = Agent membership refused
+agent-join-waiting-lead = an owner or admin of { $space }
 agent-too-many-writes = { $agent } made { $limit } writes this minute; try again at { $retry_at }.
     .title = Too many writes
 caller-person-only = A person is required

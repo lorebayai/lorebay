@@ -1,7 +1,8 @@
 use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, LINK_CEILING, TEXT_CEILING};
+use sea_orm_migration::prelude::Table as TableBuilder;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, boolean, integer, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
@@ -23,9 +24,16 @@ impl MigrationTrait for Migration {
         manager.create_table(task_verified_outcome()).await?;
         manager.create_table(task_result_decision()).await?;
         manager.create_table(task_result_open_note()).await?;
+        manager.create_table(goal_plan()).await?;
+        manager.create_table(goal_plan_milestone()).await?;
+        manager.create_table(goal_plan_milestone_check()).await?;
+        manager.create_table(goal_plan_item()).await?;
+        manager.create_table(goal_plan_item_check()).await?;
+        manager.create_table(goal_plan_drop()).await?;
         task_indexes(manager).await?;
         manager.create_index(task_blocker_index()).await?;
         result_section_indexes(manager).await?;
+        goal_plan_indexes(manager).await?;
         Ok(())
     }
 }
@@ -170,6 +178,7 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
+        .col(text(SpaceTask::TextFolded).default(""))
         .col(text_null(SpaceTask::Brief))
         .col(text(SpaceTask::State))
         .col(big_integer(SpaceTask::ResultVersion).default(0))
@@ -541,6 +550,7 @@ fn task_result() -> TableCreateStatement {
                 .eq(0)
                 .or(Expr::col(SpaceTaskResult::Headline).is_not_null()),
         ))
+        .col(text_null(SpaceTaskResult::TextFolded))
         .col(text_null(SpaceTaskResult::Next))
         .check((
             "space_task_result_next_check",
@@ -832,6 +842,7 @@ fn task_verified_item() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceTaskVerifiedItem::Evidence).between(1, TEXT_CEILING)),
         ))
+        .col(text_null(SpaceTaskVerifiedItem::TextFolded))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
         .to_owned();
@@ -888,6 +899,7 @@ fn task_result_decision() -> TableCreateStatement {
         .col(text_null(SpaceTaskResultDecision::Reason))
         .col(text_null(SpaceTaskResultDecision::AlternativesRuledOut))
         .col(text_null(SpaceTaskResultDecision::DeadEnds))
+        .col(text_null(SpaceTaskResultDecision::TextFolded))
         .col(uuid_null(SpaceTaskResultDecision::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskResultDecision::CreatedAt))
         .index(
@@ -965,6 +977,7 @@ fn task_result_open_note() -> TableCreateStatement {
         .col(text(SpaceTaskResultOpenNote::Kind))
         .col(text(SpaceTaskResultOpenNote::Text))
         .col(text_null(SpaceTaskResultOpenNote::IfHappens))
+        .col(text_null(SpaceTaskResultOpenNote::TextFolded))
         .col(uuid_null(SpaceTaskResultOpenNote::PassageFileId))
         .col(big_integer_null(SpaceTaskResultOpenNote::PassageVersion))
         .col(big_integer_null(SpaceTaskResultOpenNote::PassageStart))
@@ -1185,4 +1198,340 @@ fn checkpoint() -> TableCreateStatement {
             (SpaceTask::TenantId, SpaceTask::Id),
         ))
         .to_owned()
+}
+
+fn goal_plan() -> TableCreateStatement {
+    use SpaceGoalPlan::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(uuid(GoalId))
+        .col(big_integer(Number))
+        .col(big_integer(Base))
+        .col(text(Reason))
+        .col(big_integer_null(RoundCap))
+        .col(uuid(AgentId))
+        .col(uuid(PersonId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .index(
+            Index::create()
+                .name("space_goal_plan_goal_id_number_key")
+                .unique()
+                .col(GoalId)
+                .col(Number),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_plan_tenant_id_id_key")
+                .unique()
+                .col(TenantId)
+                .col(Id),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_tenant_id_space_id_goal_id_fkey",
+            Table,
+            (TenantId, SpaceId, GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_tenant_id_person_id_fkey",
+            Table,
+            (TenantId, PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .check(("space_goal_plan_number_check", Expr::col(Number).gte(1)))
+        .check(("space_goal_plan_base_check", Expr::col(Base).gte(0)))
+        .check((
+            "space_goal_plan_reason_check",
+            length(Reason).between(1, TEXT_CEILING),
+        ))
+        .check((
+            "space_goal_plan_round_cap_check",
+            Expr::col(RoundCap).is_null().or(Expr::col(RoundCap).gte(1)),
+        ))
+        .to_owned()
+}
+
+fn goal_plan_milestone() -> TableCreateStatement {
+    use SpaceGoalPlanMilestone::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(PlanId))
+        .col(big_integer(Number))
+        .col(uuid(TenantId))
+        .col(integer(Position))
+        .col(text(Name))
+        .primary_key(
+            Index::create()
+                .name("space_goal_plan_milestone_pkey")
+                .col(PlanId)
+                .col(Number),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_plan_milestone_tenant_id_plan_id_number_key")
+                .unique()
+                .col(TenantId)
+                .col(PlanId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_milestone_tenant_id_plan_id_fkey",
+            Table,
+            (TenantId, PlanId),
+            SpaceGoalPlan::Table,
+            (SpaceGoalPlan::TenantId, SpaceGoalPlan::Id),
+        ))
+        .check((
+            "space_goal_plan_milestone_number_check",
+            Expr::col(Number).gte(1),
+        ))
+        .check((
+            "space_goal_plan_milestone_position_check",
+            Expr::col(Position).gte(0),
+        ))
+        .check((
+            "space_goal_plan_milestone_name_check",
+            length(Name).between(1, LINE_CEILING),
+        ))
+        .to_owned()
+}
+
+fn goal_plan_milestone_check() -> TableCreateStatement {
+    use SpaceGoalPlanMilestoneCheck::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(PlanId))
+        .col(big_integer(Number))
+        .col(uuid(TenantId))
+        .col(uuid(CheckId))
+        .primary_key(
+            Index::create()
+                .name("space_goal_plan_milestone_check_pkey")
+                .col(PlanId)
+                .col(Number)
+                .col(CheckId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_milestone_check_tenant_id_plan_id_number_fkey",
+            Table,
+            (TenantId, PlanId, Number),
+            SpaceGoalPlanMilestone::Table,
+            (
+                SpaceGoalPlanMilestone::TenantId,
+                SpaceGoalPlanMilestone::PlanId,
+                SpaceGoalPlanMilestone::Number,
+            ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_milestone_check_tenant_id_check_id_fkey",
+            Table,
+            (TenantId, CheckId),
+            SpaceGoalCheck::Table,
+            (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
+        ))
+        .to_owned()
+}
+
+fn goal_plan_item() -> TableCreateStatement {
+    use SpaceGoalPlanItem::*;
+    let mut table = TableBuilder::create()
+        .table(Table)
+        .col(uuid(PlanId))
+        .col(uuid(TaskId))
+        .col(uuid(TenantId))
+        .col(integer(Position))
+        .col(big_integer_null(MilestoneNumber))
+        .col(uuid(ForPersonId))
+        .col(uuid_null(FollowsUpId))
+        .col(text_null(Brief))
+        .col(boolean(Created))
+        .primary_key(
+            Index::create()
+                .name("space_goal_plan_item_pkey")
+                .col(PlanId)
+                .col(TaskId),
+        )
+        .index(
+            Index::create()
+                .name("space_goal_plan_item_tenant_id_plan_id_task_id_key")
+                .unique()
+                .col(TenantId)
+                .col(PlanId)
+                .col(TaskId),
+        )
+        .check((
+            "space_goal_plan_item_position_check",
+            Expr::col(Position).gte(0),
+        ))
+        .check((
+            "space_goal_plan_item_brief_check",
+            Expr::col(Brief)
+                .is_null()
+                .or(length(Brief).between(1, TEXT_CEILING)),
+        ))
+        .to_owned();
+    goal_plan_item_foreign_keys(&mut table);
+    table
+}
+
+fn goal_plan_item_foreign_keys(table: &mut TableCreateStatement) {
+    use SpaceGoalPlanItem::*;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_tenant_id_plan_id_fkey",
+            Table,
+            (TenantId, PlanId),
+            SpaceGoalPlan::Table,
+            (SpaceGoalPlan::TenantId, SpaceGoalPlan::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_tenant_id_task_id_fkey",
+            Table,
+            (TenantId, TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_tenant_id_for_person_id_fkey",
+            Table,
+            (TenantId, ForPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_tenant_id_follows_up_id_fkey",
+            Table,
+            (TenantId, FollowsUpId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_tenant_id_plan_id_milestone_number_fkey",
+            Table,
+            (TenantId, PlanId, MilestoneNumber),
+            SpaceGoalPlanMilestone::Table,
+            (
+                SpaceGoalPlanMilestone::TenantId,
+                SpaceGoalPlanMilestone::PlanId,
+                SpaceGoalPlanMilestone::Number,
+            ),
+        ));
+}
+
+fn goal_plan_item_check() -> TableCreateStatement {
+    use SpaceGoalPlanItemCheck::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(PlanId))
+        .col(uuid(TaskId))
+        .col(uuid(TenantId))
+        .col(uuid(CheckId))
+        .col(boolean(Verifies))
+        .primary_key(
+            Index::create()
+                .name("space_goal_plan_item_check_pkey")
+                .col(PlanId)
+                .col(TaskId)
+                .col(CheckId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_check_tenant_id_plan_id_task_id_fkey",
+            Table,
+            (TenantId, PlanId, TaskId),
+            SpaceGoalPlanItem::Table,
+            (
+                SpaceGoalPlanItem::TenantId,
+                SpaceGoalPlanItem::PlanId,
+                SpaceGoalPlanItem::TaskId,
+            ),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_item_check_tenant_id_check_id_fkey",
+            Table,
+            (TenantId, CheckId),
+            SpaceGoalCheck::Table,
+            (SpaceGoalCheck::TenantId, SpaceGoalCheck::Id),
+        ))
+        .to_owned()
+}
+
+fn goal_plan_drop() -> TableCreateStatement {
+    use SpaceGoalPlanDrop::*;
+    TableBuilder::create()
+        .table(Table)
+        .col(uuid(PlanId))
+        .col(uuid(TaskId))
+        .col(uuid(TenantId))
+        .col(text(Outcome))
+        .primary_key(
+            Index::create()
+                .name("space_goal_plan_drop_pkey")
+                .col(PlanId)
+                .col(TaskId),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_drop_tenant_id_plan_id_fkey",
+            Table,
+            (TenantId, PlanId),
+            SpaceGoalPlan::Table,
+            (SpaceGoalPlan::TenantId, SpaceGoalPlan::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_goal_plan_drop_tenant_id_task_id_fkey",
+            Table,
+            (TenantId, TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::Id),
+        ))
+        .check((
+            "space_goal_plan_drop_outcome_check",
+            Expr::col(Outcome).is_in(["canceled", "left_out"]),
+        ))
+        .to_owned()
+}
+
+async fn goal_plan_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_goal_plan_space_id_idx",
+            SpaceGoalPlan::Table,
+            [SpaceGoalPlan::SpaceId],
+        ),
+        index(
+            "space_goal_plan_item_task_id_idx",
+            SpaceGoalPlanItem::Table,
+            [SpaceGoalPlanItem::TaskId],
+        ),
+        index(
+            "space_goal_plan_item_follows_up_id_idx",
+            SpaceGoalPlanItem::Table,
+            [SpaceGoalPlanItem::FollowsUpId],
+        ),
+        index(
+            "space_goal_plan_item_check_check_id_task_id_idx",
+            SpaceGoalPlanItemCheck::Table,
+            [
+                SpaceGoalPlanItemCheck::CheckId,
+                SpaceGoalPlanItemCheck::TaskId,
+            ],
+        ),
+        index(
+            "space_goal_plan_item_check_task_id_idx",
+            SpaceGoalPlanItemCheck::Table,
+            [SpaceGoalPlanItemCheck::TaskId],
+        ),
+        index(
+            "space_goal_plan_drop_task_id_plan_id_idx",
+            SpaceGoalPlanDrop::Table,
+            [SpaceGoalPlanDrop::TaskId, SpaceGoalPlanDrop::PlanId],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    Ok(())
 }

@@ -2,5 +2,100 @@
   "storage": {
     "underOnePercent": "Under 1%",
     "limitConsequence": "At the limit, agents can't store new files. Links still work, and everything stays viewable."
+  },
+  "fileListRow": {
+    "moreActions": "More actions for {title}"
+  },
+  "documentPreview": {
+    "previousPage": "Previous page",
+    "nextPage": "Next page",
+    "pagerRole": "pager"
+  },
+  "imagePreview": {
+    "zoom": "Zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "imagePreview": "Image preview"
+  },
+  "filePreview": {
+    "download": "Download",
+    "copyLink": "Copy link",
+    "previousFile": "Previous file",
+    "nextFile": "Next file"
+  },
+  "taskFilePreview": {
+    "regionLabel": "File view · {title}",
+    "allFiles": "All files",
+    "openSource": "Open source",
+    "download": "Download"
+  },
+  "fileReviewQueue": {
+    "title": "To review",
+    "seeAll": "See all",
+    "seeAllLabel": "See all · To review",
+    "empty": "Nothing waiting for review",
+    "resultsLabel": "Results waiting for review"
+  },
+  "fileStackCard": {
+    "fileCount": "{count, plural, one {# file} other {# files}}",
+    "typedCount": "{count} {fileType}",
+    "showAll": "Show all {count}",
+    "groupLabel": "{name}, {description}",
+    "close": "Close"
+  },
+  "fileThumbnail": {
+    "invoice": "Invoice",
+    "total": "Total",
+    "refundReceipt": "Refund receipt",
+    "orderNumber": "Order #{number}",
+    "refunded": "Refunded",
+    "sheetSize": "{rows, plural, one {# row} other {# rows}}<more> · {cols, plural, one {# column} other {# columns}}</more>",
+    "preparingPreview": "Preparing preview",
+    "download": "Download"
+  },
+  "fileTile": {
+    "preparingPreview": "Preparing preview",
+    "pinnedTo": "Pinned to <cue><v>{place}</v></cue>",
+    "newerVersion": "<cue>{version}</cue> is newer",
+    "download": "Download",
+    "downloadFile": "Download {name}"
+  },
+  "linkCard": {
+    "open": "Open",
+    "openCompactSr": "{title} in {source} (opens in a new tab)",
+    "openIn": "Open in {source}",
+    "openNewTab": "(opens in a new tab)",
+    "evidenceLine": "<check>Backs <pip></pip></check> <quote>\"{checkText}\" ·</quote> <copy>copy as of {date}</copy>",
+    "withdrawingReport": "Withdrawing report",
+    "reportingProblem": "Reporting access problem",
+    "withdrawReport": "Withdraw my report",
+    "cantOpen": "I can't open this",
+    "recordedByLine": "<label>Recorded by</label> <agent></agent> <for>for <v>{person}</v> · {date}</for>",
+    "agentSummary": "<v>{name}</v>'s summary:",
+    "liveStatus": "<head>Live link · follows the latest ·</head> <asOf>status as of {date} ({age})</asOf>",
+    "commitLine": "<head>At commit</head> <commit>{commitHash}</commit> <asOf>· {state}, as of {date}</asOf>",
+    "access": "Who can open it: {access}",
+    "reportedAnnouncement": "Reported that you can't open {title}. {person} is told.",
+    "location": "Lives in {source}. {brand} does not preview it."
+  },
+  "linkReports": {
+    "withdrewReport": "Withdrew your report.",
+    "more": "{count} more",
+    "you": "You",
+    "namesAndYou": "{names} and you",
+    "dateRange": "{start} to {end}",
+    "notice": "<who></who> can't open this · reported {when}"
+  },
+  "storageBar": {
+    "name": "Storage",
+    "end": "New files stop at {limit}",
+    "overLimit": "{amount} past the limit",
+    "empty": "Nothing stored yet",
+    "stored": "{usage} stored",
+    "storedRich": "<strong>{usage}</strong> stored",
+    "usedLabel": "Stored",
+    "restLabel": "Room before new files stop",
+    "overLabel": "Held past the limit",
+    "updated": "Figures updated {updated} ago"
   }
 }

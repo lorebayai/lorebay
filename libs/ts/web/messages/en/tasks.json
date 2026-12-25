@@ -26,5 +26,24 @@
   "notChecked": "Not checked yet",
   "seeTested": "See what was tested",
   "alsoDecide": "You can also decide",
-  "tasksShown": "Tasks shown"
+  "tasksShown": "Tasks shown",
+  "claimLapsedLabel": "Agent",
+  "claimLapsed": "Not at work on it",
+  "claimLapsedSince": "Not at work on it since {when}",
+  "openQuestion": "Open question",
+  "openQuestionReadOnly": "Open question · Read-only",
+  "openQuestionViewOnly": "Open question · View only",
+  "openRequest": "Open request",
+  "openRequestReadOnly": "Open request · Read-only",
+  "openRequestViewOnly": "Open request · View only",
+  "doesNotBlockTask": "Doesn’t block task",
+  "taskFinished": "Task finished",
+  "copyPrompt": "Copy a prompt for your agent",
+  "copyPromptFor": "Copy a prompt for <v>{agent}</v>",
+  "liveViewPin": {
+    "unavailable": "This isn’t available on this server.",
+    "updateFailed": "Couldn’t update this pin. Try again.",
+    "pinned": "Pinned {key} to {space}",
+    "unpinned": "Unpinned {key} from {space}"
+  }
 }

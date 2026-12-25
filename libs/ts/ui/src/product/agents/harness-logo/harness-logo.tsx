@@ -28,21 +28,54 @@ const provenanceDetails = {
   unknown: "Lorebay can't tell which tool this agent runs on.",
 } satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
-export interface HarnessLogoProps {
+const provenanceLabels = {
+  verified: "Verified tool",
+  declared: "Self-declared tool",
+  unknown: "Unknown tool",
+} satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
+
+export function harnessNamedBy(
+  visibleName: string | null | undefined,
+  harness?: string,
+): boolean {
+  if (!visibleName) return false;
+  const shown = visibleName.trim().toLowerCase();
+  if (!shown) return false;
+  const toolName = resolveHarness(harness).name;
+  if (shown === toolName.trim().toLowerCase()) return true;
+  const matchedShown = findTool(shown);
+  const matchedTool = findTool(toolName);
+  return matchedShown !== undefined && matchedShown.id === matchedTool?.id;
+}
+
+type HarnessLogoBaseProps = {
   /** A known harness identifier or a custom client's display name. */
   harness?: string;
   /** How Lorebay knows the harness. Missing omits the logo. */
   provenance?: HarnessProvenance;
   variant?: "monochrome" | "brand";
   size?: "row" | "header";
-  /** Use nested when the logo sits inside a link or other interactive control. */
-  presentation?: "icon" | "named" | "nested";
   className?: string;
-}
+};
+
+export type HarnessLogoProps = HarnessLogoBaseProps &
+  (
+    | {
+        /** Use nested when the logo sits inside a link or other interactive control. */
+        presentation?: "icon" | "nested";
+        /** Visible name beside the logo so a matching tool name isn't read twice; null when none is beside it. */
+        namedBy: string | null;
+      }
+    | {
+        presentation: "named";
+        namedBy?: string | null;
+      }
+  );
 
 export function HarnessLogo({
   harness,
   provenance,
+  namedBy,
   variant = "monochrome",
   size = "row",
   presentation = "icon",
@@ -109,11 +142,20 @@ export function HarnessLogo({
     );
   }
 
+  const sameName = harnessNamedBy(
+    namedBy,
+    provenance === "unknown" ? "Unknown tool" : harness,
+  );
+  const label = sameName && provenance ? provenanceLabels[provenance] : name;
+  const nested = presentation === "nested";
+
   return (
     <HarnessTooltip
       name={name}
+      label={label}
       detail={detail}
-      nested={presentation === "nested"}
+      decorative={sameName && (!detail || nested)}
+      nested={nested}
       markProps={markProps}
       className={className}
     >
@@ -124,7 +166,9 @@ export function HarnessLogo({
 
 interface HarnessTooltipProps {
   name: string;
+  label: string;
   detail?: string;
+  decorative: boolean;
   nested: boolean;
   markProps: {
     "data-mark": ToolMark | undefined;
@@ -137,7 +181,9 @@ interface HarnessTooltipProps {
 
 function HarnessTooltip({
   name,
+  label,
   detail,
+  decorative,
   nested,
   markProps,
   className,
@@ -146,6 +192,7 @@ function HarnessTooltip({
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const hoverDismissed = useRef(false);
+  const nonInteractive = nested || decorative;
 
   useEffect(() => {
     if (!open && !hovered) return;
@@ -171,7 +218,7 @@ function HarnessTooltip({
 
   return (
     <Tooltip
-      toggleable={!nested}
+      toggleable={!nonInteractive}
       type={detail ? "description" : "label"}
       open={open}
       onOpenChange={(next, details) => {
@@ -190,10 +237,10 @@ function HarnessTooltip({
         {...markProps}
         className={cx(
           styles.mark,
-          nested ? undefined : styles.trigger,
+          nonInteractive ? undefined : styles.trigger,
           className,
         )}
-        aria-label={name}
+        aria-label={decorative ? undefined : label}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
           hoverDismissed.current = false;
@@ -203,13 +250,14 @@ function HarnessTooltip({
           if (event.pointerType === "mouse") setHovered(false);
         }}
         render={
-          nested
+          nonInteractive
             ? (props) => (
                 <span
                   {...props}
-                  role="img"
+                  role={decorative ? undefined : "img"}
                   tabIndex={undefined}
-                  aria-label={name}
+                  aria-hidden={decorative || undefined}
+                  aria-label={decorative ? undefined : label}
                 />
               )
             : undefined

@@ -38,6 +38,7 @@ function Example({
           },
           author: <AgentMark name="Harbor" harness="Claude" nested />,
           state: review ? undefined : "To review",
+          stateTone: review ? undefined : "to-review",
           reviewAge: review ? "8 days" : undefined,
           onOpen: () => {
             setRecord(title);
@@ -72,7 +73,7 @@ function Example({
             title: file.title,
             description: file.author,
             cover:
-              file.preview.kind === "cover"
+              file.preview?.kind === "cover"
                 ? file.preview.file
                 : { kind: "document" },
             reviewAge: "8 days",

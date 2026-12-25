@@ -529,7 +529,10 @@ async fn assert_path_patch_refused(server: &Server, alice: &Value, entry: &str, 
 )]
 async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
     let client = server.register_client("Personal files").await;
-    let resource = format!("{}/alice", server.mcp_resource);
+    let alice_id = server
+        .namespace_id(Some(browser["access_token"].as_str().unwrap()), "alice")
+        .await;
+    let resource = format!("{}/alice/{alice_id}", server.mcp_resource);
     let code = server
         .approve_code_for(
             &client,

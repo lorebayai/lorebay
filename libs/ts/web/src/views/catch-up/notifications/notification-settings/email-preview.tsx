@@ -1,3 +1,5 @@
+import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { isReleased } from "../../../../capabilities";
 import {
   allowedRouteHref,
@@ -6,9 +8,10 @@ import {
 } from "../../../../shell/route-navigation";
 import { requestHref } from "../../../spaces/requests/request";
 import { requestTargetHref } from "../../../spaces/requests/request-target";
+import { DotValues } from "@lorebay/ui/ltr-value";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
-import { Tile } from "@lorebay/ui/tile";
+import { Logo } from "@lorebay/ui/logo";
 import { Mail, MailX } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -19,22 +22,32 @@ import {
 } from "./model";
 import styles from "./notification-settings-view.module.css";
 
-function digestScheduleSummary(preferences: NotificationPreferences): string {
+function digestScheduleSummary(
+  t: Translate,
+  preferences: NotificationPreferences,
+  locale: string,
+): string {
   const { digest } = preferences;
-  if (!digest.enabled) return "Digest: Off";
-  const cadence = digest.frequency === "weekly" ? "Weekly on Monday" : "Daily";
-  const quiet = digest.skipQuiet ? " · skips quiet days" : "";
-  return `Digest: ${cadence} at ${digestTime(digest.time)} (${digest.timeZone})${quiet}`;
+  if (!digest.enabled) return t("web.catchUp.emailPreview.digestOff");
+  return t("web.catchUp.emailPreview.digestSchedule", {
+    frequency: digest.frequency,
+    time: digestTime(digest.time, locale),
+    timeZone: digest.timeZone,
+    skipQuiet: String(digest.skipQuiet),
+  });
 }
 
 function EmailSender({ recipient }: { recipient: string }) {
+  const t = useTranslations();
   return (
     <div className={styles.sender}>
-      <Tile letter="L" size="sm" />
-      <div>
-        <strong>Lorebay</strong>
-        <p>To {recipient}</p>
-      </div>
+      <Logo size="md" />
+      <p>
+        {t.rich("web.catchUp.emailPreview.toRecipient", {
+          recipient,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
     </div>
   );
 }
@@ -52,12 +65,17 @@ function DigestItemCard({
   wait: string;
   detail: string;
 }) {
+  const t = useTranslations();
   return (
     <>
       <h2>{heading}</h2>
       <div className={styles.digestItem}>
         <div className={styles.digestRow}>
-          {blocking && <span className={styles.digestBlocking}>Blocking</span>}
+          {blocking && (
+            <span className={styles.digestBlocking}>
+              {t("web.catchUp.emailPreview.blocking")}
+            </span>
+          )}
           <strong>{title}</strong>
           <span className={styles.digestWait}>· {wait}</span>
         </div>
@@ -68,13 +86,14 @@ function DigestItemCard({
 }
 
 function IllustrativeDigestBody() {
+  const t = useTranslations();
   return (
     <DigestItemCard
-      heading="What’s new for you"
+      heading={t("web.catchUp.emailPreview.illustrativeHeading")}
       blocking
-      title="T-41 Refunds batch 3"
-      wait="25 min"
-      detail="Harbor asks: “Order #4821 is $640, over the $500 cap. Refund in full?”"
+      title={t("web.catchUp.emailPreview.illustrativeTitle")}
+      wait={t("web.catchUp.emailPreview.illustrativeWait")}
+      detail={t("web.catchUp.emailPreview.illustrativeDetail")}
     />
   );
 }
@@ -126,6 +145,7 @@ function IllustrativeEmailPreview({
   recipient?: string;
   caption?: boolean;
 }) {
+  const t = useTranslations();
   const sends =
     mode === "request" ? preferences.requestEmails : preferences.digest.enabled;
   const showDigestFallback =
@@ -133,16 +153,20 @@ function IllustrativeEmailPreview({
     !preferences.requestEmails &&
     preferences.digest.enabled;
   const showsMail = sends || showDigestFallback;
-  const scheduleSummary = digestScheduleSummary(preferences);
-  const recipientLabel = recipient || "you";
+  const locale = useLocale();
+  const scheduleSummary = digestScheduleSummary(t, preferences, locale);
+  const recipientLabel = recipient || t("web.catchUp.emailPreview.youFallback");
   return (
     <figure
       className={styles.preview}
-      aria-label={caption ? undefined : "Email preview"}
+      aria-label={
+        caption ? undefined : t("web.catchUp.emailPreview.previewLabel")
+      }
     >
       {caption && (
         <figcaption>
-          <Icon icon={showsMail ? Mail : MailX} /> Email preview
+          <Icon icon={showsMail ? Mail : MailX} />{" "}
+          {t("web.catchUp.emailPreview.previewLabel")}
         </figcaption>
       )}
       <div className={styles.mail}>
@@ -152,18 +176,18 @@ function IllustrativeEmailPreview({
             <div className={styles.message}>
               {showDigestFallback && (
                 <p className={styles.offNote}>
-                  Request emails are off. Requests still appear in your Inbox.
+                  {t("web.catchUp.emailPreview.requestOffNote")}
                 </p>
               )}
               {sends && mode === "request" ? (
                 <>
                   <p className={styles.provenance}>
-                    Agent in your space · Active task
+                    {t("web.catchUp.emailPreview.illustrativeProvenance")}
                   </p>
                   <blockquote className={styles.quote}>
-                    “Should we apply this change before wrapping up?”
+                    {t("web.catchUp.emailPreview.illustrativeQuote")}
                   </blockquote>
-                  <p>Sent because an agent request is waiting on you.</p>
+                  <p>{t("web.catchUp.emailPreview.illustrativeReason")}</p>
                 </>
               ) : (
                 <IllustrativeDigestBody />
@@ -177,14 +201,14 @@ function IllustrativeEmailPreview({
           <div className={styles.message}>
             <h2>
               {mode === "request"
-                ? "Request emails are off"
-                : "The digest is off"}
+                ? t("web.catchUp.emailPreview.requestOffTitle")
+                : t("web.catchUp.emailPreview.digestOffTitle")}
             </h2>
             <footer className={styles.mailFoot}>
               <p>
                 {mode === "request"
-                  ? "Requests still appear in your Inbox."
-                  : "Turn the digest back on to pick a schedule."}
+                  ? t("web.catchUp.emailPreview.requestOffFooter")
+                  : t("web.catchUp.emailPreview.digestOffFooter")}
               </p>
               <p>{scheduleSummary}</p>
             </footer>
@@ -212,6 +236,7 @@ export function EmailPreview({
   base: string;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   if (!example) {
     return (
       <IllustrativeEmailPreview
@@ -222,6 +247,7 @@ export function EmailPreview({
       />
     );
   }
+  const brand = t("brand");
   const {
     agent,
     request,
@@ -252,14 +278,20 @@ export function EmailPreview({
         })
       : undefined;
   const digestLink = allowedRouteHref(base, navigation, digest.row.href);
+  const targetText = [request.target.objectKey, request.target.title]
+    .filter(Boolean)
+    .join(" ");
   return (
     <figure
       className={styles.preview}
-      aria-label={caption ? undefined : "Email preview"}
+      aria-label={
+        caption ? undefined : t("web.catchUp.emailPreview.previewLabel")
+      }
     >
       {caption && (
         <figcaption>
-          <Icon icon={showsMail ? Mail : MailX} /> Email preview
+          <Icon icon={showsMail ? Mail : MailX} />{" "}
+          {t("web.catchUp.emailPreview.previewLabel")}
         </figcaption>
       )}
       <div className={styles.mail}>
@@ -269,30 +301,59 @@ export function EmailPreview({
             <div className={styles.message}>
               {showDigestFallback && (
                 <p className={styles.offNote}>
-                  Request emails are off. Requests still appear in your Inbox.
+                  {t("web.catchUp.emailPreview.requestOffNote")}
                 </p>
               )}
               {sends && mode === "request" ? (
                 <>
                   <p className={styles.provenance}>
-                    {agent.name} ({agent.vendor}) for {agent.sponsor} ·{" "}
-                    {space ?? organization} ·{" "}
-                    {[request.target.objectKey, request.target.title]
-                      .filter(Boolean)
-                      .join(" ")}
+                    {targetText
+                      ? t.rich("web.catchUp.emailPreview.exampleProvenance", {
+                          agentName: agent.name,
+                          vendor: agent.vendor,
+                          sponsor: agent.sponsor,
+                          place: space ?? organization,
+                          target: targetText,
+                          ag: (chunks) => <bdi>{chunks}</bdi>,
+                          sp: (chunks) => <bdi>{chunks}</bdi>,
+                          pl: (chunks) => <bdi>{chunks}</bdi>,
+                          tg: (chunks) => <bdi>{chunks}</bdi>,
+                        })
+                      : t.rich(
+                          "web.catchUp.emailPreview.exampleProvenanceNoTarget",
+                          {
+                            agentName: agent.name,
+                            vendor: agent.vendor,
+                            sponsor: agent.sponsor,
+                            place: space ?? organization,
+                            ag: (chunks) => <bdi>{chunks}</bdi>,
+                            sp: (chunks) => <bdi>{chunks}</bdi>,
+                            pl: (chunks) => <bdi>{chunks}</bdi>,
+                          },
+                        )}
                   </p>
                   <blockquote className={styles.quote}>
                     “<bdi>{request.question}</bdi>”
                   </blockquote>
                   {asksQuestion && request.options?.length ? (
                     <p>
-                      Options:{" "}
-                      {request.options.map(({ label }) => label).join(" · ")},
-                      or an answer in your own words.
+                      {t.rich("web.catchUp.emailPreview.exampleOptions", {
+                        opt: () => (
+                          <DotValues
+                            values={
+                              request.options?.map(({ label }) => label) ?? []
+                            }
+                          />
+                        ),
+                      })}
                     </p>
                   ) : null}
                   {request.blocking && blockingSince && (
-                    <p>Blocking since {blockingSince}</p>
+                    <p>
+                      {t("web.catchUp.emailPreview.blockingSince", {
+                        since: blockingSince,
+                      })}
+                    </p>
                   )}
                   {requestLink && (
                     <Link
@@ -305,18 +366,23 @@ export function EmailPreview({
                         );
                       }}
                     >
-                      {needsAnswer ? "Answer in Lorebay" : "Open in Lorebay"}
+                      {needsAnswer
+                        ? t("web.catchUp.emailPreview.answerInBrand", { brand })
+                        : t("web.catchUp.emailPreview.openInBrand", { brand })}
                     </Link>
                   )}
                   <footer className={styles.mailFoot}>
                     <p>
-                      Sent because this{" "}
-                      {asksQuestion ? "question waits" : "request waits"} on you
-                      in {organization}.
+                      {t.rich("web.catchUp.emailPreview.exampleReason", {
+                        kind: asksQuestion ? "question" : "request",
+                        organization,
+                        o: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
                     </p>
                     <p>
-                      Answer on the page
-                      {hasAgentChat ? " or in your own agent’s chat" : ""}.
+                      {t("web.catchUp.emailPreview.exampleAnswerWhere", {
+                        hasAgentChat: String(Boolean(hasAgentChat)),
+                      })}
                     </p>
                   </footer>
                 </>
@@ -334,8 +400,8 @@ export function EmailPreview({
           <div className={styles.message}>
             <h2>
               {mode === "request"
-                ? "Request emails are off"
-                : "The digest is off"}
+                ? t("web.catchUp.emailPreview.requestOffTitle")
+                : t("web.catchUp.emailPreview.digestOffTitle")}
             </h2>
           </div>
         )}

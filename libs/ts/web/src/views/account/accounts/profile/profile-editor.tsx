@@ -1,41 +1,88 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+  ComboboxValue,
+} from "@lorebay/ui/combobox";
 import {
   Field,
   FieldDescription,
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
+import { useFormats } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
-import { SlugInput } from "@lorebay/ui/slug-field";
+import type { Translate } from "@lorebay/ui/messages";
+import { SlugInput, slugFromName, slugShape } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
-import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
+import { isReservedRoot } from "../../../../routes/reserved";
 import { usernameWebBase } from "../sign-in/username-view";
-import { usernameRule } from "../sign-up/account-validation";
-import { profileFields, type ProfileField, type ProfileSave } from "./model";
+import type { ProfileField, ProfileSave } from "./model";
+import {
+  buildTimeZoneOptions,
+  sameTimeZone,
+  timeZoneLabel,
+} from "./time-zones";
 import styles from "./profile-view.module.css";
 
 const letters = new Intl.Segmenter();
 
-function validate(field: ProfileField, value: string, invalidEmail: boolean) {
+function validate(
+  t: Translate,
+  field: ProfileField,
+  value: string,
+  invalidEmail: boolean,
+) {
   if (
     field === "name" &&
     (!value || Array.from(letters.segment(value)).length > 100)
   )
-    return "Enter a name of 1 to 100 characters.";
-  if (field === "username" && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
-    return usernameRule;
+    return t("web.account.profile.editor.invalidName");
+  if (field === "username" && !slugShape.test(value)) {
+    const rule = t("web.account.profile.editor.usernameRule");
+    const folded = slugFromName(value);
+    const suggested =
+      folded && isReservedRoot(folded)
+        ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
+        : folded;
+    return suggested && suggested !== value
+      ? t("web.account.profile.usernameSuggestion", {
+          rule,
+          suggestion: suggested,
+        })
+      : rule;
+  }
   if (field === "email" && (!value || invalidEmail))
-    return "Enter a valid email address.";
+    return t("web.account.profile.editor.invalidEmail");
+}
+
+function profileFieldLabel(t: Translate, field: ProfileField) {
+  switch (field) {
+    case "name":
+      return t("web.account.profile.fields.name");
+    case "username":
+      return t("web.account.profile.fields.username");
+    case "email":
+      return t("web.account.profile.fields.email");
+    case "zone":
+      return t("web.account.profile.fields.zone");
+  }
 }
 
 export function ProfileEditor({
@@ -43,6 +90,7 @@ export function ProfileEditor({
   initialValue,
   value,
   timeZones,
+  deviceZone,
   webBase,
   hasTokens,
   hasWebhooks,
@@ -56,6 +104,7 @@ export function ProfileEditor({
   initialValue?: string;
   value: string;
   timeZones: readonly string[];
+  deviceZone?: string;
   webBase: string;
   hasTokens: boolean;
   hasWebhooks: boolean;
@@ -65,24 +114,48 @@ export function ProfileEditor({
   onSave: (value: string) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const id = useId();
   const control = useRef<HTMLInputElement | HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(
-    initialValue ?? (field === "email" ? "" : value),
+    initialValue ??
+      (field === "email"
+        ? ""
+        : field === "zone"
+          ? deviceZone && !sameTimeZone(deviceZone, value)
+            ? deviceZone
+            : value
+          : value),
   );
   const [error, setError] = useState<string>();
   const [edited, setEdited] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
+  const [zoneQuery, setZoneQuery] = useState("");
+  const [zoneButton, setZoneButton] = useState<HTMLButtonElement | null>(null);
+  const zoneOptions = useMemo(
+    () =>
+      field === "zone"
+        ? buildTimeZoneOptions([value, deviceZone ?? "", ...timeZones], format)
+        : [],
+    [deviceZone, field, format, timeZones, value],
+  );
   const saving = save?.state === "saving";
   const message =
     error ?? (!edited && save?.state === "error" ? save.message : undefined);
-  const label = field === "email" ? "New email" : profileFields[field];
-  const connections = new Intl.ListFormat("en").format([
-    ...(hasTokens ? ["tokens"] : []),
-    ...(hasWebhooks ? ["webhooks"] : []),
-    "agents",
-  ]);
+  const label =
+    field === "email"
+      ? t("web.account.profile.editor.newEmail")
+      : profileFieldLabel(t, field);
+  const connections = format.list(
+    [
+      ...(hasTokens ? [t("web.account.profile.editor.tokens")] : []),
+      ...(hasWebhooks ? [t("web.account.profile.editor.webhooks")] : []),
+      t("web.account.profile.editor.agents"),
+    ],
+    "and",
+  );
 
   const inputProps = {
     ref: (node: HTMLInputElement | null) => {
@@ -113,9 +186,9 @@ export function ProfileEditor({
     if (saving) return;
     const next = draft.trim();
     const error =
-      validate(field, next, input.current?.validity.typeMismatch ?? false) ??
+      validate(t, field, next, input.current?.validity.typeMismatch ?? false) ??
       (field === "email" && next.toLowerCase() === value.toLowerCase()
-        ? "Enter a different email address."
+        ? t("web.account.profile.editor.sameEmail")
         : undefined);
     if (error) {
       setError(error);
@@ -147,36 +220,70 @@ export function ProfileEditor({
       {field === "zone" ? (
         <div className={styles.zoneField}>
           <VisuallyHidden id={id}>{label}</VisuallyHidden>
-          <Select
+          <Combobox
             value={draft}
             open={zoneOpen}
-            onOpenChange={setZoneOpen}
+            onOpenChange={(open) => {
+              setZoneOpen(open);
+              if (!open) setZoneQuery("");
+            }}
+            query={zoneQuery}
+            onQueryChange={(next, details) => {
+              if (details.reason === "input-change") setZoneQuery(next);
+            }}
+            itemToLabel={timeZoneLabel}
+            presentation={compact ? "sheet" : "auto"}
             disabled={saving}
             onValueChange={(next) => {
               if (typeof next === "string") change(next);
             }}
           >
-            <SelectTrigger
+            <ComboboxTrigger
               ref={(node) => {
                 control.current = node;
+                setZoneButton(node);
               }}
-              className={styles.control}
-              aria-labelledby={id}
+              className={[styles.control, styles.zoneTrigger]
+                .filter(Boolean)
+                .join(" ")}
+              aria-labelledby={`${id} ${id}-value`}
               aria-describedby={message ? `${id}-error` : undefined}
               aria-invalid={!!message || undefined}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectList>
-                {[...new Set([draft, ...timeZones])].map((zone) => (
-                  <SelectItem value={zone} key={zone}>
-                    {zone}
-                  </SelectItem>
+              <span id={`${id}-value`} className={styles.zoneValue}>
+                <ComboboxValue />
+              </span>
+            </ComboboxTrigger>
+            <ComboboxContent anchor={zoneButton} aria-label={label}>
+              <ComboboxInput
+                autoFocus
+                aria-label={t("web.account.profile.editor.findZone")}
+                placeholder={t("web.account.profile.editor.searchZone")}
+              />
+              <ComboboxList aria-label={label}>
+                {zoneOptions.map((option) => (
+                  <ComboboxItem
+                    key={option.value}
+                    value={option.value}
+                    label={option.label}
+                    keywords={option.keywords}
+                    trailing={
+                      option.offset ? (
+                        <span className={styles.zoneOffset}>
+                          {option.offset}
+                        </span>
+                      ) : undefined
+                    }
+                  />
                 ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
+              </ComboboxList>
+              <ComboboxEmpty>
+                {t.rich("web.account.profile.editor.noZoneMatch", {
+                  query: () => <bdi>{zoneQuery.trim()}</bdi>,
+                })}
+              </ComboboxEmpty>
+            </ComboboxContent>
+          </Combobox>
           {message && (
             <p id={`${id}-error`} className={styles.fieldError} role="alert">
               {message}
@@ -202,15 +309,18 @@ export function ProfileEditor({
           )}
           {field === "username" && (
             <FieldDescription>
-              Old links keep working, and nobody else can take the old username.
-              Your {connections} keep working.
+              {t("web.account.profile.editor.usernameDescription", {
+                connections,
+              })}
             </FieldDescription>
           )}
           {field === "email" && (
             <FieldDescription>
-              {confirmBoth
-                ? "A link goes to both addresses. Your email changes after both are confirmed."
-                : "A link goes to the new address to confirm."}
+              {t(
+                confirmBoth
+                  ? "web.account.profile.editor.emailDescriptionBoth"
+                  : "web.account.profile.editor.emailDescriptionOne",
+              )}
             </FieldDescription>
           )}
           {message && <FieldError>{message}</FieldError>}
@@ -228,7 +338,9 @@ export function ProfileEditor({
                   control.current?.focus();
                 }}
               >
-                Try {save.suggestion}
+                {t.rich("web.account.profile.editor.trySuggestion", {
+                  value: () => <bdi>{save.suggestion}</bdi>,
+                })}
               </Button>
             )}
         </Field>
@@ -239,13 +351,15 @@ export function ProfileEditor({
           variant="primary"
           type="submit"
           loading={saving}
-          loadingLabel="Saving…"
+          loadingLabel={t("web.account.profile.editor.saving")}
         >
           {field === "email"
-            ? confirmBoth
-              ? "Send confirmation links"
-              : "Send confirmation link"
-            : "Save"}
+            ? t(
+                confirmBoth
+                  ? "web.account.profile.editor.sendLinks"
+                  : "web.account.profile.editor.sendLink",
+              )
+            : t("web.account.profile.editor.save")}
         </Button>
         <Button
           size="lg"
@@ -254,7 +368,7 @@ export function ProfileEditor({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {t("web.account.profile.editor.cancel")}
         </Button>
       </div>
     </form>

@@ -22,7 +22,7 @@ use super::task_endings::clean_task_text;
 use super::task_marks::{add_agent_marks, verified_slots};
 use super::task_result_sections::{RESULT_SECTION_MAX_CHARACTERS, ResultSection};
 use super::tasks::{TaskError, TaskTarget, readable_task};
-use super::{AgentFileTextError, KnowledgeProposalVendor, TaskNote, TaskTextError, reject_nul};
+use super::{AgentFileTextError, AgentMark, TaskNote, TaskTextError, reject_nul};
 use crate::entity::{
     space_task as task, space_task_result as result, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
@@ -31,6 +31,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     TaskResultRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
 };
+use crate::search_text::folded_text;
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
     messages,
@@ -73,7 +74,7 @@ pub struct VerifiedActor {
     pub name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub mark: Option<Box<AgentMark>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -312,6 +313,10 @@ pub(super) async fn insert_verified_items(
             tenant_id: Set(tenant_id),
             task_result_id: Set(result_id),
             number: Set((index + 1) as i64),
+            text_folded: Set(Some(folded_text([
+                Some(item.what.as_str()),
+                item.evidence.as_deref(),
+            ]))),
             what: Set(item.what),
             agent_outcome: Set(item.outcome.as_str().to_owned()),
             evidence: Set(item.evidence),

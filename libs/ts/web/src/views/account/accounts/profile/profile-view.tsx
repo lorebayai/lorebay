@@ -1,7 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
-import { connectionMissing } from "../../../../shell/action-result";
+import {
+  connectionMissing,
+  connectionMissingKey,
+  refusalText,
+} from "../../../../shell/action-result";
 import { routePath } from "../../../../routes";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
@@ -32,7 +37,6 @@ import { DeletedAccountView } from "../sign-in/deleted-account-view";
 import { FreshSignInView } from "../sign-in/fresh-sign-in-view";
 import { usernameWebBase } from "../sign-in/username-view";
 import {
-  profileFields,
   profileInitial,
   type DeleteAccount,
   type DownloadRefusal,
@@ -45,36 +49,12 @@ import {
 import { ProfileDeleteDialog } from "./profile-delete-dialog";
 import { ProfileEditor } from "./profile-editor";
 import { ProfilePhotoEditor } from "./profile-photo-editor";
+import { sameTimeZone, timeZoneLabel } from "./time-zones";
 import styles from "./profile-view.module.css";
 
 export type { ProfileViewProps } from "./model";
 
-const downloadRefusals: Record<
-  DownloadRefusal,
-  { title: string; detail: string }
-> = {
-  expired: {
-    title: "That export has expired",
-    detail:
-      "Start a new one in the settings of the organization or space it was for.",
-  },
-  refused: {
-    title: "That download was refused",
-    detail: "The export doesn’t exist, or it isn’t yours.",
-  },
-  voided: {
-    title: "That export can no longer be downloaded",
-    detail:
-      "Content was removed since it was made. Start a new one in the settings of the organization or space it was for.",
-  },
-};
-
 const detailFields = ["username", "email", "zone"] as const;
-const offlinePhotoSave = {
-  field: "photo",
-  state: "error",
-  message: connectionMissing,
-} as const;
 
 type PhotoLayout = { compact: boolean; container: HTMLElement };
 
@@ -111,6 +91,7 @@ function PendingEmail({
   currentAddress: string;
   confirmBoth?: boolean;
 }) {
+  const t = useTranslations();
   if (
     change.state === "pending" &&
     change.newConfirmed &&
@@ -121,42 +102,38 @@ function PendingEmail({
   if (change.state === "expired") {
     const bothOpen =
       confirmBoth && !change.currentConfirmed && !change.newConfirmed;
-    message = bothOpen ? (
-      <>
-        The links to <Address value={currentAddress} /> and{" "}
-        <Address value={change.address} /> expired. Edit your email to send new
-        ones.
-      </>
-    ) : (
-      <>
-        The link to{" "}
-        <Address
-          value={
-            confirmBoth && change.newConfirmed ? currentAddress : change.address
-          }
-        />{" "}
-        expired. Edit your email to send a new one.
-      </>
-    );
+    message = bothOpen
+      ? t.rich("web.account.profile.pendingEmail.expiredBoth", {
+          current: () => <Address value={currentAddress} />,
+          next: () => <Address value={change.address} />,
+        })
+      : t.rich("web.account.profile.pendingEmail.expiredOne", {
+          address: () => (
+            <Address
+              value={
+                confirmBoth && change.newConfirmed
+                  ? currentAddress
+                  : change.address
+              }
+            />
+          ),
+        });
   } else if (confirmBoth) {
-    const status = change.currentConfirmed
-      ? "Waiting for the new address."
-      : change.newConfirmed
-        ? "Waiting for the current address."
-        : "Waiting for both links.";
-    message = (
-      <>
-        We sent links to <Address value={currentAddress} /> and{" "}
-        <Address value={change.address} />. {status}
-      </>
+    message = t.rich(
+      change.currentConfirmed
+        ? "web.account.profile.pendingEmail.pendingBothCurrent"
+        : change.newConfirmed
+          ? "web.account.profile.pendingEmail.pendingBothNew"
+          : "web.account.profile.pendingEmail.pendingBoth",
+      {
+        current: () => <Address value={currentAddress} />,
+        next: () => <Address value={change.address} />,
+      },
     );
   } else {
-    message = (
-      <>
-        We sent a link to <Address value={change.address} />. Your email changes
-        once you confirm it.
-      </>
-    );
+    message = t.rich("web.account.profile.pendingEmail.pendingOne", {
+      next: () => <Address value={change.address} />,
+    });
   }
 
   return (
@@ -172,9 +149,14 @@ function PendingEmail({
 }
 
 export function ProfileLoading({ rows }: { rows: number }) {
+  const t = useTranslations();
   return (
-    <SettingsTray heading="Your profile" icon={UserRound}>
-      <div role="status" aria-label="Loading profile" aria-busy="true">
+    <SettingsTray heading={t("web.account.profile.heading")} icon={UserRound}>
+      <div
+        role="status"
+        aria-label={t("web.account.profile.loading")}
+        aria-busy="true"
+      >
         <div className={styles.loadingIdentity} aria-hidden="true">
           <Skeleton shape="circle" className={styles.loadingAvatar} />
           <div className={styles.loadingName}>
@@ -205,6 +187,7 @@ function ProfileContent({
   profile: RefObject<HTMLDivElement | null>;
   onPhotoLayout: (layout: PhotoLayout) => void;
 }) {
+  const t = useTranslations();
   const {
     account,
     emailChange,
@@ -215,6 +198,40 @@ function ProfileContent({
     save,
     deleting,
   } = props;
+  const offlineMessage =
+    refusalText(t, {
+      messageKey: connectionMissingKey,
+      detail: connectionMissing,
+    }) ?? connectionMissing;
+  const downloadRefusals: Record<
+    DownloadRefusal,
+    { title: string; detail: string }
+  > = {
+    expired: {
+      title: t("web.account.profile.downloadRefusals.expiredTitle"),
+      detail: t("web.account.profile.downloadRefusals.expiredDetail"),
+    },
+    refused: {
+      title: t("web.account.profile.downloadRefusals.refusedTitle"),
+      detail: t("web.account.profile.downloadRefusals.refusedDetail"),
+    },
+    voided: {
+      title: t("web.account.profile.downloadRefusals.voidedTitle"),
+      detail: t("web.account.profile.downloadRefusals.voidedDetail"),
+    },
+  };
+  const fieldLabels: Record<ProfileField, string> = {
+    name: t("web.account.profile.fields.name"),
+    username: t("web.account.profile.fields.username"),
+    email: t("web.account.profile.fields.email"),
+    zone: t("web.account.profile.fields.zone"),
+  };
+  const editFieldLabels: Record<ProfileField, string> = {
+    name: t("web.account.profile.editField.name"),
+    username: t("web.account.profile.editField.username"),
+    email: t("web.account.profile.editField.email"),
+    zone: t("web.account.profile.editField.zone"),
+  };
   const exportDestination = useAccountDestination(
     frame,
     "settings_export",
@@ -347,6 +364,7 @@ function ProfileContent({
         value={account[field]}
         initialValue={props.initialDraft}
         timeZones={props.timeZones}
+        deviceZone={props.deviceZone}
         compact={compact}
         save={save?.field === field ? save : undefined}
         webBase={props.webBase}
@@ -362,7 +380,10 @@ function ProfileContent({
   }
 
   const offer =
-    !offline && active !== "zone" && props.deviceZoneOffer !== account.zone
+    !offline &&
+    active !== "zone" &&
+    props.deviceZoneOffer &&
+    !sameTimeZone(props.deviceZoneOffer, account.zone)
       ? props.deviceZoneOffer
       : undefined;
   const zoneActions = offer ? (
@@ -375,7 +396,7 @@ function ProfileContent({
           props.onSaveField("zone", offer);
         }}
       >
-        Update time zone
+        {t("web.account.profile.zoneOffer.update")}
       </Button>
       <Button
         size="lg"
@@ -385,7 +406,7 @@ function ProfileContent({
           props.onDismissZoneOffer(offer);
         }}
       >
-        Dismiss
+        {t("web.account.profile.zoneOffer.dismiss")}
       </Button>
     </div>
   ) : null;
@@ -414,7 +435,7 @@ function ProfileContent({
           </Notice>
         )}
         <SettingsTray
-          heading="Your profile"
+          heading={t("web.account.profile.heading")}
           icon={UserRound}
           trayClassName={compact ? styles.flatTray : undefined}
         >
@@ -432,21 +453,29 @@ function ProfileContent({
               <div className={styles.identityActions}>
                 {action(
                   "photo",
-                  "Change photo",
-                  "Change photo",
+                  t("web.account.profile.changePhoto"),
+                  t("web.account.profile.changePhoto"),
                   styles.photoAction,
                 )}
-                {action("name", "Edit name", "Edit", styles.editName)}
+                {action(
+                  "name",
+                  editFieldLabels.name,
+                  t("web.account.profile.editAction"),
+                  styles.editName,
+                )}
               </div>
             </div>
             {editor("name")}
           </div>
-          <section aria-label="Profile details" className={styles.rows}>
+          <section
+            aria-label={t("web.account.profile.detailsLabel")}
+            className={styles.rows}
+          >
             {visibleFields.map((field) => (
               <div className={styles.record} key={field}>
                 <SettingsRow
                   variant="profile"
-                  label={profileFields[field]}
+                  label={fieldLabels[field]}
                   value={
                     field === "username" ? (
                       <Address
@@ -455,7 +484,7 @@ function ProfileContent({
                     ) : field === "email" ? (
                       <Address value={email} />
                     ) : (
-                      account.zone
+                      timeZoneLabel(account.zone)
                     )
                   }
                   hint={
@@ -469,16 +498,23 @@ function ProfileContent({
                   }
                   action={action(
                     field,
-                    `Edit ${profileFields[field].toLowerCase()}`,
-                    "Edit",
+                    editFieldLabels[field],
+                    t("web.account.profile.editAction"),
                     styles.rowAction,
                   )}
                 />
                 {editor(field)}
                 {field === "zone" && offer && (
                   <div className={styles.zoneOffer}>
-                    <Notice tone="info" title="Update your time zone?">
-                      <p>Your device uses {offer}.</p>
+                    <Notice
+                      tone="info"
+                      title={t("web.account.profile.zoneOffer.title")}
+                    >
+                      <p>
+                        {t.rich("web.account.profile.zoneOffer.description", {
+                          zone: () => <bdi>{timeZoneLabel(offer)}</bdi>,
+                        })}
+                      </p>
                       {!compact && zoneActions}
                     </Notice>
                     {compact && zoneActions}
@@ -495,8 +531,8 @@ function ProfileContent({
               <div className={styles.record}>
                 <SettingsRow
                   variant="profile"
-                  label="Export"
-                  value="Your personal spaces"
+                  label={t("web.account.profile.export.label")}
+                  value={t("web.account.profile.export.value")}
                   action={
                     !offline && (
                       <Link
@@ -506,7 +542,7 @@ function ProfileContent({
                           follow(event, exportHref);
                         }}
                       >
-                        Export my spaces
+                        {t("web.account.profile.export.action")}
                       </Link>
                     )
                   }
@@ -517,14 +553,14 @@ function ProfileContent({
               <div className={styles.record}>
                 <SettingsRow
                   variant="profile"
-                  label="Delete account"
+                  label={t("web.account.profile.deleteRow.label")}
                   value={deletionRefusal ?? null}
                   action={
                     canDelete
                       ? action(
                           "delete",
-                          "Delete my account…",
-                          "Delete my account…",
+                          t("web.account.profile.deleteRow.action"),
+                          t("web.account.profile.deleteRow.action"),
                           styles.rowAction,
                         )
                       : undefined
@@ -538,7 +574,7 @@ function ProfileContent({
               {save?.state === "saved"
                 ? save.message
                 : save?.state === "saving" && active == null
-                  ? "Saving…"
+                  ? t("web.account.profile.saving")
                   : null}
             </div>
           )}
@@ -557,7 +593,7 @@ function ProfileContent({
             exportHref={exportHref}
             onFollow={follow}
             compact={compact}
-            error={offline ? connectionMissing : props.deleteError}
+            error={offline ? offlineMessage : props.deleteError}
             deleting={deleting}
             onClose={close}
             onDelete={(action) => {
@@ -577,6 +613,7 @@ function ProfileContent({
 function ProfileDeleteSignIn(
   props: Extract<ProfileViewProps, { state: "fresh-sign-in" }>,
 ) {
+  const t = useTranslations();
   const screen = useRef<HTMLDivElement>(null);
 
   const eligible =
@@ -602,9 +639,9 @@ function ProfileDeleteSignIn(
       {available ? (
         <FreshSignInView
           key={`${encodeURIComponent(props.account.id)}:${encodeURIComponent(props.account.email)}`}
-          title="Confirm it’s you"
+          title={t("web.account.profile.freshSignIn.title")}
           confirmation={{
-            label: "Sign in and delete",
+            label: t("web.account.profile.freshSignIn.submit"),
             codeRequired: props.codeRequired,
             codeError: props.codeError,
             codeRule: props.codeRule,
@@ -631,7 +668,7 @@ function ProfileDeleteSignIn(
         <AddressStateView
           state="no-access"
           outside
-          backLabel="Back to Profile"
+          backLabel={t("web.account.profile.freshSignIn.backLabel")}
           onBack={props.onCancel}
         />
       )}
@@ -640,9 +677,19 @@ function ProfileDeleteSignIn(
 }
 
 export function ProfileView(props: ProfileViewProps) {
+  const t = useTranslations();
   const { frame, state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
+  const offlinePhotoSave = {
+    field: "photo",
+    state: "error",
+    message:
+      refusalText(t, {
+        messageKey: connectionMissingKey,
+        detail: connectionMissing,
+      }) ?? connectionMissing,
+  } as const;
   if (state === "deleted")
     return (
       <DeletedAccountView
@@ -693,7 +740,7 @@ export function ProfileView(props: ProfileViewProps) {
         state="offline"
         phone={compact}
         onRetry={props.onRetry}
-        detail="Reconnect to load this page."
+        detail={t("web.account.profile.offlineDetail")}
       />
     );
   })();

@@ -13,14 +13,20 @@ export function Opening({
   space,
   object,
   request,
+  base: baseOverride,
+  released: releasedOverride,
 }: {
   namespace: string;
   space: string;
   object: Extract<SeenMark, { kind: "open" }>["object"];
   request?: string;
+  base?: string;
+  released?: ReadonlySet<string>;
 }) {
-  const base = useContext(FrameWebBase);
-  const released = useContext(FrameContext)?.frame.released;
+  const contextBase = useContext(FrameWebBase);
+  const contextReleased = useContext(FrameContext)?.frame.released;
+  const base = baseOverride ?? contextBase;
+  const released = releasedOverride ?? contextReleased;
   const available =
     released !== undefined && isReleased("seen_state", released);
   const body = JSON.stringify({
@@ -41,11 +47,17 @@ export function OpenedSignal({
   namespace,
   request,
   task,
-}: { namespace: string } & (
-  { request: string; task?: never } | { task: string; request?: never }
-)) {
-  const base = useContext(FrameWebBase);
-  const released = useContext(FrameContext)?.frame.released;
+  base: baseOverride,
+  released: releasedOverride,
+}: {
+  namespace: string;
+  base?: string;
+  released?: ReadonlySet<string>;
+} & ({ request: string; task?: never } | { task: string; request?: never })) {
+  const contextBase = useContext(FrameWebBase);
+  const contextReleased = useContext(FrameContext)?.frame.released;
+  const base = baseOverride ?? contextBase;
+  const released = releasedOverride ?? contextReleased;
   const available =
     released !== undefined && isReleased("opened_signal", released);
   const body = JSON.stringify({ namespace, request, task });

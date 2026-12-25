@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import {
   followRouteLink,
   type RouteNavigation,
@@ -23,6 +25,7 @@ import {
 } from "@lorebay/ui/menu";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { RequestChip } from "@lorebay/ui/request-chip";
+import type { Translate } from "@lorebay/ui/messages";
 import { Spot } from "@lorebay/ui/spot";
 import { Tile } from "@lorebay/ui/tile";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
@@ -30,7 +33,7 @@ import { Receipt, type DecisionReceipt } from "@lorebay/ui/waiting-card";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { catalog, type WidgetKind } from "./catalog";
+import { catalog, widgetIcons, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import type { HomeContributor, HomeSpace } from "./model";
 
@@ -59,6 +62,7 @@ export function WidgetOptions({
   orders?: readonly Option[];
   filters?: readonly Filter[];
 }) {
+  const t = useTranslations();
   if (!orders.length && !filters.length && !spaces.length) return null;
   const savedChoice = "__saved";
   const selectedSpace =
@@ -70,7 +74,7 @@ export function WidgetOptions({
         render={
           <IconButton
             className={css.touchIcon}
-            label={`${title} options`}
+            label={t("web.home.widgets.optionsLabel", { title })}
             icon={Ellipsis}
           />
         }
@@ -78,7 +82,7 @@ export function WidgetOptions({
       <MenuContent>
         {orders.length > 0 && (
           <MenuGroup>
-            <MenuGroupLabel>Order</MenuGroupLabel>
+            <MenuGroupLabel>{t("web.home.widgets.order")}</MenuGroupLabel>
             <MenuRadioGroup
               value={prefs.order}
               onValueChange={(order) => {
@@ -96,7 +100,7 @@ export function WidgetOptions({
         {spaces.length > 0 && (
           <MenuGroup>
             {orders.length > 0 && <MenuSeparator />}
-            <MenuGroupLabel>Space</MenuGroupLabel>
+            <MenuGroupLabel>{t("web.home.widgets.space")}</MenuGroupLabel>
             <MenuRadioGroup
               value={selectedSpace}
               onValueChange={(space) => {
@@ -106,10 +110,14 @@ export function WidgetOptions({
                 });
               }}
             >
-              <MenuRadioItem value="">All spaces</MenuRadioItem>
+              <MenuRadioItem value="">
+                {t("web.home.widgets.allSpaces")}
+              </MenuRadioItem>
               {savedScopes.length > 1 && (
                 <MenuRadioItem value={savedChoice}>
-                  Saved spaces · {savedScopes.length}
+                  {t("web.home.widgets.savedSpaces", {
+                    count: savedScopes.length,
+                  })}
                 </MenuRadioItem>
               )}
               {spaces.map(({ id, name }) => (
@@ -133,7 +141,9 @@ export function WidgetOptions({
                 });
               }}
             >
-              <MenuRadioItem value="">All</MenuRadioItem>
+              <MenuRadioItem value="">
+                {t("web.home.widgets.all")}
+              </MenuRadioItem>
               {options.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
@@ -151,7 +161,7 @@ export function WidgetCard({
   kind,
   spaces,
   showSpaceFilter = true,
-  title = catalog[kind].title,
+  title: suppliedTitle,
   children,
   onOpen,
   href,
@@ -189,7 +199,9 @@ export function WidgetCard({
   waiting?: boolean;
   preview?: boolean;
 }) {
-  const IconType = catalog[kind].icon;
+  const t = useTranslations();
+  const title = suppliedTitle ?? catalog(t)[kind].title;
+  const IconType = widgetIcons[kind];
   const titled = useRef<HTMLHeadingElement>(null);
   const [failure, setFailure] = useState<"none" | "current" | "recovered">(
     "none",
@@ -218,7 +230,11 @@ export function WidgetCard({
         <button
           className={css.widgetTitleAction}
           type="button"
-          aria-label={kind === "pinned" ? `${title}, see all pins` : undefined}
+          aria-label={
+            kind === "pinned"
+              ? t("web.home.widgets.seeAllPins", { title })
+              : undefined
+          }
           onClick={onOpen}
         >
           {title} <Icon icon={ChevronRight} className={css.headArrow} />
@@ -254,7 +270,9 @@ export function WidgetCard({
               key={scope}
               trailingIcon={X}
               disabled={!onClear}
-              aria-label={`Clear ${spaces.find(({ id }) => id === scope)?.name ?? scope} filter`}
+              aria-label={t("web.home.widgets.clearFilter", {
+                space: `\u2068${spaces.find(({ id }) => id === scope)?.name ?? scope}\u2069`,
+              })}
               onClick={({ currentTarget: chip }) => {
                 const next =
                   chip.nextElementSibling ?? chip.previousElementSibling;
@@ -332,8 +350,20 @@ function AgentFace({
   compact?: boolean;
   asks?: boolean;
 }) {
+  const t = useTranslations();
   const name = request.who ?? request.asker;
   const harness = request.who ? undefined : request.askerHarness;
+  const speaker = (
+    <>
+      <bdi>{name}</bdi>
+      {harness && (
+        <>
+          {" "}
+          <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+        </>
+      )}
+    </>
+  );
   return (
     <span className={css.agent} data-compact={compact || undefined}>
       <Tile
@@ -342,12 +372,25 @@ function AgentFace({
         letter={Array.from(name)[0] ?? ""}
       />
       <span>
-        <bdi>{name}</bdi>{" "}
-        {harness && <HarnessLogo harness={harness} presentation="nested" />}
-        {asks && " asks"}
+        {asks
+          ? t.rich("web.home.widgets.asks", { actor: () => speaker })
+          : speaker}
       </span>
     </span>
   );
+}
+
+export function requestKindText(t: Translate, kind: Request["kind"]): string {
+  switch (kind) {
+    case "Question":
+      return t("web.home.widgets.kindQuestion");
+    case "Approval":
+      return t("web.home.widgets.kindApproval");
+    case "Review":
+      return t("web.home.widgets.kindReview");
+    case "Goal decision":
+      return t("web.home.widgets.kindGoalDecision");
+  }
 }
 
 export function RequestLine({
@@ -363,6 +406,7 @@ export function RequestLine({
   lead?: boolean;
   receipt?: DecisionReceipt;
 }) {
+  const t = useTranslations();
   const words = (
     <>
       <span className={css.requestWords}>
@@ -375,7 +419,7 @@ export function RequestLine({
               asks={request.kind === "Question"}
             />
           ) : null}
-          {!lead && <span>{request.kind}</span>}
+          {!lead && <span>{requestKindText(t, request.kind)}</span>}
         </span>
         <strong>{request.question}</strong>
         {request.amount && (
@@ -489,11 +533,13 @@ export function WaitingContents({
   readOnly?: boolean;
   quiet?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   if (!requests.length)
     return (
       <div className={css.asleep}>
         <Spot name="empty" />
-        <span>Nothing is waiting on you</span>
+        <span>{t("web.home.widgets.nothingWaiting")}</span>
         {statusReceipt && (
           <div data-home-status="">
             <Receipt receipt={statusReceipt} />
@@ -507,10 +553,15 @@ export function WaitingContents({
       {!hideTotal && (
         <p
           className={css.waitNumber}
-          aria-label={`${String(requests.length)} waiting on you`}
+          aria-label={t("web.home.widgets.waitingCountLabel", {
+            number: requests.length,
+            count: format.number(requests.length),
+          })}
         >
-          <strong>{requests.length}</strong>
-          <span>{requests.length === 1 ? "request" : "requests"}</span>
+          <strong>{format.number(requests.length)}</strong>
+          <span>
+            {t("web.home.widgets.waitingRequests", { count: requests.length })}
+          </span>
         </p>
       )}
       {first && !preview && (
@@ -556,7 +607,9 @@ export function WaitingContents({
                           onOpenRequest(first);
                         }}
                       >
-                        {first.options ? "Answer" : "Review"}
+                        {first.options
+                          ? t("web.home.widgets.answer")
+                          : t("web.home.widgets.review")}
                       </Button>
                     )
                   )}
@@ -579,9 +632,17 @@ export function WaitingContents({
             onClick={(event) => {
               followRouteLink(event, inboxHref, onNavigate);
             }}
-            aria-label={`${String(more)} more in the Inbox`}
+            aria-label={t("web.home.widgets.moreInInboxLabel", {
+              number: more,
+              count: format.number(more),
+            })}
           >
-            <span dir="auto">{more} more</span>
+            <span dir="auto">
+              {t("web.home.widgets.more", {
+                number: more,
+                count: format.number(more),
+              })}
+            </span>
             <Icon icon={ChevronRight} />
           </a>
         </footer>
@@ -603,6 +664,7 @@ export function QuestionContext({
   href?: string;
   onNavigate?: (href: string) => void;
 }) {
+  const t = useTranslations();
   const target = shownTarget(request.target);
   return (
     <div className={css.questionContext}>
@@ -622,7 +684,12 @@ export function QuestionContext({
       </RequestLink>
       {request.meanwhile && (
         <p>
-          Meanwhile, <bdi>{request.asker}</bdi>: <bdi>{request.meanwhile}</bdi>
+          {t.rich("web.home.widgets.meanwhile", {
+            asker: request.asker,
+            text: request.meanwhile,
+            askerMark: (chunks) => <bdi>{chunks}</bdi>,
+            textMark: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
       )}
     </div>

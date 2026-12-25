@@ -6,7 +6,11 @@ import type { ReactNode } from "react";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
-import { HarnessLogo, resolveHarness } from "../../agents/harness-logo";
+import {
+  HarnessLogo,
+  harnessNamedBy,
+  resolveHarness,
+} from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
 
@@ -94,11 +98,30 @@ export function Face({
   );
 }
 
+export function AgentName({
+  name,
+  harness,
+  children,
+}: {
+  name: string;
+  harness?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <span className={css.agentName}>
+      <bdi>{children ?? name}</bdi>
+      {harness && (
+        <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+      )}
+    </span>
+  );
+}
+
 export function Agent({
   name,
   label = false,
   small = false,
-  prefix,
+  labelContent,
   suffix,
   harness,
   tint,
@@ -106,13 +129,16 @@ export function Agent({
   name: string;
   label?: boolean;
   small?: boolean;
-  prefix?: ReactNode;
+  labelContent?: ReactNode;
   suffix?: ReactNode;
   harness?: string;
   tint?: 1 | 2 | 3;
 }) {
   const tone = tint === 2 ? "tint-2" : tint === 3 ? "tint-3" : "tint-1";
-  const tool = !small && harness ? resolveHarness(harness).name : undefined;
+  const tool =
+    !small && harness && !harnessNamedBy(name, harness)
+      ? resolveHarness(harness).name
+      : undefined;
   return (
     <span className={css.identity}>
       <span
@@ -131,24 +157,21 @@ export function Agent({
           <HarnessLogo
             className={css.tileHarness}
             harness={harness}
+            namedBy={name}
             presentation="nested"
           />
         )}
       </span>
       {label && (
         <span className={css.agentLabel}>
-          {prefix && <>{prefix} </>}
-          {small ? (
-            <span className={css.agentName}>
-              {name}
-              {harness && (
-                <HarnessLogo harness={harness} presentation="nested" />
-              )}
-            </span>
+          {labelContent !== undefined ? (
+            labelContent
           ) : (
-            name
+            <>
+              {small ? <AgentName name={name} harness={harness} /> : name}
+              {suffix && <> {suffix}</>}
+            </>
           )}
-          {suffix && <> {suffix}</>}
         </span>
       )}
     </span>

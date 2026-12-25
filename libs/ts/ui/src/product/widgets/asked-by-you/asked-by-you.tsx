@@ -3,6 +3,8 @@
 import { useTranslations } from "#translator";
 import { Send } from "lucide-react";
 import { useState } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import {
   BarList,
   barListTable,
@@ -27,7 +29,6 @@ import type { ActorIdentity } from "../../shared/actor-mark";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./asked-by-you.module.css";
 
-const title = "Asked by you";
 const verbs = {
   Question: "answer",
   "Blocked goal": "answer",
@@ -39,23 +40,43 @@ const verbs = {
   Achievement: "decide",
   Ownership: "decide",
 } as const;
-const orders = [
-  { value: "oldest-first", label: "Oldest first" },
-  { value: "person", label: "By person" },
-] as const;
-const nameOrder = new Intl.Collator("en-US");
-const number = new Intl.NumberFormat("en-US");
-const countWords = [
-  "no",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-];
+const orderValues = ["oldest-first", "person"] as const;
+
+function verbLabel(t: Translate, verb: Verb) {
+  switch (verb) {
+    case "answer":
+      return t("ui.widgets.askedByYou.toAnswer");
+    case "approve":
+      return t("ui.widgets.askedByYou.toApprove");
+    case "review":
+      return t("ui.widgets.askedByYou.toReview");
+    case "decide":
+      return t("ui.widgets.askedByYou.toDecide");
+  }
+}
+
+function requestKindLabel(t: Translate, kind: AskedByYouRecord["kind"]) {
+  switch (kind) {
+    case "Question":
+      return t("ui.widgets.askedByYou.kindQuestion");
+    case "Blocked goal":
+      return t("ui.widgets.askedByYou.kindBlockedGoal");
+    case "Approval":
+      return t("ui.widgets.askedByYou.kindApproval");
+    case "Review":
+      return t("ui.widgets.askedByYou.kindReview");
+    case "Result":
+      return t("ui.widgets.askedByYou.kindResult");
+    case "Proposal":
+      return t("ui.widgets.askedByYou.kindProposal");
+    case "Goal decision":
+      return t("ui.widgets.askedByYou.kindGoalDecision");
+    case "Achievement":
+      return t("ui.widgets.askedByYou.kindAchievement");
+    case "Ownership":
+      return t("ui.widgets.askedByYou.kindOwnership");
+  }
+}
 
 type Person = Extract<ActorIdentity, { kind: "person" }> & { id: string };
 type Agent = Extract<ActorIdentity, { kind: "agent" }> & {
@@ -67,7 +88,7 @@ type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
-export type AskedByYouOrder = (typeof orders)[number]["value"];
+export type AskedByYouOrder = (typeof orderValues)[number];
 
 export type AskedByYouRecord = {
   id: string;
@@ -118,7 +139,7 @@ function initial(name: string) {
   return Array.from(name.trim())[0] ?? "";
 }
 
-function summarize(records: readonly AskedByYouRecord[]) {
+function summarize(records: readonly AskedByYouRecord[], format: Formats) {
   const counts = verbCounts();
   const groups = new Map<string, Recipient>();
   let oldest: AskedByYouRecord | undefined;
@@ -145,13 +166,13 @@ function summarize(records: readonly AskedByYouRecord[]) {
   }
 
   const people = [...groups.values()].sort(({ person: a }, { person: b }) =>
-    comparePeople(a, b),
+    comparePeople(a, b, format),
   );
   return { counts, people, oldest };
 }
 
-function comparePeople(a: Person, b: Person) {
-  return nameOrder.compare(a.name, b.name) || nameOrder.compare(a.id, b.id);
+function comparePeople(a: Person, b: Person, format: Formats) {
+  return format.compare(a.name, b.name) || format.compare(a.id, b.id);
 }
 
 function PersonFace({ person }: { person: Person }) {
@@ -168,17 +189,19 @@ function PersonFace({ person }: { person: Person }) {
 }
 
 function RecipientCounts({ people }: { people: readonly Recipient[] }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <ul
       className={styles.faces}
       role="list"
-      aria-label="Open requests by recipient"
+      aria-label={t("ui.widgets.askedByYou.byRecipientLabel")}
     >
       {people.map(({ person, total }) => (
         <li key={person.id}>
           <PersonFace person={person} />
           <b title={person.name}>{firstName(person.name)}</b>
-          <span>{number.format(total)}</span>
+          <span>{format.number(total)}</span>
         </li>
       ))}
     </ul>
@@ -186,6 +209,7 @@ function RecipientCounts({ people }: { people: readonly Recipient[] }) {
 }
 
 function RequestRow({ record }: { record: AskedByYouRecord }) {
+  const t = useTranslations();
   const { asker, recipient, kind, space, target, question, age } = record;
 
   return (
@@ -203,23 +227,31 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
       <div className={styles.rowBody}>
         <p className={styles.meta}>
           <span>
-            <b>{asker.kind === "person" ? "You" : asker.name}</b>
-            {asker.kind === "agent" && (
-              <>
-                {asker.harness && (
-                  <>
-                    {" "}
-                    <HarnessLogo
-                      harness={asker.harness}
-                      presentation="nested"
-                    />
-                  </>
-                )}
-                {" for you"}
-              </>
+            {asker.kind === "person" ? (
+              <b>{t("ui.widgets.askedByYou.you")}</b>
+            ) : (
+              t.rich("ui.widgets.askedByYou.agentForYou", {
+                name: asker.name,
+                b: (chunks) => (
+                  <b>
+                    <bdi>{chunks}</bdi>
+                  </b>
+                ),
+                logo: () =>
+                  asker.harness ? (
+                    <>
+                      {" "}
+                      <HarnessLogo
+                        harness={asker.harness}
+                        namedBy={asker.name}
+                        presentation="nested"
+                      />
+                    </>
+                  ) : null,
+              })
             )}
           </span>
-          <span>{kind}</span>
+          <span>{requestKindLabel(t, kind)}</span>
           {target && (
             <span>
               {target.key && (
@@ -252,32 +284,36 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
 
 function ByPersonFigure({ people }: { people: readonly Recipient[] }) {
   const t = useTranslations();
-  const name = "Asked by you, by person";
+  const name = t("ui.widgets.askedByYou.byPersonFigureName");
   const rows: BarListRow[] = people.map(
     ({ person, counts, oldest, total }) => ({
       id: person.id,
       label: person.name,
-      sublabel: `· oldest ${oldest.age}`,
+      sublabel: t("ui.widgets.askedByYou.oldestSublabel", { age: oldest.age }),
       value: total,
-      segments: Object.entries(counts)
+      segments: (Object.entries(counts) as [Verb, number][])
         .filter(([, value]) => value > 0)
-        .map(([id, value]) => ({ id, label: `to ${id}`, value })),
+        .map(([id, value]) => ({ id, label: verbLabel(t, id), value })),
     }),
   );
   const table = barListTable(t, rows, {
     caption: name,
-    rowColumn: "Person",
-    valueColumn: "Requests",
+    rowColumn: t("ui.widgets.askedByYou.personColumn"),
+    valueColumn: t("ui.widgets.askedByYou.requestsColumn"),
   });
-  const peopleCount = countWords[people.length] ?? number.format(people.length);
 
   return (
     <Figure
       name={name}
-      takeaway={`Waiting on ${peopleCount} ${people.length === 1 ? "person" : "people"}, in name order.`}
+      takeaway={t("ui.widgets.askedByYou.waitingOnPeople", {
+        count: people.length,
+      })}
       table={table}
     >
-      <BarList name="Asked by you by person" rows={rows} />
+      <BarList
+        name={t("ui.widgets.askedByYou.byPersonChartName")}
+        rows={rows}
+      />
     </Figure>
   );
 }
@@ -296,6 +332,16 @@ export function AskedByYou({
   cardClassName,
   ...frameProps
 }: AskedByYouProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const title = t("ui.widgets.askedByYou.title");
+  const orders = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.askedByYou.orderOldestFirst"),
+    },
+    { value: orderValues[1], label: t("ui.widgets.askedByYou.orderPerson") },
+  ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = frameOrder?.value ?? order ?? localOrder;
@@ -306,7 +352,7 @@ export function AskedByYou({
       (asker.kind === "agent" ? asker.sponsorId : asker.id) === reader.id &&
       (!scopeIds?.length || scopeIds.includes(space.id)),
   );
-  const { counts, people, oldest } = summarize(scoped);
+  const { counts, people, oldest } = summarize(scoped, format);
   const total = scoped.length;
   const phone = size === "phone";
   const showRows = size === "M" || size === "L";
@@ -314,24 +360,28 @@ export function AskedByYou({
     ? [
         {
           id: "waiting",
-          label: "waiting on others",
+          label: t("ui.widgets.askedByYou.waitingOnOthersStrip"),
           count: total,
           segment: false,
         },
       ]
-    : Object.entries(counts).map(([id, count]) => ({
+    : (Object.entries(counts) as [Verb, number][]).map(([id, count]) => ({
         id,
-        label: `to ${id}`,
+        label: verbLabel(t, id),
         count,
       }));
-  if (oldest) items.push({ id: "oldest", label: `oldest ${oldest.age}` });
+  if (oldest)
+    items.push({
+      id: "oldest",
+      label: t("ui.widgets.askedByYou.oldestLabel", { age: oldest.age }),
+    });
 
   const rows = showRows
     ? scoped
         .sort((a, b) => {
           const personOrder =
             activeOrder === "person"
-              ? comparePeople(a.recipient, b.recipient)
+              ? comparePeople(a.recipient, b.recipient, format)
               : 0;
           return personOrder || b.ageMinutes - a.ageMinutes;
         })
@@ -340,7 +390,7 @@ export function AskedByYou({
 
   const empty = {
     kind: "empty",
-    message: "Nothing you asked is waiting",
+    message: t("ui.widgets.askedByYou.empty"),
   } as const;
   const frameState =
     state?.kind === "empty"
@@ -356,7 +406,7 @@ export function AskedByYou({
         <div className={styles.summary}>
           {!phone && (
             <p className={styles.lead} dir="auto">
-              {number.format(total)} {total === 1 ? "waits" : "wait"} on others.
+              {t("ui.widgets.askedByYou.leadWaiting", { count: total })}
             </p>
           )}
           <CountStrip
@@ -368,7 +418,11 @@ export function AskedByYou({
           {!phone && <RecipientCounts people={people} />}
         </div>
         {showRows && (
-          <ul className={styles.rows} aria-label="Open requests" role="list">
+          <ul
+            className={styles.rows}
+            aria-label={t("ui.widgets.askedByYou.openRequestsLabel")}
+            role="list"
+          >
             {rows.map((record) => (
               <RequestRow key={record.id} record={record} />
             ))}
@@ -404,7 +458,7 @@ export function AskedByYou({
       }}
       seeAll={
         seeAll && total > 0
-          ? { ...seeAll, label: "See all you asked" }
+          ? { ...seeAll, label: t("ui.widgets.askedByYou.seeAll") }
           : undefined
       }
     >

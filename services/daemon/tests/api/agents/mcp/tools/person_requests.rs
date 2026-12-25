@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    create_space, join_agent_in_space, knowledge_key, list_page, login, mcp_path, namespace_path,
+    create_space, join_agent_in_space, knowledge_key, list_page, login, namespace_path,
     namespace_space_path, request, request_body, request_key, task_key, with_millis,
 };
 use crate::knowledge::helpers::{
@@ -201,7 +201,10 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
     .await;
     assert_eq!(working["state"], "working");
     assert_eq!(working["holder"], waiting["holder"]);
-    assert_eq!(working["waiting_requests"], json!([]));
+    let open = working["waiting_requests"].as_array().unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], ordinary["id"]);
+    assert_eq!(open[0]["blocking"], false);
     for (name, mut bad, field, value) in [
         (
             "ask_question",
@@ -654,7 +657,11 @@ fn escaped_person_request(task: &Value) -> String {
 async fn raw(server: &Server, agent: &Value, method: &str, body: String) -> Response {
     let mut request = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .header("accept", ACCEPT_TYPES)

@@ -8,6 +8,8 @@ import {
   type SubmitEvent,
 } from "react";
 
+import { SignOutGuard } from "../../shell/sign-out-guard";
+import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import { AuthenticatorSetupView } from "../../views/account/accounts/sign-in-and-security/security-dialogs";
 import {
   SaveBackupCodesView,
@@ -24,6 +26,9 @@ import {
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
 type Props = {
+  webBase: string;
+  userId: string;
+  returnPath: string;
   action: (
     previous: SecondStepResult | null,
     form: FormData,
@@ -47,6 +52,9 @@ function subscribePhone(notify: () => void) {
 }
 
 export function SecondStepClient({
+  webBase,
+  userId,
+  returnPath,
   action,
   method,
   methodHref,
@@ -67,6 +75,10 @@ export function SecondStepClient({
   const [sent, setSent] = useState("");
   const value = result?.ok ? result.value : undefined;
   const codes = value?.kind === "backup_codes" ? value.codes : undefined;
+  const signOut = useSignOutRedirect(webBase, {
+    returnPath,
+    reader: codes ? userId : undefined,
+  });
   const setup = value?.kind === "set_up" ? value : result?.setup;
   const invalid =
     result?.ok === false && result.code === "validation.failed"
@@ -180,11 +192,13 @@ export function SecondStepClient({
   }
 
   return (
-    <div ref={root}>
-      <DocumentContinuation
-        href={value?.kind === "document" ? value.href : undefined}
-      />
-      {view()}
-    </div>
+    <SignOutGuard state={signOut}>
+      <div ref={root}>
+        <DocumentContinuation
+          href={value?.kind === "document" ? value.href : undefined}
+        />
+        {view()}
+      </div>
+    </SignOutGuard>
   );
 }

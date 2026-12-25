@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -36,7 +39,11 @@ import type {
   KnowledgeReviewData,
   readWayToChange,
 } from "../../server/knowledge-review";
-import { newIdempotencyKey, thrownWrite } from "../../shell/action-result";
+import {
+  newIdempotencyKey,
+  refusalText,
+  thrownWrite,
+} from "../../shell/action-result";
 import { leaveBackStep, useBackStep } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
 import { copyText } from "../../shell/copy-text";
@@ -85,11 +92,12 @@ import {
 } from "../../views/spaces/knowledge/library/model";
 import { FocusedReview } from "../../views/spaces/knowledge/review/focused-review";
 import { previewLibrary } from "../../views/spaces/knowledge/review/review-preview";
-import type {
-  Decision,
-  Decisions,
-  ReviewContext,
-  ReviewProposal,
+import {
+  knowledgeRootName,
+  type Decision,
+  type Decisions,
+  type ReviewContext,
+  type ReviewProposal,
 } from "../../views/spaces/knowledge/review/review-model";
 import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
 import {
@@ -143,6 +151,7 @@ export interface KnowledgeClientProps {
 
 type EditorSession = {
   creating: boolean;
+  namesFolder?: boolean;
   recordId: string;
   recordKey?: string;
   version: number;
@@ -190,34 +199,40 @@ function takeMatchingPendingReceipt(
     : undefined;
 }
 
-function folderLabel(root: Folder, path: readonly string[]): string {
-  return folderPathLabel(root, path);
+function folderLabel(
+  root: Folder,
+  path: readonly string[],
+  rootName: string,
+): string {
+  return folderPathLabel(root, path, rootName);
 }
 
 function resolveFolderSegments(
+  t: Translate,
   draft: Pick<Draft, "folder" | "folderPath">,
 ): { ok: true; segments: string[] } | { ok: false; error: string } {
   if (draft.folderPath !== undefined) {
     return { ok: true, segments: [...draft.folderPath] };
   }
-  const segments = customFolderPathSegments(draft.folder);
+  const segments = customFolderPathSegments(draft.folder, knowledgeRootName(t));
   if (!segments) {
     return {
       ok: false,
-      error: "Enter a folder name. A folder can’t be named “.” or “..”.",
+      error: t("web.library.editor.invalidFolderName"),
     };
   }
   return { ok: true, segments };
 }
 
 function buildEntryPath(
+  t: Translate,
   draft: Pick<Draft, "folder" | "folderPath" | "name">,
 ): { ok: true; path: string } | { ok: false; error: string } {
-  const folder = resolveFolderSegments(draft);
+  const folder = resolveFolderSegments(t, draft);
   if (!folder.ok) return folder;
   const leaf = slugifyKnowledgeSegment(draft.name);
   if (!leaf || leaf === "." || leaf === "..") {
-    return { ok: false, error: "Enter a title using letters or numbers." };
+    return { ok: false, error: t("web.library.client.invalidTitle") };
   }
   return {
     ok: true,
@@ -295,6 +310,9 @@ function KnowledgeWorkspace({
   needsTool,
   hostBanner,
 }: WorkspaceProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const rootName = knowledgeRootName(t);
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone();
@@ -337,18 +355,18 @@ function KnowledgeWorkspace({
     [allEntries],
   );
   const folderOptions = useMemo(
-    () => knowledgeFolderOptions(resolved.root),
-    [resolved.root],
+    () => knowledgeFolderOptions(resolved.root, format.compare),
+    [resolved.root, format.compare],
   );
   const folderByEntryId = useMemo(
     () =>
       new Map(
         allEntries.map((item) => [
           item.id,
-          folderLabel(resolved.root, item.canonicalPath ?? []),
+          folderLabel(resolved.root, item.canonicalPath ?? [], rootName),
         ]),
       ),
-    [allEntries, resolved.root],
+    [allEntries, resolved.root, rootName],
   );
   const entryUrlById = useMemo(
     () =>
@@ -472,7 +490,7 @@ function KnowledgeWorkspace({
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
   const canEditHere = canWrite && !olderVersion && !gone;
-  const impact = ruleImpact(0, 0, "", "");
+  const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
     resolved.mode === "landing" &&
     resolved.root.entries.length === 0 &&
@@ -487,10 +505,10 @@ function KnowledgeWorkspace({
       )
     : undefined;
 
-  function openCreateEditor() {
+  function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
-      folder: folderLabel(resolved.root, resolved.path),
+      folder: folderLabel(resolved.root, resolved.path, rootName),
       folderPath: [...resolved.path],
       name: "",
       summary: "",
@@ -501,6 +519,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setEditor({
       creating: true,
+      namesFolder,
       recordId: "new",
       version: 1,
       base,
@@ -520,7 +539,7 @@ function KnowledgeWorkspace({
       path: [...resolved.path, resolved.entry.slug ?? resolved.entry.id].join(
         "/",
       ),
-      folder: folderLabel(resolved.root, resolved.path),
+      folder: folderLabel(resolved.root, resolved.path, rootName),
       folderPath: [...resolved.path],
       name: resolved.entry.name,
       summary: resolved.entry.summary,
@@ -574,7 +593,9 @@ function KnowledgeWorkspace({
       : undefined;
   const changeLink = changeHref
     ? {
-        label: wayToChange?.approves ? "Review" : "See your change",
+        label: wayToChange?.approves
+          ? t("web.library.client.review")
+          : t("web.library.client.seeYourChange"),
         href: changeHref,
         open: () => {
           leaveEditorFor(() => {
@@ -629,7 +650,7 @@ function KnowledgeWorkspace({
 
   function handleAction(action: string) {
     if (action === "/new-entry" || action === "/new-folder") {
-      openCreateEditor();
+      openCreateEditor(action === "/new-folder");
       return;
     }
     if (action === "/edit") {
@@ -665,7 +686,7 @@ function KnowledgeWorkspace({
       void copyText(href).then(
         () => {
           setManualCopy(undefined);
-          setCopiedMessage("Link copied");
+          setCopiedMessage(t("web.library.client.linkCopied"));
         },
         () => {
           setManualCopy(href);
@@ -710,7 +731,7 @@ function KnowledgeWorkspace({
     editor?.base ??
     (currentEntry
       ? {
-          folder: folderLabel(resolved.root, resolved.path),
+          folder: folderLabel(resolved.root, resolved.path, rootName),
           name: currentEntry.name,
           summary: currentEntry.summary,
           body: currentEntry.body,
@@ -720,17 +741,12 @@ function KnowledgeWorkspace({
   const confirmationDraft: Draft | undefined =
     editor?.draft ?? historySelection?.draft ?? confirmationBaseDraft;
 
-  function focusConfirmTrigger(label: string) {
+  function focusConfirmTrigger(kind: "publish" | "restore") {
     if (!inlineConfirmation) return;
     requestAnimationFrame(() => {
-      Array.from(
-        document.querySelectorAll<HTMLButtonElement>(
-          "[data-knowledge-view] button",
-        ),
-      )
-        .find(
-          (button) =>
-            button.textContent.trim().startsWith(label) && !button.disabled,
+      document
+        .querySelector<HTMLButtonElement>(
+          `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
         )
         ?.focus({ preventScroll: true });
     });
@@ -744,7 +760,7 @@ function KnowledgeWorkspace({
       summary: latest.summary,
       body: latest.body,
       rule: latest.rule,
-      folder: folderLabel(resolved.root, folderPath),
+      folder: folderLabel(resolved.root, folderPath, rootName),
       folderPath,
     };
   }
@@ -773,7 +789,7 @@ function KnowledgeWorkspace({
   ) {
     showReceipt(currentUrlPath, {
       tone: removed.length > 0 ? "warning" : "success",
-      title: "Sent for approval. Readers still see the current version.",
+      title: t("web.library.client.sentForApproval"),
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
@@ -786,16 +802,22 @@ function KnowledgeWorkspace({
   }
 
   function finishWriteFailure(
-    result: { ok: false; code: string; detail?: string },
+    result: {
+      ok: false;
+      code: string;
+      detail?: string;
+      messageKey?: Parameters<Translate>[0];
+    },
     fallback: string,
     refreshOnRefusal = false,
   ): GoalDecisionResult {
+    const message = refusalText(t, result);
     if (result.code !== "unavailable") {
       attemptRef.current = undefined;
       if (refreshOnRefusal) router.refresh();
-      return { kind: "refused", message: result.detail ?? fallback };
+      return { kind: "refused", message: message ?? fallback };
     }
-    return { kind: "unknown", message: result.detail };
+    return { kind: "unknown", message };
   }
 
   const entryRouteHref = (path?: string) =>
@@ -847,7 +869,11 @@ function KnowledgeWorkspace({
           1
         }
         dialog={dialog}
-        name={editor?.draft.name || confirmationBaseDraft.name || "Entry"}
+        name={
+          editor?.draft.name ||
+          confirmationBaseDraft.name ||
+          t("web.library.client.entryFallback")
+        }
         base={confirmationBaseDraft}
         draft={confirmationDraft}
         version={historySelection}
@@ -857,10 +883,8 @@ function KnowledgeWorkspace({
         onClose={() => {
           setDialog(undefined);
           setPendingLocation(undefined);
-          if (dialog === "publish")
-            focusConfirmTrigger(contributor ? "Ask for approval" : "Publish");
-          if (dialog === "restore")
-            focusConfirmTrigger(contributor ? "Propose restore" : "Restore");
+          if (dialog === "publish") focusConfirmTrigger("publish");
+          if (dialog === "restore") focusConfirmTrigger("restore");
         }}
         onConfirm={async () => {
           if (dialog === "discard") {
@@ -892,21 +916,25 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                "Lorebay couldn’t remove this entry.",
+                t("web.library.client.removeFailed", { brand: t("brand") }),
                 true,
               );
             }
             attemptRef.current = undefined;
             setDialog(undefined);
             if (result.value.kind === "proposed") {
-              applyProposedReceipt(result.value, entryHref, "Back to entry");
+              applyProposedReceipt(
+                result.value,
+                entryHref,
+                t("web.library.client.backToEntry"),
+              );
               return undefined;
             }
             if ("path" in result.value && entryHref) {
               const title =
                 result.value.removed.length > 0
                   ? result.value.removed.join(" ")
-                  : "Entry removed";
+                  : t("web.library.client.entryRemoved");
               showReceipt(entryHref, {
                 tone: result.value.removed.length > 0 ? "warning" : "success",
                 title,
@@ -935,21 +963,25 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                "Lorebay couldn’t restore this version.",
+                t("web.library.client.restoreFailed", { brand: t("brand") }),
                 true,
               );
             }
             attemptRef.current = undefined;
             setDialog(undefined);
             if (result.value.kind === "proposed") {
-              applyProposedReceipt(result.value, entryHref, "Back to entry");
+              applyProposedReceipt(
+                result.value,
+                entryHref,
+                t("web.library.client.backToEntry"),
+              );
               return undefined;
             }
             if ("path" in result.value) {
               navigateToEntryTarget(
                 result.value.path,
                 result.value.removed,
-                `Restored from v${String(from)}`,
+                t("web.library.client.restoredFrom", { version: from }),
               );
             }
             return undefined;
@@ -992,7 +1024,7 @@ function KnowledgeWorkspace({
 
           let writePath = "";
           if (submitted.creating) {
-            const built = buildEntryPath(submitted.draft);
+            const built = buildEntryPath(t, submitted.draft);
             if (!built.ok) {
               return { kind: "refused", message: built.error };
             }
@@ -1001,7 +1033,7 @@ function KnowledgeWorkspace({
 
           let moveTo = "";
           if (folderChanged) {
-            const folder = resolveFolderSegments(submitted.draft);
+            const folder = resolveFolderSegments(t, submitted.draft);
             if (!folder.ok) return { kind: "refused", message: folder.error };
             const leaf =
               (submitted.base.path ?? submitted.recordId).split("/").at(-1) ??
@@ -1020,8 +1052,7 @@ function KnowledgeWorkspace({
           ) {
             return {
               kind: "refused",
-              message:
-                "Change the folder, title, summary, or body before saving.",
+              message: t("web.library.client.noChanges"),
             };
           }
 
@@ -1077,7 +1108,7 @@ function KnowledgeWorkspace({
             }
             return finishWriteFailure(
               result,
-              "Lorebay couldn’t save this change.",
+              t("web.library.client.saveFailed", { brand: t("brand") }),
             );
           }
 
@@ -1089,7 +1120,11 @@ function KnowledgeWorkspace({
               router.refresh();
               return undefined;
             }
-            const { path, version, error } = result.value;
+            const { path, version, error, errorKey } = result.value;
+            const errorText = refusalText(t, {
+              detail: error,
+              messageKey: errorKey,
+            });
             setEditor({
               ...current,
               version,
@@ -1103,12 +1138,12 @@ function KnowledgeWorkspace({
             setDialog(undefined);
             setConflict(result.value.conflict);
             setReceipt(
-              error
+              errorText
                 ? {
                     id: ++receiptSeq,
                     targetPath: receiptPathKey(currentUrlPath),
                     tone: "warning",
-                    title: error,
+                    title: errorText,
                     refusal: true,
                   }
                 : undefined,
@@ -1144,7 +1179,9 @@ function KnowledgeWorkspace({
               submitted.creating
                 ? folderHref
                 : entryRouteHref(submitted.base.path),
-              submitted.creating ? "Back to folder" : "Back to entry",
+              submitted.creating
+                ? t("web.library.client.backToFolder")
+                : t("web.library.client.backToEntry"),
             );
             return undefined;
           }
@@ -1172,7 +1209,7 @@ function KnowledgeWorkspace({
                 title:
                   saved.removed.length > 0
                     ? saved.removed.join(" ")
-                    : "Saved earlier version. Your newer edits stay in the editor.",
+                    : t("web.library.client.savedEarlier"),
               });
             } else {
               pendingReceipt = undefined;
@@ -1204,18 +1241,22 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner =
-    filled(hostBanner) ||
-    Boolean(
-      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-    );
+  const hasPageNotice = Boolean(
+    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+  );
+  const hasBanner = filled(hostBanner) || hasPageNotice;
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
-          Version {olderVersion.viewing}. Version {olderVersion.latest} is in
-          force.{" "}
+          {t("web.library.client.viewingVersion", {
+            version: olderVersion.viewing,
+          })}{" "}
+          {olderVersion.removal ??
+            t("web.library.client.versionInForce", {
+              version: olderVersion.latest,
+            })}{" "}
           <UiLink
             variant="prose"
             render={<Link href={entryHref} />}
@@ -1223,7 +1264,7 @@ function KnowledgeWorkspace({
               followRouteLink(event, entryHref, navigate);
             }}
           >
-            View current version
+            {t("web.library.client.viewCurrentVersion")}
           </UiLink>
         </Notice>
       )}
@@ -1262,7 +1303,7 @@ function KnowledgeWorkspace({
                   }
                 }}
               >
-                See your change
+                {t("web.library.client.seeYourChange")}
               </UiLink>
             </>
           )}
@@ -1273,7 +1314,12 @@ function KnowledgeWorkspace({
           {copiedMessage}
         </Notice>
       )}
-      {manualCopy && <ManualCopy value={manualCopy} label="Knowledge link" />}
+      {manualCopy && (
+        <ManualCopy
+          value={manualCopy}
+          label={t("web.library.client.linkLabel")}
+        />
+      )}
     </>
   ) : undefined;
 
@@ -1314,13 +1360,13 @@ function KnowledgeWorkspace({
           space: scene.spaceSlug,
         }),
       },
-      folderName: folderLabel(resolved.root, [proposal.folder]),
+      folderName: folderLabel(resolved.root, [proposal.folder], rootName),
       reviewer: { kind: "person", ...viewer },
       entries: availableEntries,
       baseHref: knowledgeBase,
       webBase,
       navigation: scene.navigation,
-      folders: knowledgeFolderOptions(resolved.root),
+      folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
         previewLibrary(resolved.root, changing, decisions, settledBodies),
@@ -1372,14 +1418,20 @@ function KnowledgeWorkspace({
         }
         return finishWriteFailure(
           outcome,
-          "Lorebay couldn’t record this decision.",
+          t("web.library.client.decisionFailed", { brand: t("brand") }),
           true,
         );
       }
       attemptRef.current = undefined;
       if (outcome.value.kind === "waiting") {
         router.refresh();
-        return { kind: "pending", message: outcome.value.detail };
+        return {
+          kind: "pending",
+          message: refusalText(t, {
+            detail: outcome.value.detail,
+            messageKey: outcome.value.messageKey,
+          }),
+        };
       }
       // The refreshed list carries no bodies; keep the ones loaded before the decision so the settled preview still shows them.
       setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
@@ -1412,7 +1464,7 @@ function KnowledgeWorkspace({
     if (!result.ok) {
       return finishWriteFailure(
         result,
-        "Lorebay couldn’t take this change back.",
+        t("web.library.client.takeBackFailed", { brand: t("brand") }),
         true,
       );
     }
@@ -1499,7 +1551,15 @@ function KnowledgeWorkspace({
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
           .then(setFocusOutcome, (error: unknown) => {
-            setFocusOutcome(thrownWrite(error));
+            const answer = thrownWrite(error);
+            setFocusOutcome(
+              answer.kind === "refused"
+                ? {
+                    kind: "refused",
+                    message: refusalText(t, answer) ?? answer.message,
+                  }
+                : answer,
+            );
           })
           .finally(() => {
             decidingRef.current.delete(marker);
@@ -1566,7 +1626,7 @@ function KnowledgeWorkspace({
           currentEntry &&
           !currentEntry.removed &&
           !currentEntry.proposed
-            ? [{ id: "/remove", label: "Remove entry" }]
+            ? [{ id: "/remove", label: t("web.library.client.removeEntry") }]
             : undefined
         }
         activity={false}
@@ -1591,6 +1651,7 @@ function KnowledgeWorkspace({
         }
         spacePageLayout
         spaceBanner={spaceBanner}
+        pageNotice={hasPageNotice}
         entryEditor={
           editor ? (
             inlineConfirmation ? (
@@ -1602,6 +1663,7 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
+                namesFolder={editor.namesFolder}
                 // The phone editor covers the page's own banners.
                 spaceBanner={
                   phone ? (
@@ -1651,7 +1713,7 @@ function KnowledgeWorkspace({
                     current ? { ...current, draft } : current,
                   );
                 }}
-                folderOf={(id) => folderByEntryId.get(id) ?? "Knowledge"}
+                folderOf={(id) => folderByEntryId.get(id) ?? rootName}
                 entryHref={(id) => entryUrlById.get(id)}
                 actions={
                   editorActionsProps && (
@@ -1744,10 +1806,10 @@ function KnowledgeWorkspace({
               initialFocus="[data-review-heading]"
             >
               <header className={css.focusHeader}>
-                <DrawerTitle>Review</DrawerTitle>
+                <DrawerTitle>{t("web.library.client.review")}</DrawerTitle>
                 <IconButton
                   icon={X}
-                  label="Close"
+                  label={t("web.library.client.close")}
                   onClick={() => {
                     if (entryHref) navigate(entryHref);
                   }}

@@ -1,4 +1,4 @@
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import "server-only";
 
 import { notFound } from "next/navigation";
@@ -12,10 +12,16 @@ import {
   type KnowledgeProvenance,
   type KnowledgeVersionItem,
 } from "../api/knowledge";
+import { removedChange } from "../tables/notice-change";
 import type { ProvenanceFact } from "@lorebay/ui/byline";
 import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
+import {
+  channelArguments,
+  type ProvenanceChannel,
+} from "../views/spaces/knowledge/library/channel";
 import {
   deriveFolderName,
   folderHue,
@@ -40,7 +46,7 @@ export interface ResolvedKnowledgeEntry {
   entry: Entry;
   key: string;
   version: number | undefined;
-  olderVersion?: { viewing: number; latest: number };
+  olderVersion?: { viewing: number; latest: number; removal?: string };
 }
 
 export interface ResolvedKnowledgeHistory {
@@ -141,10 +147,11 @@ function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
 }
 
 export async function readKnowledgeTree(scope: SpaceScope): Promise<Folder> {
+  const t = await getTranslations();
   const root: Folder = {
     id: "knowledge",
     slug: "",
-    name: "Knowledge",
+    name: t("web.knowledge.name"),
     hue: "rules",
     entries: [],
     folders: [],
@@ -220,6 +227,7 @@ function cloneTree(folder: Folder): Folder {
 }
 
 export function projectEntry(
+  t: Translate,
   locale: string,
   entry: KnowledgeEntry,
   timeZone: string,
@@ -237,7 +245,7 @@ export function projectEntry(
     rule: entry.rule,
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
-    ...entryCredit(locale, entry, timeZone),
+    ...entryCredit(t, locale, entry, timeZone),
     dailyReads: [],
   };
 }
@@ -261,12 +269,29 @@ function writerFact(
   };
 }
 
-function approvalNote({ channel, mark }: KnowledgeProvenance) {
-  const how = channel && channel.charAt(0).toUpperCase() + channel.slice(1);
-  return [how, mark].filter(Boolean).join(" · ") || undefined;
+function provenanceChannel({
+  channel_code,
+  channel_values,
+  channel,
+}: KnowledgeProvenance): ProvenanceChannel | undefined {
+  if (channel_code === null) return undefined;
+  return { code: channel_code, values: channel_values, words: channel ?? "" };
+}
+
+function approvalNote(t: Translate, provenance: KnowledgeProvenance) {
+  const args = channelArguments(provenanceChannel(provenance), {
+    capitalizeCustom: true,
+  });
+  const how =
+    args.channel === "none" ? undefined : t("web.knowledge.channel.note", args);
+  const mark = provenance.mark || undefined;
+  if (how && mark)
+    return t("web.knowledge.channel.noteWithMark", { how, mark });
+  return how ?? mark;
 }
 
 function entryCredit(
+  t: Translate,
   locale: string,
   { provenance, kind }: KnowledgeEntry,
   timeZone: string,
@@ -279,7 +304,7 @@ function entryCredit(
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
-      ? { name: approved_by.name, date, note: approvalNote(provenance) }
+      ? { name: approved_by.name, date, note: approvalNote(t, provenance) }
       : undefined,
   };
 }
@@ -379,7 +404,7 @@ function mapHistoryVersion(
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
   const fetched = reads.get(item.version);
-  const { at, approved_by, written_by, channel } = item.provenance;
+  const { at, approved_by, written_by } = item.provenance;
   const applied = {
     n: item.version,
     person: actedBy(item.provenance),
@@ -401,7 +426,7 @@ function mapHistoryVersion(
           forWhom: written_by.agent ? written_by.person.name : undefined,
         }
       : undefined,
-    channel: channel ?? undefined,
+    channel: provenanceChannel(item.provenance),
     kind: isDeletion ? "removed" : approved_by ? "approved" : "written",
   };
 }
@@ -463,7 +488,7 @@ async function resolveEntryAddress(
   requestedVersion: number | undefined,
   timeZone: string,
 ): Promise<ResolvedKnowledge | undefined> {
-  const locale = await getLocale();
+  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   if (segments.length >= 2 && segments.at(-1) === "history") {
     const parentSegments = segments.slice(0, -1);
     const parentFolder = folderPathAt(tree, parentSegments);
@@ -516,7 +541,7 @@ async function resolveEntryAddress(
 
       const { root, entry } = mergeEntry(
         tree,
-        projectEntry(locale, current, timeZone),
+        projectEntry(t, locale, current, timeZone),
       );
       const path = entry.canonicalPath ?? [];
       const levels = levelsAt(root, path);
@@ -524,7 +549,7 @@ async function resolveEntryAddress(
         levels
           .slice(1)
           .map((folder) => folder.name)
-          .join(" / ") || "Knowledge";
+          .join(" / ") || t("web.knowledge.name");
       const priorRead =
         priorItem !== undefined ? reads.get(priorItem.version) : undefined;
       const chosenDeletionDraft =
@@ -575,13 +600,23 @@ async function resolveEntryAddress(
     }
     const viewing = requestedEntry.version ?? undefined;
     const latest = latestEntry.version ?? undefined;
+    const removal =
+      latestEntry.kind === "deletion" && latestEntry.provenance
+        ? removedChange(
+            t,
+            locale,
+            actedBy(latestEntry.provenance),
+            latestEntry.provenance.at,
+            timeZone,
+          ).detail
+        : undefined;
     const olderVersion =
       viewing !== undefined && latest !== undefined && viewing !== latest
-        ? { viewing, latest }
+        ? { viewing, latest, removal }
         : undefined;
     const { root, entry } = mergeEntry(
       tree,
-      projectEntry(locale, requestedEntry, timeZone),
+      projectEntry(t, locale, requestedEntry, timeZone),
     );
     return {
       mode: "entry",
@@ -598,7 +633,7 @@ async function resolveEntryAddress(
   if (current.path.toLowerCase() !== entryPath.toLowerCase()) return undefined;
   const { root, entry } = mergeEntry(
     tree,
-    projectEntry(locale, current, timeZone),
+    projectEntry(t, locale, current, timeZone),
   );
   return {
     mode: "entry",

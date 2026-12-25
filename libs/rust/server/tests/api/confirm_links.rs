@@ -281,6 +281,38 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = email_fixture(&stub).await?;
+    fixture.config.identity.emails_per_address_per_day = Some(1);
+    let server = ConfirmServer::start(fixture, Vec::new()).await;
+    let (_, alice) = server.browser("alice", REQUESTER).await;
+    let (_, other) = server.browser("other", "other@example.com").await;
+    server.browser("holder", "hasaccount@example.com").await;
+    let first = server.issue("NoAccount@example.com").await;
+    done(server.confirm(first.id).bearer_auth(&alice)).await;
+    assert_eq!(server.events.0.load(Ordering::Relaxed), 1);
+
+    // An org renews an address's live link, so only an ended one makes way for a second.
+    let by_id = Expr::col(Alias::new("id")).eq(first.id);
+    expire(&server, "setup_link", by_id).await?;
+    let second = server.issue("noaccount@example.com").await;
+    let held = server.issue("hasaccount@example.com").await;
+    tokio::join!(
+        done(server.confirm(second.id).bearer_auth(&other)),
+        done(server.confirm(held.id).bearer_auth(&alice)),
+    );
+    let scheduled = server.events.0.load(Ordering::Relaxed);
+    assert_eq!(scheduled, 2, "only the address under its limit gets one");
+
+    done(server.confirm(held.id).bearer_auth(&other)).await;
+    let scheduled = server.events.0.load(Ordering::Relaxed);
+    assert_eq!(scheduled, 2, "an account's address stops the same way");
+    server.stop().await;
+    Ok(())
+}
+
 async fn second_browser(server: &ConfirmServer) -> String {
     let response = answer(
         server
@@ -513,6 +545,20 @@ async fn expire(server: &ConfirmServer, table: &str, filter: SimpleExpr) -> Resu
     Ok(())
 }
 
+async fn team_mcp_address(server: &ConfirmServer, browser: &str) -> Result<String> {
+    let team: Value = server
+        .request(Method::GET, "/v1/namespaces/team")
+        .bearer_auth(browser)
+        .send()
+        .await?
+        .json()
+        .await?;
+    Ok(format!(
+        "http://127.0.0.1:8080/mcp/team/{}",
+        team["id"].as_str().context("missing team id")?
+    ))
+}
+
 #[tokio::test]
 async fn create_confirm_link_returns_feature_unsupported_when_no_notifier_offers_email()
 -> Result<()> {
@@ -529,10 +575,11 @@ async fn create_confirm_link_returns_feature_unsupported_when_no_notifier_offers
         let public = server.addresses.0.unwrap();
         let browser = browser_session(internal, "alice").await;
         let cli = network_cli_credentials(public, internal, "http://127.0.0.1:8080/api").await;
+        let mcp_address = team_mcp_address(&server, &browser).await?;
         let agent = oauth_agent_connection(
             (public, internal),
             &browser,
-            &json!({"mcp_address":"http://127.0.0.1:8080/mcp/team"}),
+            &json!({"mcp_address": mcp_address}),
             "Confirm example",
         )
         .await;

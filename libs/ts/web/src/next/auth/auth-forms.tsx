@@ -2,12 +2,17 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type SubmitEvent,
 } from "react";
 
+import {
+  DownloadStartedView,
+  signInNotice,
+} from "../../views/account/accounts/sign-in/sign-in-view";
 import type {
   AccountBusy,
   AccountNotice,
@@ -42,6 +47,30 @@ export function DocumentContinuation({
   ) : null;
 }
 
+export function DownloadStarted({
+  href,
+  continueHref,
+}: {
+  href: string;
+  continueHref: string;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  // The pressed button leaves with the form, so focus moves to the outcome heading.
+  useLayoutEffect(() => {
+    const heading = root.current?.querySelector("h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, []);
+
+  return (
+    <div ref={root}>
+      <DocumentContinuation href={href} showFallback={false} />
+      <DownloadStartedView downloadHref={href} continueHref={continueHref} />
+    </div>
+  );
+}
+
 /** True when `BotCheck` reports a failure or refusal for the same refused answer. */
 export function refusalOutdated(
   result: AuthState<unknown, unknown> | null,
@@ -54,12 +83,33 @@ export function refusalOutdated(
   );
 }
 
+export const utcTime = (at: string | number) =>
+  new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: "UTC" }).format(
+    new Date(at),
+  ) + " UTC";
+
+export function lockedNotice({
+  detail,
+  retryAt,
+}: {
+  detail?: string;
+  retryAt?: string;
+}): AccountNotice {
+  return retryAt
+    ? signInNotice({
+        kind: "locked",
+        retryTime: utcTime(Math.ceil(Date.parse(retryAt) / 60_000) * 60_000),
+      })
+    : { tone: "warning" as const, message: detail };
+}
+
 export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
   outdated?: unknown,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
   if (refusalOutdated(result, outdated)) return undefined;
+  if (result.code === "sign_in.locked") return lockedNotice(result);
   return {
     message:
       result.detail ??

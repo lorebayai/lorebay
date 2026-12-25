@@ -6,19 +6,20 @@ use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
+use super::decision_channel::DecisionChannel;
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::build_request_relay;
 use super::request_arrivals::NewArrival;
-use super::request_decide::{decided_channel_and_device, event_parts, format_channel};
+use super::request_decide::{decided_channel_and_device, event_parts};
 use super::request_relays::{
-    RelayAct, RelayContext, RelayTarget, refusal_words, relay_channel, relay_gate, relay_words,
+    RelayAct, RelayContext, RelayTarget, refusal_words, relay_gate, relay_words,
 };
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 use super::spaces::space_identity;
@@ -180,6 +181,8 @@ pub struct TaskVerdict {
     pub by: TaskVerdictPerson,
     pub at: i64,
     pub channel: String,
+    pub channel_code: Option<String>,
+    pub channel_values: Map<String, JsonValue>,
     pub own_party: bool,
     pub words: String,
     pub reason: Option<String>,
@@ -439,7 +442,7 @@ async fn reachability_precheck(
         .await?
         .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
         .ok_or(TaskAccessError::NotFound)?;
-    role_in_space(write.transaction(), caller, &task.space_id.to_string())
+    role_in_space(write.handle(), caller, &task.space_id.to_string())
         .await
         .map_err(TaskAccessError::from)?
         .ok_or(TaskAccessError::NotFound)?;
@@ -1058,7 +1061,7 @@ async fn persist_verdict(
             .map_err(task_relay_error)?;
     }
     let decided = (inserted.id, payload.verdict);
-    queue_verdict_arrival(write, caller, (task, result_row), decided, now_db)?;
+    queue_verdict_arrival(write, caller, (task, result_row), decided, now_db).await?;
     TaskResultRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1121,13 +1124,22 @@ fn verdict_active_model(
     })
 }
 
-fn queue_verdict_arrival(
+async fn queue_verdict_arrival(
     write: &mut Write<'_>,
     caller: &Caller,
     (task, result_row): (&space_task::Model, &space_task_result::Model),
     (verdict_id, verdict): (Uuid, TaskReviewState),
     now: DateTimeWithTimeZone,
 ) -> Result<(), TaskError> {
+    let actor = require_stored_id(caller.person_id())?;
+    queue_pursuer_verdict_arrival(
+        write,
+        caller,
+        (task, result_row),
+        (verdict_id, verdict, actor),
+        now,
+    )
+    .await?;
     let kind = match verdict {
         TaskReviewState::Accepted => "acceptance",
         // An agent that relayed a return or decline of its own result already knows of it.
@@ -1144,7 +1156,7 @@ fn queue_verdict_arrival(
         (task.space_id, result_row.agent_id),
         task.id,
         result_row.version,
-        require_stored_id(caller.person_id())?,
+        actor,
         now,
     );
     write.queue_arrival(
@@ -1155,6 +1167,47 @@ fn queue_verdict_arrival(
             ..arrival
         },
     );
+    Ok(())
+}
+
+async fn queue_pursuer_verdict_arrival(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (task, result_row): (&space_task::Model, &space_task_result::Model),
+    (verdict_id, verdict, actor): (Uuid, TaskReviewState, Uuid),
+    now: DateTimeWithTimeZone,
+) -> Result<(), TaskError> {
+    if matches!(
+        verdict,
+        TaskReviewState::Accepted | TaskReviewState::ChangesRequested
+    ) && let Some(goal_id) = task.goal_id
+        && let Some(pursuit) =
+            super::goals::current_plan_pursuer(write.transaction(), goal_id, task.id).await?
+        && pursuit.agent_id != result_row.agent_id
+        && !(verdict == TaskReviewState::ChangesRequested
+            && caller.agent_id() == Some(pursuit.agent_id))
+    {
+        let kind = if verdict == TaskReviewState::Accepted {
+            "acceptance"
+        } else {
+            "return"
+        };
+        let arrival = NewArrival::acceptance(
+            (task.space_id, pursuit.agent_id),
+            task.id,
+            result_row.version,
+            actor,
+            now,
+        );
+        write.queue_arrival(
+            task.tenant_id,
+            NewArrival {
+                kind,
+                source_id: Some(verdict_id),
+                ..arrival
+            },
+        );
+    }
     Ok(())
 }
 
@@ -1487,16 +1540,7 @@ pub(super) fn verdict_from_row(
     let decline_of = row
         .decline_of_task_id
         .and_then(|id| tasks.get(&id).cloned());
-    let channel = relay.as_ref().map_or_else(
-        || {
-            format_channel(
-                Some(row.decided_channel.as_str()),
-                row.decided_device.as_deref(),
-                None,
-            )
-        },
-        |relay| relay_channel(relay.row, &relay.bare_name),
-    );
+    let channel = verdict_channel(row, relay.as_ref());
     let voided_by = relay
         .as_ref()
         .and_then(|relay| relay.row.voided_by)
@@ -1519,7 +1563,9 @@ pub(super) fn verdict_from_row(
         verdict,
         by,
         at: wire_time(row.created_at),
-        channel,
+        channel: channel.message().english(),
+        channel_code: Some(channel.code().to_owned()),
+        channel_values: channel.values(),
         own_party: row.own_party,
         words,
         reason: row.reason.clone(),
@@ -1529,6 +1575,19 @@ pub(super) fn verdict_from_row(
         relay: relay.map(|relay| relay.built),
         voided_by,
     })
+}
+
+fn verdict_channel(
+    row: &space_task_verdict::Model,
+    relay: Option<&VerdictRelayContext<'_>>,
+) -> DecisionChannel {
+    relay.map_or_else(
+        || {
+            let channel = Some(row.decided_channel.as_str());
+            DecisionChannel::stored(channel, row.decided_device.as_deref(), None)
+        },
+        |relay| DecisionChannel::relayed(relay.row, &relay.bare_name),
+    )
 }
 
 pub(crate) fn format_verdict_words(

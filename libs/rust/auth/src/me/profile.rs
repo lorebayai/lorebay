@@ -6,11 +6,13 @@ use lorebay_core::{
     AccountCall, ActorChannel, CallerError, PersonError, TenantError, TenantInputError, TenantSlug,
     WriteOperation,
 };
+use lorebay_database::begin_read;
 use lorebay_http::{
     ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
 };
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{Problem, ProblemDocument};
+use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
@@ -27,6 +29,7 @@ use crate::domain::profile::{
     ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
     validate_name, validate_time_zone,
 };
+use crate::inbound::usernames::suggest_username;
 use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
@@ -158,7 +161,13 @@ pub(crate) async fn change(
         let record = change_email(&state, &caller, key, &headers, &body).await?;
         return Ok((no_store_headers(), Json(WriteResult::done(record))).into_response());
     }
-    let change = parse_change(&body)?;
+    let change = match parse_change(&body) {
+        Ok(change) => change,
+        Err(ParseChangeError::Username(problem, raw)) => {
+            return Err(with_username_suggestion(&state, &raw, None, problem).await);
+        }
+        Err(ParseChangeError::Other(problem)) => return Err(problem),
+    };
     let username = change
         .username
         .as_ref()
@@ -295,35 +304,52 @@ fn account_call(caller: &PersonAccount) -> AccountCall {
     }
 }
 
-fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, AuthProblem> {
+enum ParseChangeError {
+    Other(AuthProblem),
+    Username(AuthProblem, String),
+}
+
+fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, ParseChangeError> {
     for (field, value) in body {
         if !matches!(field.as_str(), "name" | "username" | "time_zone") {
-            return Err(field_problem(
-                field,
-                "unknown",
-                message!(messages, "auth-validation-failed-profile-field"),
-            )
-            .into());
+            return Err(ParseChangeError::Other(
+                field_problem(
+                    field,
+                    "unknown",
+                    message!(messages, "auth-validation-failed-profile-field"),
+                )
+                .into(),
+            ));
         }
         if !value.is_string() {
-            return Err(field_problem(field, "invalid", string_field_message()).into());
+            return Err(ParseChangeError::Other(
+                field_problem(field, "invalid", string_field_message()).into(),
+            ));
         }
     }
     let request: ChangeProfileRequest = serde_json::from_value(Value::Object(body.clone()))
-        .map_err(|error| internal_problem(&error, "profile input"))?;
+        .map_err(|error| {
+            ParseChangeError::Other(internal_problem(&error, "profile input").into())
+        })?;
     let name = request.name.as_deref();
     if let Some(name) = name {
-        validate_name(name).map_err(|_| invalid_name())?;
+        validate_name(name).map_err(|_| ParseChangeError::Other(invalid_name()))?;
     }
     let username = request
         .username
         .as_deref()
-        .map(|value| TenantSlug::try_from(value.to_owned()).map_err(username_input_problem))
+        .map(|value| {
+            TenantSlug::try_from(value.to_owned()).map_err(|error| {
+                ParseChangeError::Username(username_input_problem(error), value.to_owned())
+            })
+        })
         .transpose()?;
     let time_zone = request
         .time_zone
         .as_deref()
-        .map(|value| validate_time_zone(value).map_err(|_| invalid_time_zone()))
+        .map(|value| {
+            validate_time_zone(value).map_err(|_| ParseChangeError::Other(invalid_time_zone()))
+        })
         .transpose()?;
     Ok(ProfileChange::builder()
         .name(name.map(str::to_owned))
@@ -348,6 +374,39 @@ pub(crate) fn username_input_problem(error: TenantInputError) -> AuthProblem {
         error => error.message(),
     };
     field_problem("username", "invalid", detail).into()
+}
+
+pub(crate) async fn attach_username_suggestion(
+    tx: &DatabaseTransaction,
+    raw: &str,
+    name: Option<&str>,
+    problem: AuthProblem,
+) -> AuthProblem {
+    let Ok(suggestion) = suggest_username(tx, Some(raw), name).await else {
+        return problem;
+    };
+    let mut inner = problem.into_problem();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the suggestion is a name, not a sentence"
+    )]
+    let value = Message::verbatim(suggestion.as_str().to_owned());
+    inner.suggestion = Some(value);
+    inner.into()
+}
+
+pub(crate) async fn with_username_suggestion(
+    state: &AuthState,
+    raw: &str,
+    name: Option<&str>,
+    problem: AuthProblem,
+) -> AuthProblem {
+    let Ok(read) = begin_read(state.database.connection()).await else {
+        return problem;
+    };
+    let enriched = attach_username_suggestion(&read, raw, name, problem).await;
+    let _ = read.commit().await;
+    enriched
 }
 
 pub(crate) fn profile_problem(

@@ -28,6 +28,9 @@ from configuration import ConfigurationError, load_scenarios
 from harness import Harness, _CodexAppSession, sanitize
 from leases import HomeInUse, HomeLock
 
+ACME_ID = "00000000-0000-7000-8000-0000000000a1"
+ACME_MCP = f"/mcp/acme/{ACME_ID}"
+
 
 def _import_run():
     if importlib.util.find_spec("playwright") is not None:
@@ -357,7 +360,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
         live_thread.start()
         other_thread.start()
         try:
-            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            live_url = f"http://127.0.0.1:{live.server_address[1]}{ACME_MCP}"
             other_url = f"http://127.0.0.1:{other.server_address[1]}/ok"
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -507,7 +510,7 @@ class SkillHarnessIntegrationTest(unittest.TestCase):
                 claude_data = root / "claude-data"
                 claude_cfg.mkdir()
                 claude_data.mkdir()
-                https_url = "https://lorebay.example.com/mcp/acme"
+                https_url = f"https://lorebay.example.com{ACME_MCP}"
                 (claude_cfg / ".claude.json").write_text(
                     json.dumps({"mcpServers": {"lorebay-acme": {"type": "http", "url": https_url}}}),
                     encoding="utf-8",
@@ -790,7 +793,7 @@ if not rollout.exists():
                 "role": "developer",
                 "content": [{{
                     "type": "input_text",
-                    "text": "Briefing 1 token=secret-tok-123 url=https://lorebay.example.com/mcp/acme",
+                    "text": f"Briefing 1 token=secret-tok-123 url=https://lorebay.example.com{ACME_MCP}",
                 }}],
                 "internal_chat_message_metadata_passthrough": {{
                     "content_item_kinds": ["hooks.additional_context"],
@@ -864,7 +867,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
         dead_port = dead.getsockname()[1]
         dead.close()
         try:
-            live_url = f"http://127.0.0.1:{live.server_address[1]}/mcp/acme"
+            live_url = f"http://127.0.0.1:{live.server_address[1]}{ACME_MCP}"
             dead_proxy = f"http://127.0.0.1:{dead_port}"
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -929,7 +932,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                 "people": {k: {"username": k} for k in ("owner", "other", "admin")},
                 "homes": {"claude": {"harness": "claude", "agent": "A", "lock": "l", "skill": "SKILL.md"},
                           "codex": {"agent": "C"}, "other": {"agent": "O"}},
-                "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+                "mcp": f"http://127.0.0.1:1{ACME_MCP}", "namespace": "acme",
             }
             sc = {"starting_state": [], "steps": [
                 {"turn": "go", "expect": [{"label": "t", "query": {"cli": ["t"]}, "op": "count", "value": 0}]},
@@ -1003,7 +1006,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                                      "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
                                                      "CLAUDE_PLUGIN_DATA": str(data_dir)}},
                           "codex": {"agent": "C"}, "other": {"agent": "O"}},
-                "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+                "mcp": f"http://127.0.0.1:1{ACME_MCP}", "namespace": "acme",
             }
             sc = {"starting_state": [], "steps": [
                 {"turn": "go", "expect": [{"label": "t", "query": {"cli": ["t"]}, "op": "count", "value": 1}]},
@@ -1051,7 +1054,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                         "version": 1, "repositories": {},
                         "folders": {str((runtime / "setup-claude").resolve()): {
                             "agent_id": "ag-1", "agent_name": "A", "tenant": "acme",
-                            "server": "http://127.0.0.1:1/mcp/acme"}},
+                            "server": f"http://127.0.0.1:1{ACME_MCP}"}},
                     }), encoding="utf-8")
 
                 cfg = {
@@ -1060,7 +1063,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
                                          "environment": {"HOME": str(root), "CLAUDE_CONFIG_DIR": str(cfg_dir),
                                                          "CLAUDE_PLUGIN_DATA": str(data_dir)}},
                               "codex": {"agent": "C"}, "other": {"agent": "O"}},
-                    "mcp": "http://127.0.0.1:1/mcp/acme", "namespace": "acme",
+                    "mcp": f"http://127.0.0.1:1{ACME_MCP}", "namespace": "acme",
                 }
                 with mock.patch.multiple(_run, Harness=_Harness, admit_agents=fake_admit,
                                          server_tools=lambda _a: {"start_task"}), \
@@ -1088,7 +1091,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
         live_thread.start()
         try:
             origin = f"http://127.0.0.1:{live.server_address[1]}"
-            mcp_url = f"{origin}/mcp/acme"
+            mcp_url = f"{origin}{ACME_MCP}"
             people = [{"username": k} for k in ("owner", "other", "admin")]
             for harness_name, agent_name in (("claude", "A"), ("codex", "C")):
                 with self.subTest(harness=harness_name), tempfile.TemporaryDirectory() as tmp:
@@ -1150,7 +1153,7 @@ rollout.parent.mkdir(parents=True, exist_ok=True)
 if not rollout.exists():
     row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
         "id": "hp-1", "type": "HookPrompt",
-        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 5:36 PM. token=secret-tok-123"}}],
     }}}}}}
     rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
 print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
@@ -1173,7 +1176,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             harness.turn("second")
             self.assertEqual(harness.stop_hooks, [{
                 "turn": 1, "session_id": session_id, "type": "codex_hook_prompt",
-                "text": "T-1 has no checkpoint since 17:36. token=<redacted>",
+                "text": "T-1 has no checkpoint since 5:36 PM. token=<redacted>",
             }])
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
@@ -1200,7 +1203,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
 if not rollout.exists():
     row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
         "id": "hp-1", "type": "HookPrompt",
-        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 5:36 PM. token=secret-tok-123"}}],
     }}}}}}
     rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
     print(json.dumps({{"type": "item.completed", "item": {{"id": "hp-1", "type": "hook_prompt"}}}}))
@@ -1222,14 +1225,14 @@ if not rollout.exists():
             harness.turn("first")
             harness.turn("second")
             self.assertEqual(len(harness.stop_hooks), 1)
-            self.assertEqual(harness.stop_hooks[0]["text"], "T-1 has no checkpoint since 17:36. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[0]["text"], "T-1 has no checkpoint since 5:36 PM. token=<redacted>")
             hp_events = [
                 ev for ev in harness.events
                 if ev.get("type") == "codex_hook_prompt"
                 or (ev.get("type") == "item.completed" and ev.get("item", {}).get("type") == "hook_prompt")
             ]
             self.assertEqual(len(hp_events), 1)
-            self.assertIn("T-1 has no checkpoint since 17:36. token=<redacted>", json.dumps(hp_events[0]))
+            self.assertIn("T-1 has no checkpoint since 5:36 PM. token=<redacted>", json.dumps(hp_events[0]))
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
     def test_codex_resume_turns_keep_reused_stream_hook_prompt_ids(self):
@@ -1373,7 +1376,7 @@ def _deployment(root, *harnesses, flags=()):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         origin = f"http://127.0.0.1:{server.server_port}"
-        mcp, cli = origin + "/mcp/acme", root / "cli.py"
+        mcp, cli = origin + ACME_MCP, root / "cli.py"
         _write_fake_cli(cli, origin)
         homes = {"claude": {"agent": "A"}, "codex": {"agent": "C"}, "other": {"agent": "O"}}
         for name in harnesses:
@@ -1487,7 +1490,7 @@ class CodexHookTimingTest(unittest.TestCase):
             root = Path(tmp)
             fake = root / "codex.py"
             skill = REPO_ROOT / "skill" / "skills" / "lorebay" / "SKILL.md"
-            _write_fake_circuit_harness(fake, "codex", "http://127.0.0.1:1/mcp/acme", "C", skill)
+            _write_fake_circuit_harness(fake, "codex", f"http://127.0.0.1:1{ACME_MCP}", "C", skill)
             home = {"harness": "codex", "command": [str(fake), "--never-completes"], "skill": str(skill),
                     "environment": {"HOME": str(root), "PATH": os.environ["PATH"]}}
             harness = Harness(home, root, timeout=1, clean=lambda text: text)

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ChevronRight, Circle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -24,6 +25,8 @@ export function LatestFilesShelf({
   onOpen,
   onFile,
   onProposal,
+  fileAction,
+  proposalAction,
 }: {
   files: readonly ShelfFile[];
   supporting: number;
@@ -33,15 +36,28 @@ export function LatestFilesShelf({
   onOpen: () => void;
   onFile: (id: string) => void;
   onProposal: () => void;
+  fileAction?: (file: ShelfFile) => ReactNode;
+  proposalAction?: ReactNode;
 }) {
+  const t = useTranslations();
+  const proposalButton = proposal && (
+    <button className={css.proposal} type="button" onClick={onProposal}>
+      <Icon icon={Circle} />
+      <span>
+        <strong>{proposal.title}</strong>
+        <small>{proposal.target}</small>
+      </span>
+      <Icon icon={ChevronRight} />
+    </button>
+  );
   return (
     <section
       className={css.shelf}
       data-outline-shelf={outline || undefined}
-      aria-label="Latest files"
+      aria-label={t("ui.goals.taskCheckpoint.latestFiles")}
     >
       <div className={css.head}>
-        <h2>Latest files</h2>
+        <h2>{t("ui.goals.taskCheckpoint.latestFiles")}</h2>
         {files.length + supporting > 0 && (
           <Link
             className={css.shelfAction}
@@ -49,27 +65,55 @@ export function LatestFilesShelf({
             render={<button type="button" />}
             onClick={onOpen}
           >
-            All files <Icon icon={ChevronRight} />
+            {t("ui.goals.taskCheckpoint.allFiles")} <Icon icon={ChevronRight} />
           </Link>
         )}
       </div>
       {files.length ? (
-        <div className={css.papers}>
-          {files.slice(0, 3).map((file) => (
-            <button
-              type="button"
-              className={css.paper}
-              key={file.id}
-              data-draft={file.draft || undefined}
-              onClick={() => {
-                onFile(file.id);
-              }}
-            >
-              <FileThumbnail preview={file.preview} draft={file.draft} />
-              <strong>{file.title}</strong>
-              {file.draft && <span>Draft</span>}
-            </button>
-          ))}
+        <div
+          className={css.papers}
+          data-with-actions={fileAction ? "" : undefined}
+        >
+          {files.slice(0, 3).map((file) => {
+            const action = fileAction?.(file);
+            const card = (
+              <button
+                type="button"
+                className={css.paper}
+                key={file.id}
+                data-draft={file.draft || undefined}
+                data-row={action ? "" : undefined}
+                onClick={() => {
+                  onFile(file.id);
+                }}
+              >
+                <FileThumbnail preview={file.preview} draft={file.draft} />
+                {action ? (
+                  <span className={css.paperWords}>
+                    <strong>{file.title}</strong>
+                    {file.draft && (
+                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                    )}
+                  </span>
+                ) : (
+                  <>
+                    <strong>{file.title}</strong>
+                    {file.draft && (
+                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                    )}
+                  </>
+                )}
+              </button>
+            );
+            return action ? (
+              <div className={css.actionRow} key={file.id}>
+                {card}
+                {action}
+              </div>
+            ) : (
+              card
+            );
+          })}
         </div>
       ) : supporting === 0 ? (
         <p>{empty}</p>
@@ -81,19 +125,19 @@ export function LatestFilesShelf({
           render={<button type="button" />}
           onClick={onOpen}
         >
-          {supporting} supporting <Icon icon={ChevronRight} />
+          {t("ui.goals.taskCheckpoint.supporting", { count: supporting })}{" "}
+          <Icon icon={ChevronRight} />
         </Link>
       )}
-      {proposal && (
-        <button className={css.proposal} type="button" onClick={onProposal}>
-          <Icon icon={Circle} />
-          <span>
-            <strong>{proposal.title}</strong>
-            <small>{proposal.target}</small>
-          </span>
-          <Icon icon={ChevronRight} />
-        </button>
-      )}
+      {proposalButton &&
+        (proposalAction ? (
+          <div className={css.actionRow}>
+            {proposalButton}
+            {proposalAction}
+          </div>
+        ) : (
+          proposalButton
+        ))}
     </section>
   );
 }
@@ -126,6 +170,7 @@ export function ChildTaskStrip({
 }
 
 export function TaskSteps({ done, total }: { done: number; total: number }) {
+  const t = useTranslations();
   return (
     <span className={css.stepFigure}>
       {total > 0 && total <= 100 && (
@@ -135,9 +180,7 @@ export function TaskSteps({ done, total }: { done: number; total: number }) {
           ))}
         </span>
       )}
-      <span>
-        {done} of {total}
-      </span>
+      <span>{t("ui.goals.taskCheckpoint.steps", { done, total })}</span>
     </span>
   );
 }

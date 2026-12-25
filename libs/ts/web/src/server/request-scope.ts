@@ -7,6 +7,7 @@ import type { SessionCookies } from "./session-cookie";
 interface RequestScope {
   readonly headers: Headers;
   readonly cookies: SessionCookies;
+  readonly trustedHops?: number;
 }
 
 const requestScope = new AsyncLocalStorage<RequestScope>();

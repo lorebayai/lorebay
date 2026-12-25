@@ -27,7 +27,7 @@ class PersistentClients(Clients):
         self.profiles = [config["people"][name] for name in ("owner", "other", "admin")]
         self.locks = locks
         super().__init__(config["origin"], self.profiles, directory, config["cli"], config["authority"],
-                         mcp=config["mcp"])
+                         mcp=config.get("mcp"))
 
     def environment(self, person=0, home=None):
         require(home is None, "A persistent CLI home cannot be overridden")

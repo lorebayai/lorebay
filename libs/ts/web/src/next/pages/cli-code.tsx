@@ -1,3 +1,4 @@
+import { host } from "@host";
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
@@ -25,7 +26,9 @@ import {
 import { withAreas } from "../messages";
 import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("sign_in_code");
 
 const codeInput = getDeviceRequest.input.extend({ user_code: opaqueCode });
 
@@ -72,6 +75,9 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   const t = await getTranslations();
   return (
     <CliCodeClient
+      webBase={host.bases.web}
+      reader={access.viewer.userId}
+      returnPath={path}
       code={input.data.user_code}
       device={request.device_name}
       email={profile?.email ?? undefined}

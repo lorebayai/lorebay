@@ -14,6 +14,7 @@ import {
 import { discoverySchema, type Discovery } from "@lorebay/web/api";
 
 import { listedCapabilities, type Capability } from "./capabilities";
+import { at } from "./address";
 import { cliFor, logIn, type Cli, type CliSetup } from "./cli";
 import { connectTool, type Agent } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
@@ -144,6 +145,9 @@ function lazyCli(target: Target, home: () => Promise<string>): Cli {
     },
     async runPlain(...args) {
       return cliFor(cliSetup(target, await home())).runPlain(...args);
+    },
+    async spawnWithBrowser(...args) {
+      return cliFor(cliSetup(target, await home())).spawnWithBrowser(...args);
     },
     async accessToken() {
       return cliFor(cliSetup(target, await home())).accessToken();
@@ -294,11 +298,22 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
   },
   connect: async ({ signIn, discovery }, use) => {
     await use(async (org, person, tool, posting) => {
-      const { page } = await signIn(org, person);
+      const { page, cli } = await signIn(org, person);
       const bases = org.web
         ? (await readDiscovery(org.web)).bases
         : discovery.bases;
-      return connectTool(page, bases, org.slug, tool, posting);
+      const token = await cli.accessToken();
+      const response = await fetch(
+        at(bases.api, `v1/namespaces/${encodeURIComponent(org.slug)}`),
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) {
+        throw new Error(
+          `Namespace ${org.slug} answered HTTP ${String(response.status)}`,
+        );
+      }
+      const namespace = (await response.json()) as { readonly id: string };
+      return connectTool(page, bases, org.slug, namespace.id, tool, posting);
     });
   },
 });

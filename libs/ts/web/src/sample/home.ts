@@ -30,7 +30,7 @@ import { formats } from "@lorebay/ui/format";
 import { stressAgents, stressNames } from "./people";
 import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
 
-import { templates, widget } from "../views/home/home-page/catalog";
+import { templateItems, widget } from "../views/home/home-page/catalog";
 import { balance } from "../views/home/home-page/layout";
 import type { HomeAgent, HomeGoal } from "../views/home/home-page/model";
 
@@ -292,7 +292,8 @@ const firstVisits = ["first", "first-setup", "viewer-first"];
 
 export function startLayout(state: string) {
   const id = ["viewer", "viewer-first"].includes(state) ? "follow" : state;
-  const template = templates.find((item) => item.id === id) ?? templates[0];
+  const template =
+    templateItems.find((item) => item.id === id) ?? templateItems[0];
   if (!template) throw new Error("Home has no templates");
   let items = [...template.items];
 
@@ -825,7 +826,10 @@ export const homeKnowledgeReviews: Readonly<
               initials: world.me.initial,
             },
             entries: entriesIn(knowledgeLibrary.root),
-            folders: knowledgeFolderOptions(knowledgeLibrary.root),
+            folders: knowledgeFolderOptions(
+              knowledgeLibrary.root,
+              formats("en").compare,
+            ),
             baseHref: `${crewSpace.href}/knowledge`,
             preview: (_proposal, decisions) =>
               projectLibrary(knowledgeLibrary.root, homeProposals, decisions),

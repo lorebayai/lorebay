@@ -35,7 +35,8 @@ const meta = {
     ),
     metadata: (
       <>
-        {taskAgent.name} <HarnessLogo harness={taskAgent.harness} /> for{" "}
+        {taskAgent.name}{" "}
+        <HarnessLogo harness={taskAgent.harness} namedBy={taskAgent.name} /> for{" "}
         {sponsor.name.split(" ")[0]} · {taskSpace.name} · updated {task.age} ago
       </>
     ),

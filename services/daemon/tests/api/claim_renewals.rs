@@ -160,6 +160,8 @@ async fn renewal_token_extends_its_claim_until_rotated() {
     let before = read_task(&server, &person, space_id, first_id).await;
     let response = post_renewal(&server, "team", original, body.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
+    let body_json: Value = response.json().await.unwrap();
+    assert_eq!(body_json["renewed"], true);
     let renewed = read_task(&server, &person, space_id, first_id).await;
     assert!(
         rfc3339_millis(&renewed["claim"]["lapses_at"])
@@ -320,6 +322,7 @@ async fn verify_passthrough_cases(
     assert_eq!(status, StatusCode::OK, "{text}");
     let unchanged: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(unchanged["state"], "working");
+    assert_eq!(unchanged["renewed"], false);
     assert_eq!(
         rfc3339_millis(&unchanged["claim"]["lapses_at"]),
         rfc3339_millis(&task["claim"]["lapses_at"])

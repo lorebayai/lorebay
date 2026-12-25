@@ -103,7 +103,7 @@ export function whoseChange(
   // Only the way back proposed after "Not me" carries a note; it is nobody's own.
   if (!viewerPersonId || req.words?.note) return undefined;
   if (req.asker.kind === "agent")
-    return req.asker.sponsor === viewerPersonId ? "agent" : undefined;
+    return req.asker.sponsor.id === viewerPersonId ? "agent" : undefined;
   return req.asker.id === viewerPersonId ? "person" : undefined;
 }
 
@@ -132,7 +132,16 @@ const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
 
 export function namesOf(
-  item: KnowledgeProposalItem,
+  item: Pick<
+    KnowledgeProposalItem,
+    | "base_path"
+    | "base_name"
+    | "base_name_explicit"
+    | "new_path"
+    | "new_name"
+    | "clear_name"
+    | "target"
+  >,
   baseEntry?: KnowledgeEntry,
 ) {
   const basePath = item.base_path ?? item.target.path;
@@ -236,15 +245,6 @@ function mapDecision(
   };
 }
 
-function withdrawalClock(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(new Date(iso));
-}
-
 function sentenceCase(text: string): string {
   const trimmed = text.trim();
   if (!trimmed) return "";
@@ -278,8 +278,8 @@ function mapWithdrawal(
   const at = item?.decided_at ?? req.decided_at ?? undefined;
   // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
   const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
-  const clock = at ? withdrawalClock(at, timeZone) : undefined;
   const format = formats(locale, timeZone);
+  const clock = at ? format.time(at) : undefined;
   const date =
     at && format.isoDay(at) !== format.isoDay(nowMs)
       ? format.date(at, nowMs)
@@ -468,6 +468,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId,
   focusRequestKey,
   includeAllOpen,
+  stepUpReleased = false,
 }: {
   namespace: string;
   space: string;
@@ -477,6 +478,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId?: string;
   focusRequestKey?: string;
   includeAllOpen: boolean;
+  stepUpReleased?: boolean;
 }): Promise<KnowledgeReviewData> {
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
@@ -589,8 +591,12 @@ export async function readKnowledgeReviewData({
     : undefined;
 
   let nextRoot = root;
+  const rootName = t("web.knowledge.name");
   for (const live of liveEntries.values()) {
-    nextRoot = mergeEntry(nextRoot, projectEntry(locale, live, timeZone)).root;
+    nextRoot = mergeEntry(
+      nextRoot,
+      projectEntry(t, locale, live, timeZone),
+    ).root;
   }
   const decisions: Record<string, Decision> = {};
   const bindings: Record<string, ProposalChangeBinding> = {};
@@ -646,7 +652,11 @@ export async function readKnowledgeReviewData({
       const newLeaf = leafOf(proposedPath);
       const leafChanged = newLeaf !== baseLeaf;
       const moves = kind === "move" || (kind === "rule" && moved);
-      const placementFolder = folderPathLabel(nextRoot, targetSegments);
+      const placementFolder = folderPathLabel(
+        nextRoot,
+        targetSegments,
+        rootName,
+      );
       const folderName = targetSegments.length
         ? placementFolder
         : t("web.knowledge.topLevel");
@@ -673,7 +683,7 @@ export async function readKnowledgeReviewData({
         before = baseName;
         after = newName;
       } else if (!bodyChanged && kind === "move") {
-        before = `${folderPathLabel(nextRoot, fromSegments)} / ${leafChanged ? baseLeaf : baseName}`;
+        before = `${folderPathLabel(nextRoot, fromSegments, rootName)} / ${leafChanged ? baseLeaf : baseName}`;
         after = `${placementFolder} / ${leafChanged ? newLeaf : newName}`;
       } else {
         before = baseContent;
@@ -746,8 +756,13 @@ export async function readKnowledgeReviewData({
           : {}),
         revision: String(item.revision),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
-        // A Rule change takes a step-up, and this server offers none.
-        ...(item.rule_change ? { unapprovable: true } : {}),
+        ...(item.rule_change
+          ? stepUpReleased && req.short_link
+            ? canApproveProposal(item)
+              ? { stepUp: { href: req.short_link } }
+              : {}
+            : { unapprovable: true }
+          : {}),
         ...(item.status === "pending" && !canApproveProposal(item)
           ? { noApproveDecision: true }
           : {}),

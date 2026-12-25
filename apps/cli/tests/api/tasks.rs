@@ -45,7 +45,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 22);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{time}\n", server.username)));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tUnfiled\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{}\n", server.username, human_time(&json!(time)))));
             assert!(!text.contains("T-2\tTask 2\t"));
             assert!(text.ends_with("\nworking: 20 of 26 shown.\n"));
             let last_text = String::from_utf8_lossy(&last.stdout);
@@ -407,10 +407,9 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_by"] = json!(server.username);
         expected["state_changed_agent_name"] = serde_json::Value::Null;
         expected["state_changed_agent_id"] = serde_json::Value::Null;
-        expected
-            .as_object_mut()
-            .unwrap()
-            .remove("state_changed_agent_vendor");
+        for field in ["state_changed_agent_vendor", "state_changed_agent_sponsor"] {
+            expected.as_object_mut().unwrap().remove(field);
+        }
         expected["state_changed_at"] = json!(ended);
         for files in ["/files", "/result/deliverables"] {
             for file in expected.pointer_mut(files).unwrap().as_array_mut().unwrap() {
@@ -520,8 +519,9 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
-    let author_id =
-        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
+    let claimed = read_task(&server, &space, task["key"].as_str().unwrap()).await;
+    let author_id = claimed["holder_id"].clone();
+    let sponsor = json!({"id":claimed["person_id"],"name":server.username});
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
     contents.extend((2..=30).map(|number| format!("Checkpoint {number}")));
     let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":30}});
@@ -532,7 +532,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"agent_vendor":{"name":"Task agent","strength":"self_described"},"agent_sponsor":&sponsor,"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":30})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,
@@ -544,12 +544,12 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             assert_eq!(checkpoint_items(&first), expected[..25]);
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 30\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", times[0])));
+            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 30\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", human_time(&json!(times[0])))));
             for index in 1..25 {
                 assert!(text.contains(&format!(
                     "{}\t{}\tTask agent\t{}\t\t{}\n",
                     index + 2,
-                    times[index],
+                    human_time(&json!(times[index])),
                     contents[index],
                     contents[index]
                 )));
@@ -591,7 +591,7 @@ fn outline_rows(times: &[String], contents: &[String], range: Range<usize>) -> S
             format!(
                 "{}\t{}\tTask agent\t{}\t\t{}\n",
                 index + 2,
-                times[index],
+                human_time(&json!(times[index])),
                 contents[index],
                 contents[index]
             )
@@ -1581,12 +1581,12 @@ async fn task_show_results_lists_every_version_newest_first() {
         let mut text = format!(
             "v{version} · {} · {} · {}\nHeadline: Attempt {version}\nDeliverables: None stated.\nDecisions: None stated.\nVerified: None stated.\nOpen: None stated.\nNext: Step {version}\nConfidence: None stated.",
             item["review_words"].as_str().unwrap(), item["agent_name"].as_str().unwrap(),
-            item["created_at"].as_str().unwrap());
+            human_time(&item["created_at"]));
         if version == 1 {
             let verdict = &item["verdicts"][0];
             text.push_str(&format!("\nVerdicts: \n  {} ({}, {})",
                 verdict["words"].as_str().unwrap(), verdict["channel"].as_str().unwrap(),
-                verdict["at"].as_str().unwrap()));
+                human_time(&verdict["at"])));
         }
         text
     }).collect::<Vec<_>>().join("\n\n");

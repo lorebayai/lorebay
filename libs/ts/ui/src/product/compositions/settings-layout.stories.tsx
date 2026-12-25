@@ -258,7 +258,7 @@ function MePhone({ notify, worst }: { notify: Notify; worst: boolean }) {
             <PhoneRow
               label="Notifications"
               icon={Bell}
-              summary="Waiting on you · digest 8:00"
+              summary="Waiting on you · summary email 8:00 AM"
               onClick={open("Notifications")}
             />
             <PhoneRow

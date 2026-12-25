@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { foldLetters, useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -24,7 +27,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   cleanPaste,
   customFolderPathSegments,
@@ -35,10 +38,10 @@ import {
   slugifyKnowledgeSegment,
   ruleImpact,
   rebaseDraft,
-  ruleNote,
   type Draft,
   type EntryParts,
 } from "./entry-draft";
+import { knowledgeRootName } from "../review/review-model";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
 import css from "./entry-editor.module.css";
 
@@ -48,29 +51,77 @@ function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
 }
 
-function conflictFields(initial: Draft, latest: EntryParts) {
-  const kind = (rule?: boolean) => (rule ? "Rule" : "Reference");
-  const path = initial.path ?? latest.path;
-  return [
-    ...(path.toLowerCase() === latest.path.toLowerCase()
-      ? []
-      : [{ label: "Path", before: path, after: latest.path, ltr: true }]),
-    ...[
-      { label: "Title", before: initial.name, after: latest.name },
-      { label: "Summary", before: initial.summary, after: latest.summary },
-      { label: "Kind", before: kind(initial.rule), after: kind(latest.rule) },
-    ].filter(({ before, after }) => before !== after),
-  ];
+/** The link targets a reader can't follow: neither a web address nor a live linked entry. */
+function deadLinks(body: string, linkedIds: ReadonlySet<string>) {
+  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
+  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
+    .map(([, target = ""]) => target)
+    .filter((target) => {
+      if (/^https?:\/\//i.test(target)) return false;
+      if (target.startsWith("entry:"))
+        return !linkedIds.has(target.slice("entry:".length));
+      return true;
+    });
 }
 
-// The words a part takes in the sentence; a diff field's label is the same word.
-const partNames = {
-  name: "title",
-  summary: "summary",
-  rule: "kind",
-  folder: "folder",
-  body: "text",
-} as const;
+type ConflictPart = "path" | "name" | "summary" | "rule";
+type EditablePart = "name" | "summary" | "rule" | "folder" | "body";
+
+const editableParts: readonly EditablePart[] = [
+  "name",
+  "summary",
+  "rule",
+  "folder",
+  "body",
+];
+
+function conflictFields(t: Translate, initial: Draft, latest: EntryParts) {
+  const kind = (rule?: boolean) =>
+    rule
+      ? t("web.library.editor.kindRule")
+      : t("web.library.editor.kindReference");
+  const path = initial.path ?? latest.path;
+  const rows: {
+    part: ConflictPart;
+    label: string;
+    before: string;
+    after: string;
+    ltr?: boolean;
+  }[] = [
+    ...(path.toLowerCase() === latest.path.toLowerCase()
+      ? []
+      : [
+          {
+            part: "path" as const,
+            label: t("web.library.editor.fieldPath"),
+            before: path,
+            after: latest.path,
+            ltr: true,
+          },
+        ]),
+    ...[
+      {
+        part: "name" as const,
+        label: t("web.library.editor.fieldTitle"),
+        before: initial.name,
+        after: latest.name,
+      },
+      {
+        part: "summary" as const,
+        label: t("web.library.editor.fieldSummary"),
+        before: initial.summary,
+        after: latest.summary,
+      },
+      {
+        part: "rule" as const,
+        label: t("web.library.editor.fieldKind"),
+        before: kind(initial.rule),
+        after: kind(latest.rule),
+      },
+    ].filter(({ before, after }) => before !== after),
+  ];
+  return rows;
+}
 
 function ConflictSection({
   conflict: { latest, who, date },
@@ -85,8 +136,10 @@ function ConflictSection({
   phone: boolean;
   onResolve: (keep: boolean) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const size = phone ? "page-action" : "lg";
-  const fields = conflictFields(initial, latest);
+  const fields = conflictFields(t, initial, latest);
   const marked = (before: string, after: string) =>
     diffMarkdown(before, after).some(({ kind }) => kind !== "unchanged");
   const bodyChanged = marked(initial.body, latest.body);
@@ -96,7 +149,7 @@ function ConflictSection({
   // The server takes a folder written in another case for the same folder.
   const moved = (from: Draft, to: Draft) =>
     from.folder.toLowerCase() !== to.folder.toLowerCase();
-  const lost = (Object.keys(partNames) as (keyof typeof partNames)[]).filter(
+  const lost = editableParts.filter(
     (part) =>
       theirs[part] &&
       mine[part] &&
@@ -104,13 +157,13 @@ function ConflictSection({
         (moved(initial, kept.base) && moved(kept.base, kept.draft))) &&
       (part !== "body" || marked(latest.body, kept.draft.body)),
   );
-  const lostWords: string[] = lost.map((part) => partNames[part]);
+  const lostWords = lost.map((part) =>
+    t("web.library.editor.partName", { part }),
+  );
+  const heading = t("web.library.editor.conflictHeading");
   return (
-    <section
-      className={css.conflict}
-      aria-label="Entry changed since you opened it"
-    >
-      <h2>Entry changed since you opened it</h2>
+    <section className={css.conflict} aria-label={heading}>
+      <h2>{heading}</h2>
       {fields.length > 0 || bodyChanged ? (
         <DiffView
           path={draft.folder}
@@ -140,17 +193,14 @@ function ConflictSection({
           ]}
         />
       ) : (
-        <p>
-          A new version is in force. Its path, title, summary, kind and body
-          read as you opened them.
-        </p>
+        <p>{t("web.library.editor.conflictUnchanged")}</p>
       )}
       {lost.length > 0 ? (
         <>
           <p>
-            You both changed the{" "}
-            {new Intl.ListFormat("en-US").format(lostWords)}. Keeping your draft
-            makes the change below.
+            {t("web.library.editor.conflictBothChanged", {
+              parts: format.list(lostWords, "and"),
+            })}
           </p>
           <DiffView
             path={draft.folder}
@@ -162,17 +212,17 @@ function ConflictSection({
               {
                 byline: null,
                 fields: [
-                  ...conflictFields(kept.base, {
+                  ...conflictFields(t, kept.base, {
                     ...kept.draft,
                     path: latest.path,
                     rule: Boolean(kept.draft.rule),
-                  }).filter(({ label }) =>
-                    lostWords.includes(label.toLowerCase()),
+                  }).filter(
+                    ({ part }) => part !== "path" && lost.includes(part),
                   ),
                   ...(lost.includes("folder")
                     ? [
                         {
-                          label: "Folder",
+                          label: t("web.library.editor.fieldFolder"),
                           before: latest.folder,
                           after: kept.draft.folder,
                         },
@@ -189,7 +239,11 @@ function ConflictSection({
       ) : (
         (fields.length > 0 || bodyChanged) && (
           <p>
-            Keeping your draft keeps {who ? `${who}’s` : "the new"} changes too.
+            {t.rich("web.library.editor.conflictKeepBoth", {
+              hasWho: who ? "yes" : "no",
+              who: who ?? "",
+              person: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </p>
         )
       )}
@@ -201,7 +255,7 @@ function ConflictSection({
             onResolve(false);
           }}
         >
-          Use latest version
+          {t("web.library.editor.useLatestVersion")}
         </Button>
         <Button
           size={size}
@@ -210,7 +264,7 @@ function ConflictSection({
             onResolve(true);
           }}
         >
-          Keep my draft
+          {t("web.library.editor.keepMyDraft")}
         </Button>
       </div>
     </section>
@@ -238,6 +292,7 @@ export function EntryEditor({
   creating,
   canSetReviewDate,
   canMarkRule = true,
+  namesFolder = false,
 }: {
   draft: Draft;
   spaceName: string;
@@ -259,12 +314,26 @@ export function EntryEditor({
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  /** Opens with the field for a new folder's name. */
+  namesFolder?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [secrets, setSecrets] = useState(removedSecrets);
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ reason: string }>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // Centered, so that a phone's action bar never covers the reason.
+    alert.current?.scrollIntoView({ block: "center" });
+  }, [refusal]);
+  const refuse = (reason: string) => {
+    setRefusal({ reason });
+  };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
-  const [newFolder, setNewFolder] = useState("");
-  const [namingFolder, setNamingFolder] = useState(false);
+  const [newFolder, setNewFolder] = useState(() =>
+    namesFolder && draft.folder !== initial.folder ? draft.folder : "",
+  );
+  const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
       ? { key: item, label: item, path: undefined }
@@ -305,24 +374,29 @@ export function EntryEditor({
           return folderOf(id) === draft.folder;
         })
         .map(({ name }) => name)
-        .sort((a, b) => a.localeCompare(b))
+        .sort(format.compare)
     : [];
   const before = folderEntries.findLast(
-    (name) => name.localeCompare(draft.name) <= 0,
+    (name) => format.compare(name, draft.name) <= 0,
   );
   const after = folderEntries.find(
-    (name) => name.localeCompare(draft.name) > 0,
+    (name) => format.compare(name, draft.name) > 0,
   );
-  const placement =
-    before && after
-      ? `Between ${before} and ${after}`
-      : before
-        ? `After ${before}`
-        : after
-          ? `Before ${after}`
-          : "First entry in this folder";
-  const words = `${draft.name} ${draft.summary}`
-    .toLowerCase()
+  const placement = t.rich("web.library.editor.placement", {
+    kind:
+      before && after
+        ? "between"
+        : before
+          ? "after"
+          : after
+            ? "before"
+            : "first",
+    before: before ?? "",
+    after: after ?? "",
+    first: (chunks) => <bdi>{chunks}</bdi>,
+    second: (chunks) => <bdi>{chunks}</bdi>,
+  });
+  const words = foldLetters(`${draft.name} ${draft.summary}`)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4);
   const similar = creating
@@ -331,7 +405,7 @@ export function EntryEditor({
         .map((entry) => ({
           entry,
           matches: words.filter((word) =>
-            `${entry.name} ${entry.summary}`.toLowerCase().includes(word),
+            foldLetters(`${entry.name} ${entry.summary}`).includes(word),
           ).length,
         }))
         .filter(({ matches }) => matches > 0)
@@ -345,6 +419,11 @@ export function EntryEditor({
       ? [{ slug: id, name, path: folderOf(id), href }]
       : [];
   });
+
+  const unfollowable = deadLinks(
+    draft.body,
+    new Set(linked.map(({ slug }) => slug)),
+  );
 
   return (
     <form
@@ -405,19 +484,19 @@ export function EntryEditor({
         event.preventDefault();
         if (!hasDraftChanges(draft, initial)) return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
-          setError("Add a title, a summary, and body text.");
+          refuse(t("web.library.editor.missingFields"));
           return;
         }
-        if (namingFolder) {
-          setError(
-            newFolder.trim()
-              ? "Choose Use folder to place this entry in the new folder."
-              : "Enter a name for the new folder.",
-          );
+        if (namingFolder && !newFolder.trim()) {
+          refuse(t("web.library.editor.missingFolderName"));
+          return;
+        }
+        if (namingFolder && draft.folderPath === undefined) {
+          refuse(t("web.library.editor.invalidFolderName"));
           return;
         }
         if (!draft.folder.trim()) {
-          setError("Choose a folder for this entry.");
+          refuse(t("web.library.editor.chooseFolder"));
           return;
         }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
@@ -442,19 +521,15 @@ export function EntryEditor({
             );
           })
         ) {
-          setError(
-            "This entry’s path is taken. Choose a new name in its folder.",
-          );
+          refuse(t("web.library.editor.duplicateTitle"));
           return;
         }
         if (impact.restriction) return;
         if (conflict) {
-          setError(
-            "Read what changed and choose how to continue before publishing.",
-          );
+          refuse(t("web.library.editor.resolveConflictFirst"));
           return;
         }
-        setError("");
+        setRefusal(undefined);
         const name = cleanPaste(draft.name);
         const summary = cleanPaste(draft.summary);
         if (name.removed + summary.removed) {
@@ -472,8 +547,11 @@ export function EntryEditor({
               presentation={phone ? "sheet" : "popover"}
               value={selectedFolderKey || null}
               onValueChange={(value) => {
-                if (value === "new") setNamingFolder(true);
-                else if (typeof value === "string") {
+                if (value === "new") {
+                  setNewFolder("");
+                  setNamingFolder(true);
+                  update({ ...draft, folder: "", folderPath: undefined });
+                } else if (typeof value === "string") {
                   const picked = folderOptions.find(
                     (option) => option.key === value,
                   );
@@ -488,7 +566,7 @@ export function EntryEditor({
                 }
               }}
             >
-              <SelectLabel>Folder</SelectLabel>
+              <SelectLabel>{t("web.library.editor.folderLabel")}</SelectLabel>
               <SelectTrigger
                 size="lg"
                 className={css.editorChoiceTrigger}
@@ -501,9 +579,11 @@ export function EntryEditor({
                     : undefined
                 }
               >
-                <SelectValue placeholder="Choose a folder">
+                <SelectValue
+                  placeholder={t("web.library.editor.folderPlaceholder")}
+                >
                   {namingFolder
-                    ? "New folder…"
+                    ? t("web.library.editor.newFolderOption")
                     : draft.folder.trim()
                       ? draft.folder
                       : undefined}
@@ -519,18 +599,12 @@ export function EntryEditor({
                         : option.label}
                     </SelectItem>
                   ))}
-                  <SelectItem value="new">New folder…</SelectItem>
+                  <SelectItem value="new">
+                    {t("web.library.editor.newFolderOption")}
+                  </SelectItem>
                 </SelectList>
               </SelectContent>
             </Select>
-            {creating &&
-              draft.name.trim() &&
-              draft.folder.trim() &&
-              !namingFolder && (
-                <p className={css.placement} id={placementId}>
-                  {placement}
-                </p>
-              )}
           </div>
           {canMarkRule && (
             <div className={css.editorChoice}>
@@ -542,28 +616,86 @@ export function EntryEditor({
                     update({ ...draft, rule: value === "rule" });
                 }}
               >
-                <SelectLabel>Kind</SelectLabel>
+                <SelectLabel>{t("web.library.editor.kindLabel")}</SelectLabel>
                 <SelectTrigger size="lg" className={css.editorChoiceTrigger}>
-                  <SelectValue>{draft.rule ? "Rule" : "Reference"}</SelectValue>
+                  <SelectValue>
+                    {draft.rule
+                      ? t("web.library.editor.kindRule")
+                      : t("web.library.editor.kindReference")}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent className={css.sheetInset}>
                   <SelectList>
-                    <SelectItem value="reference">Reference</SelectItem>
-                    <SelectItem value="rule">Rule</SelectItem>
+                    <SelectItem value="reference">
+                      {t("web.library.editor.kindReference")}
+                    </SelectItem>
+                    <SelectItem value="rule">
+                      {t("web.library.editor.kindRule")}
+                    </SelectItem>
                   </SelectList>
                 </SelectContent>
               </Select>
             </div>
           )}
         </div>
+        {showLimit && (
+          <div className={css.rulesSlot}>
+            {impact.next >= 80 ? (
+              <div className={css.rulesMeter}>
+                <Meter
+                  value={Math.min(impact.next, 100)}
+                  tone={impact.restriction ? "danger" : "default"}
+                >
+                  <MeterLabel className={css.rulesMeterLabel}>
+                    {impact.text}
+                  </MeterLabel>
+                  <MeterTrack>
+                    <MeterIndicator />
+                  </MeterTrack>
+                </Meter>
+                {!impact.restriction && (
+                  <p>
+                    {t.rich("web.library.editor.ruleNote", {
+                      space: spaceName,
+                      value: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className={css.ruleCaption}>
+                {impact.text}
+                {draft.rule && (
+                  <>
+                    {"\u00a0·\u00a0"}
+                    {t.rich("web.library.editor.ruleNote", {
+                      space: spaceName,
+                      value: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+        )}
         {namingFolder && (
           <div className={css.formGrid}>
             <label className={css.editField}>
-              New folder name
+              {t("web.library.editor.newFolderName")}
               <Input
                 value={newFolder}
                 onChange={(event) => {
-                  setNewFolder(event.target.value);
+                  const name = event.target.value;
+                  setNewFolder(name);
+                  // The typed name is the choice, so Publish needs no press of Use folder.
+                  update({
+                    ...draft,
+                    folder: name.trim(),
+                    folderPath: customFolderPathSegments(
+                      name,
+                      knowledgeRootName(t),
+                    ),
+                  });
                 }}
               />
             </label>
@@ -573,7 +705,10 @@ export function EntryEditor({
               disabled={!newFolder.trim()}
               onClick={() => {
                 const name = newFolder.trim();
-                const customPath = customFolderPathSegments(name);
+                const customPath = customFolderPathSegments(
+                  name,
+                  knowledgeRootName(t),
+                );
                 setCustomFolders((prev) =>
                   prev.includes(name) ? prev : [...prev, name],
                 );
@@ -581,12 +716,12 @@ export function EntryEditor({
                 setNamingFolder(false);
               }}
             >
-              Use folder
+              {t("web.library.editor.useFolder")}
             </Button>
           </div>
         )}
         <label className={css.titleField}>
-          <VisuallyHidden>Title</VisuallyHidden>
+          <VisuallyHidden>{t("web.library.editor.titleLabel")}</VisuallyHidden>
           <Textarea
             variant="document-title"
             data-draft-title=""
@@ -594,7 +729,7 @@ export function EntryEditor({
             maxRows={6}
             required
             value={draft.name}
-            placeholder="Entry title"
+            placeholder={t("web.library.editor.titlePlaceholder")}
             onChange={(event) => {
               update({
                 ...draft,
@@ -605,7 +740,7 @@ export function EntryEditor({
         </label>
         {phone ? (
           <Field className={css.summaryPhone}>
-            <FieldLabel>Summary</FieldLabel>
+            <FieldLabel>{t("web.library.editor.summaryLabel")}</FieldLabel>
             <Textarea
               data-draft-summary=""
               rows={2}
@@ -620,7 +755,9 @@ export function EntryEditor({
           </Field>
         ) : (
           <label className={css.summaryField}>
-            <VisuallyHidden>Summary</VisuallyHidden>
+            <VisuallyHidden>
+              {t("web.library.editor.summaryLabel")}
+            </VisuallyHidden>
             <Textarea
               variant="document-summary"
               data-draft-summary=""
@@ -629,51 +766,19 @@ export function EntryEditor({
               required
               maxLength={120}
               value={draft.summary}
-              placeholder="Summary"
+              placeholder={t("web.library.editor.summaryPlaceholder")}
               onChange={(event) => {
                 update({ ...draft, summary: event.target.value });
               }}
             />
           </label>
         )}
-        {draft.summary.length >= 100 && (
-          <small>{draft.summary.length} of 120</small>
-        )}
-        {similar.length > 0 && (
-          <section className={css.similar} aria-labelledby={similarId}>
-            <h2 id={similarId}>Similar</h2>
-            <ul>
-              {similar.map(({ id, name, summary }) => (
-                <li key={id}>
-                  <strong>{name}</strong>
-                  <small>{summary}</small>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {showLimit &&
-          (impact.next >= 80 ? (
-            <div className={css.rulesMeter}>
-              <Meter
-                value={Math.min(impact.next, 100)}
-                tone={impact.restriction ? "danger" : "default"}
-              >
-                <MeterLabel className={css.rulesMeterLabel}>
-                  {impact.text}
-                </MeterLabel>
-                <MeterTrack>
-                  <MeterIndicator />
-                </MeterTrack>
-              </Meter>
-              {!impact.restriction && <p>{ruleNote(spaceName)}</p>}
-            </div>
-          ) : (
-            <p className={css.ruleCaption}>
-              {impact.text}
-              {draft.rule && ` · ${ruleNote(spaceName)}`}
-            </p>
-          ))}
+        <small data-hidden={draft.summary.length < 100 || undefined}>
+          {t("web.library.editor.summaryCount", {
+            count: format.number(draft.summary.length),
+            max: format.number(120),
+          })}
+        </small>
       </div>
       {conflict && (
         <ConflictSection
@@ -682,7 +787,7 @@ export function EntryEditor({
           draft={draft}
           phone={phone}
           onResolve={(keep) => {
-            setError("");
+            setRefusal(undefined);
             onResolveConflict?.(keep);
           }}
         />
@@ -697,12 +802,50 @@ export function EntryEditor({
         }}
         entries={linked}
         className={css.editorBody}
-        defaultMode="preview"
+        required
       />
+      {/* Notes that come and go as a person types sit below every field. */}
+      <div className={css.notes}>
+        {creating &&
+          draft.name.trim() &&
+          draft.folder.trim() &&
+          !namingFolder && (
+            <p className={css.placement} id={placementId}>
+              {placement}
+            </p>
+          )}
+        {similar.length > 0 && (
+          <section className={css.similar} aria-labelledby={similarId}>
+            <h2 id={similarId}>{t("web.library.editor.similarHeading")}</h2>
+            <ul>
+              {similar.map(({ id, name, summary }) => (
+                <li key={id}>
+                  <strong>{name}</strong>
+                  <small>{summary}</small>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      {unfollowable.length > 0 && (
+        <p className={css.inlineNotice} role="status">
+          {t("web.library.editor.unfollowableLinks", {
+            links: format.list(
+              unfollowable.map((to) => `“${to}”`),
+              "and",
+            ),
+          })}
+        </p>
+      )}
       {secrets > 0 && (
         <p className={css.inlineNotice} role="status">
-          {secrets} {secrets === 1 ? "secret" : "secrets"} removed from {path}.
-          Rotate {secrets === 1 ? "it" : "them"}.
+          {t.rich("web.library.editor.secretsRemoved", {
+            count: secrets,
+            path,
+            value: (chunks) => <bdi>{chunks}</bdi>,
+          })}{" "}
+          {t("web.library.editor.secretsRotate", { count: secrets })}
         </p>
       )}
       {(canSetReviewDate || draft.attachment || canAttach) && (
@@ -721,10 +864,14 @@ export function EntryEditor({
                 />
               }
               triggerLabel={(date) =>
-                date ? `Review by ${date}` : "Review by"
+                date
+                  ? t("web.library.editor.reviewByDate", { date })
+                  : t("web.library.editor.reviewBy")
               }
               triggerChildren={(date) =>
-                date ? `Review by ${date}` : "Review by…"
+                date
+                  ? t("web.library.editor.reviewByDate", { date })
+                  : t("web.library.editor.reviewByPlaceholder")
               }
               onValueChange={(date) => {
                 update({ ...draft, reviewBy: date ?? undefined });
@@ -747,7 +894,10 @@ export function EntryEditor({
                 });
               }}
             >
-              Remove {draft.attachment}
+              {t.rich("web.library.editor.removeAttachment", {
+                name: draft.attachment,
+                file: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </Button>
           ) : canAttach ? (
             <>
@@ -774,15 +924,15 @@ export function EntryEditor({
                 variant="ghost"
                 onClick={() => attachmentInput.current?.click()}
               >
-                Attach a file
+                {t("web.library.editor.attachFile")}
               </Button>
             </>
           ) : null}
         </div>
       )}
-      {error && (
-        <p className={css.inlineNotice} role="alert">
-          {error}
+      {refusal && (
+        <p ref={alert} className={css.inlineNotice} role="alert">
+          {refusal.reason}
         </p>
       )}
     </form>

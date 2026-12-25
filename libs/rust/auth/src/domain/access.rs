@@ -838,7 +838,7 @@ pub(crate) async fn ended_sign_in_error(
 }
 
 /// Why a signed token's sign-in has no row: its org's deletion removed it, or nothing is known.
-pub(super) async fn missing_sign_in_error(
+pub(crate) async fn missing_sign_in_error(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     tenant_id: Option<&str>,

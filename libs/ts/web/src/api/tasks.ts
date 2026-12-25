@@ -68,6 +68,7 @@ const taskWaitingRequest = z.object({
   id: z.string(),
   key: z.string(),
   kind: z.string(),
+  blocking: z.boolean().default(true),
   waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
   asked_at: z.string(),
 });
@@ -117,6 +118,7 @@ const taskSummaryFields = {
   planner_agent_vendor: vendor.optional(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
+  claim: z.object({ lapses_at: z.string(), lapsed: z.boolean() }).nullish(),
   flags: taskFlags,
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
@@ -133,6 +135,23 @@ const taskGroup = z.object({
   count: z.number().int().nonnegative(),
   next_cursor: z.string().nullable(),
 });
+
+export const taskListPrompt = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("connect"),
+    label: z.string(),
+    connected_tool: z.string().nullable(),
+    join_prompt: z.string().nullable(),
+    connect_message: z.string().nullable(),
+    connect_step: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("copy"),
+    agent: z.object({ id: z.string(), name: z.string() }).nullable(),
+    label: z.string(),
+    text: z.string(),
+  }),
+]);
 
 export const listTasks = {
   method: "GET",
@@ -151,6 +170,7 @@ export const listTasks = {
     items: z.array(taskSummary),
     next_cursor: z.string().nullable(),
     groups: z.array(taskGroup).optional(),
+    prompt: taskListPrompt.optional(),
   }),
   surface: "web_api",
   caller: "web_session",
@@ -205,6 +225,8 @@ const resultDeliverableFile = z.object({
 const resultDeliverableTombstone = z.object({
   key: z.string(),
   tombstone: z.string(),
+  tombstone_code: z.string().optional(),
+  tombstone_values: z.record(z.string(), z.unknown()).optional(),
   name: z.string(),
   role: z.enum(["requested", "supporting", "link"]),
 });

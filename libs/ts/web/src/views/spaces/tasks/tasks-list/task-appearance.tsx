@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentProps } from "react";
-import { resolveHarness } from "@lorebay/ui/harness-logo";
+import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { Agent, type Tone } from "@lorebay/ui/space-list";
 import type { Task, TaskStatus } from "./tasks-list-model";
 import css from "./tasks-list-view.module.css";
@@ -127,7 +127,7 @@ export function TaskAgent(props: ComponentProps<typeof Agent>) {
 }
 
 export function spokenAgent({ agent, agentInfo }: Task) {
-  return agentInfo?.harness
+  return agentInfo?.harness && !harnessNamedBy(agent, agentInfo.harness)
     ? `${agent}, ${resolveHarness(agentInfo.harness).name}`
     : agent;
 }

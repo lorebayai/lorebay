@@ -207,6 +207,12 @@ impl FreshRun {
         .await?;
         Ok(())
     }
+
+    /// Deletes an unfinished claim so a waiting link does not pin the key.
+    pub async fn release(self, transaction: &DatabaseTransaction) -> Result<(), IdempotencyError> {
+        Entity::delete_by_id(self.run_id).exec(transaction).await?;
+        Ok(())
+    }
 }
 
 impl From<IdempotencyError> for ProblemResponse {

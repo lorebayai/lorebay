@@ -19,8 +19,8 @@ use lorebay_core::{
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed,
-    payload_too_large, server_internal,
+    ApiQuery, ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
+    malformed, payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
@@ -191,6 +191,8 @@ pub(crate) struct JoinResponse {
     status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
     outcome: WriteOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     join: Option<String>,
@@ -600,6 +602,8 @@ pub(crate) struct ClaimRenewalResponse {
     task_id: String,
     state: String,
     claim: Option<SessionStartTaskClaimResponse>,
+    /// Whether the calling session holds this task's claim.
+    renewed: bool,
 }
 
 impl From<SessionRule> for SessionRuleResponse {
@@ -781,9 +785,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
     type Rejection = ProblemResponse;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         let mut query = Self::default();
         let mut seen_all = false;
         for (name, value) in values {
@@ -1315,9 +1318,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::InvalidSession => {
             return lorebay_core::CallerError::InvalidSession.into();
         }
-        NamedAgentError::CreateNameHeld(_)
-        | NamedAgentError::NameHeld { .. }
-        | NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
+        NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
@@ -1891,6 +1892,7 @@ pub(crate) async fn renew_claim(
             .task_id(outcome.task_id)
             .state(outcome.state)
             .claim(claim)
+            .renewed(outcome.renewed)
             .build(),
     ))
 }

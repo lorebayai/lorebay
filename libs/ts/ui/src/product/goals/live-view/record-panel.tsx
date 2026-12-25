@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
@@ -51,6 +52,7 @@ export function RecordPanel({
   open = true,
   onOpenChangeComplete,
 }: RecordPanelProps) {
+  const t = useTranslations();
   const heading = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -90,7 +92,7 @@ export function RecordPanel({
                 <IconButton
                   size="touch"
                   icon={X}
-                  label="Close"
+                  label={t("ui.goals.recordPanel.close")}
                   onClick={close}
                 />
               </span>
@@ -153,7 +155,7 @@ export function RecordPanel({
           icon={X}
           size="touch"
           variant="ghost"
-          label="Close"
+          label={t("ui.goals.recordPanel.close")}
           onClick={close}
         />
       </header>
@@ -162,7 +164,7 @@ export function RecordPanel({
           ref={bodyRef}
           className={css.body}
           role="region"
-          aria-label={title + " details"}
+          aria-label={t("ui.goals.recordPanel.details", { title })}
           tabIndex={0}
         >
           <div className={css.content}>{body}</div>
@@ -188,6 +190,7 @@ export function RecordRow({
   onClick,
   workRequest,
   description,
+  action,
 }: {
   title: ReactNode;
   line?: ReactNode;
@@ -195,6 +198,7 @@ export function RecordRow({
   onClick?: () => void;
   workRequest?: boolean;
   description?: string;
+  action?: ReactNode;
 }) {
   const descriptionId = useId();
   const children = (
@@ -207,26 +211,28 @@ export function RecordRow({
       {onClick && <Icon icon={ChevronRight} />}
     </>
   );
-  return (
-    <li>
-      {onClick ? (
-        <button
-          type="button"
-          className={css.row}
-          aria-describedby={description ? descriptionId : undefined}
-          data-work-request={workRequest || undefined}
-          onClick={onClick}
-        >
-          {children}
-          {description && (
-            <span id={descriptionId} hidden>
-              {description}
-            </span>
-          )}
-        </button>
-      ) : (
-        <div className={css.row}>{children}</div>
+  const content = onClick ? (
+    <button
+      type="button"
+      className={css.row}
+      aria-describedby={description ? descriptionId : undefined}
+      data-work-request={workRequest || undefined}
+      onClick={onClick}
+    >
+      {children}
+      {description && (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
       )}
+    </button>
+  ) : (
+    <div className={css.row}>{children}</div>
+  );
+  return (
+    <li className={action ? css.rowWithAction : undefined}>
+      {content}
+      {action}
     </li>
   );
 }

@@ -22,13 +22,14 @@ cargo run -p lorebay-cli -- goal confirm G-1 --space acme/team # or: goal not-ye
 cargo run -p lorebay-cli -- goal drop G-1 --reason "Partner pulled out" --space acme/team --yes
 cargo run -p lorebay-cli -- goal check G-1 C-1 --reading '117 ms' --evidence https://ci.example.com/runs/4821 --wording-version 1 --space acme/team
 cargo run -p lorebay-cli -- goal join G-1 --space acme/team # or: goal release G-1 --reason "Wrong goal" --space acme/team
-cargo run -p lorebay-cli -- goal round G-1 --headline "Drafting launch email" --space acme/team
+cargo run -p lorebay-cli -- goal round G-1 --headline "Drafting launch email" --space acme/team # or: goal plan G-1 --reason "Initial plan" --body-file plan.json
 cargo run -p lorebay-cli -- space list --visibility open --json
 cargo run -p lorebay-cli -- space create Team --slug team --visibility private
 cargo run -p lorebay-cli -- space change acme/team --visibility open --joining-role viewer
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space join acme/team # or: space use acme/team
 cargo run -p lorebay-cli -- space join-as-owner acme/payroll --yes
+cargo run -p lorebay-cli -- space leave acme/team --yes
 cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- person add 'Lee Park' --username lee

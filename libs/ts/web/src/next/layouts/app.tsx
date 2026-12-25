@@ -16,6 +16,7 @@ import {
   type InboxDocumentRestriction,
 } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
+import { readDeletedNotice } from "../../server/deleted-notice";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
 import {
@@ -32,7 +33,11 @@ import {
 } from "../../server/session";
 import { slotContext } from "../../slots";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
-import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
+import {
+  clearDeletedNoticeAction,
+  saveSingleKeyShortcutsAction,
+  signOutAction,
+} from "../actions/shell";
 import NotFoundPage from "../not-found";
 import { withAreas } from "../messages";
 import FrameRoute from "./frame-route";
@@ -95,7 +100,7 @@ async function AppLayout({
       />
     );
 
-  const { frame, namespace, reader, moved } = result;
+  const { frame, namespace, reader, moved, deleted } = result;
   const { id, slug, kind, permissions } = namespace;
   const fill = host.slots.pageBanner;
   const discovery = fill ? await readDiscovery() : undefined;
@@ -118,6 +123,8 @@ async function AppLayout({
       webBase={host.bases.web}
       signOut={signOutAction}
       saveShortcuts={saveSingleKeyShortcutsAction}
+      deleted={deleted}
+      clearDeleted={clearDeletedNoticeAction}
       panel={panel}
     >
       {children}
@@ -153,13 +160,14 @@ async function readAppFrame(
       redirectWithPageQuery(host.bases.web, selection.address, address);
     if (selection.kind === "unknown") return { scopeDenied: true };
   }
-  const [frame, namespace, resolution] = await Promise.all([
+  const [frame, namespace, resolution, deleted] = await Promise.all([
     readFrame(),
     pageNamespace(),
     readNamespaceResolution(),
+    readDeletedNotice(viewer.userId),
   ]);
   const moved = resolution.kind === "current" && resolution.moved === true;
-  return { frame, namespace, reader: viewer.userId, moved };
+  return { frame, namespace, reader: viewer.userId, moved, deleted };
 }
 
-export default withAreas(["agents", "catchUp"], AppLayout);
+export default withAreas(["agents", "spaces"], AppLayout);

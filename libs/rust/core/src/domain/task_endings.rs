@@ -12,6 +12,7 @@ use super::id::decode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::people::people_names;
+use super::request_arrivals::NewArrival;
 use super::stored::{require_stored_id, stored_time, wire_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::task_leases::{TASK_FINISHED, TaskFinishDelivery, renew, task_event_with_delivery};
@@ -29,6 +30,7 @@ use super::{
     TaskResultInput, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
 };
 use crate::entity::space_task as task;
+use crate::operation::boxed;
 use crate::repository::TaskRepository;
 use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
 
@@ -166,7 +168,7 @@ pub async fn finish_task(
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
-    finish_active_task(write, caller, task, input).await
+    boxed(|| finish_active_task(write, caller, task, input)).await
 }
 
 impl TaskFinishInput {
@@ -241,13 +243,15 @@ async fn finish_active_task(
         .update(task.into_active_model().reset_all())
         .await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
-    finish_review_and_events(
-        write,
-        caller,
-        task,
-        (before_state, now, sanitizer),
-        (version, review_asked, input.reviewer),
-    )
+    boxed(|| {
+        finish_review_and_events(
+            write,
+            caller,
+            task,
+            (before_state, now, sanitizer),
+            (version, review_asked, input.reviewer),
+        )
+    })
     .await
 }
 
@@ -282,6 +286,20 @@ async fn finish_review_and_events(
         (TASK_FINISHED, &before_state, delivery, version),
         now,
     )?;
+    if version.is_some()
+        && let Some(goal_id) = task.goal_id
+        && let Some(pursuit) =
+            super::goals::current_plan_pursuer(write.transaction(), goal_id, task.id).await?
+        && caller.agent_id() != Some(pursuit.agent_id)
+    {
+        let arrival = NewArrival::plan_result(
+            (task.space_id, pursuit.agent_id),
+            task.id,
+            require_stored_id(caller.person_id())?,
+            task.state_changed_at,
+        );
+        write.queue_arrival(task.tenant_id, arrival);
+    }
     let mut written = task_write_response(write, caller, task, sanitizer.into_removals()).await?;
     if say.is_none()
         && version.is_some()

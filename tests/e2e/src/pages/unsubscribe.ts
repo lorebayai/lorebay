@@ -15,9 +15,9 @@ const copy: Record<
     cancel: "Keep them on",
   },
   digest: {
-    question: "Turn off the digest?",
+    question: "Turn off the summary email?",
     action: "Turn it off",
-    offHeading: "The digest is off",
+    offHeading: "The summary email is off",
     cancel: "Keep it on",
   },
 };

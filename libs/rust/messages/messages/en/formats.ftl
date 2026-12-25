@@ -1,6 +1,6 @@
 # The joins a time and a size are worded with.
 
-# A wall time in a zone named for a city, such as "10:02 Berlin time".
+# A wall time in a zone named for a city, such as "10:02 AM Berlin time".
 formats-city-time = { $time } { $city } time
 # That zone on its own.
 formats-city-zone = { $city } time

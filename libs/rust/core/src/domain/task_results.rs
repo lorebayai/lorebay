@@ -26,8 +26,8 @@ use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_res
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{
-    Checkpoint, CheckpointResult, CheckpointResultAdded, KnowledgeProposalVendor, Page,
-    PageOptions, TaskError, TaskResult,
+    AgentMark, Checkpoint, CheckpointResult, CheckpointResultAdded, Page, PageOptions, TaskError,
+    TaskResult,
 };
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{
@@ -40,7 +40,8 @@ use crate::repository::{
     TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
     TaskVerifiedOutcomeRepository,
 };
-use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle};
+use crate::search_text::folded_text;
+use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle, fold_letters};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -58,7 +59,7 @@ pub struct TaskResultVersion {
     pub agent_name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub created_at: i64,
 }
 
@@ -182,6 +183,7 @@ pub(super) async fn promote_draft_to_done(
                 tenant_id: Set(task.tenant_id),
                 task_id: Set(task.id),
                 version: Set(task.result_version),
+                text_folded: Set(Some(fold_letters(&headline))),
                 headline: Set(Some(headline)),
                 next: Set(None),
                 confidence_level: Set(None),
@@ -450,6 +452,11 @@ async fn insert_draft_row(
     created_at: DateTimeWithTimeZone,
 ) -> Result<space_task_result::Model, TaskError> {
     let (confidence_level, confidence_reason) = confidence_columns(&prepared.confidence);
+    let text_folded = folded_text([
+        prepared.headline.as_deref(),
+        prepared.next.as_deref(),
+        confidence_reason.as_deref(),
+    ]);
     Ok(TaskResultRepository::builder()
         .connection(transaction)
         .build()
@@ -462,6 +469,7 @@ async fn insert_draft_row(
             next: Set(prepared.next.clone()),
             confidence_level: Set(confidence_level),
             confidence_reason: Set(confidence_reason),
+            text_folded: Set(Some(text_folded)),
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(require_stored_id(caller.agent()?)?),
             no_reviewer_yet: Set(false),
@@ -499,6 +507,7 @@ pub(super) async fn snapshot_draft(
             next: Set(draft.next),
             confidence_level: Set(draft.confidence_level),
             confidence_reason: Set(draft.confidence_reason),
+            text_folded: Set(None),
             person_id: Set(draft.person_id),
             agent_id: Set(draft.agent_id),
             no_reviewer_yet: Set(false),
@@ -549,6 +558,7 @@ async fn copy_snapshot_decisions(
             reason: Set(row.reason),
             alternatives_ruled_out: Set(row.alternatives_ruled_out),
             dead_ends: Set(row.dead_ends),
+            text_folded: Set(None),
             checkpoint_id: Set(row.checkpoint_id),
             created_at: Set(row.created_at),
         })
@@ -577,6 +587,7 @@ async fn copy_snapshot_verified(
             what: Set(row.what),
             agent_outcome: Set(row.agent_outcome),
             evidence: Set(row.evidence),
+            text_folded: Set(None),
             checkpoint_id: Set(row.checkpoint_id),
             created_at: Set(row.created_at),
         })
@@ -605,6 +616,7 @@ async fn copy_snapshot_open_notes(
             kind: Set(row.kind),
             text: Set(row.text),
             if_happens: Set(row.if_happens),
+            text_folded: Set(None),
             passage_file_id: Set(row.passage_file_id),
             passage_version: Set(row.passage_version),
             passage_start: Set(row.passage_start),
@@ -811,7 +823,7 @@ pub(super) fn result_version(
         person,
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
-        agent_vendor: None,
+        agent_mark: None,
         created_at: wire_time(row.created_at),
     })
 }

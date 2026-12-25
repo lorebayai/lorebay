@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 import {
@@ -34,7 +35,6 @@ const orders = [
   { value: "most-proposals", label: "Most proposals" },
 ] as const;
 const number = new Intl.NumberFormat("en-US");
-const spaceOrder = new Intl.Collator("en-US");
 const rowLimit = { M: 5, L: 8, phone: 1 } as const;
 const empty = {
   kind: "empty",
@@ -163,7 +163,11 @@ function BatchRow({
             {proposer.kind === "agent" && proposer.harness && (
               <>
                 {" "}
-                <HarnessLogo harness={proposer.harness} presentation="nested" />
+                <HarnessLogo
+                  harness={proposer.harness}
+                  namedBy={proposer.name}
+                  presentation="nested"
+                />
               </>
             )}
             {sponsor && (
@@ -281,6 +285,7 @@ export function KnowledgeToReview({
   menu,
   ...frameProps
 }: KnowledgeToReviewProps) {
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -304,7 +309,7 @@ export function KnowledgeToReview({
           .sort((a, b) => {
             const primary =
               activeOrder === "by-space"
-                ? spaceOrder.compare(a.space.name, b.space.name)
+                ? format.compare(a.space.name, b.space.name)
                 : activeOrder === "most-proposals"
                   ? b.changeCount - a.changeCount
                   : 0;

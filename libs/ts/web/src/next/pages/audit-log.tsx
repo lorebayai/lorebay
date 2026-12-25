@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
 
 import {
   listAuditEvents,
@@ -23,6 +24,8 @@ import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("audit_log");
 
 const auditPageSize = 50;
 const maxAuditPage = 100;
@@ -85,15 +88,13 @@ function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
   for (const person of unique) {
     nameCounts.set(person.name, (nameCounts.get(person.name) ?? 0) + 1);
   }
-  return unique
-    .map((person) => ({
-      value: person.username,
-      label:
-        (nameCounts.get(person.name) ?? 0) > 1
-          ? `${person.name} (${person.username})`
-          : person.name,
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  return unique.map((person) => ({
+    value: person.username,
+    label:
+      (nameCounts.get(person.name) ?? 0) > 1
+        ? `${person.name} (${person.username})`
+        : person.name,
+  }));
 }
 
 async function AuditLogPage({

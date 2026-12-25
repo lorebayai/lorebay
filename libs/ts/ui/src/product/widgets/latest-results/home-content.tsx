@@ -1,3 +1,4 @@
+import { useFormats } from "../../../format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
@@ -112,7 +113,12 @@ function ResultByline({
       <span>
         <bdi>{name}</bdi>{" "}
         {harness && (
-          <HarnessLogo harness={harness} presentation="nested" size="row" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={name}
+            presentation="nested"
+            size="row"
+          />
         )}
       </span>
     </span>
@@ -139,6 +145,7 @@ export function HomeLatestResults({
     historicalArrivals?: readonly LatestResultsHistoricalArrival[];
   };
 }) {
+  const format = useFormats();
   const stateFor = (record: ResultCard) =>
     record.id === data.reviewedResultId && resultReview
       ? resultReview
@@ -152,9 +159,8 @@ export function HomeLatestResults({
             Number(Boolean(a.reviewer) && stateFor(a) === "to-review")
           : 0) ||
         (order === "space"
-          ? (
-              spaces.find(({ id }) => id === a.spaceId)?.name ?? a.spaceId
-            ).localeCompare(
+          ? format.compare(
+              spaces.find(({ id }) => id === a.spaceId)?.name ?? a.spaceId,
               spaces.find(({ id }) => id === b.spaceId)?.name ?? b.spaceId,
             )
           : 0) ||
@@ -177,7 +183,7 @@ export function HomeLatestResults({
     return (
       <Empty
         name="Latest results"
-        message="Results will appear here when agents deliver them."
+        message="Files your agents deliver show up here."
       />
     );
 

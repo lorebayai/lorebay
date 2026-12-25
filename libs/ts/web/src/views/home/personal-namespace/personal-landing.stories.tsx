@@ -6,6 +6,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { routePath, type RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { LostAccessBanner } from "../../../shell/lost-access-banner";
 import {
   everySurface,
   noSpacesFrame,
@@ -18,6 +19,7 @@ import {
   personalSpaceData,
   type PersonalStart,
 } from "../../../sample/personal-space";
+import { requiredFixture } from "../../../sample/required-fixture";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -318,10 +320,12 @@ export const OfflineCachedPhone: Story = {
 export const Updates: Story = {
   ...story("updates", "Inbox updates"),
   name: "Inbox updates",
+  args: { initial: "updates", location: "home" },
 };
 export const UpdatesPhone: Story = {
   ...story("updates", "Inbox updates", true),
   name: "Inbox updates on a phone",
+  args: { initial: "updates", phone: true, location: "home" },
 };
 export const WorstCase: Story = {
   ...story("worst-case", "Long names and address"),
@@ -436,14 +440,7 @@ function ScopedPersonalLanding() {
         >
           Allow Inbox
         </Button>
-        <Button
-          onClick={() => {
-            setRoutes(["namespace", "inbox"]);
-          }}
-        >
-          Withhold Home
-        </Button>
-        <PersonalLandingStory initial="updates" />
+        <PersonalLandingStory initial="updates" location="home" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   );
@@ -459,26 +456,13 @@ export const ScopedUpdates: Story = {
     await expect(
       canvas.queryByRole("link", { name: "Inbox" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(home);
-    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
-      /^\/home$/,
-    );
-    await userEvent.click(canvas.getByRole("button", { name: "Allow Inbox" }));
-    await expect(
-      canvas.queryByRole("link", { name: "Inbox" }),
-    ).not.toBeInTheDocument();
     await expect(
       canvas.getByRole("heading", { name: "Inbox updates" }),
     ).toBeVisible();
     await expect(
       canvas.queryByRole("button", { name: "Create a space" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Withhold Home" }),
-    );
-    await expect(
-      canvas.queryByRole("link", { name: "Home" }),
-    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Allow Inbox" }));
     await expect(canvas.getByRole("link", { name: "Inbox" })).toHaveAttribute(
       "href",
       "/rowanfield/inbox",
@@ -644,7 +628,7 @@ export const ScopedOfflineRetry: Story = {
           restrictedTo: ["namespace", "home"],
         }}
       >
-        <PersonalLandingStory initial="offline-cached" />
+        <PersonalLandingStory initial="offline-cached" location="home" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   ),
@@ -667,5 +651,91 @@ export const ScopedOfflineRetry: Story = {
     await expect(
       canvas.queryByRole("button", { name: "Create a space" }),
     ).not.toBeInTheDocument();
+  },
+};
+
+function LostAccessLanding({
+  message,
+  phone = false,
+}: {
+  message?: string;
+  phone?: boolean;
+}) {
+  const [closed, setClosed] = useState(false);
+  const frame = {
+    ...noSpacesFrame,
+    namespace: {
+      name: `${world.me.name}'s org`,
+      person: world.me.name,
+      initial: world.me.initial,
+      href: routePath("namespace", { namespace: world.me.personal }),
+    },
+    accountLinks: { personal: personalSettingsLinks },
+    singleKeyShortcuts: false,
+    onSignOut: () => {},
+    onNavigate: () => {},
+  };
+  const navigation = sampleNavigation(frame, frame.onNavigate);
+  return (
+    <PersonalLandingView
+      state="ready"
+      frame={frame}
+      navigation={navigation}
+      location="home"
+      phone={phone}
+      updates={personalLandingUpdates()}
+      onCreateSpace={() => {}}
+      hasBanner={!closed}
+      inboxBanner={
+        <LostAccessBanner
+          message={message}
+          onDismiss={() => {
+            setClosed(true);
+          }}
+        />
+      }
+    />
+  );
+}
+
+const lostActor = requiredFixture(world.people[1], "world.people[1]");
+const lostTaskA = requiredFixture(world.tasks[1], "world.tasks[1]");
+const lostTaskB = requiredFixture(world.tasks[0], "world.tasks[0]");
+const lostMomentMessage = `You were removed from ${world.org.name} by ${lostActor.name} · ${lostTaskA.key} and ${lostTaskB.key} canceled`;
+
+export const LostAccessWithMoment: Story = {
+  name: "Lost access · with moment",
+  render: () => <LostAccessLanding message={lostMomentMessage} />,
+};
+
+export const LostAccessWithMomentPhone: Story = {
+  name: "Lost access · with moment on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <LostAccessLanding message={lostMomentMessage} phone />,
+};
+
+export const LostAccessFallback: Story = {
+  name: "Lost access · fallback",
+  render: () => <LostAccessLanding />,
+};
+
+export const LostAccessFallbackPhone: Story = {
+  name: "Lost access · fallback on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <LostAccessLanding phone />,
+};
+
+export const LostAccessClosed: Story = {
+  name: "Lost access · closed",
+  render: () => <LostAccessLanding message={lostMomentMessage} />,
+  play: async ({ canvas, userEvent }) => {
+    const notice = canvas
+      .getByText(lostMomentMessage)
+      .closest("[data-lost-access-notice]");
+    const createSpace = canvas.getByRole("button", { name: "Create a space" });
+    await expect(createSpace).toHaveAttribute("data-variant", "secondary");
+    await userEvent.click(canvas.getByRole("button", { name: "Close notice" }));
+    await expect(notice).toHaveAttribute("data-dismissed", "true");
+    await expect(createSpace).toHaveAttribute("data-variant", "primary");
   },
 };

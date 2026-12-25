@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Card } from "@lorebay/ui/card";
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
@@ -204,6 +205,7 @@ export function Shelves({
   unseen?: ReadonlySet<string>;
   anchorTaskKey?: string;
 }) {
+  const format = useFormats();
   const [highlight, setHighlight] = useState("");
   const wait = tasks.filter((task) => task.group === "waiting");
   const review = tasks.filter((task) => task.group === "review");
@@ -252,7 +254,7 @@ export function Shelves({
     )
     .join(" / ");
   const agents = [...new Set(atWork.map((task) => task.agent))].sort((a, b) =>
-    a.localeCompare(b),
+    format.compare(a, b),
   );
   const idle = agentNames
     .filter(
@@ -264,7 +266,7 @@ export function Shelves({
               workGroups.some((group) => task.group === group)),
         ),
     )
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => format.compare(a, b));
   const goalName = (id?: string) =>
     id ? (goalRecords?.[id]?.name ?? id) : "Unfiled";
   const goals = [...new Set(atWork.map((task) => task.goal))].sort((a, b) =>
@@ -272,7 +274,7 @@ export function Shelves({
       ? 1
       : b === undefined
         ? -1
-        : goalName(a).localeCompare(goalName(b)),
+        : format.compare(goalName(a), goalName(b)),
   );
   const reveal = (records: Task[]) =>
     records.some(({ key }) => key === anchorTaskKey || key === active);

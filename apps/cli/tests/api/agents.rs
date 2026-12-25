@@ -1,12 +1,13 @@
 use std::process::{Output, Stdio};
 
+use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_write_retries, body, create, create_task,
-    list_items, next_command, run_list_hint, terminal_answer,
+    list_items, next_command, run_list_hint, space_path, task_context, terminal_answer,
 };
 
 #[tokio::test]
@@ -271,4 +272,40 @@ async fn agent_list_preserves_field_errors_when_after_is_invalid() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn agent_status_names_failed_task_until_task_show_opens_it() {
+    let (server, space, agent) = task_context().await;
+    let task = create_task(&server, &space, &agent, "Build index").await;
+    let id = task["task_id"].as_str().unwrap();
+    server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/finish", space_path(&space)),
+            json!({"state": "failed", "reason": "Build broke"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let listed = server.run(&["agent", "list"]).await;
+    assert_success(&listed);
+    let table = String::from_utf8_lossy(&listed.stdout);
+    assert!(
+        table.lines().nth(1).unwrap().ends_with("\tFailed"),
+        "{table}"
+    );
+    let agents = server.run(&["agent", "list", "--json"]).await;
+    let agent_id = list_items(&agents)[0]["id"].as_str().unwrap().to_owned();
+    let shown = server.run(&["agent", "show", &agent_id]).await;
+    let text = String::from_utf8_lossy(&shown.stdout);
+    let key = task["key"].as_str().unwrap();
+    let lines = format!("Status: Failed\nTask: {key} in Team\n");
+    assert!(text.contains(&lines), "{text}");
+
+    let opened = server.run(&["task", "show", key, "--space", &space]).await;
+    assert_success(&opened);
+
+    let listed = server.run(&["agent", "list"]).await;
+    let table = String::from_utf8_lossy(&listed.stdout);
+    assert!(table.lines().nth(1).unwrap().ends_with("\tIdle"), "{table}");
 }

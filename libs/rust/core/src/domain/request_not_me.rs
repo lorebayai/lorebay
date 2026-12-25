@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::english_clock;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -88,13 +89,28 @@ impl Askers {
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
         }
+        let dismissed_question =
+            row.kind == "question" && row.resolution_decision.as_deref() == Some("decline_request");
         if row.from_task_deleted {
-            return true;
-        }
-        if let Some(task) = row.from_task_id {
-            return self.tasks.get(&task).is_none_or(|task| {
-                task.ended_at.is_some() || row.target_version < task.result_revision
-            });
+            if !dismissed_question {
+                return true;
+            }
+        } else if let Some(task) = row.from_task_id {
+            let task = self.tasks.get(&task);
+            let after_done = row.kind == "question"
+                && task.is_some_and(|task| {
+                    task.state == "done"
+                        && (dismissed_question
+                            || row
+                                .decided_at
+                                .zip(task.ended_at)
+                                .is_some_and(|(decided, ended)| decided > ended))
+                });
+            if !after_done {
+                return task.is_none_or(|task| {
+                    task.ended_at.is_some() || row.target_version < task.result_revision
+                });
+            }
         }
         row.space_id
             .zip(row.requester_agent_id)
@@ -511,7 +527,8 @@ async fn not_me_entries(
 #[derive(Clone, Debug, serde::Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotMeRequestInput {
-    pub decision: String,
+    #[serde(default)]
+    pub decision: Option<String>,
     #[serde(default)]
     pub quote: Option<String>,
     /// From the web: count down before the decision is taken back, ten seconds unless the server sets another time.
@@ -549,10 +566,20 @@ pub async fn not_me_request(
         .begin_operation(caller, WriteOperation::NotMeRequest, call)
         .await??;
     let step = not_me_step(caller, &input)?;
-    let decision = Uuid::parse_str(&input.decision)
-        .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))?;
+    let decision = input
+        .decision
+        .as_deref()
+        .map(|value| {
+            Uuid::parse_str(value)
+                .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))
+        })
+        .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
-    let relay = relay_for_void(write, caller, &observed, decision).await?;
+    let relay = match decision {
+        Some(decision) => relay_for_void(write, caller, &observed, decision).await?,
+        None if step == NotMeStep::Undo => latest_hold_relay(write, caller, &observed).await?,
+        None => latest_relay_for_void(write, caller, &observed).await?,
+    };
     if observed.kind == "result" {
         return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
             .await;
@@ -756,8 +783,8 @@ async fn taken_back_receipt(
         "Nothing new was recorded. {} took back {}'s {} (Not me) on the web at {}.",
         person.name,
         request_label(row),
-        decision_noun(Some(&relay.operation)),
-        hold.deadline_at.to_utc().format("%H:%M")
+        decision_noun(&row.kind, Some(&relay.operation)),
+        english_clock(hold.deadline_at.to_utc())
     )))
 }
 
@@ -866,13 +893,25 @@ pub(super) async fn finish_preview_not_me(
     caller: &crate::Caller,
     (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
     input: NotMeRequestInput,
-    preview: Vec<String>,
+    mut preview: Vec<String>,
 ) -> Result<Vec<String>, PersonRequestError> {
-    let noun = decision_noun(Some(&relay.operation));
+    let id_line = format!("Decision {}", relay.id);
+    let with_id = if input.decision.is_none() {
+        preview.push(id_line);
+        None
+    } else {
+        let mut alt = preview.clone();
+        alt.push(id_line);
+        Some(alt)
+    };
+    let noun = decision_noun(&request.kind, Some(&relay.operation));
     if input.confirm != Some(true) || input.preview.is_none() {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
-    if input.preview.as_deref() != Some(preview.as_slice()) {
+    let sent = input.preview.as_deref();
+    let matches =
+        sent == Some(preview.as_slice()) || with_id.as_deref().is_some_and(|alt| sent == Some(alt));
+    if !matches {
         return Err(PersonRequestError::PreviewChanged { noun, preview });
     }
     let words = relay_words(
@@ -1053,7 +1092,7 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
+pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> &'static str {
     match operation {
         Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
@@ -1061,8 +1100,52 @@ pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
+        Some("decline_request") if kind == "question" => "dismissal",
         _ => "decline",
     }
+}
+
+async fn latest_hold_relay(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    observed: &request::Model,
+) -> Result<relay::Model, PersonRequestError> {
+    let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
+    let decision = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_requests(&[observed.id])
+        .await?
+        .into_iter()
+        .find(|hold| hold.kind == "not_me" && hold.holder_person_id == person)
+        .and_then(|hold| hold.decision_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .peek(observed.id, decision)
+        .await?
+        .filter(|row| row.person_id == person)
+        .ok_or(PersonRequestError::NotFound)
+}
+
+async fn latest_relay_for_void(
+    write: &crate::Write<'_>,
+    caller: &crate::Caller,
+    observed: &request::Model,
+) -> Result<relay::Model, PersonRequestError> {
+    let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
+    if let Some(relay) = RequestRelayRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for_person(observed.id, person)
+        .await?
+    {
+        return Ok(relay);
+    }
+    Err(own_decision_refusal(write, observed, Some(person), None)
+        .await?
+        .unwrap_or(PersonRequestError::NotFound))
 }
 
 async fn relay_for_void(
@@ -1078,32 +1161,49 @@ async fn relay_for_void(
         .await?;
     let person = stored_id(caller.person_id());
     let Some(relay) = relay.filter(|relay| Some(relay.person_id) == person) else {
-        let decided_it = observed.decision_id == Some(decision)
-            && observed.decided_by == person
-            && observed.decided_channel.as_deref() != Some("relay");
-        let own = decided_it
-            || KnowledgeProposalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .children(&[observed.id])
+        return Err(
+            own_decision_refusal(write, observed, person, Some(decision))
                 .await?
-                .iter()
-                .any(|(child, _)| {
-                    child.decision_id == Some(decision) && child.decided_by == person
-                });
-        return Err(if own {
-            let noun = decision_noun(observed.resolution_decision.as_deref());
-            super::request_ask::invalid(
-                "decision",
-                &format!(
-                    "That {noun} was yours; Not me takes back only a decision recorded in your name."
-                ),
-            )
-        } else {
-            PersonRequestError::NotFound
-        });
+                .unwrap_or(PersonRequestError::NotFound),
+        );
     };
     Ok(relay)
+}
+
+async fn own_decision_refusal(
+    write: &crate::Write<'_>,
+    observed: &request::Model,
+    person: Option<Uuid>,
+    decision: Option<Uuid>,
+) -> Result<Option<PersonRequestError>, PersonRequestError> {
+    let decided_it = match decision {
+        Some(decision) => observed.decision_id == Some(decision),
+        None => observed.decision_id.is_some(),
+    } && observed.decided_by == person
+        && observed.decided_channel.as_deref() != Some("relay");
+    let own = decided_it
+        || KnowledgeProposalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .children(&[observed.id])
+            .await?
+            .iter()
+            .any(|(child, _)| {
+                let matches_id = match decision {
+                    Some(decision) => child.decision_id == Some(decision),
+                    None => child.decision_id.is_some() && child.status == "rejected",
+                };
+                matches_id && child.decided_by == person
+            });
+    Ok(own.then(|| {
+        let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
+        super::request_ask::invalid(
+            "decision",
+            &format!(
+                "That {noun} was yours; Not me takes back only a decision recorded in your name."
+            ),
+        )
+    }))
 }
 
 async fn not_me_parent(
@@ -1253,6 +1353,21 @@ async fn reopen_request(
     person: Uuid,
 ) -> Result<request::Model, PersonRequestError> {
     apply_due_void(&mut row, person);
+    if row.kind == "question" && row.blocking {
+        let finished = row.from_task_deleted
+            || match row.from_task_id {
+                Some(task_id) => TaskRepository::builder()
+                    .connection(write.transaction())
+                    .build()
+                    .by_id(&task_id.to_string())
+                    .await?
+                    .is_some_and(|task| task.state == "done"),
+                None => false,
+            };
+        if finished {
+            row.blocking = false;
+        }
+    }
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

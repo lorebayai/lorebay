@@ -123,6 +123,7 @@ function SignInRow({
                 {" "}
                 <HarnessLogo
                   harness={agent.harness}
+                  namedBy={agent.name}
                   className={styles.signInHarness}
                 />
               </>
@@ -146,6 +147,7 @@ function ToolMark({ name, harness }: { name: string; harness?: string }) {
     <span className={styles.mark} aria-hidden="true">
       <HarnessLogo
         harness={harness ?? name}
+        namedBy={name}
         presentation="nested"
         className={styles.harness}
       />

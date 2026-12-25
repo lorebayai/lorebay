@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useId,
@@ -7,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../../format";
 import {
   WidgetFrame,
   type WidgetFrameProps,
@@ -21,6 +23,7 @@ import {
   FileListRow,
   FileStatus,
   type FileListRowProps,
+  type FileStatusTone,
 } from "../file-list-row/file-list-row";
 import css from "./file-shelf.module.css";
 import { LtrValue } from "../../../primitives/ltr-value";
@@ -28,9 +31,10 @@ import { LtrValue } from "../../../primitives/ltr-value";
 export type FileShelfItem = {
   id: string;
   title: string;
-  preview: FileThumbnailPreview;
+  preview?: FileThumbnailPreview;
   author?: ReactNode;
   state?: string;
+  stateTone?: FileStatusTone;
   note?: string;
   reviewAge?: string;
   href?: string;
@@ -42,8 +46,6 @@ export type FileShelfItem = {
   };
 };
 
-const number = new Intl.NumberFormat("en-US");
-
 export function FileShelf({
   title,
   items,
@@ -53,6 +55,7 @@ export function FileShelf({
   items: readonly FileShelfItem[];
   variant?: "deliveries" | "attachments" | "compact-results";
 }) {
+  const format = useFormats();
   const shelfId = useId();
   const scrolling = useOverflowProps("inline");
   const [shelf, setShelf] = useState<HTMLUListElement | null>(null);
@@ -118,6 +121,7 @@ export function FileShelf({
             preview,
             author,
             state,
+            stateTone,
             note,
             reviewAge,
             href,
@@ -129,39 +133,40 @@ export function FileShelf({
         ) => {
           const words = `${shelfId}-${String(index)}`;
           const [middle, back] = stack?.behind ?? [];
-          const cover = stack ? (
-            <span className={css.cover} data-stacked="">
-              {back && (
-                <span
-                  className={cx(css.stackLayer, css.stackBack)}
-                  aria-hidden="true"
-                >
-                  <FileThumbnail preview={back} fit="wide" />
+          const cover =
+            stack && preview ? (
+              <span className={css.cover} data-stacked="">
+                {back && (
+                  <span
+                    className={cx(css.stackLayer, css.stackBack)}
+                    aria-hidden="true"
+                  >
+                    <FileThumbnail preview={back} fit="wide" />
+                  </span>
+                )}
+                {middle && (
+                  <span
+                    className={cx(css.stackLayer, css.stackMiddle)}
+                    aria-hidden="true"
+                  >
+                    <FileThumbnail preview={middle} fit="wide" />
+                  </span>
+                )}
+                <FileThumbnail
+                  className={css.stackTop}
+                  preview={preview}
+                  fit="wide"
+                  draft={draft}
+                />
+                <span className={css.count}>
+                  <LtrValue>+{format.number(stack.more)}</LtrValue>
                 </span>
-              )}
-              {middle && (
-                <span
-                  className={cx(css.stackLayer, css.stackMiddle)}
-                  aria-hidden="true"
-                >
-                  <FileThumbnail preview={middle} fit="wide" />
-                </span>
-              )}
-              <FileThumbnail
-                className={css.stackTop}
-                preview={preview}
-                fit="wide"
-                draft={draft}
-              />
-              <span className={css.count}>
-                <LtrValue>+{number.format(stack.more)}</LtrValue>
               </span>
-            </span>
-          ) : (
-            <span className={css.cover}>
-              <FileThumbnail preview={preview} fit="wide" draft={draft} />
-            </span>
-          );
+            ) : preview ? (
+              <span className={css.cover}>
+                <FileThumbnail preview={preview} fit="wide" draft={draft} />
+              </span>
+            ) : null;
           const body = (
             <>
               {cover}
@@ -171,7 +176,7 @@ export function FileShelf({
               {(author || state || reviewAge) && (
                 <span className={css.byline}>
                   {author}
-                  {state && <FileStatus>{state}</FileStatus>}
+                  {state && <FileStatus tone={stateTone}>{state}</FileStatus>}
                   {reviewAge && (
                     <small className={css.age}>
                       <bdi>{reviewAge}</bdi>
@@ -249,10 +254,11 @@ export function FileReviewQueue({
   menu,
   onOpen,
 }: FileReviewQueueProps) {
+  const t = useTranslations();
   const empty = !summary && !cards.length && !rows.length;
   return (
     <WidgetFrame
-      title="To review"
+      title={t("ui.files.fileReviewQueue.title")}
       headingLevel={2}
       size={size}
       cardClassName={empty ? undefined : css.reviewQueue}
@@ -263,20 +269,20 @@ export function FileReviewQueue({
             variant="ghost"
             size="sm"
             onClick={onOpen}
-            aria-label="See all · To review"
+            aria-label={t("ui.files.fileReviewQueue.seeAllLabel")}
           >
-            See all
+            {t("ui.files.fileReviewQueue.seeAll")}
           </Button>
         )
       }
     >
       {summary && <p className={css.queueSummary}>{summary}</p>}
-      {empty && <p>Nothing waiting for review</p>}
+      {empty && <p>{t("ui.files.fileReviewQueue.empty")}</p>}
       {size === "phone"
         ? rows.length > 0 && (
             <ul
               className={css.queueRows}
-              aria-label="Results waiting for review"
+              aria-label={t("ui.files.fileReviewQueue.resultsLabel")}
             >
               {rows.map((row) => (
                 <FileListRow key={row.id} {...row} phone />
@@ -284,7 +290,10 @@ export function FileReviewQueue({
             </ul>
           )
         : cards.length > 0 && (
-            <FileShelf title="Results waiting for review" items={cards} />
+            <FileShelf
+              title={t("ui.files.fileReviewQueue.resultsLabel")}
+              items={cards}
+            />
           )}
     </WidgetFrame>
   );

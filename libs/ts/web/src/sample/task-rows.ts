@@ -33,7 +33,7 @@ export const supportHandoverReturn = {
   version: 2,
   at: "2026-11-22T09:08:00Z",
   when: "Nov 22",
-  time: "9:08 am",
+  time: "9:08 AM",
   words: "Please add the weekend contact.",
   channel: "on the web",
 };
@@ -55,6 +55,7 @@ export const tested: Tested[] = [
     state: "claimed",
     who: "Harbor",
     when: "says it passes",
+    whenKind: "claimed_pass",
     words: "All four links opened on Nov 24.",
     evidence: "link-check.txt",
   },
@@ -64,7 +65,7 @@ export const tested: Tested[] = [
     title: "Plan limits match the plan sheet",
     state: "passed",
     who: "Priya Nair",
-    when: "Nov 24, 10:41",
+    when: "Nov 24, 10:41 AM",
     words: "Users and phone support both match.",
     evidence: "plan-sheet-check.csv",
   },
@@ -433,6 +434,12 @@ export const manyTested: Tested[] = [
         ? "Nov 24"
         : index % 3 === 0
           ? "says it passes"
+          : undefined,
+    whenKind:
+      index % 5 === 0
+        ? undefined
+        : index % 3 === 0
+          ? "claimed_pass"
           : undefined,
   })),
 ];

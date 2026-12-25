@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Users } from "lucide-react";
 import { useState } from "react";
 import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
@@ -41,7 +42,6 @@ const orders = [
   { value: "person", label: "By person" },
 ] as const;
 const number = new Intl.NumberFormat("en-US");
-const nameOrder = new Intl.Collator("en-US");
 const minutesPerDay = 24 * 60;
 
 type Space = { id: string; name: string };
@@ -143,6 +143,7 @@ function RecipientCounts({
   people: ReturnType<typeof summarize>["recipients"];
   readerId: string;
 }) {
+  const format = useFormats();
   return (
     <ul
       className={styles.faces}
@@ -152,7 +153,7 @@ function RecipientCounts({
       {people
         .sort(
           ({ person: a }, { person: b }) =>
-            compareOwner(a, b, readerId) || nameOrder.compare(a.name, b.name),
+            compareOwner(a, b, readerId) || format.compare(a.name, b.name),
         )
         .slice(0, 5)
         .map(({ person, count }) => (
@@ -202,7 +203,11 @@ function WaitingPersonRow({
             {agent.harness && (
               <>
                 {" "}
-                <HarnessLogo harness={agent.harness} presentation="nested" />
+                <HarnessLogo
+                  harness={agent.harness}
+                  namedBy={agent.name}
+                  presentation="nested"
+                />
               </>
             )}
             {agent.sponsor && (
@@ -352,6 +357,7 @@ export function WaitingOnPeople({
   cardClassName,
   ...frameProps
 }: WaitingOnPeopleProps) {
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = frameOrder?.value ?? order ?? localOrder;
@@ -389,8 +395,8 @@ export function WaitingOnPeople({
         .sort((a, b) => {
           const person =
             activeOrder === "person"
-              ? nameOrder.compare(a.recipient.name, b.recipient.name) ||
-                nameOrder.compare(a.recipient.id, b.recipient.id)
+              ? format.compare(a.recipient.name, b.recipient.name) ||
+                format.compare(a.recipient.id, b.recipient.id)
               : 0;
           return (
             compareOwner(a.recipient, b.recipient, reader.id) ||

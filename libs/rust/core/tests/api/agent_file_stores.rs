@@ -950,9 +950,13 @@ async fn assert_version_history(store: &StoreFixture, state: &LibraryState, file
         versions[1],
         serde_json::to_value(read(Some(1)).await.unwrap()).unwrap()
     );
+    assert_eq!(versions[1]["number"], 1);
+    assert_eq!(versions[1]["tombstone"], "File version deleted.");
+    assert_eq!(versions[1]["tombstone_code"], "file_gone.deleted");
+    assert!(versions[1]["tombstone_values"]["at"].is_string());
     assert_eq!(
-        versions[1],
-        serde_json::json!({"number": 1, "tombstone": "File version deleted."})
+        versions[1]["tombstone_values"].as_object().unwrap().len(),
+        1
     );
     assert!(matches!(read(Some(3)).await, Err(AgentFileError::NotFound)));
 }
@@ -1713,7 +1717,10 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             let stub = erased_detail(store, &file).await;
             assert_eq!(stub["number"], 1);
             assert!(stub["tombstone"].is_string());
-            assert_eq!(stub.as_object().unwrap().len(), 2);
+            assert!(stub["tombstone_code"].is_string());
+            assert!(stub["tombstone_values"]["at"].is_string());
+            assert_eq!(stub["tombstone_values"].as_object().unwrap().len(), 1);
+            assert_eq!(stub.as_object().unwrap().len(), 4);
             let refusal = download(store, &file, None).await.unwrap_err();
             assert_eq!(refusal.code(), "file.version_deleted");
             assert_eq!(refusal.to_string(), stub["tombstone"].as_str().unwrap());
@@ -2957,6 +2964,9 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
                     && tombstone.name == "partner-rollout-matrix.csv"
                     && tombstone.role == TombstoneDeliverableRole::Supporting
                     && tombstone.tombstone.starts_with("deleted by ")
+                    && tombstone.tombstone_code == "file_gone.deleted"
+                    && tombstone.tombstone_values.get("by").and_then(serde_json::Value::as_str)
+                        == Some("alice")
         ));
         assert!(matches!(
             &deliverables[1],
@@ -2965,6 +2975,9 @@ async fn deleted_deliverable_tombstones_preserve_name_and_role() {
                     && tombstone.name == "Rollout spec"
                     && tombstone.role == TombstoneDeliverableRole::Link
                     && tombstone.tombstone.starts_with("deleted by ")
+                    && tombstone.tombstone_code == "file_gone.deleted"
+                    && tombstone.tombstone_values.get("by").and_then(serde_json::Value::as_str)
+                        == Some("alice")
         ));
     })
     .await;

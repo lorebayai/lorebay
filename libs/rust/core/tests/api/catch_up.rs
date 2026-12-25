@@ -43,8 +43,8 @@ use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, org_member, target, uid,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, org_member, target,
+    uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -930,9 +930,9 @@ async fn check_feed_pages(
     );
     assert_eq!(remote_card.lines[0].records[0].path, None);
     assert!(
-        remote_card.lines[0]
-            .text
-            .contains("Removed Knowledge entry")
+        remote_card.lines[0].text == "Wrote a removed Knowledge entry",
+        "{}",
+        remote_card.lines[0].text
     );
 }
 
@@ -984,15 +984,15 @@ async fn check_result_card(
     };
     let card = read().await;
     assert_eq!(card.lines[0].actor.as_ref().unwrap().kind, "person");
-    assert_eq!(card.lines[0].text, "task returned: v1 · Check the totals");
+    assert_eq!(card.lines[0].text, "Returned v1 · Check the totals");
     assert_eq!(card.lines[1].actor.as_ref().unwrap().kind, "agent");
     assert_eq!(card.lines[1].folded[0].changes, [delivered.id]);
     check_replaced_result(fixture, handler, task, delivered, &filters).await;
     remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
     let card = read().await;
     assert_eq!(card.count, 3);
-    assert_eq!(card.lines[0].text, "task returned: Removed");
-    assert_eq!(card.lines[1].text, "result delivered: Removed");
+    assert_eq!(card.lines[0].text, "Returned a removed result");
+    assert_eq!(card.lines[1].text, "Delivered a removed result");
     assert_review_request(fixture, filters, opened).await;
 }
 
@@ -1007,7 +1007,7 @@ async fn assert_review_request(fixture: &Fixture, filters: FeedFilters, opened: 
     )
     .await;
     assert_eq!(answers.items[0].lines[0].changes, [opened]);
-    assert_eq!(answers.items[0].lines[0].text, "request opened: result v1");
+    assert_eq!(answers.items[0].lines[0].text, "Asked for review of v1");
 }
 
 async fn index_result_request(
@@ -1099,7 +1099,7 @@ async fn check_replaced_result(
     let line = &page.items[0].lines[0];
     assert_eq!(
         line.text,
-        "result delivered: Removed · replaced an earlier version"
+        "Delivered a removed result · replaced an earlier version"
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));
@@ -1264,7 +1264,7 @@ async fn check_feed_identities(fixture: &Fixture, handler: &dyn LogHandler) {
     let read = async || read_feed(fixture, &fixture.state, filters.clone()).await;
     assert_eq!(
         read().await.items[0].lines[0].text,
-        "request opened: question · Blocking: Which route?"
+        "Asked “Which route?” · Blocking"
     );
     let sponsor = Uuid::parse_str(fixture.agent.person_id()).unwrap();
     remove_feed_words(fixture, &event, ScopeKind::Record, sponsor).await;
@@ -1392,7 +1392,7 @@ async fn check_knowledge_answer(fixture: &Fixture, handler: &dyn LogHandler) {
         },
     )
     .await;
-    assert_eq!(page.items[0].lines[0].text, "answer: Approved");
+    assert_eq!(page.items[0].lines[0].text, "Approved Reviewed entry");
 }
 
 fn refused_read(
@@ -1655,7 +1655,7 @@ async fn check_question_cards(
         page.items[0]
             .lines
             .iter()
-            .any(|line| line.text == "answer: Proceed")
+            .any(|line| line.text == "Answered “Which route?” · Proceed")
     );
     let denied = refused_read(fixture, "get_request", None);
     let page = read(&denied, filters.clone()).await;
@@ -3092,7 +3092,7 @@ async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
             .iter()
             .map(|c| c.lines[0].text.as_str())
             .collect();
-        assert_eq!(texts, ["answer: Confirmed", "answer: Not yet"]);
+        assert_eq!(texts, ["Confirmed Launch plan", "Not yet · Launch plan"]);
     })
     .await;
 }
@@ -3175,7 +3175,7 @@ async fn void_relayed_decision(
     };
     let target = PersonRequestTarget::Id(req_uuid);
     let void = |confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
-        decision: decision.clone(),
+        decision: Some(decision.clone()),
         quote: None,
         hold: None,
         undo: None,
@@ -3204,4 +3204,80 @@ async fn void_relayed_decision(
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn feed_names_joined_agent_with_its_person_to_others() {
+    with_postgres(check_joined_agent_line).await;
+    with_sqlite(async |fixture, _| check_joined_agent_line(fixture).await).await;
+}
+
+async fn check_joined_agent_line(fixture: &Fixture) {
+    let (sam, harbor) = sams_harbor(fixture).await;
+    let agent = harbor.agent_id().unwrap();
+    index_feed(fixture, 1, |record| record.id == agent).await;
+
+    let others = feed_texts(fixture, &fixture.person).await;
+    let own = feed_texts(fixture, &sam).await;
+
+    let named = "sam's Harbor joined".to_owned();
+    assert!(others.contains(&named), "{others:?}");
+    assert!(own.contains(&"Harbor joined".to_owned()), "{own:?}");
+}
+
+#[tokio::test]
+async fn feed_folded_line_names_other_persons_agent_with_its_person() {
+    with_postgres(check_folded_agent_line).await;
+    with_sqlite(async |fixture, _| check_folded_agent_line(fixture).await).await;
+}
+
+async fn check_folded_agent_line(fixture: &Fixture) {
+    let (sam, harbor) = sams_harbor(fixture).await;
+    let task = new_task(&fixture.state, &harbor, "Suppliers").await;
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &harbor, target(&task), super::ended()).await)
+        .await
+        .unwrap();
+    index_feed(fixture, 2, |record| record.kind == "task").await;
+
+    let others = feed_texts(fixture, &fixture.person).await;
+    let own = feed_texts(fixture, &sam).await;
+
+    let named = "sam's Harbor · 2 changes".to_owned();
+    assert!(others.contains(&named), "{others:?}");
+    assert!(own.contains(&"Harbor · 2 changes".to_owned()), "{own:?}");
+}
+
+/// Sam, a member of the space, with a tool named Harbor in it.
+async fn sams_harbor(fixture: &Fixture) -> (Caller, Caller) {
+    fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let owner = &fixture.person;
+    let (sam, _) = org_member(&fixture.state, &resolver, owner, "sam", &[SPACE]).await;
+    let harbor = fixture.agent_named(&sam, "Harbor").await;
+    (sam, harbor)
+}
+
+async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRef) -> bool) {
+    let matches = |event: &Event| event.refs.record.as_ref().is_some_and(&wanted);
+    let events = wait_for_events(&fixture.database, minimum, matches)
+        .await
+        .unwrap();
+    let events: Vec<_> = events.into_iter().filter(matches).collect();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, &events)
+        .await
+        .unwrap();
+}
+
+async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
+    let filters = FeedFilters::default();
+    let position = FeedPosition::default();
+    let page = list_feed(&fixture.state, reader, "team", filters, position)
+        .await
+        .unwrap();
+    let lines = page.items.into_iter().flat_map(|card| card.lines);
+    lines.map(|line| line.text).collect()
 }

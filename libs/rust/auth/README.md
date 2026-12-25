@@ -11,7 +11,7 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(direct admin add, or `setup_link`+`revision`). `session_routes()` serves
+(direct add, or `setup_link`+`revision`, `spaces`). `session_routes()` serves
 Internal refresh, username acceptance and sign-in attempts, which require a key.
 `setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
 Confirm codes work once. `create_session_route()` serves Internal
@@ -80,7 +80,7 @@ of Core membership. Connections keep first/last use, saved after the check at mo
 every `use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
 holds when a sign-in is flagged, disconnected and hidden. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
-history; tenant deletion purges it, yet tokens answer `agent_sign_in.ended`.
+history, purged with a tenant; expired tokens too answer `agent_sign_in.ended`.
 Past `ended_shown_for`: reads/disconnects 404, unexpired tokens 401, no rows.
 `retention_rules(&Settings)` deletes ended `agent_sign_in` rows with dependents,
 ended or long-unused sessions with history, idle devices, expired setup links

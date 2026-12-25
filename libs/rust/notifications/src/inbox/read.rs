@@ -240,6 +240,7 @@ pub(crate) async fn show_inbox_update(
         .records(&resolved.update, &resolved.fields, resolved.comment)
         .await?;
     let item = RenderedUpdate {
+        agent_sponsor: resolved.agent_sponsor.as_ref(),
         fields: &resolved.fields,
         kind: &resolved.kind,
         names: &resolved.names,
@@ -485,6 +486,7 @@ struct PageWindow<'a> {
 }
 
 struct RenderedResolved {
+    agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
@@ -494,6 +496,8 @@ struct RenderedResolved {
 }
 
 struct Resolved {
+    agent_person: Option<String>,
+    agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
@@ -839,6 +843,7 @@ impl<'a> InboxReader<'a> {
                 self.state,
                 req.base,
                 RenderCandidate {
+                    agent_person: r.agent_person,
                     comment: r.comment,
                     current: r.names,
                     fields: &r.fields,
@@ -850,6 +855,7 @@ impl<'a> InboxReader<'a> {
             };
             out.seen.extend(r.update.row.record_id);
             let item = RenderedUpdate {
+                agent_sponsor: r.agent_sponsor.as_ref(),
                 fields: &r.fields,
                 kind: &r.kind,
                 names: &names,
@@ -912,6 +918,7 @@ impl<'a> InboxReader<'a> {
             self.state,
             base,
             RenderCandidate {
+                agent_person: resolved.agent_person,
                 comment: resolved.comment.clone(),
                 current: resolved.names,
                 fields: &resolved.fields,
@@ -922,6 +929,7 @@ impl<'a> InboxReader<'a> {
             return Ok(None);
         };
         Ok(Some(RenderedResolved {
+            agent_sponsor: resolved.agent_sponsor,
             comment: resolved.comment,
             fields: resolved.fields,
             kind: resolved.kind,
@@ -955,6 +963,8 @@ impl<'a> InboxReader<'a> {
         for (update, fields, kind) in pending {
             match cur.get(&update.row.id) {
                 Some(CurrentNotification::Ready(f)) => resolved.push(Resolved {
+                    agent_person: f.agent_person(Some(self.scope.person_id)),
+                    agent_sponsor: f.agent_sponsor.clone(),
                     comment: f.comment.clone(),
                     fields: readable_fields(
                         (&update.row.type_key, update.row.record_id),

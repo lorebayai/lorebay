@@ -103,10 +103,7 @@ pub(super) async fn check_lock(
     if lock.is_none() {
         tracing::error!(%bucket, "erasure journal needs Object Lock in compliance mode with at least 42 days of default retention");
     }
-    Ok(lock.map(|lock| JournalBucket {
-        name: bucket.to_owned(),
-        lock,
-    }))
+    Ok(lock.map(|lock| JournalBucket::builder().name(bucket).lock(lock).build()))
 }
 
 /// The default retention of a bucket that can hold the journal: compliance mode, 42 days or more.
@@ -118,7 +115,7 @@ fn compliance_lock(config: &ObjectLockConfiguration) -> Option<Duration> {
     if retention.mode() != Some(&ObjectLockRetentionMode::Compliance) {
         return None;
     }
-    let days = retention.days().or_else(|| {
+    let days = retention.days().filter(|&days| days > 0).or_else(|| {
         retention
             .years()
             .map(|years| years.saturating_mul(YEAR_DAYS))

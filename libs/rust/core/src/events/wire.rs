@@ -18,8 +18,8 @@ use super::{
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
+use crate::domain::require_live_tenant;
 use crate::domain::stored::require_stored_id;
-use crate::domain::{require_live_tenant, role_in_space};
 use crate::entity::{
     member, space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
 };
@@ -27,7 +27,7 @@ use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED,
     TASK_DECLINED, TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED,
-    TASK_REVIEW_ASKED, WriteOperation, WriteScope,
+    TASK_REVIEW_ASKED, WriteOperation, WriteScope, read_role,
 };
 
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
@@ -89,6 +89,11 @@ pub const FINDING_ADDED: EventKind = EventKind {
 /// Records round.added.
 pub const ROUND_ADDED: EventKind = EventKind {
     name: "round.added",
+    version: 1,
+};
+/// Records plan.revised.
+pub const PLAN_REVISED: EventKind = EventKind {
+    name: "plan.revised",
     version: 1,
 };
 /// Records goal.verifier_joined.
@@ -293,7 +298,7 @@ pub const MEMBER_REMOVED: EventKind = EventKind {
     name: "member.removed",
     version: 1,
 };
-/// A voluntary tenant departure ends this person's membership in the named space.
+/// A person left the named space, alone or by leaving the tenant.
 pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
@@ -494,6 +499,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_PURSUIT_RELEASED,
     FINDING_ADDED,
     ROUND_ADDED,
+    PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
     GOAL_OWNER_CHANGED,
@@ -612,6 +618,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
         WriteOperation::AddRound => "AddRound",
+        WriteOperation::RevisePlan => "RevisePlan",
         WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
@@ -693,11 +700,13 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
+        WriteOperation::LeaveSpace => "LeaveSpace",
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
         WriteOperation::AddHomeOpen => "AddHomeOpen",
         WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
+        WriteOperation::ChangeViewChoice => "ChangeViewChoice",
         WriteOperation::ChangeHomePins => "ChangeHomePins",
         WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
         WriteOperation::CreateHomeLayout => "CreateHomeLayout",
@@ -758,6 +767,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
         WriteOperation::AddRound => Some(ROUND_ADDED),
+        WriteOperation::RevisePlan => Some(PLAN_REVISED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
@@ -830,10 +840,12 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
         WriteOperation::JoinSpaceAsOwner => None,
+        WriteOperation::LeaveSpace => Some(MEMBER_LEFT),
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
         WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout
@@ -1000,6 +1012,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
@@ -1086,11 +1099,13 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
+        | WriteOperation::LeaveSpace
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout
@@ -1223,9 +1238,12 @@ async fn complete(
             }
             Ok(())
         }
-        // A role change passes on goals nobody chose to hand over, so their new owner hears.
+        // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED
-            if event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed") =>
+            if matches!(
+                event.metadata.get("cause").and_then(Value::as_str),
+                Some("role_changed" | "member_left")
+            ) =>
         {
             take_owner(event)
         }
@@ -1334,8 +1352,11 @@ async fn mark_owner_authorized(
 ) -> Result<()> {
     let mut authorized = false;
     if let (Some(caller), Some(space_id)) = (&record.caller, event.refs.space_id) {
-        let role = role_in_space(transaction, caller, &space_id.to_string()).await?;
-        authorized = role == Some(SpaceRole::Owner);
+        // An agent is never an Owner.
+        if !caller.is_agent() {
+            let role = read_role(transaction, caller.person_id(), &space_id.to_string()).await?;
+            authorized = role == Some(SpaceRole::Owner);
+        }
     }
     event
         .metadata

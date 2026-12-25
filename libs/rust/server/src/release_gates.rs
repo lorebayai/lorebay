@@ -85,11 +85,11 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (SEEN_STATE_SURFACE, true),
     (FIGURES_SURFACE, true),
     (HOME_SURFACE, true),
-    (OVERVIEW_SURFACE, false),
+    (OVERVIEW_SURFACE, true),
     (SUGGESTIONS_SURFACE, true),
     (PREVIEWS_SURFACE, true),
     (RICH_PREVIEWS_SURFACE, true),
     (OPENED_SIGNAL_SURFACE, true),
-    (ACHIEVEMENT_REQUESTS_SURFACE, false),
+    (ACHIEVEMENT_REQUESTS_SURFACE, true),
     (STEP_UP_SURFACE, false),
 ];

@@ -55,7 +55,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
             await scope.findByRole("button", {
               name:
                 host === "entry"
-                  ? "More for Annual billing"
+                  ? "More for \u2068Annual billing\u2069"
                   : "More file actions",
             }),
           );
@@ -238,7 +238,15 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
 
       if (state === "editing" || state === "edited-mention") {
-        const edit = scope.getAllByRole("button", { name: "Edit" })[0];
+        const panel =
+          canvasElement.ownerDocument.body.querySelector<HTMLElement>(
+            "[data-comments-panel]",
+          );
+        const edit =
+          panel &&
+          within(panel)
+            .getAllByRole("button", { name: "Edit" })
+            .find((button) => !button.closest('[aria-label="Replies"]'));
         if (!edit) throw new Error("Edit action unavailable");
         await userEvent.click(edit);
         const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
@@ -900,7 +908,9 @@ export const EntryCommentsCopyRefused: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      canvas.getByRole("button", { name: "More for Annual billing" }),
+      canvas.getByRole("button", {
+        name: "More for \u2068Annual billing\u2069",
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy link" }),

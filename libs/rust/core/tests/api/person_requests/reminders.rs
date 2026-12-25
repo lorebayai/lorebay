@@ -1,4 +1,3 @@
-use crate::space_hold::hold_for_review;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -21,6 +20,7 @@ use lorebay_core::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, LeaseKey, ProcessRole, RunMode, RunnerSettings,
 };
+use lorebay_messages::message;
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -30,10 +30,11 @@ use uuid::Uuid;
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, OTHER_TENANT_ID, Pause, Records, SPACE, browser, change_space_member_role,
-    wait_for_events, with_postgres, with_sqlite,
+    messages, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::writes::{member, person};
+use crate::space_hold::hold_for_review;
 
 struct ReminderHostKind;
 
@@ -53,7 +54,7 @@ impl HostRequestKind for ReminderHostKind {
     fn decisions(&self) -> Vec<KindDecision> {
         vec![KindDecision {
             operation: KindOperation::Approve,
-            label: "Allow vendor".into(),
+            label: message!(messages, "test-allow-vendor"),
             required_parts: Vec::new(),
         }]
     }
@@ -667,6 +668,7 @@ async fn start_core_jobs(
 ) -> anyhow::Result<lorebay_jobs::RunningJobs> {
     let mut parts = Parts::default();
     parts.insert(state.clone());
+    parts.insert(lorebay_core::Settings::default());
     let settings = RunnerSettings::builder()
         .parts(Arc::new(parts))
         .database(fixture.runtime.clone())

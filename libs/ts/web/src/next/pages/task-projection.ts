@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
   TaskCheckpoint,
@@ -108,6 +109,14 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
 }
 
+function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
+  const format = formats(locale, timeZone);
+  const time = format.time(at);
+  return format.isoDay(at) === format.isoDay(now)
+    ? time
+    : `${format.date(at, now)}, ${time}`;
+}
+
 function requestKind(kind: string) {
   const words = kind.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -132,17 +141,29 @@ function waitingLabel(
 }
 
 function waitFact(
+  t: Translate,
   request: WaitingRequest,
   reader: string | undefined,
   clock: TaskClock,
   href?: string,
+  taskFinished?: boolean,
 ): Fact {
   const hold = waitingLabel(request, reader, clock);
+  const label = request.blocking
+    ? "Waiting on"
+    : request.kind === "question"
+      ? t("web.tasks.openQuestion")
+      : t("web.tasks.openRequest");
+  const detail = taskFinished
+    ? t("web.tasks.taskFinished")
+    : request.blocking
+      ? hold.kind
+      : t("web.tasks.doesNotBlockTask");
   return {
     id: `wait-${request.id}`,
-    label: "Waiting on",
+    label,
     value: hold.recipient,
-    sub: [hold.key, hold.kind, `Asked ${hold.age} ago`].join(" · "),
+    sub: [hold.key, detail, `Asked ${hold.age} ago`].join(" · "),
     keepSub: true,
     who: hold.who,
     ...(href ? { href } : {}),
@@ -150,13 +171,14 @@ function waitFact(
 }
 
 export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
-  return requests.reduce<WaitingRequest | undefined>(
-    (first, request) =>
-      first && Date.parse(first.asked_at) <= Date.parse(request.asked_at)
-        ? first
-        : request,
-    undefined,
-  );
+  return requests.reduce<WaitingRequest | undefined>((first, request) => {
+    if (!first) return request;
+    if (first.blocking !== request.blocking)
+      return request.blocking ? request : first;
+    return Date.parse(first.asked_at) <= Date.parse(request.asked_at)
+      ? first
+      : request;
+  }, undefined);
 }
 
 function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
@@ -168,7 +190,6 @@ function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
 }
 
 function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
-  if (task.state !== "waiting") return [];
   const selected = selectedWaitingRequest(task, primaryRequestId);
   return task.waiting_requests.length > 1 && selected
     ? task.waiting_requests.filter(({ id }) => id !== selected.id)
@@ -176,6 +197,7 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
 }
 
 function taskFacts(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
@@ -189,7 +211,7 @@ function taskFacts(
       ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),
     ...extraWaits.map((request) =>
-      waitFact(request, reader, clock, requestHref?.(request.key)),
+      waitFact(t, request, reader, clock, requestHref?.(request.key)),
     ),
   ];
 }
@@ -240,7 +262,9 @@ function waitingStatus(
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
   const hold = waitingLabel(selected, reader, clock);
-  const more = extraWaitingRequests(task, selected.id).length;
+  const more = extraWaitingRequests(task, selected.id).filter(
+    ({ blocking }) => blocking,
+  ).length;
   const why = [
     hold.key,
     hold.kind,
@@ -378,16 +402,11 @@ function taskChapter(
   checkpoint: TaskCheckpoint,
   { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
-  const clock = new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(new Date(checkpoint.at));
+  const format = formats(locale, timeZone);
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
-    when: `${formats(locale, timeZone).date(checkpoint.at, now)}, ${clock}`,
+    when: `${format.date(checkpoint.at, now)}, ${format.time(checkpoint.at)}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
     harness: checkpoint.agent_vendor?.name,
@@ -653,7 +672,7 @@ function waitingAsk(
   request: TaskRequestDetail | undefined,
   requestHref?: (key: string) => string | undefined,
 ): Ask | undefined {
-  if (task.state !== "waiting" || !request || !request.words) return undefined;
+  if (!request || !request.words) return undefined;
   const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
@@ -684,6 +703,7 @@ function waitingAsk(
       version,
       forReader: isReader,
       canDecide: isReader && version !== undefined,
+      blocking: waitingItem.blocking,
       who,
       harness,
       verb: "asked",
@@ -710,6 +730,7 @@ function waitingAsk(
       version,
       forReader: isReader,
       canDecide: isReader && version !== undefined,
+      blocking: waitingItem.blocking,
       who,
       harness,
       verb: "asked for approval",
@@ -828,6 +849,7 @@ export function waitingHoldAnswer(
 export function projectTask(
   task: TaskDetail,
   {
+    t,
     reader,
     space,
     writable,
@@ -847,6 +869,7 @@ export function projectTask(
     documents = [],
     files = task.files,
   }: {
+    t: Translate;
     /** The reader's person ID, when the server gives it. */
     reader: string | undefined;
     space: TaskSpaceAccess;
@@ -928,8 +951,20 @@ export function projectTask(
         harness: review.makerHarness,
       },
       ...(!selectedRow && task.review_request
-        ? [waitFact(task.review_request, reader, clock)]
+        ? [waitFact(t, task.review_request, reader, clock)]
         : []),
+      ...task.waiting_requests
+        .filter((req) => req.id !== task.review_request?.id)
+        .map((req) =>
+          waitFact(
+            t,
+            req,
+            reader,
+            clock,
+            requestHref?.(req.key),
+            task.state === "done",
+          ),
+        ),
       ...parentFacts(task, linkHrefs),
     ];
     const scene: Scene = {
@@ -1038,6 +1073,7 @@ export function projectTask(
   const ask =
     waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
+  const claimLapsed = task.flags.some(({ kind }) => kind === "claim_lapsed");
   const scene: Scene = {
     id: task.task_id,
     spaceId: task.space.id,
@@ -1052,12 +1088,16 @@ export function projectTask(
     status: task.state,
     ...taskStatus(task, reader, clock, waitingRequest?.id),
     facts: [
-      ...taskFacts(task, reader, clock, requestHref, waitingRequest?.id),
+      ...taskFacts(t, task, reader, clock, requestHref, waitingRequest?.id),
       ...parentFacts(task, linkHrefs),
     ],
     headline: result?.headline ?? undefined,
     ask,
-    claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
+    claimLapsed,
+    claimLapsedSince:
+      claimLapsed && task.claim?.lapsed && task.claim.lapses_at
+        ? lapsedSince(task.claim.lapses_at, clock)
+        : undefined,
     comments: 0,
   };
   const agents = [

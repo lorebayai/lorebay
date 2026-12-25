@@ -47,13 +47,14 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         person_id: &str,
     ) -> BoxFuture<'_, anyhow::Result<Vec<String>>>;
 
-    /// Tells whether the join prompt offers the Claude Code plugin's request to the person.
+    /// Tells whether the join prompt offers the plugin's request for the named tool.
     ///
     /// A Host without agents keeps the default, which offers nothing.
     fn plugin_suggested<'a>(
         &'a self,
         _tenant_id: &'a str,
         _person_id: &'a str,
+        _tool: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
         Box::pin(async { Ok(false) })
     }

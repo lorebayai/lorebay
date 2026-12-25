@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
 import { Button } from "@lorebay/ui/button";
@@ -111,7 +112,8 @@ function EventTarget({
   if (!href)
     return target.kind === "object" && target.harness ? (
       <>
-        {words} <HarnessLogo harness={peopleText(target.harness)} />
+        {words}{" "}
+        <HarnessLogo harness={peopleText(target.harness)} namedBy={words} />
       </>
     ) : (
       words
@@ -220,12 +222,14 @@ export function AuditLogView({
   ...navigation
 }: AuditLogViewProps) {
   const t = useTranslations();
+  const locale = useLocale();
+  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const dateLabel = useId();
   const whoChoice = useRef<HTMLDivElement>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const options = auditChoices(events);
+  const options = auditChoices(events, format.compare);
   const visible = newestAuditEvents(events);
   const range = filters.range ?? { from: null, to: today, preset: "all-time" };
   const rangeChanged = Boolean(
@@ -313,7 +317,9 @@ export function AuditLogView({
             choices={filterChoices(
               "Anyone",
               filters.person,
-              who ?? options.who,
+              who
+                ? [...who].sort((a, b) => format.compare(a.label, b.label))
+                : options.who,
             )}
             onChange={(person) => {
               onFiltersChange({ ...filters, person: person || undefined });
@@ -441,7 +447,7 @@ export function AuditLogView({
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>
               <time dateTime={event.occurred_at}>
-                {auditDate(event.occurred_at, today)}
+                {auditDate(event.occurred_at, today, locale)}
               </time>
               <AuditActor actor={auditActor(event.actor)}>
                 {`\u00a0· ${peopleText(event.action)}`}

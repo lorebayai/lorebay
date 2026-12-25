@@ -13,6 +13,7 @@ pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
 pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
 };
+pub use leave::{LeaveRecipients, leave_space, leave_space_in, resolve_leave_space};
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
     AgentMemberTarget, AgentRemovalPreview, MemberAddition, MemberRemovalPreview,
@@ -33,7 +34,7 @@ pub(crate) use rules::{
 };
 pub use setup_link::{
     SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
-    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces,
+    are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces, open_space_ids,
 };
 
 /// Reads one person's memberships in a live tenant.
@@ -73,6 +74,7 @@ pub async fn read_memberships(
 
 mod create_space;
 mod join;
+mod leave;
 mod person_roles;
 mod reach;
 mod rules;

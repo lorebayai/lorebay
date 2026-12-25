@@ -109,6 +109,7 @@ const workCounts = {
   tasks_canceled: count,
   planned_tasks_returned: count,
   requests_withdrawn: count,
+  goals_released: count,
 };
 
 export const personRemovalPreviewItem = z.discriminatedUnion("kind", [

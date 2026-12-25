@@ -12,7 +12,7 @@ import type {
   TaskLiveScene,
 } from "../../views/spaces/outlines/task-live-view/model";
 import { initials } from "../../views/people/members/model";
-import { operationVerb } from "./inbox-projection";
+import { verbForRequest } from "./inbox-projection";
 import {
   age,
   projectTested,
@@ -59,13 +59,15 @@ export function waitingItem(request: OutlineRequest) {
     id: request.id,
     key: request.key ?? "",
     kind: request.kind,
+    blocking: request.blocking,
     waits_on: request.waits_on,
     asked_at: request.created_at,
   };
 }
 
-export function decided({ resolution, decided_by }: OutlineRequest) {
-  const mark = (resolution && operationVerb(resolution.decision)) ?? "Resolved";
+export function decided({ kind, resolution, decided_by }: OutlineRequest) {
+  const mark =
+    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
@@ -83,20 +85,9 @@ function elapsed(from: string, to: number) {
   return `${String(minutes)} min`;
 }
 
-const formats = new Map<string, Intl.DateTimeFormat>();
-
 function moment(at: string, { locale, timeZone, now }: TaskClock) {
-  let format = formats.get(timeZone);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZone,
-    });
-    formats.set(timeZone, format);
-  }
-  return `${readerFormats(locale, timeZone).date(at, now)}, ${format.format(new Date(at))}`;
+  const format = readerFormats(locale, timeZone);
+  return `${format.date(at, now)}, ${format.time(at)}`;
 }
 
 function status(task: TaskDetail): TaskLiveScene["status"] {

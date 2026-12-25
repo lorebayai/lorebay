@@ -116,8 +116,8 @@ async fn seed_deleted_tenant_rows(auth: &AuthState) -> Result<String> {
     let del_bearer = log_in(&deleted_auth).await?;
     let mut hidden_input = credential_authorization(&deleted_auth, &hidden_client);
     hidden_input["request"]["resource"] = json!(format!(
-        "{}/deleted-org",
-        auth.bases.mcp.as_str().trim_end_matches('/')
+        "{}/deleted-org/{deleted_tenant}",
+        auth.bases.mcp.as_str().trim_end_matches('/'),
     ));
     let hidden_code = approve_input(&deleted_auth, hidden_input, &del_bearer).await?;
     set_time_by_hash(
@@ -1144,14 +1144,6 @@ async fn verify_alpha_reconnect_after_link_sweep(
     let recon_bearer = reconnect_tokens["access_token"]
         .as_str()
         .context("recon bearer")?;
-    join_team_space(
-        auth,
-        recon_bearer,
-        &seed.prompt,
-        "Alpha",
-        StatusCode::CONFLICT,
-    )
-    .await?;
     let waiting = join_team_space(
         auth,
         recon_bearer,
@@ -1284,8 +1276,19 @@ async fn claim_renewal_refuses_deleted_account() -> Result<()> {
             let bearer = session["access_token"].as_str().context("alice browser")?;
             let client = register_client(auth, "Personal agent").await?;
             let mut input = credential_authorization(auth, &client);
+            let spaces = credential_body(
+                credential_request(auth, (Method::GET, "/namespaces", json!({}), Some(bearer)))
+                    .await?,
+                StatusCode::OK,
+            )
+            .await?;
+            let alice_id = spaces["items"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["slug"] == "alice"))
+                .and_then(|row| row["id"].as_str())
+                .context("alice namespace id")?;
             input["request"]["resource"] = json!(format!(
-                "{}/alice",
+                "{}/alice/{alice_id}",
                 auth.bases.mcp.as_str().trim_end_matches('/')
             ));
             let code = approve_input(auth, input, bearer).await?;

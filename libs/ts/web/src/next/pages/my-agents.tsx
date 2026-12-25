@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
@@ -34,6 +35,8 @@ import { readConnect } from "./connect-ai-data";
 import { readAgentPageFacts } from "./agents-enrichment";
 import { MyAgentsClient } from "./my-agents-client";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("my_agents");
 
 function liveTotalFromPage(page: AgentListPage): number {
   return (
@@ -267,6 +270,6 @@ async function MyAgentsPage({
 }
 
 export default withAreas(
-  ["agents", "catchUp", "files", "goals", "requests", "spaces", "widgets"],
+  ["agents", "ui.files", "goals", "requests", "spaces", "widgets"],
   MyAgentsPage,
 );

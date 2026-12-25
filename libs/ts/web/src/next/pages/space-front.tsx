@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -37,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("space_overview");
 
 type Params = { namespace: string; space: string };
 
@@ -156,6 +159,7 @@ async function SpaceFrontPage({
   if (overview) {
     redirectToCurrentSpace(address, "space", { namespace, space }, record);
     const scope = { namespace: page.namespace.slug, space: record.slug };
+    const t = await getTranslations();
     return (
       <>
         <DrawnNamespace id={page.namespace.id} address={address} />
@@ -184,7 +188,7 @@ async function SpaceFrontPage({
               href:
                 basedRouteHref(host.bases.web, "space", scope) ??
                 routePath("space", scope),
-              label: "Back to Overview",
+              label: t("web.spaces.spaceFront.backToOverview"),
             }}
           />
         )}
@@ -211,6 +215,6 @@ async function SpaceFrontPage({
 }
 
 export default withAreas(
-  ["agents", "files", "goals", "knowledge", "requests", "spaces", "widgets"],
+  ["agents", "ui.files", "goals", "knowledge", "requests", "spaces", "widgets"],
   SpaceFrontPage,
 );

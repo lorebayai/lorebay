@@ -386,7 +386,7 @@ function HomeScenario({
             resolved: [...previous.resolved, id],
             receipt:
               state === "answered-first"
-                ? "Already answered by Priya in chat at 10:24"
+                ? "Already answered by Priya in chat at 10:24 AM"
                 : `${world.me.name} answered · ${held.label} · on the web · ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(held.until)}`,
           };
         });
@@ -651,12 +651,12 @@ function HomeScenario({
         <li>
           <strong>Answered</strong>
           <span>
-            {world.me.name} · Use the Rule as written · on the web · 10:24
+            {world.me.name} · Use the Rule as written · on the web · 10:24 AM
           </span>
         </li>
         <li>
           <strong>Picked up</strong>
-          <span>{focusedQuestion.asker} · 10:25</span>
+          <span>{focusedQuestion.asker} · 10:25 AM</span>
         </li>
         <li>
           <Link
@@ -668,7 +668,7 @@ function HomeScenario({
           >
             Addressed <Icon icon={ChevronRight} />
           </Link>
-          <span>{focusedQuestion.asker} · 10:29</span>
+          <span>{focusedQuestion.asker} · 10:29 AM</span>
         </li>
       </ol>
     ) : undefined;

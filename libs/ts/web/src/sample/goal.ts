@@ -2,6 +2,7 @@ import { routePath } from "../routes";
 import { agent, world } from "@lorebay/ui/story-data";
 import { datedReadingWords } from "@lorebay/ui/target-readings";
 import { formats } from "@lorebay/ui/format";
+import { englishTranslator } from "./translator";
 import type { SavedGoalTerms } from "./goal-findings";
 import {
   type GoalCheck,
@@ -230,7 +231,11 @@ export function goalSample(state: string) {
         ? {
             ...item.target,
             name: item.text,
-            lines: [...item.target.readings].reverse().map(datedReadingWords),
+            lines: [...item.target.readings]
+              .reverse()
+              .map((reading) =>
+                datedReadingWords(englishTranslator, formats("en"), reading),
+              ),
           }
         : undefined;
     return {

@@ -2,21 +2,22 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
     DecisionInput, Entitlements, Event, EventLog, EventWake, GoalChanges, GoalDrop, GoalVerdict,
-    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewRound,
-    NewRoundFinding, NewRoundFound, NewSpace, NewTask, PersonRequestRevision, PersonStorage,
-    PursuitTarget, SPACE_DELETED, Space, SpaceAccessError, SpaceChanges, SpaceError,
-    SpaceHoldScope, SpaceInputError, StorageTotals, TaskAccessError, TaskError, TaskTarget,
-    add_finding, add_round, archive_space, change_goal, change_space, change_space_template,
-    claim_task, create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join,
-    delete_space, drop_goal, get_personal_context, join_goal, link_agent_file,
-    list_namespace_tasks, load_agent_list_facts, plan_task, pursue_goal, read_agent_admissions,
-    read_person_request, read_space, read_space_link, read_task, remove_agent, restore_space,
-    revise_person_request, set_goal, space_storage_in,
+    LibraryState, LinkAddress, NewAgentFileLink, NewFinding, NewKnowledgeEntry, NewPlanItem,
+    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewSpace, NewTask,
+    PersonRequestRevision, PersonStorage, PursuitTarget, RecordedPlanRevision, SPACE_DELETED,
+    Space, SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError,
+    StorageTotals, TaskAccessError, TaskError, TaskTarget, add_finding, add_round, archive_space,
+    change_goal, change_space, change_space_template, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, delete_space, drop_goal,
+    get_personal_context, join_goal, link_agent_file, list_namespace_tasks, load_agent_list_facts,
+    plan_task, pursue_goal, read_agent_admissions, read_person_request, read_plan_revision,
+    read_space, read_space_link, read_task, remove_agent, restore_space, revise_person_request,
+    revise_plan, set_goal, space_storage_in,
 };
 use lorebay_core::{
     FILE_BYTES_FREED, applied_position, change_index_consumer, file_purge_functions, log_jobs,
@@ -27,7 +28,7 @@ use lorebay_storage::{
     PurgeRequest, Root, Scope, ScopeKind, reapply_journal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait, Value};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -543,6 +544,7 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
                 ("created_at", now.into()),
             ],
         ),
+        view_choice_row(tenant, person, now),
     ];
     let filtered = [json!([space.to_string(), live]), json!([space.to_string()])];
     let filtered = (1..).zip(filtered).map(|(place, spaces)| {
@@ -550,6 +552,28 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
         ("home_widget", row)
     });
     insert_rows(f, rows.into_iter().chain(filtered)).await;
+}
+
+fn view_choice_row(
+    tenant: Uuid,
+    person: Uuid,
+    now: DateTime<FixedOffset>,
+) -> (&'static str, Vec<(&'static str, Value)>) {
+    (
+        "space_view_choice",
+        vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", tenant.into()),
+            ("person_id", person.into()),
+            ("account_id", Uuid::now_v7().into()),
+            ("view", "live_view".into()),
+            (
+                "choice",
+                json!({"view": "outline", "twin_order": "oldest", "zoom": "chapters"}).into(),
+            ),
+            ("updated_at", now.into()),
+        ],
+    )
 }
 
 // One more of each row naming the space than two purge batches take.
@@ -705,6 +729,7 @@ async fn seed_goal_task_and_arrivals(f: &Fixture) {
         .await
         .unwrap();
     seed_round(f, at).await;
+    seed_plan(f, at).await;
     let verifier = f.agent_named(&f.person, "Scout").await;
     f.state
         .run_write(async |write| join_goal(write, &verifier, at).await)
@@ -757,11 +782,66 @@ async fn seed_round(f: &Fixture, at: PursuitTarget<'_>) {
             },
         }],
         used: Vec::new(),
+        plan_read_back: None,
     };
     f.state
         .run_write(async |write| add_round(write, &f.agent, at, round).await)
         .await
         .unwrap();
+}
+
+async fn seed_plan(f: &Fixture, at: PursuitTarget<'_>) {
+    let first = NewPlanRevision {
+        base: 0,
+        reason: "Initial plan before deletion".into(),
+        round_cap: Some(5),
+        milestones: vec![NewPlanMilestone {
+            key: None,
+            name: "Milestone 1".into(),
+            serves: vec!["C-1".into()],
+        }],
+        items: vec![
+            NewPlanItem {
+                title: Some("First item".into()),
+                brief: Some("Do first item.".into()),
+                milestone: Some("#1".into()),
+                serves: vec!["C-1".into()],
+                ..NewPlanItem::default()
+            },
+            NewPlanItem {
+                title: Some("Dropped item".into()),
+                brief: Some("Drop in rev 2.".into()),
+                ..NewPlanItem::default()
+            },
+        ],
+    };
+    let rev1 = revise(f, at, first).await;
+    let second = NewPlanRevision {
+        base: 1,
+        reason: "Seed drop row before deletion".into(),
+        round_cap: None,
+        milestones: Vec::new(),
+        items: vec![NewPlanItem {
+            task: Some(rev1.created[0].key.clone()),
+            ..NewPlanItem::default()
+        }],
+    };
+    revise(f, at, second).await;
+}
+
+async fn revise(
+    f: &Fixture,
+    at: PursuitTarget<'_>,
+    input: NewPlanRevision,
+) -> RecordedPlanRevision {
+    let (goal_id, id) = f
+        .state
+        .run_write(async |write| revise_plan(write, &f.agent, at, input.clone()).await)
+        .await
+        .unwrap();
+    read_plan_revision(&f.state, &f.agent, &goal_id.to_string(), id)
+        .await
+        .unwrap()
 }
 
 async fn purge_space_and_tenant(
@@ -797,7 +877,7 @@ async fn purge_space_and_tenant(
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     runner.stop().await;
-    for table in ["home_state", "home_widget", "home_pin"]
+    for table in ["home_state", "home_widget", "home_pin", "space_view_choice"]
         .into_iter()
         .chain(SPACE_DISPLAY_TABLES)
     {
@@ -882,6 +962,7 @@ fn space_purge_registry(port: Arc<dyn Entitlements>, events: EventLog) -> Erasur
             lorebay_core::comment_purge_functions(),
             lorebay_core::pin_purge_functions(),
             lorebay_core::home_purge_functions(settings.purge_batch_rows),
+            lorebay_core::view_choice_purge_functions(),
             lorebay_core::space_layout_purge_functions(),
             lorebay_core::render_job_purge_functions(),
             file_purge_functions(port.clone(), events, &settings),
@@ -944,6 +1025,28 @@ async fn assert_space_purged(
         }}))
     );
     assert_retained_short_link(f, space).await;
+    assert_plan_tables_purged(f, uid(&f.person.tenant_id)).await;
+}
+
+async fn assert_plan_tables_purged(f: &Fixture, tenant_id: Uuid) {
+    for table in [
+        "space_goal_plan",
+        "space_goal_plan_milestone",
+        "space_goal_plan_milestone_check",
+        "space_goal_plan_item",
+        "space_goal_plan_item_check",
+        "space_goal_plan_drop",
+    ] {
+        let query = Query::select()
+            .expr(Expr::val(1))
+            .from(Alias::new(table))
+            .and_where(Expr::col(Alias::new("tenant_id")).eq(tenant_id))
+            .to_owned();
+        assert!(
+            f.database.query_one(&query).await.unwrap().is_none(),
+            "{table}"
+        );
+    }
 }
 
 async fn assert_retained_short_link(f: &Fixture, space: &Space) {

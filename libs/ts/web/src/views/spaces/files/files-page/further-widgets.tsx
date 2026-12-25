@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { ActorMark, type ActorIdentity } from "@lorebay/ui/actor-mark";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
@@ -23,6 +24,7 @@ import {
   SegmentedControlItem,
 } from "@lorebay/ui/segmented-control";
 import { StackedBar, type StackedBarPart } from "@lorebay/ui/stacked-bar";
+import { useFormats } from "@lorebay/ui/format";
 import { formatStorage } from "@lorebay/ui/storage-bar";
 import { Tag } from "@lorebay/ui/tag";
 import { Tile } from "@lorebay/ui/tile";
@@ -45,39 +47,47 @@ import { useState } from "react";
 import css from "./further-widgets.module.css";
 
 const gigabyte = 1_000_000_000;
-const collator = new Intl.Collator("en-US");
-const draftOrders = [
-  { value: "recent", label: "Most recently written" },
-  { value: "by-goal", label: "By goal" },
-  { value: "by-agent", label: "By agent, A–Z" },
+const draftOrderOptions = [
+  { value: "recent", key: "web.files.furtherWidgets.draftOrderRecent" },
+  { value: "by-goal", key: "web.files.furtherWidgets.draftOrderGoal" },
+  { value: "by-agent", key: "web.files.furtherWidgets.draftOrderAgent" },
 ] as const;
-const largestOrders = [
-  { value: "largest", label: "Largest first" },
-  { value: "most-versions", label: "Most versions" },
-  { value: "oldest", label: "Oldest of the large files" },
+const largestOrderOptions = [
+  { value: "largest", key: "web.files.furtherWidgets.largestOrderLargest" },
+  {
+    value: "most-versions",
+    key: "web.files.furtherWidgets.largestOrderVersions",
+  },
+  { value: "oldest", key: "web.files.furtherWidgets.largestOrderOldest" },
 ] as const;
-const acceptedOrders = [
-  { value: "recent", label: "Most recently accepted" },
-  { value: "by-goal", label: "By goal" },
-  { value: "by-agent", label: "By agent, A–Z" },
+const acceptedOrderOptions = [
+  { value: "recent", key: "web.files.furtherWidgets.acceptedOrderRecent" },
+  { value: "by-goal", key: "web.files.furtherWidgets.acceptedOrderGoal" },
+  { value: "by-agent", key: "web.files.furtherWidgets.acceptedOrderAgent" },
 ] as const;
-const goalOrders = [
-  { value: "review", label: "Most to review first" },
-  { value: "worst-health", label: "Worst health first" },
-  { value: "recent", label: "Most recent delivery" },
+const goalOrderOptions = [
+  { value: "review", key: "web.files.furtherWidgets.goalOrderReview" },
+  { value: "worst-health", key: "web.files.furtherWidgets.goalOrderHealth" },
+  { value: "recent", key: "web.files.furtherWidgets.goalOrderRecent" },
 ] as const;
-const sinceOrders = [
-  { value: "most-change", label: "Goals with the most change" },
-  { value: "by-kind", label: "By kind of change" },
+const sinceOrderOptions = [
+  { value: "most-change", key: "web.files.furtherWidgets.sinceOrderChange" },
+  { value: "by-kind", key: "web.files.furtherWidgets.sinceOrderKind" },
 ] as const;
-const recentOrders = [
-  { value: "recent", label: "Most recent" },
-  { value: "for-you", label: "Only those made for you" },
+const recentOrderOptions = [
+  { value: "recent", key: "web.files.furtherWidgets.recentOrderRecent" },
+  { value: "for-you", key: "web.files.furtherWidgets.recentOrderForYou" },
 ] as const;
-const kindOrders = [
-  { value: "largest", label: "Largest first" },
-  { value: "az", label: "A–Z" },
+const kindOrderOptions = [
+  { value: "largest", key: "web.files.furtherWidgets.kindOrderLargest" },
+  { value: "az", key: "web.files.furtherWidgets.kindOrderAz" },
 ] as const;
+function translatedOptions(
+  options: readonly { value: string; key: Parameters<Translate>[0] }[],
+  t: Translate,
+) {
+  return options.map(({ value, key }) => ({ value, label: t(key) }));
+}
 const draftLimit = { S: 3, M: 5, L: 8, phone: 5 } as const;
 const largestLimit = { S: 3, M: 5, L: 8, phone: 5 } as const;
 const acceptedLimit = { S: 3, M: 5, L: 8, phone: 4 } as const;
@@ -94,14 +104,27 @@ const healthRank: Readonly<Record<string, number>> = {
   Proposed: 5,
 };
 const sinceKinds = [
-  { id: "newFiles", label: "new files", one: "new file", tone: "info" },
+  {
+    id: "newFiles",
+    labelKey: "web.files.furtherWidgets.newFiles",
+    legendKey: "web.files.furtherWidgets.newFilesLegend",
+    headingKey: "web.files.furtherWidgets.newFilesHeading",
+    tone: "info",
+  },
   {
     id: "newVersions",
-    label: "new versions",
-    one: "new version",
+    labelKey: "web.files.furtherWidgets.newVersions",
+    legendKey: "web.files.furtherWidgets.newVersionsLegend",
+    headingKey: "web.files.furtherWidgets.newVersionsHeading",
     tone: "warning",
   },
-  { id: "verdicts", label: "verdicts", one: "verdict", tone: "success" },
+  {
+    id: "verdicts",
+    labelKey: "web.files.furtherWidgets.verdicts",
+    legendKey: "web.files.furtherWidgets.verdictsLegend",
+    headingKey: "web.files.furtherWidgets.verdictsHeading",
+    tone: "success",
+  },
 ] as const;
 const healthOf = (health: string | undefined) =>
   health === undefined ? 4 : (healthRank[health] ?? 4);
@@ -112,7 +135,7 @@ const sinceTotal = (row: SinceGoal) =>
 const unfiledLast = (a: { unfiled?: boolean }, b: { unfiled?: boolean }) =>
   Number(Boolean(a.unfiled)) - Number(Boolean(b.unfiled));
 
-export type DraftsOrder = (typeof draftOrders)[number]["value"];
+export type DraftsOrder = (typeof draftOrderOptions)[number]["value"];
 export type DraftAgent = Pick<
   AgentMarkProps,
   "name" | "letter" | "harness" | "tone"
@@ -165,8 +188,11 @@ export function Drafts({
   cardClassName,
   ...frameProps
 }: DraftsProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const draftOrders = translatedOptions(draftOrderOptions, t);
   const [localOrder, setLocalOrder] = useState<DraftsOrder>(defaultOrder);
-  const boardOrder = draftOrders.find(
+  const boardOrder = draftOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -176,17 +202,17 @@ export function Drafts({
       const rank = (goal: string) => (goal === "Unfiled" ? 1 : 0);
       return (
         rank(a.goal) - rank(b.goal) ||
-        collator.compare(a.goal, b.goal) ||
+        format.compare(a.goal, b.goal) ||
         a.minutes - b.minutes
       );
     }
     if (activeOrder === "by-agent")
       return (
-        collator.compare(a.agent.name, b.agent.name) || a.minutes - b.minutes
+        format.compare(a.agent.name, b.agent.name) || a.minutes - b.minutes
       );
     return a.minutes - b.minutes;
   });
-  const emptyMessage = "No drafts in progress";
+  const emptyMessage = t("web.files.furtherWidgets.draftsEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage)
@@ -201,7 +227,7 @@ export function Drafts({
   const shown = sorted.slice(0, draftLimit[frameSize]);
   const shelf = showRows ? (
     <FileShelf
-      title="Drafts"
+      title={t("web.files.furtherWidgets.draftsTitle")}
       items={shown.map((draft) => ({
         id: draft.id,
         title: draft.title,
@@ -221,7 +247,7 @@ export function Drafts({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Drafts"
+      title={t("web.files.furtherWidgets.draftsTitle")}
       icon={FilePenLine}
       size={frameSize}
       state={frameState}
@@ -231,7 +257,7 @@ export function Drafts({
           value: activeOrder,
           options: draftOrders,
           onChange(value) {
-            const next = draftOrders.find(
+            const next = draftOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -264,7 +290,7 @@ export type LargestFile = {
   onOpen?: () => void;
 };
 
-export type LargestFilesOrder = (typeof largestOrders)[number]["value"];
+export type LargestFilesOrder = (typeof largestOrderOptions)[number]["value"];
 
 export type LargestFilesProps = Omit<
   WidgetFrameProps,
@@ -290,9 +316,11 @@ export function LargestFiles({
   cardClassName,
   ...frameProps
 }: LargestFilesProps) {
+  const t = useTranslations();
   const locale = useLocale();
+  const largestOrders = translatedOptions(largestOrderOptions, t);
   const [localOrder, setLocalOrder] = useState<LargestFilesOrder>(defaultOrder);
-  const boardOrder = largestOrders.find(
+  const boardOrder = largestOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -309,7 +337,7 @@ export function LargestFiles({
     locale,
     files.reduce((total, file) => total + file.reclaimableBytes, 0) / gigabyte,
   );
-  const emptyMessage = "No stored files";
+  const emptyMessage = t("web.files.furtherWidgets.largestEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage)
@@ -324,7 +352,10 @@ export function LargestFiles({
   const shown = sorted.slice(0, largestLimit[frameSize]);
   const rows = showRows ? (
     <>
-      <ul className={css.largestList} aria-label="Largest files">
+      <ul
+        className={css.largestList}
+        aria-label={t("web.files.furtherWidgets.largestTitle")}
+      >
         {shown.map((file) => (
           <li key={file.id} className={css.largestRow}>
             {file.onOpen && (
@@ -356,8 +387,9 @@ export function LargestFiles({
               </span>
               <span className={css.largestMeta}>
                 <span className={css.largestVersions}>
-                  {String(file.versionCount)}{" "}
-                  {file.versionCount === 1 ? "version" : "versions"}
+                  {t("web.files.furtherWidgets.versionCount", {
+                    count: file.versionCount,
+                  })}
                 </span>
                 {file.kept.map((chip, index) => (
                   <Tag
@@ -374,7 +406,9 @@ export function LargestFiles({
         ))}
       </ul>
       {shown.length > 0 && (
-        <p className={css.reclaimable}>Reclaimable: {reclaimable}</p>
+        <p className={css.reclaimable}>
+          {t("web.files.furtherWidgets.reclaimable", { amount: reclaimable })}
+        </p>
       )}
     </>
   ) : null;
@@ -384,7 +418,7 @@ export function LargestFiles({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Largest files"
+      title={t("web.files.furtherWidgets.largestTitle")}
       icon={ChartColumnIncreasing}
       size={frameSize}
       state={frameState}
@@ -394,7 +428,7 @@ export function LargestFiles({
           value: activeOrder,
           options: largestOrders,
           onChange(value) {
-            const next = largestOrders.find(
+            const next = largestOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -430,12 +464,15 @@ export type AcceptedResult = {
   onOpen?: () => void;
 };
 
-function acceptedFacts(result: AcceptedResult) {
-  const count = `${String(result.files.length)} ${result.files.length === 1 ? "file" : "files"}`;
+function acceptedFacts(t: Translate, result: AcceptedResult) {
+  const count = t("web.files.furtherWidgets.fileCount", {
+    count: result.files.length,
+  });
   return result.age ? `${count} · ${result.age}` : count;
 }
 
-export type AcceptedLatelyOrder = (typeof acceptedOrders)[number]["value"];
+export type AcceptedLatelyOrder =
+  (typeof acceptedOrderOptions)[number]["value"];
 
 export type AcceptedLatelyProps = Omit<
   WidgetFrameProps,
@@ -461,9 +498,12 @@ export function AcceptedLately({
   cardClassName,
   ...frameProps
 }: AcceptedLatelyProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const acceptedOrders = translatedOptions(acceptedOrderOptions, t);
   const [localOrder, setLocalOrder] =
     useState<AcceptedLatelyOrder>(defaultOrder);
-  const boardOrder = acceptedOrders.find(
+  const boardOrder = acceptedOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -475,19 +515,19 @@ export function AcceptedLately({
           { unfiled: a.goal === "Unfiled" },
           { unfiled: b.goal === "Unfiled" },
         ) ||
-        collator.compare(a.goal, b.goal) ||
+        format.compare(a.goal, b.goal) ||
         a.acceptedDays - b.acceptedDays ||
-        collator.compare(a.name, b.name)
+        format.compare(a.name, b.name)
       );
     if (activeOrder === "by-agent")
       return (
-        collator.compare(a.agent, b.agent) ||
+        format.compare(a.agent, b.agent) ||
         a.acceptedDays - b.acceptedDays ||
-        collator.compare(a.name, b.name)
+        format.compare(a.name, b.name)
       );
-    return a.acceptedDays - b.acceptedDays || collator.compare(a.name, b.name);
+    return a.acceptedDays - b.acceptedDays || format.compare(a.name, b.name);
   });
-  const emptyMessage = "Nothing accepted in 30 days";
+  const emptyMessage = t("web.files.furtherWidgets.acceptedEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage)
@@ -503,7 +543,7 @@ export function AcceptedLately({
   const body = showRows ? (
     <div className={css.acceptedFrame} data-size={frameSize}>
       <FileShelf
-        title="Accepted lately"
+        title={t("web.files.furtherWidgets.acceptedTitle")}
         items={shown.flatMap((result) => {
           const [top, ...rest] = result.files;
           if (!top) return [];
@@ -521,11 +561,12 @@ export function AcceptedLately({
               author: (
                 <span className={css.acceptedMeta}>
                   <span className={css.acceptedFacts}>
-                    {acceptedFacts(result)}
+                    {acceptedFacts(t, result)}
                   </span>
                   <span className={css.acceptedBy}>
-                    Accepted by
-                    <ActorMark actor={result.accepter} />
+                    {t.rich("web.files.furtherWidgets.acceptedByActor", {
+                      actor: () => <ActorMark actor={result.accepter} />,
+                    })}
                   </span>
                 </span>
               ),
@@ -542,7 +583,7 @@ export function AcceptedLately({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Accepted lately"
+      title={t("web.files.furtherWidgets.acceptedTitle")}
       icon={BadgeCheck}
       size={frameSize}
       state={frameState}
@@ -552,7 +593,7 @@ export function AcceptedLately({
           value: activeOrder,
           options: acceptedOrders,
           onChange(value) {
-            const next = acceptedOrders.find(
+            const next = acceptedOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -593,7 +634,7 @@ export type GoalRow = {
   recentDays: number;
 };
 
-export type ByGoalOrder = (typeof goalOrders)[number]["value"];
+export type ByGoalOrder = (typeof goalOrderOptions)[number]["value"];
 
 export type ByGoalProps = Omit<
   WidgetFrameProps,
@@ -620,8 +661,10 @@ export function ByGoal({
   ...frameProps
 }: ByGoalProps) {
   const t = useTranslations();
+  const format = useFormats();
+  const goalOrders = translatedOptions(goalOrderOptions, t);
   const [localOrder, setLocalOrder] = useState<ByGoalOrder>(defaultOrder);
-  const boardOrder = goalOrders.find(
+  const boardOrder = goalOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -633,22 +676,22 @@ export function ByGoal({
       return (
         healthOf(a.health) - healthOf(b.health) ||
         b.toReview - a.toReview ||
-        collator.compare(a.name, b.name)
+        format.compare(a.name, b.name)
       );
     if (activeOrder === "recent")
       return (
         a.recentDays - b.recentDays ||
         b.toReview - a.toReview ||
-        collator.compare(a.name, b.name)
+        format.compare(a.name, b.name)
       );
     return (
       b.toReview - a.toReview ||
       b.returned - a.returned ||
       total(b) - total(a) ||
-      collator.compare(a.name, b.name)
+      format.compare(a.name, b.name)
     );
   });
-  const emptyMessage = "No goals yet";
+  const emptyMessage = t("web.files.furtherWidgets.byGoalEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage, "bars")
@@ -663,10 +706,26 @@ export function ByGoal({
   const shown = sorted.slice(0, goalLimit[frameSize]);
   const segmentsFor = (row: GoalRow): BarListSegment[] =>
     [
-      { id: "to-review", label: "to review", value: row.toReview },
-      { id: "returned", label: "returned", value: row.returned },
-      { id: "accepted", label: "accepted", value: row.accepted },
-      { id: "delivered", label: "delivered", value: row.delivered },
+      {
+        id: "to-review",
+        label: t("web.files.furtherWidgets.segmentToReview"),
+        value: row.toReview,
+      },
+      {
+        id: "returned",
+        label: t("web.files.furtherWidgets.segmentReturned"),
+        value: row.returned,
+      },
+      {
+        id: "accepted",
+        label: t("web.files.furtherWidgets.segmentAccepted"),
+        value: row.accepted,
+      },
+      {
+        id: "delivered",
+        label: t("web.files.furtherWidgets.segmentDelivered"),
+        value: row.delivered,
+      },
     ].filter((segment) => segment.value > 0);
   const detailFor = (row: GoalRow): NonNullable<BarListRow["detail"]> => {
     const showThumb =
@@ -690,7 +749,9 @@ export function ByGoal({
             <CheckPipsTrack
               className={css.goalPips}
               variant="pips"
-              name={`${row.name} checks`}
+              name={t("web.files.furtherWidgets.goalChecks", {
+                name: `\u2068${row.name}\u2069`,
+              })}
               items={checks.map((check) => ({
                 key: check.key,
                 label: `${check.key} ${check.text}: ${checkPipWords(t, check)}`,
@@ -712,7 +773,7 @@ export function ByGoal({
   const body = showRows ? (
     <div className={css.goalFrame}>
       <BarList
-        name="Requested files by goal"
+        name={t("web.files.furtherWidgets.requestedFilesByGoal")}
         rows={barRows}
         rowsClassName={css.goalRows}
       />
@@ -724,7 +785,7 @@ export function ByGoal({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="By goal"
+      title={t("web.files.furtherWidgets.byGoalTitle")}
       icon={Target}
       size={frameSize}
       state={frameState}
@@ -734,7 +795,7 @@ export function ByGoal({
           value: activeOrder,
           options: goalOrders,
           onChange(value) {
-            const next = goalOrders.find(
+            const next = goalOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -769,7 +830,7 @@ export type SinceLooked = {
   newest: readonly SinceNewest[];
 };
 
-export type SinceYouLookedOrder = (typeof sinceOrders)[number]["value"];
+export type SinceYouLookedOrder = (typeof sinceOrderOptions)[number]["value"];
 
 export type SinceYouLookedWidgetProps = Omit<
   WidgetFrameProps,
@@ -783,18 +844,19 @@ export type SinceYouLookedWidgetProps = Omit<
 };
 
 function sincePartLabel(
+  t: Translate,
   kind: (typeof sinceKinds)[number],
   count: number,
 ): string {
-  return count === 1 ? kind.one : kind.label;
+  return t(kind.labelKey, { count });
 }
 
-function sinceParts(row: SinceGoal): StackedBarPart[] {
+function sinceParts(t: Translate, row: SinceGoal): StackedBarPart[] {
   return sinceKinds.map((kind) => {
     const count = row[kind.id];
     return {
       id: kind.id,
-      label: sincePartLabel(kind, count),
+      label: sincePartLabel(t, kind, count),
       count,
       tone: kind.tone,
     };
@@ -814,15 +876,18 @@ export function SinceYouLookedWidget({
   cardClassName,
   ...frameProps
 }: SinceYouLookedWidgetProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const sinceOrders = translatedOptions(sinceOrderOptions, t);
   const [localOrder, setLocalOrder] =
     useState<SinceYouLookedOrder>(defaultOrder);
-  const boardOrder = sinceOrders.find(
+  const boardOrder = sinceOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const frameSize: WidgetFrameSize = preview ? "S" : size;
   const goals = changes.goals.filter((goal) => sinceTotal(goal) > 0);
-  const emptyMessage = "Nothing new since you looked";
+  const emptyMessage = t("web.files.furtherWidgets.sinceEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage, "bars")
@@ -835,9 +900,10 @@ export function SinceYouLookedWidget({
     goals.length > 0 &&
     (!frameState || frameState.kind === "ready" || frameState.kind === "stale");
   const sorted = goals.toSorted(
-    (a, b) => sinceTotal(b) - sinceTotal(a) || collator.compare(a.name, b.name),
+    (a, b) => sinceTotal(b) - sinceTotal(a) || format.compare(a.name, b.name),
   );
   const aggregate = sinceParts(
+    t,
     sinceKinds.reduce<SinceGoal>(
       (totals, kind) => ({
         ...totals,
@@ -845,7 +911,7 @@ export function SinceYouLookedWidget({
       }),
       {
         id: "all",
-        name: "All changes",
+        name: t("web.files.furtherWidgets.allChanges"),
         newFiles: 0,
         newVersions: 0,
         verdicts: 0,
@@ -853,14 +919,20 @@ export function SinceYouLookedWidget({
     ),
   );
   const legend = (
-    <ul className={css.sinceLegend} aria-label="Changes by kind">
+    <ul
+      className={css.sinceLegend}
+      aria-label={t("web.files.furtherWidgets.changesByKind")}
+    >
       {sinceKinds.map((kind) => {
         const count = goals.reduce((sum, goal) => sum + goal[kind.id], 0);
         if (!count) return null;
         return (
           <li key={kind.id}>
             <i data-tone={kind.tone} aria-hidden="true" />
-            <b>{count}</b> {sincePartLabel(kind, count)}
+            {t.rich(kind.legendKey, {
+              count,
+              b: (chunks) => <b>{chunks}</b>,
+            })}
           </li>
         );
       })}
@@ -870,17 +942,19 @@ export function SinceYouLookedWidget({
     <li key={goal.id} className={css.sinceRow}>
       <span className={css.sinceGoal}>{goal.name}</span>
       <StackedBar
-        name={`${goal.name}, changes`}
+        name={t("web.files.furtherWidgets.goalChanges", {
+          name: `\u2068${goal.name}\u2069`,
+        })}
         variant="state"
         legend={false}
-        parts={sinceParts(goal)}
+        parts={sinceParts(t, goal)}
       />
     </li>
   ));
   const kindRows: BarListRow[] = sinceKinds
     .map((kind) => ({
       id: kind.id,
-      label: kind.label.charAt(0).toUpperCase() + kind.label.slice(1),
+      label: t(kind.headingKey),
       segments: sorted
         .filter((goal) => goal[kind.id] > 0)
         .map((goal) => ({
@@ -892,7 +966,10 @@ export function SinceYouLookedWidget({
     .filter((row) => row.segments.length > 0);
   const newest =
     frameSize === "L" && changes.newest.length > 0 ? (
-      <ul className={css.sinceNewest} aria-label="Newest files">
+      <ul
+        className={css.sinceNewest}
+        aria-label={t("web.files.furtherWidgets.newestFiles")}
+      >
         {changes.newest.slice(0, 3).map((file) => (
           <li key={file.id}>
             <span className={css.sinceHalo}>
@@ -911,7 +988,7 @@ export function SinceYouLookedWidget({
       {frameSize === "S" || frameSize === "phone" ? (
         <div className={css.sinceCompact}>
           <StackedBar
-            name="Since you looked, by kind"
+            name={t("web.files.furtherWidgets.sinceByKind")}
             variant="state"
             legend={false}
             parts={aggregate}
@@ -921,9 +998,15 @@ export function SinceYouLookedWidget({
       ) : (
         <div className={css.sinceChart}>
           {activeOrder === "by-kind" ? (
-            <BarList name="Since you looked, by kind" rows={kindRows} />
+            <BarList
+              name={t("web.files.furtherWidgets.sinceByKind")}
+              rows={kindRows}
+            />
           ) : (
-            <ul className={css.sinceRows} aria-label="Since you looked by goal">
+            <ul
+              className={css.sinceRows}
+              aria-label={t("web.files.furtherWidgets.sinceByGoal")}
+            >
               {goalRows}
             </ul>
           )}
@@ -939,7 +1022,7 @@ export function SinceYouLookedWidget({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Since you looked"
+      title={t("web.files.furtherWidgets.sinceTitle")}
       icon={History}
       size={frameSize}
       state={frameState}
@@ -949,7 +1032,7 @@ export function SinceYouLookedWidget({
           value: activeOrder,
           options: sinceOrders,
           onChange(value) {
-            const next = sinceOrders.find(
+            const next = sinceOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -975,7 +1058,7 @@ export type RecentFile = {
   onOpen?: () => void;
 };
 
-export type RecentFilesOrder = (typeof recentOrders)[number]["value"];
+export type RecentFilesOrder = (typeof recentOrderOptions)[number]["value"];
 
 export type RecentFilesProps = Omit<
   WidgetFrameProps,
@@ -1001,8 +1084,11 @@ export function RecentFiles({
   cardClassName,
   ...frameProps
 }: RecentFilesProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const recentOrders = translatedOptions(recentOrderOptions, t);
   const [localOrder, setLocalOrder] = useState<RecentFilesOrder>(defaultOrder);
-  const boardOrder = recentOrders.find(
+  const boardOrder = recentOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -1012,9 +1098,9 @@ export function RecentFiles({
       ? files.filter((file) => file.madeForReader)
       : files;
   const sorted = visible.toSorted(
-    (a, b) => a.minutes - b.minutes || collator.compare(a.title, b.title),
+    (a, b) => a.minutes - b.minutes || format.compare(a.title, b.title),
   );
-  const emptyMessage = "Files you open appear here";
+  const emptyMessage = t("web.files.furtherWidgets.recentEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage)
@@ -1029,14 +1115,14 @@ export function RecentFiles({
   const shown = sorted.slice(0, recentLimit[frameSize]);
   const shelf = showRows ? (
     <FileShelf
-      title="Your recent files"
+      title={t("web.files.furtherWidgets.recentTitle")}
       items={shown.map((file) => ({
         id: file.id,
         title: file.title,
         preview: file.preview,
         note:
           activeOrder === "for-you" && file.madeForReader
-            ? "for you"
+            ? t("web.files.furtherWidgets.forYou")
             : file.note,
         onOpen: file.onOpen,
       }))}
@@ -1048,7 +1134,7 @@ export function RecentFiles({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Your recent files"
+      title={t("web.files.furtherWidgets.recentTitle")}
       icon={Clock}
       size={frameSize}
       state={frameState}
@@ -1058,7 +1144,7 @@ export function RecentFiles({
           value: activeOrder,
           options: recentOrders,
           onChange(value) {
-            const next = recentOrders.find(
+            const next = recentOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;
@@ -1089,7 +1175,7 @@ export type KindCount = {
   sources?: readonly KindSourceCount[];
 };
 
-export type KindOrder = (typeof kindOrders)[number]["value"];
+export type KindOrder = (typeof kindOrderOptions)[number]["value"];
 export type KindMode = "count" | "size";
 
 type KindDisplayRow = {
@@ -1124,10 +1210,13 @@ export function Kinds({
   cardClassName,
   ...frameProps
 }: KindsProps) {
+  const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
+  const kindOrders = translatedOptions(kindOrderOptions, t);
   const [localOrder, setLocalOrder] = useState<KindOrder>(defaultOrder);
   const [mode, setMode] = useState<KindMode>("count");
-  const boardOrder = kindOrders.find(
+  const boardOrder = kindOrderOptions.find(
     ({ value }) => value === menu?.order?.value,
   );
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -1164,13 +1253,13 @@ export function Kinds({
   const sorted = rows.toSorted((a, b) => {
     if (activeOrder === "az")
       return (
-        collator.compare(a.label, b.label) ||
-        collator.compare(a.sublabel ?? "", b.sublabel ?? "") ||
-        collator.compare(a.id, b.id)
+        format.compare(a.label, b.label) ||
+        format.compare(a.sublabel ?? "", b.sublabel ?? "") ||
+        format.compare(a.id, b.id)
       );
-    return metric(b) - metric(a) || collator.compare(a.label, b.label);
+    return metric(b) - metric(a) || format.compare(a.label, b.label);
   });
-  const emptyMessage = "No files yet";
+  const emptyMessage = t("web.files.furtherWidgets.kindsEmpty");
   const frameState =
     state?.kind === "empty"
       ? emptyState(state, emptyMessage, "bars")
@@ -1200,25 +1289,33 @@ export function Kinds({
       {!preview && (
         <div className={css.kindsTools}>
           <SegmentedControl
-            aria-label="Count or size"
+            aria-label={t("web.files.furtherWidgets.countOrSize")}
             size={frameSize === "phone" ? "touch" : undefined}
             value={mode}
             onValueChange={(value) => {
               if (value === "count" || value === "size") setMode(value);
             }}
           >
-            <SegmentedControlItem value="count">Count</SegmentedControlItem>
-            <SegmentedControlItem value="size">Size</SegmentedControlItem>
+            <SegmentedControlItem value="count">
+              {t("web.files.furtherWidgets.count")}
+            </SegmentedControlItem>
+            <SegmentedControlItem value="size">
+              {t("web.files.furtherWidgets.size")}
+            </SegmentedControlItem>
           </SegmentedControl>
         </div>
       )}
       <BarList
-        name={mode === "size" ? "File kinds by size" : "File kinds by count"}
+        name={
+          mode === "size"
+            ? t("web.files.furtherWidgets.kindsBySize")
+            : t("web.files.furtherWidgets.kindsByCount")
+        }
         unit={unit}
         rows={barRows}
         rowsClassName={css.kindRows}
       />
-      {more > 0 && <p className={css.kindsMore}>+ {more}</p>}
+      {more > 0 && <p className={css.kindsMore}>+ {format.number(more)}</p>}
     </div>
   ) : null;
   if (preview) return body ?? <p>{emptyMessage}</p>;
@@ -1227,7 +1324,7 @@ export function Kinds({
       {...frameProps}
       className={className}
       cardClassName={cardClassName}
-      title="Kinds"
+      title={t("web.files.furtherWidgets.kindsTitle")}
       icon={Layers}
       size={frameSize}
       state={frameState}
@@ -1237,7 +1334,7 @@ export function Kinds({
           value: activeOrder,
           options: kindOrders,
           onChange(value) {
-            const next = kindOrders.find(
+            const next = kindOrderOptions.find(
               (option) => option.value === value,
             )?.value;
             if (!next) return;

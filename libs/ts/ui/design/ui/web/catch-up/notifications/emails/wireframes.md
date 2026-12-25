@@ -27,7 +27,7 @@ agent's chat" only while the person has a chat for the request.
 │ Harbor (Claude) · Annual plans · T-41 Refunds batch 3                  │
 │ Options: Skip this order · Refund $500 · Refund in full, or an         │
 │ answer in your own words.                                              │
-│ Blocking since 10:02 Berlin time                                       │
+│ Blocking since 10:02 AM Berlin time                                    │
 │                                                                        │
 │ [ Answer in Lorebay ]                                                  │
 │ lorebay.example.com/r/7hq2xk4p                                         │
@@ -59,7 +59,7 @@ password.
 │ Agent       Lark (Codex)                                               │
 │ Tool        Codex CLI · unverified                                     │
 │ Org         Acme                                                       │
-│ When        Nov 19, 14:07 Berlin time                                  │
+│ When        Nov 19, 2:07 PM Berlin time                                │
 │                                                                        │
 │ Was this you? If not, disconnect it:                                   │
 │ [ Open Lark on My agents ]                                             │

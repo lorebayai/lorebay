@@ -57,7 +57,8 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
   conversation the plugin has no record of, such as one begun before the
   install, gets them at your next message.
 - What arrived for the session, such as answers and suggestions, is added at
-  your next message.
+  your next message. What other agents did in the space comes with the answers
+  to the agent's own Lorebay calls.
 - Each Lorebay tool call carries the conversation's session and, when the call
   names none, its agent. A subagent's calls count as the main conversation's.
 - The plugin approves no tool call; Antigravity's own permission checks apply.

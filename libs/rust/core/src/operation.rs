@@ -2,6 +2,8 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
+use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,12 +35,13 @@ use uuid::Uuid;
 use crate::AGENT_WRITE_WINDOW;
 use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
+use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
-use crate::domain::stored::require_stored_id;
+use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
 use crate::entity::{agent_arrival, space_task};
@@ -89,7 +92,7 @@ pub struct PersonalContextVendor {
     pub name: String,
 }
 
-/// Trusted vendor mark and weakest live sign-in strength for an agent.
+/// Trusted vendor mark, weakest live sign-in strength and person of an agent.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
@@ -97,6 +100,8 @@ pub struct AgentVendorMark {
     /// The code stored with the agent; `None` for a tool that matches no vendor.
     pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
+    /// The person the agent works for.
+    pub sponsor_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -287,6 +292,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Lists the sponsor's connected agents with a live, unexpired tool sign-in
+    /// and no refusal or disconnection in this tenant, as `(agent_id, name)`.
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor_person_id: Uuid,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -445,6 +462,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
@@ -513,13 +531,32 @@ pub struct LibrarySettings {
 }
 
 impl LibrarySettings {
-    /// The MCP address of the namespace `slug`, with one slash between parts.
-    pub fn mcp_address(&self, slug: &str) -> String {
+    /// The MCP address of the namespace `slug` and `id`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str, id: &str) -> String {
         let base = self.public_url.trim_end_matches('/');
         match self.mcp_path.trim_matches('/') {
-            "" => format!("{base}/{slug}"),
-            path => format!("{base}/{path}/{slug}"),
+            "" => format!("{base}/{slug}/{id}"),
+            path => format!("{base}/{path}/{slug}/{id}"),
         }
+    }
+}
+
+/// The namespace slug and canonical ID an MCP address carries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct McpTarget {
+    pub slug: String,
+    pub id: String,
+}
+
+impl McpTarget {
+    /// Parses a namespace slug and canonical ID from an MCP address.
+    pub fn parse(slug: &str, id: &str) -> Option<Self> {
+        let slug = TenantSlug::stored(slug.to_owned())
+            .ok()?
+            .as_str()
+            .to_owned();
+        let id = stored_id(id)?.to_string();
+        Some(Self { slug, id })
     }
 }
 
@@ -701,6 +738,18 @@ impl LibraryState {
             .await
     }
 
+    pub(crate) async fn connected_agents_for_sponsor(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> InterfaceResult<Vec<(Uuid, String)>> {
+        self.caller
+            .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
@@ -719,6 +768,10 @@ impl LibraryState {
 
     pub(crate) fn task_outline_key(&self) -> [u8; 32] {
         self.hash_key.keyed_digest("task_outline", "v1")
+    }
+
+    pub(crate) fn task_outline_text_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("task_outline_text", "v1")
     }
 
     pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
@@ -871,18 +924,16 @@ impl LibraryState {
         // Transaction state and commit futures must not inflate every caller's stack across awaits.
         Box::pin(async move {
             let transaction = self.database.begin_write().await?;
-            let result = self
-                .run_write_in_transaction(&transaction, async |context| {
-                    let value = write(context).await?;
-                    if context.operations != 1 {
-                        return Err(anyhow::anyhow!(
-                            "A write must run exactly one library operation"
-                        )
-                        .into());
-                    }
-                    Ok(value)
-                })
-                .await;
+            let once = async |context: &mut Write<'_>| -> Result<T, E> {
+                let value = boxed(|| write(context)).await?;
+                if context.operations != 1 {
+                    return Err(
+                        anyhow::anyhow!("A write must run exactly one library operation").into(),
+                    );
+                }
+                Ok(value)
+            };
+            let result = boxed(|| self.run_write_in_transaction(&transaction, once)).await;
             let outcome = match result {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -892,12 +943,14 @@ impl LibraryState {
                     return Err(error);
                 }
             };
-            self.finish_write_with_erasures(
-                transaction,
-                &outcome.records,
-                &outcome.erasure_records,
-                outcome.rate_limit_reservation,
-            )
+            boxed(|| {
+                self.finish_write_with_erasures(
+                    transaction,
+                    &outcome.records,
+                    &outcome.erasure_records,
+                    outcome.rate_limit_reservation,
+                )
+            })
             .await?;
             Ok(outcome.value)
         })
@@ -1068,7 +1121,7 @@ impl LibraryState {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
-        if let Err(error) = flush_pending_arrivals(&mut context).await {
+        if let Err(error) = boxed(|| flush_pending_arrivals(&mut context)).await {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
@@ -1125,12 +1178,14 @@ impl LibraryState {
         target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.run_read_after(
-            caller,
-            (operation, target),
-            async |_| Ok(()),
-            async |handle, ()| read(handle).await,
-        )
+        boxed(|| {
+            self.run_read_after(
+                caller,
+                (operation, target),
+                async |_| Ok(()),
+                async |handle, ()| read(handle).await,
+            )
+        })
         .await
     }
 
@@ -1195,7 +1250,8 @@ impl LibraryState {
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
         // Domain read callbacks must not inflate enclosing transaction futures.
-        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
+        let handle = OperationHandle::Read(&transaction, &self.settings.catalogs);
+        let result = Box::pin(read(handle)).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {
@@ -1464,21 +1520,28 @@ impl<'a> OperationAccess<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum OperationHandle<'a> {
-    Read(&'a DatabaseTransaction),
-    Write(&'a DatabaseTransaction),
+    Read(&'a DatabaseTransaction, &'a Catalogs),
+    Write(&'a DatabaseTransaction, &'a Catalogs),
 }
 
 impl<'a> OperationHandle<'a> {
     pub(crate) async fn check_live_tenant(self, tenant: &str) -> Result<(), TenantError> {
         match self {
-            Self::Read(transaction) => require_live_tenant(transaction, tenant).await,
-            Self::Write(transaction) => lock_tenant_for_write(transaction, tenant).await,
+            Self::Read(transaction, _) => require_live_tenant(transaction, tenant).await,
+            Self::Write(transaction, _) => lock_tenant_for_write(transaction, tenant).await,
         }
     }
 
     pub fn transaction(self) -> &'a DatabaseTransaction {
         match self {
-            Self::Read(transaction) | Self::Write(transaction) => transaction,
+            Self::Read(transaction, _) | Self::Write(transaction, _) => transaction,
+        }
+    }
+
+    /// The server's catalogs, which word what a person or agent is told.
+    pub fn catalogs(self) -> &'a Catalogs {
+        match self {
+            Self::Read(_, catalogs) | Self::Write(_, catalogs) => catalogs,
         }
     }
 }
@@ -1504,7 +1567,8 @@ pub struct MembershipPosition<'a> {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    /// Memberships after this one, ordered by `space.name` (byte order) then `space.id`.
+    /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
+    /// by space ID.
     pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
     #[builder(default = None)]
@@ -1841,8 +1905,7 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.begin_operation_with_space(caller, operation, (target, None), subject)
-            .await
+        boxed(|| self.begin_operation_with_space(caller, operation, (target, None), subject)).await
     }
 
     pub(crate) async fn begin_add_member(
@@ -2377,6 +2440,62 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Asks the caller policy and Entitlements for a space-less sign-in continuation, returning `Allowance`.
+    pub async fn begin_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
+            .await
+    }
+
+    /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
+    pub async fn begin_agent_sign_in_link_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+            .await
+    }
+
+    async fn ask_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(WriteOperation::JoinSpace);
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            target: CallTarget::None,
+            space: None,
+            person_add: None,
+            new_agent,
+            host_kind: None,
+        };
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if pass == JoinPass::First
+            && !matches!(allowance, Allowance::Refused(_))
+            && let Err(error) = self
+                .allow_write(caller, WriteOperation::JoinSpace, None, None)
+                .await?
+        {
+            return match error {
+                CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                error => Err(error.into()),
+            };
+        }
+        Ok(allowance)
+    }
+
     async fn begin_named_join(
         &mut self,
         caller: &Caller,
@@ -2503,13 +2622,15 @@ impl<'a> Write<'a> {
         self.records.len()
     }
 
-    /// Adds `metadata` to every event of the records made after the first `from`.
+    /// Adds `metadata` to the events of this write's caller in the records after the first `from`.
     pub(crate) fn add_record_metadata(
         &mut self,
         from: usize,
         metadata: &BTreeMap<String, serde_json::Value>,
     ) {
-        for record in self.records.iter_mut().skip(from) {
+        // A holder's decision that this write settles or takes back is recorded as theirs.
+        let own = |record: &&mut OperationWriteRecord| record.caller == self.caller;
+        for record in self.records.iter_mut().skip(from).filter(own) {
             record.metadata.extend(metadata.clone());
             for transition in &mut record.work_transitions {
                 transition.metadata.extend(metadata.clone());
@@ -2976,7 +3097,7 @@ impl<'a> Write<'a> {
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'a> {
-        OperationHandle::Write(self.transaction)
+        OperationHandle::Write(self.transaction, &self.state.settings().catalogs)
     }
 
     pub fn finish_without_record(&mut self) {
@@ -3149,6 +3270,7 @@ pub enum WriteOperation {
     ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
+    ChangeViewChoice,
     ClaimTask,
     CompleteAgentFile,
     ConfirmGoal,
@@ -3199,6 +3321,7 @@ pub enum WriteOperation {
     JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
+    LeaveSpace,
     LinkFile,
     MarkInboxRead,
     MarkRequestOpened,
@@ -3231,6 +3354,7 @@ pub enum WriteOperation {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    RevisePlan,
     RevokeExports,
     RollBackKnowledgeEntry,
     RotateJoinCode,
@@ -3388,6 +3512,12 @@ fn person_add_origin(
         )
         | None => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
     }
+}
+
+/// Builds and boxes a large future in a frame that returns before the first poll.
+/// A debug build would keep several copies of it in an awaiting caller's frame, even under `Box::pin`.
+pub(crate) fn boxed<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(make())
 }
 
 pub(crate) fn object_refs(kind: &str, id: Uuid, space_id: Option<Uuid>) -> Refs {

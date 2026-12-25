@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { useState } from "react";
 import { copyText } from "../../../../shell/copy-text";
@@ -74,6 +75,7 @@ export function useLiveLinkCopy(
   liveHref: string,
   onCopy: (href: string) => void,
 ) {
+  const t = useTranslations();
   const [manual, setManual] = useState<{ href: string; value: string }>();
   const [manualAttempt, setManualAttempt] = useState(0);
   return {
@@ -97,7 +99,7 @@ export function useLiveLinkCopy(
       manual && manual.href === liveHref ? (
         <ManualCopy
           key={manualAttempt}
-          label="Live view link to copy by hand"
+          label={t("web.outlines.task.liveViewLinkManual")}
           value={manual.value}
         />
       ) : null,

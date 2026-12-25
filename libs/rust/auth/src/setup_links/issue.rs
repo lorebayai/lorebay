@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{TenantError, TenantKind, Write, WriteOutcome, lock_tenant_for_person_change};
 use lorebay_types::{Bases, Secret};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use typed_builder::TypedBuilder;
 use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
@@ -17,6 +18,17 @@ use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::sign_up_policy::address::{address_key, normalized_address};
 use crate::{AccountFeature, AuthState};
+
+const SETUP_LINK_CODE_BYTES: usize = 32;
+
+/// A new link that names an account, which always has a code.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountLinkGiven {
+    pub id: Uuid,
+    pub code: Secret<String>,
+    pub expires_at: DateTime<Utc>,
+}
 
 /// Gives a setup link, or renews the live one for the same tenant and address in place.
 /// Commits a `CreateSetupLink` record through the host's transaction adapter.
@@ -79,8 +91,6 @@ pub fn setup_link_address(bases: &Bases, code: &Secret<String>) -> String {
     format!("{web}/sign-in/setup?{}", query.finish())
 }
 
-const SETUP_LINK_CODE_BYTES: usize = 32;
-
 /// Checks a link's lifetime and address, and keys the address.
 fn checked_link(
     state: &AuthState,
@@ -111,7 +121,7 @@ pub(crate) async fn give_account_link(
     transaction: &DatabaseTransaction,
     link: NewSetupLink,
     account_id: Uuid,
-) -> Result<(Uuid, Secret<String>), SetupLinkError> {
+) -> Result<AccountLinkGiven, SetupLinkError> {
     lock_offering_org(state, transaction, link.tenant_id).await?;
     let now = DateTime::<Utc>::from(state.clock.now());
     let links = SetupLinkRepository::builder()
@@ -126,7 +136,11 @@ pub(crate) async fn give_account_link(
     let mut new = new_link(link, None, code_hash, now, expires_at)?;
     new.account_id = Set(Some(account_id));
     let row = links.insert(new).await.map_err(anyhow::Error::from)?;
-    Ok((row.id, code))
+    Ok(AccountLinkGiven::builder()
+        .id(row.id)
+        .code(code)
+        .expires_at(row.expires_at.to_utc())
+        .build())
 }
 
 /// A new link's code and the hash that stores it.

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Combobox as UiCombobox,
   ComboboxChip as UiComboboxChip,
@@ -38,6 +39,7 @@ import {
   type RefObject,
 } from "react";
 import { Icon } from "../../icon";
+import { foldLetters, matchesFoldedTerm, useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { partClassName } from "../../styles/part-class-name";
@@ -55,18 +57,16 @@ const ComboboxMotion = createContext<"instant" | "fade" | undefined>(undefined);
 const ComboboxTriggerRef =
   createContext<RefObject<HTMLButtonElement | null> | null>(null);
 
-function fold(text: string) {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
-}
-
 export function matchesComboboxQuery(label: string, query: string) {
-  const needle = fold(query);
-  const name = fold(label);
+  if (!query.trim()) return true;
+  const needle = foldLetters(query).trim();
+  if (!needle) return false;
+  const name = foldLetters(label);
   if (name.startsWith(needle)) return true;
   const words = name.split(/[\s.@_-]+/u);
   return needle
     .split(/\s+/u)
-    .every((part) => words.some((word) => word.startsWith(part)));
+    .every((part) => matchesFoldedTerm(words, name, part));
 }
 
 const matchWords = <T,>(item: ListItem<T>, query: string) =>
@@ -222,16 +222,23 @@ export type ComboboxActionsProps = Omit<PartProps<"div">, "children"> & {
 };
 
 export function ComboboxActions({
-  cancelLabel = "Cancel",
-  emptyLabel = "Pick someone",
-  addLabel = (count) => `Add ${String(count)}`,
+  cancelLabel,
+  emptyLabel,
+  addLabel,
   className,
   render,
   ...props
 }: ComboboxActionsProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const staged = useContext(StagedSelection);
   const firstAction = useContext(StagedFirstAction);
   if (!staged) return null;
+  const cancelText = cancelLabel ?? t("ui.primitives.combobox.cancel");
+  const emptyText = emptyLabel ?? t("ui.primitives.combobox.empty");
+  const addText = addLabel
+    ? addLabel(staged.count)
+    : t("ui.primitives.combobox.add", { count: formats.number(staged.count) });
 
   return renderElement(
     "div",
@@ -247,7 +254,7 @@ export function ComboboxActions({
                 staged.close(event.nativeEvent, false);
               }}
             >
-              {cancelLabel}
+              {cancelText}
             </Button>
             <Button
               variant="primary"
@@ -257,7 +264,7 @@ export function ComboboxActions({
                 staged.close(event.nativeEvent, true);
               }}
             >
-              {staged.count ? addLabel(staged.count) : emptyLabel}
+              {staged.count ? addText : emptyText}
             </Button>
           </>
         ),

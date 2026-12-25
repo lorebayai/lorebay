@@ -217,7 +217,8 @@ impl Server {
         redirect_uri: &str,
         posts: Option<bool>,
     ) -> String {
-        let team = format!("{}/{NAMESPACE}", self.mcp_resource);
+        let id = self.namespace_id(Some(person_token), NAMESPACE).await;
+        let team = format!("{}/{NAMESPACE}/{id}", self.mcp_resource);
         let input = json!({"client_id": client_id, "redirect_uri": redirect_uri,
             "response_type": "code", "code_challenge": PKCE_CHALLENGE,
             "code_challenge_method": "S256", "resource": team});
@@ -231,12 +232,17 @@ impl Server {
         person_token: &str,
         resource: Option<&str>,
     ) -> String {
-        let team = format!("{}/{NAMESPACE}", self.mcp_resource);
-        let resource = resource.unwrap_or(&team);
-        let namespace = resource.rsplit('/').next().unwrap();
+        let team = match resource {
+            Some(resource) => resource.to_owned(),
+            None => {
+                let id = self.namespace_id(Some(person_token), NAMESPACE).await;
+                format!("{}/{NAMESPACE}/{id}", self.mcp_resource)
+            }
+        };
+        let namespace = team.rsplit('/').nth(1).unwrap_or(NAMESPACE);
         let input = json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
             "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-            "code_challenge_method": "S256", "resource": resource});
+            "code_challenge_method": "S256", "resource": team});
         self.approve_code_request(&input, person_token, namespace, Some(false))
             .await
     }
@@ -613,24 +619,8 @@ pub async fn join_agent_in_namespace(
     let path = format!("/api/v1/namespaces/{namespace}/spaces/{space}/join");
     let body = json!({"name":name,"code":prompt["join_code"]});
     let joined = server
-        .json(
-            Method::POST,
-            &path,
-            body.clone(),
-            tokens["access_token"].as_str(),
-        )
+        .json(Method::POST, &path, body, tokens["access_token"].as_str())
         .await;
-    let joined = if joined.status() == StatusCode::CONFLICT {
-        assert_eq!(
-            joined.json::<Value>().await.unwrap()["code"],
-            "agent.name_taken"
-        );
-        server
-            .json(Method::POST, &path, body, tokens["access_token"].as_str())
-            .await
-    } else {
-        joined
-    };
     if joined.status() == StatusCode::ACCEPTED {
         let waiting: Value = joined.json().await.unwrap();
         confirm_agent_join(server, person, &waiting).await;
@@ -747,14 +737,15 @@ pub async fn connect_personal_agent(server: &Server, session: &Value, username: 
         .await
         .unwrap();
     let client = server.register_client("Personal agent").await;
-    let resource = format!("{}/{username}", server.mcp_resource);
+    let id = server.namespace_id(Some(bearer), username).await;
+    let resource = format!("{}/{username}/{id}", server.mcp_resource);
     let code = server
         .approve_code_for(&client, bearer, Some(&resource))
         .await;
     let response = server.exchange_code(&client, &code).await;
     assert_eq!(response.status(), StatusCode::OK);
     let agent: Value = response.json().await.unwrap();
-    let mcp = format!("/mcp/{username}");
+    let mcp = format!("/mcp/{username}/{id}");
     let joined = invoke_at(
         (server, &mcp),
         &agent,

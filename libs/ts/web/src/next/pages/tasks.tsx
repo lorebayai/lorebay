@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { listInbox } from "../../api/notifications";
 import { listPeople } from "../../api/people";
@@ -29,6 +30,8 @@ import {
   type TasksQuery,
   type TasksSearch,
 } from "./tasks-data";
+
+export const generateMetadata = pageTitleMetadata("tasks");
 
 type Params = { namespace: string; space: string };
 
@@ -216,6 +219,6 @@ async function TasksPage({
 }
 
 export default withAreas(
-  ["agents", "files", "goals", "requests", "spaces", "tasks"],
+  ["agents", "ui.files", "goals", "requests", "spaces", "tasks"],
   TasksPage,
 );

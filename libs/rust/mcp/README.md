@@ -11,15 +11,16 @@ library state and file streams, the database, the bases, the released
 surfaces and the host's tools, builds the tool registry and the transport,
 and reports missing state, an invalid public URL, or a host tool whose name
 is a duplicate or has no prefix. Mount `transport_routes()` under the MCP
-base, and `metadata_routes()` under `/.well-known/oauth-protected-resource`
-plus the MCP base's path, into a router whose state supplies `McpState`
-through `FromRef`. Wrap both routers and any path returning `verify_call`
-refusals with `lorebay_http::apply_problems`, using `ProblemSettings` with
-the Host name and `ExitCodes::Include`, so `404`, `500`, and `503` refusals
-render as `application/problem+json` with `exit_code`, and a `503` also
-carries `Retry-After: 1`.
-Each router serves `/{namespace}`. `verify_call` is the check every call
-passes first: it takes an agent's token only at its own namespace's address.
+base, `slug_routes()` beside it, and `metadata_routes()` under
+`/.well-known/oauth-protected-resource` plus the MCP base, into a router
+whose state supplies `McpState` via `FromRef`. Wrap all three routers and any
+path returning `verify_call` refusals with `lorebay_http::apply_problems`, using
+`ProblemSettings` (Host name, `ExitCodes::Include`), so `404`/`500`/`503`
+refusals render as `application/problem+json` with `exit_code`, and `503`
+carries `Retry-After: 1`. `transport_routes()` and `metadata_routes()` serve
+`/{namespace}/{id}`; `slug_routes()` serves `/{namespace}` (browser GET
+redirects; else 404). `verify_call` checks every call first and takes an agent
+token only at its namespace address.
 The request card uses `Lorebay` as its display name. Request tools and the
 card distinguish the parent request from its children. `propose_knowledge`
 returns the child IDs submitted by that call; task calls append to their
@@ -54,7 +55,7 @@ in the call names one (Personal context tools and `list_goals` have their own
 `space_id` rules, and `ask_approval` with `operation` needs it). A Question
 with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
 Waiting when raised by its holder. Task reads list `waiting_requests`;
-resolving the last resumes it. `change_task` cannot set or clear Waiting;
+resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting;
 `finish_task` and `cancel_task` end a task. Knowledge proposals take no `wait`
 and leave task state alone.
 

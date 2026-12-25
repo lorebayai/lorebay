@@ -16,6 +16,8 @@ import type {
 import { projectTask } from "../next/pages/task-projection";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import { projectReading } from "../next/pages/task-reading";
+import { englishTranslator } from "./translator";
+import { formats } from "@lorebay/ui/format";
 import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
@@ -589,6 +591,7 @@ const servedPassagesTask = {
     id: "0195e8c2-8b44-7c5f-8b66-7c8d3f4b5e21",
     key: "R-81",
     kind: "review",
+    blocking: false,
     waits_on: { id: "elena", name: "Elena Ortiz" },
     asked_at: "2026-11-25T10:01:00Z",
   },
@@ -624,6 +627,7 @@ const servedPassagesReading = projectReading({
   agent: "Harbor",
 });
 const servedPassagesProps = projectTask(servedPassagesTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -725,6 +729,7 @@ const servedFilesReading = projectReading({
   agent: "Harbor",
 });
 const servedFilesProps = projectTask(servedFilesTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -835,6 +840,7 @@ const servedPreReading = projectReading({
   agent: "Harbor",
 });
 const servedPreProps = projectTask(servedPreTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -929,6 +935,7 @@ const servedJsonReading = projectReading({
   agent: "Harbor",
 });
 const servedJsonProps = projectTask(servedJsonTask, {
+  t: englishTranslator,
   reader: "elena",
   space: { role: "owner" },
   writable: true,
@@ -1099,7 +1106,7 @@ function checkpoints(
   return rows.map(([headline, when, words], index) => ({
     number: index + 1,
     headline,
-    when: `Nov 25, ${when}`,
+    when: `Nov 25, ${formats("en").clockTime(when)}`,
     dateTime: `2026-11-25T${when}:00+01:00`,
     author: agent,
     path:
@@ -1169,7 +1176,7 @@ function servedChapters(
       // The server gives a task's first checkpoint chapter number 2.
       number: index + 2,
       headline,
-      when,
+      when: `${day}, ${formats("en").clockTime(time)}`,
       dateTime: `2026-11-${day.slice(-2)}T${time}:00+01:00`,
       author: agent,
       body,
@@ -1470,12 +1477,12 @@ export const servedContent: Partial<
       chapters: [
         {
           number: 1,
-          when: "Nov 25, 11:05",
+          when: "Nov 25, 11:05 AM",
           headline: "Opened staging token environment",
         },
         {
           number: 2,
-          when: "Nov 25, 11:18",
+          when: "Nov 25, 11:18 AM",
           headline: "Re-running staging redirect smoke tests",
           state: "live",
         },
@@ -1502,14 +1509,14 @@ const viewerMultiTested: readonly Tested[] = [
     claimedOutcome: "pass",
     claimedBy: "Harbor",
     who: "Miles Carter",
-    when: "Nov 25, 10:15",
+    when: "Nov 25, 10:15 AM",
     evidence: "https://checks.rowanfield.example/runs/help-navigation",
     outcomes: [
       {
         id: "o-2",
         pass: true,
         by: { kind: "person", id: "miles", name: "Miles Carter" },
-        at: "Nov 25, 10:15",
+        at: "Nov 25, 10:15 AM",
         note: "Confirmed against routes.json on staging.",
         independent: true,
       },
@@ -1543,13 +1550,13 @@ const viewerMultiTested: readonly Tested[] = [
     claimedOutcome: "fail",
     claimedBy: "Harbor",
     who: "Priya Nair",
-    when: "Nov 25, 10:22",
+    when: "Nov 25, 10:22 AM",
     outcomes: [
       {
         id: "o-5",
         pass: false,
         by: { kind: "person", id: "priya", name: "Priya Nair" },
-        at: "Nov 25, 10:22",
+        at: "Nov 25, 10:22 AM",
         note: "Needs updated weekday hours line.",
         independent: true,
       },
@@ -1566,14 +1573,14 @@ const compareV1Tested: readonly Tested[] = [
     claimedOutcome: "pass",
     claimedBy: "Lark",
     who: "Elena Ortiz",
-    when: "Nov 24, 16:02",
+    when: "Nov 24, 4:02 PM",
     evidence: "https://checks.rowanfield.example/runs/v1-redirect",
     outcomes: [
       {
         id: "c-2",
         pass: false,
         by: { kind: "person", id: "elena", name: "Elena Ortiz" },
-        at: "Nov 24, 16:02",
+        at: "Nov 24, 4:02 PM",
         note: "Needs the live staging link instead of localhost.",
         independent: true,
       },

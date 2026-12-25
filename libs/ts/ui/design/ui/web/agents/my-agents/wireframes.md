@@ -16,10 +16,12 @@ held for 10 seconds with Undo. The disconnected group shows Briar and
 the action Bring Briar back, which opens
 [Copy the join prompt](../join-prompt/wireframes.md#copy-the-join-prompt).
 
-While a live Claude Code sign-in of yours hasn’t run the plugin, its
-agent’s row says “Suggested: add the plugin”. It opens the
+While a live Claude Code or Codex sign-in of yours hasn’t run the plugin,
+its agent’s row says “Suggested: add the plugin”. It opens the
 [join control’s block](../join-prompt/wireframes.md#copy-the-join-prompt),
-with “Added it already? Start a new chat.”
+with “Added it already? Start a new chat.” (For Codex it adds that if Codex
+keeps Lorebay’s sign-in outside a file or the macOS Keychain, the suggestion
+stays because Lorebay hasn’t heard from the plugin.)
 
 An opened record gives each of your live sign-ins “· Receives Personal
 context” or “· No Personal context” after when it was used. It also gives

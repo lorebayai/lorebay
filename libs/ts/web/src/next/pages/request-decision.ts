@@ -62,7 +62,7 @@ export type WriteIntent =
   | { kind: "option"; optionId: string; label: string; version: number }
   | { kind: "text"; text: string; version: number }
   | { kind: "approve"; version: number }
-  | { kind: "decline"; reason?: string; version: number }
+  | { kind: "decline"; reason?: string; version: number; dismiss?: true }
   | { kind: "approve_knowledge"; proposal: string; hash: string }
   | {
       kind: "decline_knowledge";
@@ -132,16 +132,23 @@ export function decisionIntent(
     return { kind: "text", text: answer, version };
   }
 
-  if (verb === "Approved" || verb === "Declined") {
+  if (verb === "Approved" || verb === "Declined" || verb === "Dismissed") {
     const declineReason =
-      verb === "Declined" ? details?.reason?.trim() : undefined;
+      verb === "Declined" || verb === "Dismissed"
+        ? details?.reason?.trim()
+        : undefined;
     const version =
       verb === "Approved"
         ? model.decisionVersions.approve
         : model.decisionVersions.decline;
     if (version === undefined) return undefined;
     if (verb === "Approved") return { kind: "approve", version };
-    return { kind: "decline", reason: declineReason || undefined, version };
+    return {
+      kind: "decline",
+      reason: declineReason || undefined,
+      version,
+      ...(verb === "Dismissed" ? { dismiss: true as const } : {}),
+    };
   }
   return undefined;
 }

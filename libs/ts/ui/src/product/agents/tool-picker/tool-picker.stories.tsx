@@ -46,11 +46,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const three = ["claude-app", "claude-code", "codex"] as const;
-const seven = [
+const eight = [
   ...three,
   "cursor",
   "copilot-cli",
   "gemini-cli",
+  "antigravity",
   "other",
 ] as const;
 const phoneViewport = { viewport: { value: "phone", isRotated: false } };
@@ -60,10 +61,10 @@ export const LastPick: Story = {
   args: { defaultValue: "claude-app", lastPicked: "claude-app" },
 };
 export const Connected: Story = { args: { connected: ["claude-code"] } };
-export const SevenTools: Story = { args: { available: seven } };
+export const EightTools: Story = { args: { available: eight } };
 export const WorstCase: Story = {
   args: {
-    available: seven,
+    available: eight,
     defaultValue: "gemini-cli",
     connected: ["claude-code", "codex"],
     lastPicked: "gemini-cli",
@@ -71,7 +72,7 @@ export const WorstCase: Story = {
   globals: phoneViewport,
 };
 export const Disabled: Story = {
-  args: { available: seven, disabledTools: ["cursor", "claude-code"] },
+  args: { available: eight, disabledTools: ["cursor", "claude-code"] },
 };
 
 function serverOrigin(value: string) {
@@ -90,7 +91,7 @@ function serverOrigin(value: string) {
 function ConnectionExample({
   initialTool,
   organization = world.org,
-  available = seven,
+  available = eight,
   compact,
   defaultOpen,
   disabledTools,
@@ -149,6 +150,7 @@ function ConnectionExample({
                 cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=Lorebay&url=${agentAddress}`,
                 "copilot-cli": `copilot mcp add lorebay '${agentAddress}'`,
                 "gemini-cli": `gemini mcp add --transport http lorebay '${agentAddress}'`,
+                antigravity: `agy mcp add lorebay '${agentAddress}'`,
               }
             : {}
         }

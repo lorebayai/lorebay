@@ -8,6 +8,8 @@ import {
   ComboboxTrigger,
 } from "@ui-sdk/react/combobox";
 import { useState, type ReactElement } from "react";
+import { useTranslations } from "#translator";
+import { matchesFoldedText } from "../../format/search-text";
 import styles from "./markdown-editor.module.css";
 
 export interface MarkdownEditorEntry {
@@ -32,14 +34,14 @@ export function EntryPicker({
   onOpen: () => void;
   onChoose: (entry: MarkdownEditorEntry) => void;
 }) {
+  const t = useTranslations();
+  const findEntryLabel = t("ui.patterns.markdownEditor.findEntry");
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
   const results = entries
     .filter(
       ({ name, path }) =>
-        name.toLowerCase().includes(needle) ||
-        path.toLowerCase().includes(needle),
+        matchesFoldedText(name, query) || matchesFoldedText(path, query),
     )
     .slice(0, 6);
 
@@ -74,16 +76,22 @@ export function EntryPicker({
       >
         <ComboboxInput
           autoFocus
-          aria-label="Find an entry"
-          placeholder="Find an entry"
+          aria-label={findEntryLabel}
+          placeholder={findEntryLabel}
           className={styles.query}
         />
         <ComboboxEmpty className={styles.noResults}>
           {query.trim()
-            ? `No entry named “${query.trim()}”`
-            : "No entries to link."}
+            ? t.rich("ui.patterns.markdownEditor.noEntryNamed", {
+                query: query.trim(),
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })
+            : t("ui.patterns.markdownEditor.noEntries")}
         </ComboboxEmpty>
-        <ComboboxList aria-label="Entries" className={styles.results}>
+        <ComboboxList
+          aria-label={t("ui.patterns.markdownEditor.entries")}
+          className={styles.results}
+        >
           {results.map(({ slug, name, path }) => (
             <ComboboxItem
               key={slug}

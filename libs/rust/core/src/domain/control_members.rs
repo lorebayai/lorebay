@@ -1,7 +1,8 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_http::present;
 use sea_orm::{DatabaseTransaction, DbErr};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -46,7 +47,8 @@ pub(super) enum MemberChange {
 #[serde(deny_unknown_fields)]
 struct AskedAdd {
     person: String,
-    #[serde(default, deserialize_with = "given_role")]
+    /// A role left out takes the default; `null` is refused as the person's own call refuses it.
+    #[serde(default, deserialize_with = "present")]
     role: Option<SpaceRole>,
 }
 
@@ -322,7 +324,7 @@ async fn refer_addition(
     let asked: AskedAdd = parse(ask.arguments.clone())?;
     let person = reference("person", &asked.person)?;
     let space = ask.space.to_string();
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role).await?;
     // The person approves the role they read, whatever the space's default becomes.
     let stored = StoredMember {
@@ -559,15 +561,18 @@ async fn lock_member_work(
         }
         None => (Vec::new(), Vec::new()),
     };
-    if stored.agent.is_none() {
-        // The person's own goals pass on first, as their own call takes them.
-        GoalRepository::builder()
-            .connection(transaction)
-            .build()
-            .owned_in_spaces(&spaces, &[stored.person])
-            .await?;
-    }
-    let person = (stored.person, Some(observed.id));
+    // The person's own goals pass on too, so they lock in the same pass as the work's goals.
+    let owned = match stored.agent {
+        Some(_) => Vec::new(),
+        None => {
+            GoalRepository::builder()
+                .connection(transaction)
+                .build()
+                .owned_ids_in_spaces(&spaces, &[stored.person])
+                .await?
+        }
+    };
+    let person = (stored.person, Some(observed.id), owned.as_slice());
     lock_sponsor_work(transaction, (&spaces, &agents), &ended, person, |_, _| true).await?;
     Ok(())
 }
@@ -578,7 +583,7 @@ async fn require_adder(
     space: &str,
     role: Option<SpaceRole>,
 ) -> Result<(), PersonRequestError> {
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     match check_adder(handle, approver, space, role).await {
         Err(SpaceMemberError::Access(SpaceAccessError::PermissionRequired)) => {
             let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
@@ -634,11 +639,6 @@ fn named_role(arguments: &Value) -> Result<Option<SpaceRole>, PersonRequestError
     let role = arguments.get("role").map(SpaceRole::deserialize);
     role.transpose()
         .map_err(|error| invalid("arguments", &error.to_string()))
-}
-
-/// A role left out takes the default; `null` is refused as the person's own call refuses it.
-fn given_role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SpaceRole>, D::Error> {
-    SpaceRole::deserialize(deserializer).map(Some)
 }
 
 fn reference<'a>(field: &'static str, value: &'a str) -> Result<&'a str, PersonRequestError> {

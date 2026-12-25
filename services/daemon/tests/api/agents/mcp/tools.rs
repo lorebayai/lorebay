@@ -8,12 +8,12 @@ use uuid::Uuid;
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, agent_path, assert_invalid_cursor_times,
-    assert_problem, authorize_for, call, call_error, call_version, confirm_agent_join,
-    connect_personal_agent, create_password_session_ok, create_space, create_space_with_slug,
-    exchange_client_with, initialize, invoke, invoke_at, list_page, list_response, login, millis,
-    namespace_path, namespace_space_path, request, task_key, two_people,
-    two_people_with_personal_spaces, with_millis,
+    ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, REDIRECT_URI, TEST_USERNAME, VERSION_HEADER,
+    agent_path, assert_invalid_cursor_times, assert_problem, authorize_for, call, call_error,
+    call_version, confirm_agent_join, connect_personal_agent, create_password_session_ok,
+    create_space, create_space_with_slug, exchange_client_with, initialize, invoke, invoke_at,
+    list_page, list_response, login, mcp_path_for, millis, namespace_path, namespace_space_path,
+    request, request_body, task_key, two_people, two_people_with_personal_spaces, with_millis,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -23,6 +23,7 @@ mod body_errors;
 mod filters;
 mod idempotency;
 mod knowledge;
+mod links;
 mod others_work;
 mod people;
 mod person_requests;
@@ -367,10 +368,10 @@ async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
         .await["code"],
         "validation.failed"
     );
-    assert_mcp_q_tie_and_byte_order(server, person, agent).await;
+    assert_mcp_q_tie_and_name_order(server, person, agent).await;
 }
 
-async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent: &Value) {
+async fn assert_mcp_q_tie_and_name_order(server: &Server, person: &Value, agent: &Value) {
     let mut ties = Vec::new();
     for slug in ["tie-mcp-a", "tie-mcp-b"] {
         let created = create_space_with_slug(server, person, "Tie mcp", slug).await;
@@ -381,9 +382,9 @@ async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent:
     let alpha = create_space(server, person, "alpha mcp").await;
     join_agent_in_space(server, person, agent, "alpha-mcp", "Research agent").await;
     let expected = [
+        (alpha["id"].as_str().unwrap(), "alpha-mcp"),
         (ties[0].0.as_str(), ties[0].1),
         (ties[1].0.as_str(), ties[1].1),
-        (alpha["id"].as_str().unwrap(), "alpha-mcp"),
     ];
     let mut cursor: Option<String> = None;
     for (index, &(expected_id, expected_slug)) in expected.iter().enumerate() {
@@ -1578,6 +1579,61 @@ async fn personal_space_count(server: &Server, bearer: &str) -> usize {
 }
 
 #[tokio::test]
+async fn personal_namespace_create_space_omits_visibility() {
+    let server = Server::configured(|config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let personal = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
+    let org = server.authorize_agent("Org agent").await.tokens;
+    let bearer = alice["access_token"].as_str().unwrap();
+    let personal_id = server.namespace_id(Some(bearer), TEST_USERNAME).await;
+    let personal_mcp = mcp_path_for(TEST_USERNAME, &personal_id);
+    let org_mcp = server.mcp_path().await;
+    let body = request_body("tools/list", NEWEST_VERSION);
+    let mut found = Vec::new();
+    for (path, tokens) in [(&personal_mcp, &personal), (&org_mcp, &org)] {
+        let token = tokens["access_token"].as_str().unwrap();
+        let response = server
+            .client
+            .post(format!("http://{}{path}", server.address))
+            .bearer_auth(token)
+            .header("accept", ACCEPT_TYPES)
+            .header(VERSION_HEADER, NEWEST_VERSION)
+            .header("mcp-method", "tools/list")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let listed: Value = response.json().await.unwrap();
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        found.push(
+            tools
+                .iter()
+                .find(|t| t["name"] == "create_space")
+                .unwrap()
+                .clone(),
+        );
+    }
+    let (p_desc, p_props) = (
+        found[0]["description"].as_str().unwrap(),
+        &found[0]["inputSchema"]["properties"],
+    );
+    assert!(!p_desc.contains("open (anyone"), "{p_desc}");
+    assert!(p_props.get("visibility").is_none(), "{p_props}");
+    assert!(p_props.get("agent_id").is_some(), "{p_props}");
+    let (o_desc, o_props) = (
+        found[1]["description"].as_str().unwrap(),
+        &found[1]["inputSchema"]["properties"],
+    );
+    assert!(o_desc.contains("open (anyone"), "{o_desc}");
+    assert!(o_props.get("visibility").is_some(), "{o_props}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn personal_namespace_space_refuses_a_visibility() {
     let server = Server::configured(|config| {
         config["release"]["personal_spaces"] = json!(true);
@@ -1587,7 +1643,8 @@ async fn personal_namespace_space_refuses_a_visibility() {
     let agent = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
-    let mcp = format!("/mcp/{TEST_USERNAME}");
+    let id = server.namespace_id(Some(bearer), TEST_USERNAME).await;
+    let mcp = format!("/mcp/{TEST_USERNAME}/{id}");
     assert_agent_refuses_personal_visibility(&server, &agent, &mcp).await;
     assert_eq!(personal_space_count(&server, bearer).await, before_count);
     let ok = invoke_at(
@@ -2948,7 +3005,7 @@ async fn start_task_says_which_ids_to_pass_when_session_id_is_missing() {
 }
 
 #[tokio::test]
-async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
+async fn keyed_join_returns_same_link_when_name_is_taken() {
     let server = Server::start().await;
     let person = server.tokens().await;
     create_space(&server, &person, "Team").await;
@@ -2963,24 +3020,21 @@ async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
     let client = server.register_client("Echo").await;
     let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
     let k1 = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let error = call_error(
-            &server,
-            &second,
-            "join_space",
-            json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
-        )
-        .await;
-        assert_eq!(error["code"], "agent.name_taken");
-    }
-    let k2 = Uuid::now_v7().to_string();
     let first_wait = call(
         &server,
         &second,
         "join_space",
-        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
     )
     .await;
+    let repeated_key = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+    )
+    .await;
+    let k2 = Uuid::now_v7().to_string();
     let second_wait = call(
         &server,
         &second,
@@ -2988,12 +3042,23 @@ async fn keyed_join_under_taken_name_replays_refusal_then_waits() {
         json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k2}),
     )
     .await;
-    for answer in [&first_wait, &second_wait] {
+    for answer in [&first_wait, &repeated_key, &second_wait] {
         assert_eq!(answer["outcome"], "waiting");
         assert_eq!(answer["waiting_on"], TEST_USERNAME);
         assert!(answer["short_link"].as_str().unwrap().contains("/c/"));
     }
+    assert_eq!(repeated_key["short_link"], first_wait["short_link"]);
     assert_eq!(second_wait["short_link"], first_wait["short_link"]);
+    confirm_agent_join(&server, &person, &first_wait).await;
+    let after_confirm = call(
+        &server,
+        &second,
+        "join_space",
+        json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": k1}),
+    )
+    .await;
+    assert_eq!(after_confirm["outcome"], "done", "{after_confirm}");
+    assert_eq!(after_confirm["join"], "joined", "{after_confirm}");
 }
 
 #[tokio::test]
@@ -3013,13 +3078,8 @@ async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name
     let second = exchange_client_with(&server, &client, &person, REDIRECT_URI, Some(false)).await;
     let join =
         |key: &str| json!({"name": "Echo", "code": prompt["join_code"], "idempotency_key": key});
-    let refused = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let error = call_error(&server, &second, "join_space", join(&refused)).await;
-        assert_eq!(error["code"], "agent.name_taken");
-    }
-    let next = Uuid::now_v7().to_string();
-    let waiting = call(&server, &second, "join_space", join(&next)).await;
+    let key = Uuid::now_v7().to_string();
+    let waiting = call(&server, &second, "join_space", join(&key)).await;
     assert_eq!(waiting["outcome"], "waiting", "{waiting}");
     confirm_agent_join(&server, &person, &waiting).await;
     assert_eq!(named_agent_id(&server, &second).await, id);

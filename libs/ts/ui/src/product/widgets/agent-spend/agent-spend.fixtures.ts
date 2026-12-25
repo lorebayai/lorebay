@@ -115,8 +115,8 @@ export const storyAgentSpendPartialInterval =
       {
         id: "quill-nov-6-9",
         amount: quillInterval.amount,
-        from: { dayId: "2026-11-06", label: "Fri 16:00" },
-        to: { dayId: "2026-11-09", label: "Mon 09:00" },
+        from: { dayId: "2026-11-06", label: "Fri 4:00 PM" },
+        to: { dayId: "2026-11-09", label: "Mon 9:00 AM" },
       },
     ],
   }));

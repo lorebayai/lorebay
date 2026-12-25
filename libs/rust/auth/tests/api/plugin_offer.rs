@@ -222,6 +222,41 @@ async fn get_sign_in_holds_plugin_request_for_sponsor_alone() -> Result<()> {
 }
 
 #[tokio::test]
+async fn join_space_suggests_plugin_when_codex_first_joins_after_claude_code() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        claude_code(&auth, &alice).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        let first_codex = codex(&auth, &alice).await?;
+
+        let joined = join_team(&auth, &first_codex, &prompt).await?;
+
+        let source_ref = &auth.library.settings().source_ref;
+        assert_eq!(
+            joined["plugin_suggestion"]["command"],
+            format!(
+                "codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref {source_ref} && codex plugin add lorebay@lorebay"
+            )
+        );
+        let message = joined["plugin_suggestion"]["message"].as_str().unwrap_or("");
+        assert!(
+            message.contains("Codex shows the plugin's hooks for you to review. They run only if you trust them."),
+            "{message}"
+        );
+
+        harness.clock.set(auth.clock.now() + Duration::from_secs(1));
+        let second_codex = codex(&auth, &alice).await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let second = join(&auth, token(&second_codex)?, target, "Beta", StatusCode::OK).await?;
+        assert_eq!(second.get("plugin_suggestion"), None);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Result<()> {
     with_database(async |db| {
         let (_, auth, _) = agent_org(db, &["alice"]).await?;
@@ -229,7 +264,8 @@ async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Resul
         let prompt = team_prompt(&auth, &alice).await?;
         let tool = claude_code(&auth, &alice).await?;
         join_team(&auth, &tool, &prompt).await?;
-        assert!(join_prompt_suggests(&auth, &alice).await?);
+        assert!(join_prompt_suggests(&auth, &alice, "claude-code").await?);
+        assert!(!join_prompt_suggests(&auth, &alice, "codex").await?);
 
         auth_json(
             &auth,
@@ -245,7 +281,7 @@ async fn plugin_request_is_withdrawn_once_plugin_asks_to_renew_claims() -> Resul
 
         let sign_in = connection_history(&auth, &alice, token_sid(&tool)?).await?;
         assert_eq!(sign_in.get("plugin_request"), None);
-        assert!(!join_prompt_suggests(&auth, &alice).await?);
+        assert!(!join_prompt_suggests(&auth, &alice, "claude-code").await?);
         Ok(())
     })
     .await
@@ -296,17 +332,20 @@ async fn claude_code(auth: &AuthState, person: &Value) -> Result<Value> {
     declared_connection(auth, token(person)?, "Claude Code", "claude-code").await
 }
 
+async fn codex(auth: &AuthState, person: &Value) -> Result<Value> {
+    declared_connection(auth, token(person)?, "Codex", "codex").await
+}
+
 async fn join_team(auth: &AuthState, tool: &Value, prompt: &SpaceJoinPrompt) -> Result<Value> {
     let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
     join(auth, token(tool)?, target, "Alpha", StatusCode::OK).await
 }
 
-async fn join_prompt_suggests(auth: &AuthState, person: &Value) -> Result<bool> {
+async fn join_prompt_suggests(auth: &AuthState, person: &Value, tool: &str) -> Result<bool> {
     let caller = token_caller(auth, token(person)?, "org-a").await?;
     lorebay_auth::plugin_suggested(
         &auth.database,
-        &caller.tenant_id,
-        caller.person_id.as_str(),
+        (&caller.tenant_id, caller.person_id.as_str(), tool),
         auth.clock.now(),
         auth.agent_timers.unused,
     )

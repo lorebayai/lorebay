@@ -7,8 +7,10 @@ const count = z.int().nonnegative();
 
 export const agentStatus = z.enum([
   "waiting_on_you",
+  "failed",
   "quiet",
   "waiting_on",
+  "blocked",
   "working",
   "idle",
 ]);
@@ -33,6 +35,7 @@ export const agentVendors = [
   { code: "cursor", name: "Cursor" },
   { code: "copilot-cli", name: "Copilot CLI" },
   { code: "gemini-cli", name: "Gemini CLI" },
+  { code: "antigravity", name: "Antigravity" },
   { code: "chatgpt", name: "ChatGPT" },
   { code: "devin", name: "Devin" },
 ] as const;
@@ -43,6 +46,7 @@ export const agentVendorCode = z.enum([
   "cursor",
   "copilot-cli",
   "gemini-cli",
+  "antigravity",
   "chatgpt",
   "devin",
 ]);
@@ -115,6 +119,7 @@ export const listedAgent = z.object({
   name: z.string(),
   state: z.string(),
   status: agentStatus,
+  status_task: agentCurrentTask.optional(),
   last_write_at: timestamp.optional(),
   waiting_on: z.string().optional(),
   waiting_on_name: z.string().optional(),
@@ -138,8 +143,10 @@ export type ListedAgent = z.output<typeof listedAgent>;
 export const agentCounts = z.object({
   status: z.object({
     waiting_on_you: count,
+    failed: count,
     quiet: count,
     waiting_on: count,
+    blocked: count,
     working: count,
     idle: count,
   }),
@@ -161,7 +168,7 @@ const resolvedAgentRequest = z.object({
       kind: z.literal("agent"),
       id: z.string(),
       name: z.string(),
-      sponsor: z.string(),
+      sponsor: z.object({ id: z.string(), name: z.string() }),
     }),
     z.object({
       kind: z.literal("person"),
@@ -236,9 +243,11 @@ const agentEffects = z.object({
   working_tasks: count,
   planned_assignments: count,
   requests: count,
+  released_goals: count,
   canceled_task_keys: z.array(agentEffectKey),
   returned_task_keys: z.array(agentEffectKey),
   withdrawn_request_keys: z.array(agentEffectKey),
+  released_goal_keys: z.array(agentEffectKey),
 });
 export type AgentEffects = z.output<typeof agentEffects>;
 

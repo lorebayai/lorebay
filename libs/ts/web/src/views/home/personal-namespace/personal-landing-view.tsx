@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
@@ -24,26 +25,32 @@ import type {
 import css from "./personal-landing.module.css";
 
 function InboxUpdates({ updates }: { updates: readonly PersonalUpdate[] }) {
+  const t = useTranslations();
   return (
     <section
       className={css.inboxUpdates}
       aria-labelledby="personal-inbox-updates"
     >
-      <h2 id="personal-inbox-updates">Inbox updates</h2>
+      <h2 id="personal-inbox-updates">
+        {t("web.home.personalUpdates.heading")}
+      </h2>
       {updates.map(({ id, title, detail }) => (
         <Notice key={id} tone="info" title={title}>
           {detail}
         </Notice>
       ))}
-      {!updates.length && <p>No Inbox updates yet.</p>}
+      {!updates.length && <p>{t("web.home.personalUpdates.emptyTitle")}</p>}
     </section>
   );
 }
 
 function PersonalLoading() {
+  const t = useTranslations();
   return (
     <div className={css.landing} aria-busy="true">
-      <VisuallyHidden render={<h1 />}>Loading your namespace</VisuallyHidden>
+      <VisuallyHidden render={<h1 />}>
+        {t("web.home.personal.loading")}
+      </VisuallyHidden>
       <Skeleton className={css.loadingHeading} />
       <Card className={css.loadingCard} aria-hidden="true">
         <Skeleton style={{ inlineSize: "54%" }} />
@@ -55,6 +62,7 @@ function PersonalLoading() {
 }
 
 function PersonalContent(props: PersonalLandingProps) {
+  const t = useTranslations();
   const { phone, navigation, location = "home" } = props;
   if (props.state === "loading") return <PersonalLoading />;
   if (props.state === "offline")
@@ -63,7 +71,7 @@ function PersonalContent(props: PersonalLandingProps) {
         state="offline"
         phone={phone}
         onRetry={props.onRetry}
-        detail="Reconnect to load this page."
+        detail={t("web.home.personal.offlineDetail")}
       />
     );
   if (props.state === "unknown" || props.state === "no-access")
@@ -87,10 +95,16 @@ function PersonalContent(props: PersonalLandingProps) {
       {personalSpaces ? (
         <PageHeader
           className={css.header}
-          title={location === "home" ? "Home" : "All spaces"}
+          title={
+            location === "home"
+              ? t("web.home.personal.homeTitle")
+              : t("web.home.personal.allSpacesTitle")
+          }
         />
       ) : (
-        <h1 className={css.homeHeading}>You’re in no spaces yet</h1>
+        <h1 className={css.homeHeading}>
+          {t("web.home.personal.noSpacesTitle")}
+        </h1>
       )}
       {offline ? (
         <OfflineNotice onRetry={props.onRetry} />
@@ -103,22 +117,26 @@ function PersonalContent(props: PersonalLandingProps) {
           props.emptyCard
         ) : (
           <PageListState
-            title="You’re in no spaces yet"
+            title={t("web.home.personal.noSpacesTitle")}
             line={
               isReleased("goal_page", navigation.released)
-                ? "Create a space to bring in an agent or set a goal."
-                : "Create a space to bring in an agent."
+                ? t("web.home.personal.createLineGoal")
+                : t("web.home.personal.createLine")
             }
             actionContent={
               props.onCreateSpace && (
                 <Button
                   size={phone ? "touch" : "lg"}
                   // The banner holds the view's one primary action.
-                  variant={props.inboxBanner ? "secondary" : "primary"}
+                  variant={
+                    (props.hasBanner ?? Boolean(props.inboxBanner))
+                      ? "secondary"
+                      : "primary"
+                  }
                   disabled={offline}
                   onClick={props.onCreateSpace}
                 >
-                  Create a space
+                  {t("web.home.personal.createSpace")}
                 </Button>
               )
             }
@@ -134,6 +152,7 @@ function PersonalContent(props: PersonalLandingProps) {
 
 /** Draws an empty personal namespace in Home or the Spaces workspace. */
 export function PersonalLandingView(props: PersonalLandingProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { frame, location = "home", navigation: suppliedNavigation } = props;
@@ -163,7 +182,11 @@ export function PersonalLandingView(props: PersonalLandingProps) {
       <AppFrame
         {...frame}
         area={location}
-        title={location === "home" ? "Home" : "Spaces"}
+        title={
+          location === "home"
+            ? t("web.home.personal.homeTitle")
+            : t("web.home.personal.spacesTitle")
+        }
         spaceId={undefined}
         section={undefined}
         breadcrumb={undefined}

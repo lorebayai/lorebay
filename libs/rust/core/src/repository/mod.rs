@@ -53,7 +53,7 @@ pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize,
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
-    PublishedFolderEntryRow,
+    PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub use member::SpaceMemberCounts;
@@ -80,7 +80,7 @@ pub(crate) use task::{
 };
 pub(crate) use task_blocker::TaskBlockerRepository;
 pub(crate) use task_knowledge::TaskKnowledgeRepository;
-pub(crate) use task_outline::{ResultSectionTimes, TaskOutlineRepository};
+pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use task_result_decision::TaskResultDecisionRepository;
 pub(crate) use task_result_deliverable::TaskResultDeliverableRepository;
@@ -120,8 +120,10 @@ mod personal_context;
 mod pin;
 pub(crate) use pin::{PinLockRepository, PinRepository};
 mod search_name;
+pub(crate) use search_name::{
+    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, current_name,
+};
 use search_name::{NameKind, SearchNameRepository};
-pub(crate) use search_name::{NameRows, SearchNames, SearchRow, SearchSpaces, current_name};
 mod short_link;
 mod space;
 mod space_agent_delivery;
@@ -304,12 +306,24 @@ pub(crate) use goal::{GoalPageQuery, GoalRepository, goal_rank};
 
 mod goal_check;
 mod goal_finding;
+mod goal_plan;
+mod goal_plan_drop;
+mod goal_plan_item;
+mod goal_plan_item_check;
+mod goal_plan_milestone;
+mod goal_plan_milestone_check;
 mod goal_pursuit;
 mod goal_round;
 mod goal_round_decision;
 mod goal_round_found;
 pub(crate) use goal_check::GoalCheckRepository;
 pub(crate) use goal_finding::{CheckStanding, GoalFindingRepository};
+pub(crate) use goal_plan::GoalPlanRepository;
+pub(crate) use goal_plan_drop::GoalPlanDropRepository;
+pub(crate) use goal_plan_item::GoalPlanItemRepository;
+pub(crate) use goal_plan_item_check::GoalPlanItemCheckRepository;
+pub(crate) use goal_plan_milestone::GoalPlanMilestoneRepository;
+pub(crate) use goal_plan_milestone_check::GoalPlanMilestoneCheckRepository;
 pub(crate) use goal_pursuit::GoalPursuitRepository;
 pub(crate) use goal_round::GoalRoundRepository;
 pub(crate) use goal_round_decision::GoalRoundDecisionRepository;

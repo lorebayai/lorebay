@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import {
   NamedOrderMotion,
   useNamedOrderMotion,
@@ -421,7 +422,11 @@ function AgentRequest({
       <p className={styles.requestByline}>
         <strong dir="auto">{record.name}</strong>
         {record.harness && (
-          <HarnessLogo harness={record.harness} presentation="nested" />
+          <HarnessLogo
+            harness={record.harness}
+            namedBy={record.name}
+            presentation="nested"
+          />
         )}{" "}
         asks{"\u00a0"}· {request.age}
       </p>
@@ -587,6 +592,7 @@ export function MyAgentsView({
   const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
+  const format = useFormats();
   const rosterId = useId();
   const {
     list: orderList,
@@ -740,10 +746,11 @@ export function MyAgentsView({
   const visible = page
     ? showRosterControls
       ? records
-      : sortAgents(records, "name")
+      : sortAgents(records, "name", format.compare)
     : sortAgents(
         showGroups ? matchingAgents(records, filters, search) : records,
         rosterOrder,
+        format.compare,
       );
   const shown =
     canOpenAgent && selection?.kind === "agent"
@@ -957,6 +964,7 @@ export function MyAgentsView({
             <div className={styles.pluginHint}>
               <PluginHint
                 request={record.pluginRequest}
+                tool={record.pluginTool}
                 phone={phone}
                 offline={offline}
               />
@@ -1149,6 +1157,7 @@ export function MyAgentsView({
                 {waiting.harness && (
                   <HarnessLogo
                     harness={waiting.harness}
+                    namedBy={waiting.name}
                     presentation="nested"
                   />
                 )}

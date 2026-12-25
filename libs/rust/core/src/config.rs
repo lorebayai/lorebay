@@ -56,6 +56,12 @@ pub struct Config {
     /// The matching lines a refused ambiguous passage quote names before it counts the rest: 1 to 100, 10 by default.
     #[builder(default = None)]
     pub passage_lines_named: Option<usize>,
+    /// The removed items a refused text names before it counts the rest: 1 to 100, 10 by default.
+    #[builder(default = None)]
+    pub removed_items_named: Option<usize>,
+    /// Bytes per allowed character scanned before a text is refused as too long: 4 to 32, 6 by default.
+    #[builder(default = None)]
+    pub scan_bytes_per_character: Option<usize>,
     /// The tasks of a person's other agents a session start names before it counts the rest: 1 to 100, 5 by default.
     #[builder(default = None)]
     pub other_agent_tasks_named: Option<usize>,
@@ -91,6 +97,8 @@ pub struct Settings {
     pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
     pub passage_lines_named: NonZeroUsize,
+    pub removed_items_named: NonZeroUsize,
+    pub scan_bytes_per_character: NonZeroUsize,
     pub other_agent_tasks_named: NonZeroUsize,
     pub news_tasks_shown: NonZeroUsize,
     pub news_headlines_shown: NonZeroUsize,
@@ -162,7 +170,28 @@ impl Config {
             ..defaults
         };
         self.check_news(group, &mut settings);
+        self.check_text_safety(group, &mut settings);
         settings
+    }
+
+    fn check_text_safety(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        for (key, written, value, allowed) in [
+            (
+                "removed_items_named",
+                self.removed_items_named,
+                &mut settings.removed_items_named,
+                1..=REMOVED_ITEMS_NAMED_MAX,
+            ),
+            (
+                "scan_bytes_per_character",
+                self.scan_bytes_per_character,
+                &mut settings.scan_bytes_per_character,
+                SCAN_BYTES_PER_CHARACTER_RANGE,
+            ),
+        ] {
+            let checked = group.count(key, written, value.get(), allowed);
+            *value = NonZeroUsize::new(checked.value).unwrap_or(*value);
+        }
     }
 
     fn check_news(&self, group: &mut Group<'_>, settings: &mut Settings) {
@@ -305,6 +334,8 @@ impl Default for Settings {
             purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
             passage_lines_named: DEFAULT_PASSAGE_LINES_NAMED,
+            removed_items_named: DEFAULT_REMOVED_ITEMS_NAMED,
+            scan_bytes_per_character: DEFAULT_SCAN_BYTES_PER_CHARACTER,
             other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             news_tasks_shown: DEFAULT_NEWS_TASKS_SHOWN,
             news_headlines_shown: DEFAULT_NEWS_HEADLINES_SHOWN,
@@ -343,6 +374,12 @@ const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_PASSAGE_LINES_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const PASSAGE_LINES_NAMED_MAX: usize = 100;
+pub(crate) const DEFAULT_REMOVED_ITEMS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
+const REMOVED_ITEMS_NAMED_MAX: usize = 100;
+pub(crate) const DEFAULT_SCAN_BYTES_PER_CHARACTER: NonZeroUsize =
+    NonZeroUsize::MIN.saturating_add(5);
+// UTF-8 uses at most 4 bytes per character; 32 leaves room for hidden text removed on scan.
+const SCAN_BYTES_PER_CHARACTER_RANGE: RangeInclusive<usize> = 4..=32;
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;
 const DEFAULT_NEWS_TASKS_SHOWN: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);

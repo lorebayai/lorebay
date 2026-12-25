@@ -98,7 +98,7 @@ const worstCase: Notice = {
   question: longestQuestion,
   status: longest,
 };
-const answerTime = "10:24";
+const answerTime = "10:24 AM";
 
 function NoticeCard({ title, question, status }: Notice) {
   return (

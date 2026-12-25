@@ -30,7 +30,7 @@ use super::client_document::{
     AppRefusal, document_host, refresh_document_client, require_current_document, unlisted_redirect,
 };
 use super::oauth_client::{RegisteredClientMetadata, names_document};
-use super::resource::{ResourceError, resource_slug};
+use super::resource::resource_target;
 use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{millis, require_stored_id, stored_time};
@@ -100,16 +100,6 @@ pub(crate) enum AuthorizationError {
     /// Names the signed-in account by its email, or its username where it has none.
     #[error("You're signed in as {0}. This account can't use this connection.")]
     WrongAccount(String),
-}
-
-impl From<ResourceError> for AuthorizationError {
-    fn from(error: ResourceError) -> Self {
-        match error {
-            ResourceError::Database(error) => Self::Database(error),
-            ResourceError::Internal(error) => Self::Internal(error),
-            ResourceError::InvalidTarget => Self::InvalidTarget,
-        }
-    }
 }
 
 impl From<AccessError> for AuthorizationError {
@@ -191,19 +181,17 @@ pub(crate) async fn read_sign_in_request(
             let tenant = tenants_by_id(&transaction, slice::from_ref(&tenant_id))
                 .await?
                 .remove(&tenant_id)
-                .ok_or(AuthorizationError::InvalidTarget)?;
+                .ok_or(AuthorizationError::NotFound)?;
             let kind = tenant_kind(&transaction, &tenant_id).await?;
             let tenant = NamespaceIdentity::new(kind, tenant);
             (AuthorizationTarget::Tenant(tenant), person)
         }
         None => {
             let namespaces = active_account_namespaces(&transaction, account_id).await?;
-            let personal = namespaces
-                .first()
-                .ok_or(AuthorizationError::InvalidTarget)?;
+            let personal = namespaces.first().ok_or(AuthorizationError::NotFound)?;
             let person = linked_person(&transaction, account_id, &personal.tenant.id)
                 .await?
-                .ok_or(AuthorizationError::InvalidTarget)?;
+                .ok_or(AuthorizationError::NotFound)?;
             let tenants = namespaces
                 .into_iter()
                 .map(|namespace| {
@@ -543,22 +531,28 @@ async fn resolve_authorized_tenant(
     resource: Option<&str>,
 ) -> Result<(String, Person), AuthorizationError> {
     let resource = resource.ok_or(AuthorizationError::InvalidTarget)?;
-    let slug = resource_slug(&state.bases, resource)?;
-    let named = tenants_by_slug(transaction, &[slug.to_owned()])
-        .await?
-        .remove(slug)
-        .map(|tenant| tenant.id);
+    let target =
+        resource_target(&state.bases, resource).ok_or(AuthorizationError::InvalidTarget)?;
     // Another's address and an unknown one get the same answer.
     let Some(namespace) = active_account_namespaces(transaction, account_id)
         .await?
         .into_iter()
-        .find(|namespace| named.as_ref() == Some(&namespace.tenant.id))
+        .find(|namespace| namespace.tenant.id == target.id)
     else {
         return Err(wrong_account(transaction, account_id).await?);
     };
+    let named = tenants_by_slug(transaction, slice::from_ref(&target.slug))
+        .await?
+        .remove(&target.slug);
+    if named
+        .as_ref()
+        .is_none_or(|tenant| tenant.id != namespace.tenant.id)
+    {
+        return Err(AuthorizationError::NotFound);
+    }
     let person = linked_person(transaction, account_id, &namespace.tenant.id)
         .await?
-        .ok_or(AuthorizationError::InvalidTarget)?;
+        .ok_or(AuthorizationError::NotFound)?;
     Ok((namespace.tenant.id, person))
 }
 

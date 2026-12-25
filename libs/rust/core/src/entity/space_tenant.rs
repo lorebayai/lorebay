@@ -44,6 +44,8 @@ pub enum Relation {
     SpaceStepUp,
     #[sea_orm(has_many = "super::space_tenant_slug::Entity")]
     SpaceTenantSlug,
+    #[sea_orm(has_many = "super::space_view_choice::Entity")]
+    SpaceViewChoice,
 }
 
 impl Related<super::agent_activity::Entity> for Entity {
@@ -121,6 +123,12 @@ impl Related<super::space_step_up::Entity> for Entity {
 impl Related<super::space_tenant_slug::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenantSlug.def()
+    }
+}
+
+impl Related<super::space_view_choice::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceViewChoice.def()
     }
 }
 

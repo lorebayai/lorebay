@@ -3,6 +3,7 @@ export {
   AppFrame,
   FrameSpaceScope,
   spaceActivityAddress,
+  useNamespaceMenuButton,
   type AppFrameProps,
   type Area,
   type FramePersonalLinks,
@@ -15,6 +16,7 @@ export * from "./confirm-dialog-presence";
 export * from "./copy-text";
 export * from "./page-routes";
 export * from "./dialog-parts";
+export { useFrameLeave } from "./frame-context";
 export * from "./frame-shortcuts";
 export * from "./link-notice/link-notice-view";
 export * from "./list-motion";

@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use anyhow::anyhow;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
@@ -27,7 +28,9 @@ use crate::domain::account_deletion::account_is_live_in;
 use crate::domain::people_admin::rollback;
 use crate::domain::primary_key;
 use crate::entity::{account, setup_link, setup_link_confirm};
-use crate::rate_limit::{CONFIRM_LINK_ACCOUNT_PREFIX, CONFIRM_LINK_TARGET_PREFIX, RateLimitError};
+use crate::rate_limit::{
+    CONFIRM_LINK_ACCOUNT_PREFIX, CONFIRM_LINK_TARGET_PREFIX, EMAIL_ADDRESS_PREFIX, RateLimitError,
+};
 use crate::repository::{
     setup_link::SetupLinkRepository, setup_link_confirm::SetupLinkConfirmRepository,
 };
@@ -197,11 +200,12 @@ async fn prepare_confirm(
             .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
             .await?;
     }
-    let records = if let Some(link) = eligible_link(state, tx, &account, link).await? {
-        vec![record_confirm(state, tx, account_id, link).await?]
-    } else {
-        Vec::new()
-    };
+    let mut records = Vec::new();
+    if let Some(link) = eligible_link(state, tx, &account, link).await?
+        && reserve_address_email(state, tx, &link, reservations).await?
+    {
+        records.push(record_confirm(state, tx, account_id, link).await?);
+    }
     record_done(tx, run).await?;
     Ok(Some(records))
 }
@@ -242,6 +246,32 @@ async fn eligible_link(
             confirmable(link, DateTime::<Utc>::from(state.clock.now()))
                 && !matches_address(state, link, account)
         }))
+}
+
+/// Counts one email toward the day's limit of the link's address; `false` once it is reached.
+async fn reserve_address_email(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    link: &setup_link::Model,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> Result<bool, ConfirmLinkError> {
+    // The table's check keeps `email_key` set wherever `email` is.
+    let email_key = link.email_key.as_deref().ok_or_else(|| {
+        SetupLinkError::Internal(anyhow!("setup link has an email without its key"))
+    })?;
+    let identity = &state.identity;
+    let key = identity
+        .hash_key
+        .limiter_key(EMAIL_ADDRESS_PREFIX, email_key);
+    let reserved = identity
+        .email_address_window
+        .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
+        .await;
+    match reserved {
+        Ok(()) => Ok(true),
+        Err(RateLimitError::Exceeded { .. }) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 async fn record_confirm(

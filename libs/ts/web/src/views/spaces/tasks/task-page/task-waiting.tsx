@@ -4,7 +4,7 @@ import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { resolveHarness } from "@lorebay/ui/harness-logo";
+import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { TaskLink as Link } from "./frame";
@@ -256,7 +256,10 @@ export function decisionReceipt(view: TaskView): DecisionReceipt | undefined {
     : undefined;
 }
 
-export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
+export function readOnlyRequest(
+  view: TaskView,
+  t: Translate,
+): WaitingAction | undefined {
   const { ask, viewer } = view.scene;
   if (
     view.historyRequest ||
@@ -272,20 +275,58 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
   const compactOtherParty = view.embedded && elsewhere && !unavailableReason;
-  const heading = forReader
-    ? view.availability === "read-only"
-      ? "Waiting on you · Read-only"
-      : "Waiting on you · View only"
-    : first
-      ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
-      : "Waiting for a decision";
-  const subtitle = forReader
-    ? view.availability === "read-only"
-      ? "Read-only"
-      : "View only"
-    : first
-      ? `Waiting on ${first}`
-      : "Waiting for a decision";
+  const heading =
+    ask.blocking === false
+      ? forReader
+        ? view.availability === "read-only"
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionReadOnly"
+                : "web.tasks.openRequestReadOnly",
+            )
+          : t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionViewOnly"
+                : "web.tasks.openRequestViewOnly",
+            )
+        : t(
+            ask.kind === "answer"
+              ? "web.tasks.openQuestion"
+              : "web.tasks.openRequest",
+          )
+      : forReader
+        ? view.availability === "read-only"
+          ? "Waiting on you · Read-only"
+          : "Waiting on you · View only"
+        : first
+          ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
+          : "Waiting for a decision";
+  const subtitle =
+    ask.blocking === false
+      ? forReader
+        ? view.availability === "read-only"
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionReadOnly"
+                : "web.tasks.openRequestReadOnly",
+            )
+          : t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestionViewOnly"
+                : "web.tasks.openRequestViewOnly",
+            )
+        : t(
+            ask.kind === "answer"
+              ? "web.tasks.openQuestion"
+              : "web.tasks.openRequest",
+          )
+      : forReader
+        ? view.availability === "read-only"
+          ? "Read-only"
+          : "View only"
+        : first
+          ? `Waiting on ${first}`
+          : "Waiting for a decision";
   return {
     id: ask.id,
     actor: compactOtherParty ? (
@@ -339,7 +380,7 @@ function MarkedName({ name, harness }: { name: string; harness?: string }) {
   return (
     <>
       {name}
-      {harness && (
+      {harness && !harnessNamedBy(name, harness) && (
         <VisuallyHidden>, {resolveHarness(harness).name}</VisuallyHidden>
       )}
     </>
@@ -408,7 +449,13 @@ export function currentAction(
         : "Answered"
       : ask.kind === "prompt"
         ? offerWords(t, view.scene.kind)
-        : (waitingOnReviewer ?? "Waiting on you");
+        : ask.blocking === false
+          ? t(
+              ask.kind === "answer"
+                ? "web.tasks.openQuestion"
+                : "web.tasks.openRequest",
+            )
+          : (waitingOnReviewer ?? "Waiting on you");
   return {
     id: ask.id,
     actor: view.embedded ? (

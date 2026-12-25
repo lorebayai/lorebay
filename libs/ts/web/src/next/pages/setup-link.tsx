@@ -1,3 +1,4 @@
+import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
@@ -33,7 +34,9 @@ import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("sign_in_setup");
 
 const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
@@ -120,6 +123,9 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
 
   return (
     <SetupLinkClient
+      webBase={host.bases.web}
+      reader={viewer.viewerId}
+      returnPath={viewer.path}
       initial={link && offerDraft(locale, link, timeZone, [], email)}
       initialRefusal={refusal}
       canSend={discovery.capabilities.notifier_channels.includes("email")}

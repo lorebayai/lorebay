@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { ageHistogramLabels, countWaitAges } from "@lorebay/ui/age-histogram";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
@@ -157,6 +158,7 @@ export function PeoplePanel({
   const [localFilters, setLocalFilters] = useState<FilterSelections>({});
   const hasGoals = !isSpace || source.some(({ goal }) => goal !== undefined);
   const groupings = grouping.filter((group) => hasGoals || group !== "Goal");
+  const format = useFormats();
   const groupBy =
     groupings.find((group) => group === (view?.group ?? localGroup)) ?? "Kind";
   const filters = view?.filters ?? localFilters;
@@ -213,7 +215,7 @@ export function PeoplePanel({
       id,
       label,
       options: [...options.values()].sort((a, b) =>
-        a.label.localeCompare(b.label),
+        format.compare(a.label, b.label),
       ),
     };
   });
@@ -258,7 +260,7 @@ export function PeoplePanel({
     ...group,
   }));
   if (groupBy === "Person") {
-    sections.sort((a, b) => a.name.localeCompare(b.name));
+    sections.sort((a, b) => format.compare(a.name, b.name));
   }
   if (yours.length)
     sections.unshift({ key: "yours", name: "Yours", items: yours });

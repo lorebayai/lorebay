@@ -183,13 +183,11 @@ import {
   recordCrewPayment,
 } from "./crew-request-session";
 import { files as fileRecords, filesResultTask } from "./space-files-data";
-import {
-  tombstoneWords,
-  type FileViewRecord,
-} from "../views/spaces/files/file-view/file-record";
+import { type FileViewRecord } from "../views/spaces/files/file-view/file-record";
 import type { FileRecord as TaskFile } from "../views/spaces/tasks/task-page/files-model";
 import type { Task as SpaceTask } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { LibraryFile } from "./space-files-data";
+import { tombstoneWords } from "./file-tombstone";
 import { addressedSampleFile, fileFixtures, fileHref } from "./space-files";
 import { sampleFileAddress } from "./file-address";
 import {
@@ -2272,7 +2270,13 @@ function linkedRequestAssignments(
           outcome,
         );
         history.push(
-          outcome ? activity : { ...activity, state: `Waiting on ${assigned}` },
+          outcome
+            ? activity
+            : {
+                ...activity,
+                waiting: undefined,
+                state: `Waiting on ${assigned}`,
+              },
         );
       }
       if (!own && record !== addressed && !former) return [];
@@ -2295,6 +2299,7 @@ function linkedRequestAssignments(
     if (!own && writable && lead && !outcome) {
       addressedActivity = {
         ...requestActivity(queuedRequest(addressed, assigned)),
+        waiting: undefined,
         state: `Waiting on ${assigned}`,
       };
     }

@@ -1,4 +1,5 @@
 import { firstDayOfWeek } from "@ui-sdk/core/date";
+import type { ReactElement } from "react";
 import {
   createFormatter,
   type DateTimeFormatOptions,
@@ -34,6 +35,58 @@ export function isTimeZone(value: string) {
 /** The browser's current IANA time zone. */
 export const browserTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Short UTC offset (such as `UTC−5`) and abbreviation (such as `EST`) for `zone` at `now`. */
+export function timeZoneNames(
+  zone: string,
+  now: Date,
+): { offset: string; short: string } {
+  try {
+    const raw =
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        timeZoneName: "shortOffset",
+      })
+        .formatToParts(now)
+        .find((part) => part.type === "timeZoneName")?.value ?? "";
+    const offset =
+      raw === "GMT" ? "UTC+0" : raw.replace(/^GMT/u, "UTC").replace("-", "−");
+    const short =
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: zone,
+        timeZoneName: "short",
+      })
+        .formatToParts(now)
+        .find((part) => part.type === "timeZoneName")?.value ?? "";
+    return { offset, short };
+  } catch {
+    return { offset: "", short: "" };
+  }
+}
+
+/** The last millisecond of a calendar day (`YYYY-MM-DD`) in `timeZone`, as an ISO instant. */
+export function endOfDay(day: string, timeZone: string) {
+  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  let midnight = next.getTime();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = Date.parse(
+      format.format(new Date(midnight)).replace(" ", "T") + "Z",
+    );
+    if (local === next.getTime()) break;
+    midnight += next.getTime() - local;
+  }
+  return new Date(midnight - 1).toISOString();
+}
 
 function largestUnit(minutes: number) {
   const total = Math.max(1, Math.floor(minutes));
@@ -126,8 +179,15 @@ function create(tag: string, zone: string) {
     monthDay: (at: DateInput) =>
       dateTime(at, { month: "short", day: "numeric" }),
     time: (at: DateInput) => dateTime(at, { timeStyle: "short" }),
-    clock: (at: DateInput) =>
-      dateTime(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    /** Formats a local `HH:mm` clock string (such as `"19:37"`) in `locale`'s convention. */
+    clockTime: (hhmm: string) => {
+      const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+      if (!match) return hhmm;
+      return dateTime(
+        Date.UTC(2026, 0, 1, Number(match[1]), Number(match[2])),
+        { timeStyle: "short", timeZone: "UTC" },
+      );
+    },
     dateTime,
     isoDay,
     age,
@@ -143,8 +203,10 @@ function create(tag: string, zone: string) {
     money: (amount: number, options?: NumberFormatOptions) =>
       number(amount, { style: "currency", currency: "USD", ...options }),
     size,
-    list: (items: readonly string[], type: keyof typeof listStyles) =>
-      intl.list(items, listStyles[type]),
+    list: <Value extends string | ReactElement>(
+      items: Iterable<Value>,
+      type: keyof typeof listStyles,
+    ) => intl.list(items, listStyles[type]),
     compare: (a: string, b: string) => collator.compare(a, b),
   };
 }

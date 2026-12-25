@@ -496,11 +496,15 @@ fn receipt_value(value: &Value) -> String {
 }
 
 fn write_removed_hints(body: &Value) -> Result<()> {
-    if let Some(removed) = body
-        .get("removed")
-        .or_else(|| body.pointer("/requests/0/removed"))
+    let removed = body
+        .get("removed_text")
         .and_then(Value::as_array)
-    {
+        .or_else(|| body.get("removed").and_then(Value::as_array))
+        .or_else(|| {
+            body.pointer("/requests/0/removed")
+                .and_then(Value::as_array)
+        });
+    if let Some(removed) = removed {
         for item in removed {
             if let Some(line) = item.as_str() {
                 hint(line)?;

@@ -78,6 +78,7 @@ pub struct Settings {
     /// The rate windows, also from `sign_in`.
     pub(crate) registration_window: FixedRateLimit,
     pub(crate) sign_up_window: FixedRateLimit,
+    pub(crate) email_address_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
     /// From `agents`: `AgentsConfig::check` sets these five over the defaults.

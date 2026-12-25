@@ -49,8 +49,13 @@ impl MigrationTrait for Migration {
     }
 }
 
-fn agent_indexes() -> [IndexCreateStatement; 9] {
+fn agent_indexes() -> [IndexCreateStatement; 10] {
     [
+        index(
+            "consent_hand_off_tenant_id_agent_sign_in_id_idx",
+            ConsentHandOff::Table,
+            [ConsentHandOff::TenantId, ConsentHandOff::AgentSignInId],
+        ),
         index(
             "agent_sign_in_account_tenant_id_idx",
             AgentSignIn::Table,
@@ -153,13 +158,6 @@ fn agent_sign_in() -> TableCreateStatement {
             Expr::col(AgentSignIn::Kind).is_in(["tool", "unattended_run"]),
         ))
         .col(uuid_null(AgentSignIn::SpaceId))
-        .col(text_null(AgentSignIn::LastRefusedName))
-        .check((
-            "agent_sign_in_last_refused_name_check",
-            Expr::col(AgentSignIn::LastRefusedName)
-                .is_null()
-                .or(length(AgentSignIn::LastRefusedName).between(1, INDEXED_LINE_CEILING)),
-        ))
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::UnusedNotifiedAt))
@@ -701,7 +699,8 @@ fn space_agent_delivery() -> TableCreateStatement {
 }
 
 fn consent_hand_off() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create();
+    table
         .table(ConsentHandOff::Table)
         .col(uuid(ConsentHandOff::Id).primary_key())
         .col(text_uniq(ConsentHandOff::Token))
@@ -709,8 +708,12 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(uuid(ConsentHandOff::AccountId))
         .col(uuid(ConsentHandOff::AgentSignInId))
         .col(uuid_null(ConsentHandOff::AgentId))
-        .col(uuid(ConsentHandOff::SpaceId))
-        .col(text(ConsentHandOff::JoinCode))
+        .col(uuid_null(ConsentHandOff::SpaceId))
+        .col(text_null(ConsentHandOff::JoinCode))
+        .check((
+            "consent_hand_off_space_join_code_check",
+            consent_hand_off_space_join_code(),
+        ))
         .col(text(ConsentHandOff::Name))
         .check((
             "consent_hand_off_name_check",
@@ -729,7 +732,13 @@ fn consent_hand_off() -> TableCreateStatement {
         .check((
             "consent_hand_off_decision_check",
             Expr::col(ConsentHandOff::Decision).is_in(["connect", "cancel"]),
-        ))
+        ));
+    add_consent_hand_off_foreign_keys(&mut table);
+    table
+}
+
+fn add_consent_hand_off_foreign_keys(table: &mut TableCreateStatement) {
+    table
         .foreign_key(
             ForeignKey::create()
                 .name("consent_hand_off_tenant_id_agent_sign_in_id_fkey")
@@ -759,6 +768,19 @@ fn consent_hand_off() -> TableCreateStatement {
                 )
                 .to(Space::Table, (Space::TenantId, Space::Id))
                 .on_delete(ForeignKeyAction::NoAction),
+        );
+}
+
+fn consent_hand_off_space_join_code() -> Cond {
+    Cond::any()
+        .add(
+            Expr::col(ConsentHandOff::SpaceId)
+                .is_null()
+                .and(Expr::col(ConsentHandOff::JoinCode).is_null()),
         )
-        .to_owned()
+        .add(
+            Expr::col(ConsentHandOff::SpaceId)
+                .is_not_null()
+                .and(Expr::col(ConsentHandOff::JoinCode).is_not_null()),
+        )
 }

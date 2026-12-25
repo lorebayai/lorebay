@@ -15,7 +15,7 @@ use crate::caller::SignedInAccount;
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::profile::{ProfileChange, change_profile_keyed, read_profile};
 use crate::me::AccountRecord;
-use crate::me::profile::{profile_problem, username_input_problem};
+use crate::me::profile::{profile_problem, username_input_problem, with_username_suggestion};
 use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
@@ -68,7 +68,7 @@ pub(crate) async fn accept(
                 message!(messages, "auth-validation-failed-username-required"),
             )
         })?;
-    let slug = TenantSlug::try_from(username).map_err(username_input_problem)?;
+    let slug = parse_username(&state, username).await?;
     let problem = |error| profile_problem(error, &state, slug.as_str());
     let keyed = key
         .map(|key| {
@@ -112,6 +112,16 @@ pub(crate) async fn accept(
         .account(account)
         .build();
     Ok((no_store_headers(), Json(body)).into_response())
+}
+
+async fn parse_username(state: &AuthState, username: String) -> Result<TenantSlug, AuthProblem> {
+    match TenantSlug::try_from(username.clone()) {
+        Ok(slug) => Ok(slug),
+        Err(error) => {
+            let problem = username_input_problem(error);
+            Err(with_username_suggestion(state, &username, None, problem).await)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

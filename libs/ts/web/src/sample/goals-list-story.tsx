@@ -369,7 +369,7 @@ function GoalsListScenario({
       reason: "New · no agent yet",
       prompt: {
         label: "Copy a prompt for Lark",
-        text: `Work on ${name} in ${space.name}:\nlorebay.example.com/g/${String(next)}`,
+        text: `Work on ${key} in ${space.id}:\nlorebay.example.com/g/${String(next)}`,
       },
       mayCheck: true,
       request: offer

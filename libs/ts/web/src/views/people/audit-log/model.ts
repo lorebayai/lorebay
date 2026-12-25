@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type { AuditIdentity } from "@lorebay/ui/audit-row";
 import type { DateRangeValue } from "@lorebay/ui/date-picker";
 import { initials, peopleText } from "../members/model";
@@ -46,27 +47,12 @@ export interface AuditFilters {
 export type AuditHidden = { events: number; private_spaces: number };
 export type AuditFilterChoice = { value: string; label: string };
 
-const format: Intl.DateTimeFormatOptions = {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-  timeZone: "UTC",
-};
-const date = new Intl.DateTimeFormat("en-US", format);
-const datedYear = new Intl.DateTimeFormat("en-US", {
-  ...format,
-  year: "numeric",
-});
-
 /** Names the year when it isn't `today`'s. */
-export function auditDate(at: string, today: string) {
+export function auditDate(at: string, today: string, locale: string) {
   const time = Date.parse(at);
   if (!Number.isFinite(time)) return "—";
-  const sameYear =
-    new Date(time).getUTCFullYear() === new Date(today).getUTCFullYear();
-  return (sameYear ? date : datedYear).format(time);
+  const format = formats(locale, "UTC");
+  return `${format.date(time, today)}, ${format.time(time)}`;
 }
 
 function personName({ name, former }: AuditPerson) {
@@ -133,7 +119,10 @@ export function auditTarget(target: AuditTarget) {
   }
 }
 
-export function auditChoices(events: readonly AuditEvent[]) {
+export function auditChoices(
+  events: readonly AuditEvent[],
+  compare: (a: string, b: string) => number,
+) {
   const people = new Map<string, string>();
   const kinds = new Map<string, string>();
   for (const event of events) {
@@ -144,7 +133,7 @@ export function auditChoices(events: readonly AuditEvent[]) {
   }
   const choices = (labels: ReadonlyMap<string, string>) =>
     Array.from(labels, ([value, label]) => ({ value, label })).sort((a, b) =>
-      a.label.localeCompare(b.label),
+      compare(a.label, b.label),
     );
   return { who: choices(people), what: choices(kinds) };
 }

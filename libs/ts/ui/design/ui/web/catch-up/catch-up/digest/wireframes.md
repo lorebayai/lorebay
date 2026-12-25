@@ -17,7 +17,7 @@ A Personal digest is titled "What's new for you · Nov 19", its subject starts
 The plain-text part gives the same title and rows, with each full short
 link after its row. The action and footer links give their labels and
 URLs, as [Email](../../../../../DESIGN.md#email) sets. The reason and
-links below use the email layout's category footer with Digest as the
+links below use the email layout's category footer with Summary email as the
 category name.
 
 ## The digest
@@ -65,9 +65,9 @@ on you, then the unread updates and changed goals together.
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
-│ You're receiving this email because Digest email is on for your Lorebay account.   │
-│ Unsubscribe from Digest email · Manage email notifications                         │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
+│ You're receiving this email because Summary email is on for your Lorebay account.  │
+│ Unsubscribe from Summary email · Manage email notifications                        │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -124,9 +124,9 @@ The three count links follow the fifth request, unread update and goal in their 
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
-│ You're receiving this email because Digest email is on for your Lorebay account.   │
-│ Unsubscribe from Digest email · Manage email notifications                         │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
+│ You're receiving this email because Summary email is on for your Lorebay account.  │
+│ Unsubscribe from Summary email · Manage email notifications                        │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -166,15 +166,15 @@ your Inbox, or Open Acme when no update is unread.
 │ [ Open your Inbox ]                                                                │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
-│ You're receiving this email because Digest email is on for your Lorebay account.   │
-│ Unsubscribe from Digest email · Manage email notifications                         │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
+│ You're receiving this email because Summary email is on for your Lorebay account.  │
+│ Unsubscribe from Summary email · Manage email notifications                        │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## A quiet digest
 
-This digest goes out when Skip days with nothing new is off. A quiet weekly digest says "Nothing new since last Monday".
+This digest goes out when Skip quiet days is off. A quiet weekly digest says "Nothing new since last Monday".
 
 ```text
 ┌─ Email ────────────────────────────────────────────────────────────────────────────┐
@@ -190,9 +190,9 @@ This digest goes out when Skip days with nothing new is off. A quiet weekly dige
 │ [ Open Acme ]                                                                      │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time.                                                    │
-│ You're receiving this email because Digest email is on for your Lorebay account.   │
-│ Unsubscribe from Digest email · Manage email notifications                         │
+│ Sent daily at 8:00 AM Berlin time.                                                 │
+│ You're receiving this email because Summary email is on for your Lorebay account.  │
+│ Unsubscribe from Summary email · Manage email notifications                        │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

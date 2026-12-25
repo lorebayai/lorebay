@@ -10,7 +10,7 @@ use crate::{
     AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, KnowledgeProposal,
     PassingGoalPreview, PersonalContextError, PersonalContextSharePreview, PinError, Refusal,
     RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
-    SpaceRoleCapPreview, TenantError, messages,
+    SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
 
 impl crate::ExportError {
@@ -46,20 +46,12 @@ impl crate::ExportError {
             )) => lorebay_http::NOT_FOUND_GENERIC,
             _ => return None,
         };
-        let detail = if matches!(
-            self,
-            Self::Storage(_) | Self::File(crate::AgentFileError::Storage(_))
-        ) {
-            self.to_string().into()
-        } else {
-            self.message()
-        };
         Some(refusal(
             code.code,
             code.status,
             code.title,
             code.exit_code,
-            detail,
+            self.message(),
         ))
     }
 }
@@ -245,6 +237,29 @@ pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
         SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
         SearchError::Database(_) | SearchError::Internal(_) => return None,
     })
+}
+
+impl ViewChoiceError {
+    /// Maps public view-choice refusals. Internal failures use the Host's error mapper.
+    pub fn problem(&self) -> Option<Problem> {
+        let detail = self.message();
+        Some(match self {
+            Self::Access(error) => return error.problem(),
+            Self::Caller(error) => error.problem(),
+            Self::Tenant(TenantError::Caller(error)) => error.problem(),
+            Self::Tenant(TenantError::NotFound) => {
+                let detail = Self::NotFound.message();
+                refusal("not_found.generic", 404, "Not found", 4, detail)
+            }
+            Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
+            Self::BrowserOnly(_) => Problem::builder()
+                .code(lorebay_http::CALLER_BROWSER_ONLY)
+                .detail(detail)
+                .build(),
+            Self::NotFound => refusal("not_found.generic", 404, "Not found", 4, detail),
+            Self::Unsupported => lorebay_http::feature_unsupported("live_view"),
+        })
+    }
 }
 
 impl HomeError {
@@ -681,14 +696,14 @@ impl crate::GoalError {
             Self::Caller(error) => error.problem(),
             Self::Tenant(TenantError::Caller(error)) => error.problem(),
             Self::NotFound | Self::Tenant(TenantError::NotFound) => {
-                refusal("not_found.generic", 404, "Not found", 4, self.to_string())
+                refusal("not_found.generic", 404, "Not found", 4, self.message())
             }
             Self::DropPreview { preview, .. } => {
                 let mut problem = lorebay_http::validation_failed(vec![
                     InvalidField::builder()
                         .field("confirm")
                         .code("required")
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 ]);
                 problem.preview = Some(preview.iter().map(preview_line).collect());
@@ -702,13 +717,13 @@ impl crate::GoalError {
                     .build(),
             ]),
             Self::ConfirmPreview { preview, .. } => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
+                let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
                 problem
             }
             Self::ChecksChanged { preview, .. } => {
                 let (code, status, title) = self.conflict()?;
-                let mut problem = refusal(code, status, title, 1, self.to_string());
+                let mut problem = refusal(code, status, title, 1, self.message());
                 problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
                 problem
             }
@@ -727,7 +742,7 @@ impl crate::GoalError {
             }
             _ => {
                 let (code, status, title) = self.conflict()?;
-                refusal(code, status, title, 1, self.to_string())
+                refusal(code, status, title, 1, self.message())
             }
         })
     }
@@ -745,6 +760,7 @@ impl crate::GoalError {
             Self::RequestWithdrawn(_) => ("request.already_withdrawn", 409, "Already withdrawn"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
+            Self::PlanChanged { .. } => ("goal.plan_changed", 409, "Plan changed"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
             Self::RelayNotAllowed(_) => ("request.relay_not_allowed", 403, "Relay not allowed"),
             Self::RoleHeld(_) => ("goal.role_held", 409, "Role held"),
@@ -799,7 +815,7 @@ fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
         409,
         "Proposal changed",
         1,
-        "Proposal changed since you opened it.",
+        message!(messages, "knowledge-proposal-changed"),
     );
     problem.proposal = Some(value);
     Some(problem)

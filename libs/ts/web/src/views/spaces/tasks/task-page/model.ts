@@ -171,6 +171,8 @@ export interface Tested {
   who?: string;
   harness?: string;
   when?: string;
+  /** Set when `when` holds claim wording instead of a date. */
+  whenKind?: "claimed_pass";
   words?: string;
   evidence?: string;
   outcomes?: readonly TestedOutcome[];
@@ -206,6 +208,8 @@ export interface Ask {
   forReader?: boolean;
   /** Explicitly whether server decisions allow the reader to decide now. */
   canDecide?: boolean;
+  /** False for an open question or request that does not block its task. */
+  blocking?: boolean;
   who: string;
   harness?: string;
   /** Shown instead of `who`, whose mark it keeps. */
@@ -255,6 +259,7 @@ export interface Scene {
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;
   claimLapsed?: boolean;
+  claimLapsedSince?: string;
   noReviewerReason?: string;
   answerAlready?: string;
   relatedTask?: { title: string; href: string; relation: string };

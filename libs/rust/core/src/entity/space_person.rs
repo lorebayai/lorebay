@@ -46,6 +46,10 @@ pub enum Relation {
     SpaceAgentFileVersion,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
     SpaceGoalFinding,
+    #[sea_orm(has_many = "super::space_goal_plan::Entity")]
+    SpaceGoalPlan,
+    #[sea_orm(has_many = "super::space_goal_plan_item::Entity")]
+    SpaceGoalPlanItem,
     #[sea_orm(has_many = "super::space_goal_pursuit::Entity")]
     SpaceGoalPursuit,
     #[sea_orm(has_many = "super::space_goal_round::Entity")]
@@ -80,6 +84,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+    #[sea_orm(has_many = "super::space_view_choice::Entity")]
+    SpaceViewChoice,
 }
 
 impl Related<super::home_state::Entity> for Entity {
@@ -115,6 +121,18 @@ impl Related<super::space_agent_file_version::Entity> for Entity {
 impl Related<super::space_goal_finding::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalFinding.def()
+    }
+}
+
+impl Related<super::space_goal_plan::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPlan.def()
+    }
+}
+
+impl Related<super::space_goal_plan_item::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPlanItem.def()
     }
 }
 
@@ -199,6 +217,12 @@ impl Related<super::space_task_verified_outcome::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::space_view_choice::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceViewChoice.def()
     }
 }
 

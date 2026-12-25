@@ -1,15 +1,20 @@
-use reqwest::{Method, StatusCode};
+use reqwest::header::CONTENT_TYPE;
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    create_space, list_page, login, request,
+    NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
 };
 use crate::idempotency::send;
 use crate::tasks::helpers::{setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
+
+async fn without_achievement_requests() -> Server {
+    Server::configured(|config| config["release"]["achievement_requests"] = json!(false)).await
+}
 
 fn input() -> Value {
     json!({"title":"Launch plan", "outcome":"The team can use the release", "checks":[{"wording":"The release is usable"}], "due":"2099-12-31"})
@@ -97,6 +102,12 @@ async fn goal_pursuit_answers_the_same_through_web_api_and_mcp() {
     }
     let read = list_page(&server, &person, &path, &[]).await;
     assert_eq!(read["released"]["reason"], "Waiting on the partner");
+    let stopped = &pursued["pursuer"]["agent"];
+    assert_eq!(
+        read["released"]["agent"],
+        json!({"id":stopped["id"],"name":stopped["name"]})
+    );
+    assert_eq!(read["released"]["sponsor"], pursued["pursuer"]["sponsor"]);
     let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
     assert_eq!(read["released"], mcp["released"]);
     server.stop().await;
@@ -399,8 +410,22 @@ async fn reopen_and_read(server: &Server, person: &Value, agent: &Value, path: &
 }
 
 #[tokio::test]
-async fn passed_checks_open_no_achievement_request_by_default() {
+async fn passed_checks_open_achievement_request_by_default() {
     let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let requests = "/v1/namespaces/team/requests";
+    let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"][0]["kind"], "achievement", "{waiting}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn passed_checks_open_no_achievement_request_when_turned_off() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
     request(&server, &person, Method::POST, &findings, pass)
         .await
@@ -418,9 +443,7 @@ async fn passed_checks_open_no_achievement_request_by_default() {
 
 #[tokio::test]
 async fn owner_confirms_goal_over_web_api() {
-    let released =
-        Server::configured(|config| config["release"]["achievement_requests"] = json!(true));
-    let (server, person, agent) = setup_on(released.await).await;
+    let (server, person, agent) = setup().await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
     let path = format!("{GOALS}/G-1/confirm");
     let claimed = Uuid::now_v7().to_string();
@@ -471,7 +494,7 @@ async fn owner_confirms_goal_over_web_api() {
 
 #[tokio::test]
 async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
-    let off = setup().await;
+    let off = setup_on(without_achievement_requests().await).await;
     let denied = call_error(
         &off.0,
         &off.2,
@@ -482,11 +505,8 @@ async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
     assert_eq!(denied["code"], "server.feature_unsupported");
     off.0.stop().await;
 
-    let server = Server::configured_with_users(
-        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| config["release"]["achievement_requests"] = json!(true),
-    )
-    .await;
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |_| {}).await;
     let (server, person, quill) = setup_on(server).await;
     let juno = authorize_for(&server, &person, "Juno").await;
     let bob = login(&server, "bob").await;
@@ -921,4 +941,253 @@ async fn assert_web_round_parity(server: &Server, person: &Value, agent: &Value,
     let mcp_goal = call(server, agent, "get_goal", json!({"goal_id":goal_id})).await;
     assert_eq!(web_goal["doing_now"]["headline"], "Web round");
     assert_eq!(web_goal["doing_now"], mcp_goal["doing_now"]);
+}
+
+#[tokio::test]
+async fn revise_plan_takes_full_plan_in_chinese() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input()).await;
+    let pursue = format!("{GOALS}/G-1/pursue");
+    request(&server, &agent, Method::POST, &pursue, json!(null)).await;
+    let text = |characters| "\u{8BA1}".repeat(characters);
+    let milestones = vec![json!({"name": text(200)}); 50];
+    let items = vec![json!({"title": text(200), "brief": text(4_000)}); 200];
+    let full = json!({
+        "base": 0,
+        "reason": text(2_000),
+        "round_cap": 0,
+        "milestones": milestones,
+        "items": items
+    });
+    let full_json = serde_json::to_string(&full)
+        .unwrap()
+        .replace('\u{8BA1}', "\\u8ba1");
+    assert!(full_json.len() > 5_000_000);
+    let path = format!("{GOALS}/G-1/plan/revisions");
+    let token = agent["access_token"].as_str().unwrap();
+    let refused = post_raw_json(&server, token, &path, full_json).await;
+    let problem = assert_problem(
+        refused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "round_cap");
+
+    let saved_body = json!({
+        "base": 0,
+        "reason": text(2_000),
+        "items": [{"title": text(200), "brief": text(4_000)}]
+    });
+    let padding = " ".repeat(1_048_576);
+    let saved_json = format!("{padding}{}", serde_json::to_string(&saved_body).unwrap());
+    assert!(saved_json.len() > 1_048_576);
+    let saved = post_raw_json(&server, token, &path, saved_json).await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    let recorded: Value = saved.json().await.unwrap();
+    assert_eq!(recorded["plan"]["number"], 1);
+    assert_eq!(recorded["created"].as_array().unwrap().len(), 1);
+    server.stop().await;
+}
+
+async fn post_raw_json(server: &Server, token: &str, path: &str, body: String) -> Response {
+    server
+        .client
+        .post(format!("{}{path}", server.api_base()))
+        .bearer_auth(token)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn plan_limits_follow_the_server_settings() {
+    let configured = Server::configured(|config| {
+        config["tasks"]["advanced"] = json!({"goal_plan_items": 2, "goal_plan_milestones": 1});
+    })
+    .await;
+    let (server, person, agent) = setup_on(configured).await;
+    request(&server, &person, Method::POST, GOALS, input()).await;
+    let pursue = format!("{GOALS}/G-1/pursue");
+    request(&server, &agent, Method::POST, &pursue, json!(null)).await;
+    let item = json!({"title": "Draft", "brief": "Draft copy."});
+    let milestone = json!({"name": "Launch"});
+    let path = format!("{GOALS}/G-1/plan/revisions");
+
+    let token = agent["access_token"].as_str().unwrap();
+    let listed: Value = mcp_call(&server, "tools/list", NEWEST_VERSION, token)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let revise = tools.iter().find(|t| t["name"] == "revise_plan").unwrap();
+    let description = revise["description"].as_str().unwrap();
+    assert!(
+        description.contains("At most 1 milestones, 2 items"),
+        "{description}"
+    );
+    for (body, field, detail) in [
+        (
+            json!({"base": 0, "reason": "R", "items": vec![item.clone(); 3]}),
+            "items",
+            "Give at most 2 items.",
+        ),
+        (
+            json!({"base": 0, "reason": "R", "milestones": vec![milestone.clone(); 2]}),
+            "milestones",
+            "Give at most 1 milestone.",
+        ),
+    ] {
+        let response = request(&server, &agent, Method::POST, &path, body).await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(problem["errors"][0]["detail"], detail);
+    }
+    let body = json!({"base": 0, "reason": "R", "milestones": [milestone], "items": vec![item; 2]});
+    let response = request(&server, &agent, Method::POST, &path, body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn plans_answer_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second = server.authorize_agent("Ledger").await;
+    let space_id = goal["space"]["id"].as_str().unwrap();
+    join_agent_in_space(&server, &person, &second.tokens, space_id, "Ledger").await;
+    let web_rev = assert_web_plan_and_repeat(&server, &agent).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let pursued = pursue_on_both(&server, &agent, goal_id).await;
+    assert_eq!(pursued["plan"], web_rev["plan"]);
+    assert_eq!(
+        web_rev["plan"]["items"][0]["planned_by_sponsor"],
+        pursued["pursuer"]["sponsor"]
+    );
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    assert_mcp_plan_and_takeover(
+        &server,
+        (&agent, &second.tokens),
+        (goal_id, check_id),
+        &web_rev,
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_web_plan_and_repeat(server: &Server, agent: &Value) -> Value {
+    let pursue_key = Uuid::now_v7().to_string();
+    let first_pursue = send(
+        server,
+        agent,
+        (Method::POST, &format!("{GOALS}/G-1/pursue"), &pursue_key),
+        json!(null),
+    )
+    .await;
+    assert_eq!(first_pursue.status(), StatusCode::OK);
+    let p1: Value = first_pursue.json().await.unwrap();
+    assert_eq!(p1["plan"], Value::Null);
+    let web_key = Uuid::now_v7().to_string();
+    let plan_path = format!("{GOALS}/G-1/plan/revisions");
+    let web_body = json!({
+        "base": 0,
+        "reason": "Initial web plan",
+        "milestones": [{"name": "Launch", "serves": ["C-1"]}],
+        "items": [{"title": "Draft", "brief": "Draft copy.", "milestone": "#1", "verifies": ["C-1"]}]
+    });
+    let r1 = send(
+        server,
+        agent,
+        (Method::POST, &plan_path, &web_key),
+        web_body.clone(),
+    )
+    .await;
+    assert_eq!(r1.status(), StatusCode::CREATED);
+    let web_rev: Value = r1.json().await.unwrap();
+    assert_eq!(
+        send(
+            server,
+            agent,
+            (Method::POST, &plan_path, &web_key),
+            web_body
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap(),
+        web_rev
+    );
+    web_rev
+}
+
+/// The goal and its plan, asserted to read the same on the Web API and MCP.
+async fn pursue_on_both(server: &Server, agent: &Value, goal_id: &str) -> Value {
+    let path = format!("{GOALS}/G-1/pursue");
+    let web: Value = request(server, agent, Method::POST, &path, json!(null))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mcp = call(server, agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    assert_eq!(web, mcp);
+    web
+}
+
+async fn assert_mcp_plan_and_takeover(
+    server: &Server,
+    (agent, agent2): (&Value, &Value),
+    (goal_id, check_id): (&str, &str),
+    web_rev: &Value,
+) {
+    let bad = call_error(
+        server,
+        agent,
+        "revise_plan",
+        json!({"goal_id": goal_id, "base": 1, "reason": "Bad", "items": [{"task_id": "T-1"}]}),
+    )
+    .await;
+    assert_eq!(bad["code"], "validation.failed", "{bad}");
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({
+        "goal_id": goal_id,
+        "base": 1,
+        "reason": "MCP update",
+        "items": [{"task_id": web_rev["created"][0]["task_id"], "verifies": [check_id]}],
+        "idempotency_key": mcp_key
+    });
+    let m1 = call(server, agent, "revise_plan", args.clone()).await;
+    assert_eq!(m1["plan"]["number"], 2);
+    assert_eq!(call(server, agent, "revise_plan", args).await, m1);
+    let pursued = pursue_on_both(server, agent, goal_id).await;
+    assert_eq!(pursued["plan"], m1["plan"]);
+    let release_path = format!("{GOALS}/G-1/release");
+    request(
+        server,
+        agent,
+        Method::POST,
+        &release_path,
+        json!({"reason": "Hand off"}),
+    )
+    .await;
+    let take_args = json!({"goal_id": goal_id, "idempotency_key": Uuid::now_v7()});
+    let taken = call(server, agent2, "pursue_goal", take_args.clone()).await;
+    assert_eq!(taken["plan"]["number"], 2);
+    assert!(
+        taken["say"]
+            .as_str()
+            .is_some_and(|s| s.contains("Read back its plan"))
+    );
+    assert_eq!(call(server, agent2, "pursue_goal", take_args).await, taken);
 }

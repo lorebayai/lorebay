@@ -20,8 +20,8 @@ For the sponsor, a space’s leads and the people the server names to remove any
 agent, that space’s ⋯ holds “Remove from this space…”, which opens
 [its confirmation](../disconnect/wireframes.md#disconnect-an-agent).
 
-For the sponsor, a live Claude Code sign-in that hasn't run the plugin says
-"Suggested: add the plugin", which opens the
+For the sponsor, a live Claude Code or Codex sign-in that hasn't run the
+plugin says "Suggested: add the plugin", which opens the
 [same block as My agents](../my-agents/wireframes.md#my-agents-1).
 
 Stories: Plugin suggested, Plugin suggested on a phone.

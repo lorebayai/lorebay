@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -27,9 +27,7 @@ use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
-use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_new_space_slug, rename_space_slug, slug_from_name,
-};
+use super::space_slug::{checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug};
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
@@ -47,8 +45,8 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, messages,
-    read_memberships, space_of_target,
+    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
+    lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
 };
 
 mod discovery;
@@ -77,6 +75,9 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    NameChanged {
+        name: String,
+    },
     NotArchived,
     SlugTaken {
         slug: String,
@@ -96,6 +97,7 @@ impl SpaceError {
             Self::FeatureUnsupported => "server.feature_unsupported",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::NameChanged { .. } => "space.name_changed",
             Self::NotArchived => "space.not_archived",
             Self::SlugTaken { .. } => "space.slug_taken",
             Self::Tenant(error) => error.code(),
@@ -120,6 +122,11 @@ impl SpaceError {
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
+            Self::NameChanged { name } => message!(
+                messages,
+                "core-space-name-changed",
+                name = MessageValue::Text(name.clone())
+            ),
             Self::NotArchived => message!(messages, "space-not-archived"),
             Self::SlugTaken { slug, suggestion } => message!(
                 messages,
@@ -149,7 +156,11 @@ pub enum SpaceInputError {
     NulByte(&'static str),
     PersonalAdders,
     PersonalVisibility,
-    SlugRequired,
+    ReservedSlug,
+    SlugRequired {
+        /// A free slug the person can give.
+        suggestion: String,
+    },
     TooManyChars(&'static str, usize),
 }
 
@@ -157,7 +168,7 @@ impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::Empty(field) | Self::NulByte(field) | Self::TooManyChars(field, _) => field,
-            Self::InvalidSlug | Self::SlugRequired => "slug",
+            Self::InvalidSlug | Self::ReservedSlug | Self::SlugRequired { .. } => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::InvalidHoldReason => "reason",
             Self::InvalidHoldSentence => "sentence",
@@ -171,7 +182,7 @@ impl SpaceInputError {
 
     pub const fn field_code(&self) -> &'static str {
         match self {
-            Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
+            Self::Empty(_) | Self::NoChanges | Self::SlugRequired { .. } => "required",
             Self::InvalidAdders
             | Self::InvalidAgentRole
             | Self::InvalidHoldReason
@@ -182,7 +193,8 @@ impl SpaceInputError {
             | Self::NameMismatch
             | Self::NulByte(_)
             | Self::PersonalAdders
-            | Self::PersonalVisibility => "invalid",
+            | Self::PersonalVisibility
+            | Self::ReservedSlug => "invalid",
             Self::TooManyChars(_, _) => "too_long",
         }
     }
@@ -206,9 +218,11 @@ impl SpaceInputError {
             Self::InvalidSlug => message!(
                 messages,
                 "core-validation-failed-space-slug",
-                max = count(TENANT_SLUG_MAX_BYTES),
-                reserved = MessageValue::Text(SETTINGS_SLUG.to_owned())
+                max = count(TENANT_SLUG_MAX_BYTES)
             ),
+            Self::ReservedSlug => {
+                message!(messages, "core-validation-failed-space-slug-reserved")
+            }
             Self::InvalidVisibility => {
                 message!(messages, "core-validation-failed-space-visibility")
             }
@@ -221,7 +235,9 @@ impl SpaceInputError {
             Self::PersonalVisibility => {
                 message!(messages, "core-validation-failed-space-personal-visibility")
             }
-            Self::SlugRequired => message!(messages, "core-validation-failed-space-slug-required"),
+            Self::SlugRequired { .. } => {
+                message!(messages, "core-validation-failed-space-slug-required")
+            }
             Self::TooManyChars(_, max) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
@@ -353,11 +369,20 @@ pub(crate) async fn live_archived_space(
     Ok(connection.query_one(&query).await?.is_some())
 }
 
+/// The address a new space asks for.
+#[derive(Clone, Debug)]
+enum NewSlug {
+    /// The name makes none, so a person's create is refused until one is given.
+    Ask,
+    Given(String),
+    /// `space` or the next free one, for an agent's create whose name makes none.
+    Pick,
+}
+
 #[derive(Clone, Debug)]
 pub struct NewSpace {
     name: String,
-    // None only for an agent's create whose name sets no slug.
-    slug: Option<String>,
+    slug: NewSlug,
     agent_ok: bool,
     agent_role: SpaceRole,
     visibility: Option<SpaceVisibility>,
@@ -367,21 +392,26 @@ impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
     pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
-        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
-        Ok(Self::with_slug(name, Some(slug)))
+        let slug = match slug.or_else(|| slug_from_name(&name)) {
+            Some(slug) => NewSlug::Given(checked_slug(slug)?),
+            None => NewSlug::Ask,
+        };
+        Ok(Self::with_slug(name, slug))
     }
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
     pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug {
-            Some(slug) => Some(checked_slug(slug)?),
-            None => slug_from_name(&name).ok(),
+            Some(slug) => NewSlug::Given(checked_slug(slug)?),
+            None => slug_from_name(&name)
+                .and_then(|slug| checked_slug(slug).ok())
+                .map_or(NewSlug::Pick, NewSlug::Given),
         };
         Ok(Self::with_slug(name, slug))
     }
 
-    fn with_slug(name: String, slug: Option<String>) -> Self {
+    fn with_slug(name: String, slug: NewSlug) -> Self {
         Self {
             name,
             slug,
@@ -737,6 +767,7 @@ pub struct SpaceChanges {
     visibility: Option<SpaceVisibility>,
     joining_role: Option<SpaceRole>,
     adders: Option<SpaceAdders>,
+    expected_name: Option<String>,
 }
 
 /// The settings a `change_space` Approval asks for and stores, before they are checked.
@@ -745,10 +776,8 @@ pub struct SpaceChanges {
 pub(super) struct SpaceChangeArguments {
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(
-        deserialize_with = "present_about",
-        skip_serializing_if = "Option::is_none"
-    )]
+    // Only `about` takes null, which clears it, as on the person's own change.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub about: Option<Option<String>>,
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
@@ -776,19 +805,6 @@ impl TryFrom<SpaceChangeArguments> for SpaceChanges {
             (asked.visibility, asked.joining_role, asked.adders),
         )
     }
-}
-
-// Only `about` takes null, which clears it, as on the person's own change.
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
-fn present_about<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
 }
 
 impl SpaceChanges {
@@ -855,7 +871,14 @@ impl SpaceChanges {
             visibility,
             joining_role,
             adders,
+            expected_name: None,
         })
+    }
+
+    /// Requires the space's current name to match before applying the change.
+    pub fn with_expected_name(mut self, expected_name: String) -> Self {
+        self.expected_name = Some(expected_name);
+        self
     }
 
     pub(super) fn limit_subject(&self) -> Option<WriteSubject<'static>> {
@@ -931,6 +954,14 @@ pub(crate) async fn create_begun_space(
         .lock_active_by_id(&caller.tenant_id, caller.person_id())
         .await?
         .ok_or(TenantError::NotFound)?;
+    let slug = match input.slug.clone() {
+        NewSlug::Given(slug) => Some(slug),
+        NewSlug::Pick => None,
+        NewSlug::Ask => {
+            let suggestion = free_space_slug(write.transaction(), &caller.tenant_id).await?;
+            return Err(SpaceInputError::SlugRequired { suggestion }.into());
+        }
+    };
     let now = write.now_millis()?;
     let space = insert_space(write, caller, &input, space_id, now).await?;
     let reference = SpaceReference {
@@ -940,7 +971,7 @@ pub(crate) async fn create_begun_space(
         write.transaction(),
         &caller.tenant_id,
         &reference.id,
-        input.slug,
+        slug,
         now,
     )
     .await?;
@@ -1079,6 +1110,10 @@ async fn space_page_in(
             has_more,
         )
     };
+    let next_cursor = spaces.last().filter(|_| has_more).map(|row| {
+        let name = SortKey::Text(row.space.name_folded.clone());
+        encode_keyset(binding, name, row.space.id)
+    });
     let items = build_spaces(
         handle.transaction(),
         state.settings(),
@@ -1087,17 +1122,6 @@ async fn space_page_in(
         &caller_person,
     )
     .await?;
-    let next_cursor = items
-        .last()
-        .filter(|_| has_more)
-        .map(|space| {
-            Ok::<_, SpaceError>(encode_keyset(
-                binding,
-                SortKey::Text(space.name.clone()),
-                require_stored_id(&space.id)?,
-            ))
-        })
-        .transpose()?;
     Ok(Page { items, next_cursor })
 }
 
@@ -1126,7 +1150,7 @@ async fn session_space_page(
         let spaces = membership_spaces(handle, caller, memberships).await?;
         position = spaces
             .last()
-            .map(|row| (row.space.name.clone(), row.space.id.to_string()));
+            .map(|row| (row.space.name_folded.clone(), row.space.id.to_string()));
         for space in spaces {
             if !session_start_space_allowed(
                 state,
@@ -1163,7 +1187,7 @@ async fn caller_memberships(
         .agent_membership_page(request, caller.agent()?)
         .await?;
     let roles = roles_in_spaces(
-        handle.transaction(),
+        handle,
         caller,
         &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
     )
@@ -1288,6 +1312,13 @@ pub(super) async fn apply_space_changes(
     locked: AuthorizedSpace,
     changes: SpaceChanges,
 ) -> Result<AuthorizedSpace, SpaceError> {
+    if let Some(expected) = &changes.expected_name
+        && locked.space.name != *expected
+    {
+        return Err(SpaceError::NameChanged {
+            name: locked.space.name,
+        });
+    }
     let Some((model, new_slug)) = planned_change(&locked.space, &locked.slug, changes)? else {
         write.finish_without_record();
         return Ok(locked);
@@ -1348,6 +1379,7 @@ async fn lock_space_for_change(
 fn space_change_model(space: &space::Model, changes: SpaceChanges) -> space::ActiveModel {
     let mut model = space.clone().into_active_model();
     if let Some(name) = changes.name {
+        model.name_folded = Set(fold_letters(&name));
         model.name = Set(name);
     }
     if let Some(about) = changes.about {
@@ -1459,6 +1491,7 @@ pub async fn authorize_repeat(
         WriteOperation::AddMember
             | WriteOperation::ChangeMember
             | WriteOperation::ChangeSpace
+            | WriteOperation::LeaveSpace
             | WriteOperation::RemoveMember
             | WriteOperation::RotateJoinCode
     ) {
@@ -1506,6 +1539,10 @@ async fn authorize_repeat_in(
         }
         RepeatAccess::GoalOwner => {
             return super::goals::authorize_owner_repeat(handle, caller, target).await;
+        }
+        RepeatAccess::Leave => {
+            caller.person()?;
+            return Ok(());
         }
         RepeatAccess::Pin => {
             let CallTarget::Space(space) = target else {
@@ -1648,7 +1685,7 @@ pub(super) async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: u16 = 4;
+const CURSOR_VERSION: u16 = 5;
 pub(super) const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn person_for(
@@ -1685,6 +1722,7 @@ async fn insert_space(
             id: Set(space_id),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
+            name_folded: Set(fold_letters(&input.name)),
             about: Set(None),
             visibility: Set(input
                 .visibility
@@ -1719,6 +1757,7 @@ async fn insert_owner(
     let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
+        agent_name_folded: Set(None),
         state: Set("active".to_owned()),
         id: Set(primary_key()),
         tenant_id: Set(person.tenant_id),
@@ -1789,13 +1828,7 @@ fn space_cursor_scope(
     view: SpaceView,
     visibility: Option<SpaceVisibility>,
 ) -> Result<String, SpaceError> {
-    let words = q.map(|value| {
-        value
-            .as_str()
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect::<Vec<_>>()
-    });
+    let words = q.map(|value| folded_words(value.as_str()));
     let scope = serde_json::to_string(&(&caller.tenant_id, words, view, visibility))
         .map_err(anyhow::Error::from)?;
     Ok(sha256_hex(&scope))
@@ -1822,7 +1855,7 @@ fn space_position(
 }
 
 fn valid_space_position(name: &str, id: Uuid) -> bool {
-    !id.is_nil() && validate_chars("name", name, SPACE_NAME_MAX_CHARS).is_ok()
+    !id.is_nil() && !name.contains('\0')
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
@@ -1908,14 +1941,18 @@ pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
 }
 
 /// What an agent's create answers where a join by that agent would wait for an OK.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "agent-only refusal stays English"
+)]
 pub(crate) async fn created_join_waiting(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<String, SpaceError> {
+) -> Result<Message, SpaceError> {
     let (own, person) = refusal_names(transaction, caller).await?;
-    Ok(format!(
+    Ok(Message::verbatim(format!(
         "Nothing was created. New agents in {own} need an OK first, and only joining a space asks for it. Ask {person} to paste a space's join prompt here, from Agents in Lorebay. With no space to join, {person} can create one in Lorebay first."
-    ))
+    )))
 }
 
 /// The namespace's name and the person's, as a refused create says them.
@@ -2040,6 +2077,7 @@ enum RepeatAccess {
     Export,
     GoalDecision,
     GoalOwner,
+    Leave,
     PersonalContext(super::personal_context::PersonalContextAction),
     Pin,
     Reach,
@@ -2061,25 +2099,25 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings, ChangePassword, ChangePerson,
         ChangePersonGrants, ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace,
         ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask,
-        ChangeTenant, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
-        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
-        JoinSpaceAsOwner, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
-        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
-        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        ChangeTenant, ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
+        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineTask, DeleteAccount, DeleteAgentFile, DeleteCliSignIn, DeleteComment,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
+        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
+        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
+        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
+        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2089,6 +2127,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal
@@ -2129,9 +2168,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
-        | ChangeHomePins | ChangeHomeTemplate | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
-        | HideSetupCard | DismissSetupCard => {
+        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | CreateHomeLayout
+        | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate
+        | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -2139,6 +2178,10 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         JoinSpaceAsOwner => {
             caller.person()?;
             Ok(RepeatAccess::Reach)
+        }
+        LeaveSpace => {
+            caller.person()?;
+            Ok(RepeatAccess::Leave)
         }
         // An approval's own change can leave its approver a Viewer, who still reads its outcome.
         ApproveRequest | WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),

@@ -11,16 +11,16 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, PLUGIN_TOOL, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview,
-    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
-    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_filtered,
-    read_space, resolve_reach_space,
+    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole,
+    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
+    resolve_reach_space,
 };
-use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{ApiTime, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
 use lorebay_problem::{InvalidField, ProblemDocument};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -45,16 +44,16 @@ pub(crate) struct CreateSpaceRequest {
     name: String,
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<bool>)]
     agent_ok: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     agent_role: Option<Option<String>>,
     /// Open or private. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
@@ -67,18 +66,18 @@ pub(crate) struct CreateSpaceRequest {
 pub(crate) struct ChangeSpaceRequest {
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
     name: Option<String>,
     /// The About line, at most 120 characters; null clears it.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -90,7 +89,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// Open or private. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
@@ -98,7 +97,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// Admin, contributor or viewer.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -106,11 +105,19 @@ pub(crate) struct ChangeSpaceRequest {
     /// Leads or contributors. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceAdders>)]
     adders: Option<String>,
+    /// When set by a person, refuses the change with `space.name_changed` if the space's name differs. Not accepted from agents.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    expected_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -454,14 +461,17 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
             .as_deref()
             .map(SpaceAdders::try_from)
             .transpose()?;
-        Self::with_access(
+        let changes = Self::with_access(
             request.name,
             request.about,
             request.slug,
             (request.agent_ok, agent_role(request.agent_role.as_deref())?),
             (visibility, joining_role, adders),
-        )
-        .map_err(Into::into)
+        )?;
+        Ok(match request.expected_name {
+            Some(expected) => changes.with_expected_name(expected),
+            None => changes,
+        })
     }
 }
 
@@ -477,6 +487,7 @@ fn agent_role(value: Option<&str>) -> Result<Option<SpaceRole>, ApiProblem> {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinPromptResponse {
+    namespace: NamespaceIdentity,
     space: TaskSpaceResponse,
     join_code: String,
     mcp_address: String,
@@ -485,13 +496,14 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
-    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
     fn from(prompt: lorebay_core::SpaceJoinPrompt) -> Self {
         Self {
+            namespace: prompt.namespace,
             space: prompt.space.into(),
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,
@@ -549,7 +561,7 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
-    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
@@ -609,13 +621,15 @@ async fn offered_plugin_request<S: WebApiState>(
     caller: &Caller,
     connected_tool: Option<&str>,
 ) -> Result<Option<String>, ApiProblem> {
-    let suggested = connected_tool == Some(PLUGIN_TOOL)
-        && state
-            .plugin_suggested(&caller.tenant_id, caller.person_id())
-            .await
-            .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let Some(tool) = connected_tool.filter(|tool| lorebay_core::has_plugin(tool)) else {
+        return Ok(None);
+    };
+    let suggested = state
+        .plugin_suggested(&caller.tenant_id, caller.person_id(), tool)
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
     let source_ref = &state.library().settings().source_ref;
-    Ok(suggested.then(|| lorebay_core::plugin_request(source_ref)))
+    Ok(suggested.then(|| lorebay_core::plugin_request(tool, source_ref)))
 }
 
 async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<String>, ApiProblem> {
@@ -976,7 +990,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
         (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.name_changed; space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -994,6 +1008,13 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
+        if request.expected_name.is_some() {
+            return Err(ApiProblem::invalid(
+                "expected_name",
+                "unsupported",
+                "Agents cannot send expected_name.",
+            ));
+        }
         let route = (path.space.as_str(), key, SPACE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
         return ask_for_change(&state, &caller, route, ("change_space", arguments)).await;
@@ -1043,12 +1064,6 @@ pub(crate) async fn change<S: WebApiState>(
         }
     };
     Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)).into_response())
-}
-
-pub(crate) fn present_string<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]

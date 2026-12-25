@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
+use lorebay_messages::english_clock;
 use url::Url;
 use uuid::Uuid;
 
@@ -32,13 +33,14 @@ impl DeliveryWorker {
         database: &Database,
         row: &Model,
         context: &RenderContext,
+        restarted: Option<DateTime<Utc>>,
     ) -> Result<Content, Resolution> {
         let scope = reader(row);
         let (Some(tenant), Some(person)) = (scope.tenant_id, scope.person_id) else {
             return Err(unrenderable());
         };
         let namespace = named(&context.names, tenant)?;
-        let window = self.digest_window(database, row).await?;
+        let window = self.digest_window(database, row, restarted).await?;
         let Gathering {
             updates, left_out, ..
         } = self
@@ -103,6 +105,7 @@ impl DeliveryWorker {
         &self,
         database: &Database,
         row: &Model,
+        restarted: Option<DateTime<Utc>>,
     ) -> Result<Range<DateTime<Utc>>, Resolution> {
         let (Some(floor), Some(slot)) = (row.digest_period_started_at, row.slot_at) else {
             return Err(unrenderable());
@@ -119,6 +122,7 @@ impl DeliveryWorker {
                     .prior_digest_slot(row, floor, slot)
                     .await?
                     .unwrap_or(floor);
+                let start = restarted.map_or(start, |at| start.max(at.fixed_offset()));
                 let owned = rows.freeze_digest_start(row, start, now).await?;
                 Ok::<_, sea_orm::DbErr>(owned.then_some(start))
             })
@@ -243,6 +247,7 @@ impl DeliveryWorker {
                 space_paths: row_paths(&space_paths, &update, facts),
                 names: digest_names(&update, facts, kept.get(&update.row.event_id)),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
+                agent_person: facts.agent_person(Some(gathering.person)),
                 ..gathering.context.clone()
             };
             if let Some((fields, text)) = self.digest_text(&update, facts, &context) {
@@ -453,17 +458,18 @@ impl Cadence {
     }
 
     fn schedule(self, setting: &digest_setting::Model, ask: &DigestAsk) -> Option<String> {
-        let hour = setting.hour;
+        let hour = u32::try_from(setting.hour).ok()?;
+        let time = english_clock(NaiveTime::from_hms_opt(hour, 0, 0)?);
         let zone = zone_name(ask.window.end, &ask.zone)?;
         Some(match (self, setting.skip_quiet) {
             (Self::Daily, true) => {
-                format!("Sent daily at {hour}:00 {zone} when something is new.")
+                format!("Sent daily at {time} {zone} when something is new.")
             }
-            (Self::Daily, false) => format!("Sent daily at {hour}:00 {zone}."),
+            (Self::Daily, false) => format!("Sent daily at {time} {zone}."),
             (Self::Weekly, true) => {
-                format!("Sent each Monday at {hour}:00 {zone} when something is new.")
+                format!("Sent each Monday at {time} {zone} when something is new.")
             }
-            (Self::Weekly, false) => format!("Sent each Monday at {hour}:00 {zone}."),
+            (Self::Weekly, false) => format!("Sent each Monday at {time} {zone}."),
         })
     }
 }

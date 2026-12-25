@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Catalogs, Message, TimeStyle, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -126,7 +126,7 @@ pub enum ExportError {
     Running {
         name: String,
         starter: Option<String>,
-        time: String,
+        time: DateTime<Utc>,
     },
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -144,7 +144,7 @@ impl ExportError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
             Self::Expired => message!(messages, "core-export-expired"),
-            Self::File(error) => error.to_string().into(),
+            Self::File(error) => error.message(),
             Self::IdempotencyKeyRequired => {
                 message!(messages, "core-export-idempotency-key-required")
             }
@@ -168,7 +168,11 @@ impl ExportError {
                 "core-export-running",
                 name = Value::Text(name.clone()),
                 starter = Value::Text(starter.clone()),
-                time = Value::Text(time.clone()),
+                time = Value::Time {
+                    at: *time,
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             ),
             Self::Running {
                 name,
@@ -178,7 +182,11 @@ impl ExportError {
                 messages,
                 "core-export-running-former",
                 name = Value::Text(name.clone()),
-                time = Value::Text(time.clone()),
+                time = Value::Time {
+                    at: *time,
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             ),
             Self::Tenant(error) => error.message(),
             Self::Voided { name } => message!(
@@ -320,7 +328,7 @@ async fn insert_export(
     if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
-            time: running.started_at.format("%H:%M").to_string(),
+            time: running.started_at.to_utc(),
             name: access.name,
         });
     }
@@ -564,7 +572,7 @@ async fn own_export(
 /// The exports among `ids` that the person could save now, each with the name of what it holds.
 pub async fn savable_exports_in(
     tx: &DatabaseTransaction,
-    policy: &dyn CallerPolicy,
+    (policy, catalogs): (&dyn CallerPolicy, &Catalogs),
     caller: &Caller,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, String>, ExportError> {
@@ -584,7 +592,7 @@ pub async fn savable_exports_in(
     {
         return Ok(savable);
     }
-    let handle = OperationHandle::Read(tx);
+    let handle = OperationHandle::Read(tx, catalogs);
     let repository = ExportRepository::builder().connection(tx).build();
     let now = database_now(tx).await?;
     // Each export has its own scope to check, and the mails sent together hold few.

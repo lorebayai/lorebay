@@ -19,7 +19,7 @@ export interface ProposalWithdrawal {
   by?: string;
   /** Request key shown in the outcome sentence when withdrawn manually (e.g. `"R-12"`). */
   requestKey?: string;
-  /** Formatted 24-hour clock time in the reader's zone (e.g. `"11:02"`). */
+  /** Formatted clock time in the reader's language and zone (e.g. `"11:02 AM"`). */
   clock?: string;
   /** Formatted calendar date outside today in the reader's zone (e.g. `"Nov 25"`). */
   date?: string;
@@ -114,6 +114,16 @@ export interface ReviewProposal {
   };
   /** Withdrawal details when the request or every proposal in it was withdrawn. */
   withdrawal?: ProposalWithdrawal;
+}
+
+/** The translated name of the root Knowledge library. */
+export function knowledgeRootName(t: Translate) {
+  return t("web.knowledge.name");
+}
+
+/** The translated count of proposed Knowledge changes. */
+export function proposedChangesText(t: Translate, count: number) {
+  return t("web.knowledge.proposedChanges", { count });
 }
 
 /** Names what is left to decide: a batch's own title counts its decided changes too. */

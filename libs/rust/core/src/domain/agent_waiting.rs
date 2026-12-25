@@ -306,23 +306,40 @@ pub(super) async fn waiting_words_input(
         .build())
 }
 
+pub(crate) fn generic_waiting_sentence(
+    host: &str,
+    namespace: &str,
+    space_slug: Option<&str>,
+    request_id: &str,
+    key: Option<&str>,
+) -> (String, String) {
+    let host = host.trim_end_matches('/');
+    let inbox = inbox_destination(host, namespace);
+    let address = match (space_slug, key) {
+        (Some(slug), Some(key)) => {
+            format!("{}/requests/{key}", space_address(host, namespace, slug))
+        }
+        (Some(_), None) => inbox,
+        (None, _) => inbox_with_request(&inbox, request_id),
+    };
+    let line = format!("A request is waiting · open in Lorebay: {address}");
+    (address, line)
+}
+
 pub(super) fn worded_request(
     mut item: PersonRequestListItem,
     words: &ServerWordsInput,
     generic: bool,
 ) -> (WaitingRequest, String) {
-    let inbox = inbox_destination(&words.host, &words.namespace);
-    let address = match (&item.space, &item.key) {
-        (Some(space), Some(key)) => format!(
-            "{}/requests/{}",
-            space_address(&words.host, &words.namespace, &space.slug),
-            key
-        ),
-        (Some(_), None) => inbox,
-        (None, _) => inbox_with_request(&inbox, &item.id),
-    };
+    let (address, generic_line) = generic_waiting_sentence(
+        &words.host,
+        &words.namespace,
+        item.space.as_ref().map(|space| space.slug.as_str()),
+        &item.id,
+        item.key.as_deref(),
+    );
     let line = if generic {
-        format!("A request is waiting · open in Lorebay: {address}")
+        generic_line
     } else {
         let asker = item
             .requester_agent_name
@@ -331,10 +348,13 @@ pub(super) fn worded_request(
         let blocking = if item.blocking { " · blocking" } else { "" };
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(
-                "{} · {} · asked by {asker}{blocking} · {address} · {key}",
-                space.name, item.verb
+                "{} · {} · asked by {asker}{blocking} · request_id: {} · {address} · {key}",
+                space.name, item.verb, item.id
             ),
-            _ => format!("{} · asked by {asker}{blocking} · {address}", item.verb),
+            _ => format!(
+                "{} · asked by {asker}{blocking} · request_id: {} · {address}",
+                item.verb, item.id
+            ),
         }
     };
     // An agent gets only the web address for what waits on its person.

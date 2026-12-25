@@ -8,6 +8,7 @@ use lorebay_types::{
 use sea_orm::{DbErr, Set};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tokio::task::{JoinError, spawn};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
@@ -30,6 +31,8 @@ pub(crate) enum OAuthClientError {
     Random(#[from] getrandom::Error),
     #[error(transparent)]
     RateLimit(#[from] RateLimitError),
+    #[error(transparent)]
+    Task(#[from] JoinError),
     #[error(transparent)]
     Timestamp(#[from] UnixMillisError),
 }
@@ -94,9 +97,20 @@ pub(crate) async fn register_client(
         metadata_fetched_at: Set(None),
         metadata_refusal: Set(None),
     };
+    let (state, key) = (state.clone(), key.clone());
+    // A dropped request must not leave an attempt counted for a client that isn't saved.
+    spawn(async move { insert_or_release(&state, model, &key).await }).await??;
+    Ok(encode_random_id(client_id))
+}
+
+async fn insert_or_release(
+    state: &AuthState,
+    model: ActiveModel,
+    key: &LimiterKey,
+) -> Result<(), OAuthClientError> {
     let mut reservations = Vec::new();
     match insert_counted(state, model, key, &mut reservations).await {
-        Ok(()) => Ok(encode_random_id(client_id)),
+        Ok(()) => Ok(()),
         // A refusal keeps its count, so the wait it set turns later requests away unread.
         Err(error @ OAuthClientError::RateLimit(RateLimitError::Exceeded { .. })) => Err(error),
         Err(error) => {

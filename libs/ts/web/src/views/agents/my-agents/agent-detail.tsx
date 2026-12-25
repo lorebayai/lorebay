@@ -7,7 +7,11 @@ import {
 } from "@lorebay/ui/at-work-now";
 import { BarSeries } from "@lorebay/ui/bar-series";
 import { Button } from "@lorebay/ui/button";
-import { AgentPromptCopy, PluginHint } from "../join-prompt/join-view";
+import {
+  AgentPromptCopy,
+  PluginHint,
+  type PluginTool,
+} from "../join-prompt/join-view";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -186,6 +190,7 @@ export type AgentViewRecord = {
     detail: string;
     personalContext?: boolean;
     pluginRequest?: string;
+    pluginTool?: PluginTool;
     unverified?: boolean;
     strength?: string;
     shared?: {
@@ -218,7 +223,7 @@ export type AgentViewRecord = {
 function AgentToolName({ tool, harness }: { tool: string; harness?: string }) {
   return (
     <span className={layout.line}>
-      <HarnessLogo harness={harness} presentation="nested" />
+      <HarnessLogo harness={harness} namedBy={tool} presentation="nested" />
       {tool}
     </span>
   );
@@ -611,6 +616,7 @@ function AgentRecordCards({
                         <span className={styles.signInPlugin}>
                           <PluginHint
                             request={tool.pluginRequest}
+                            tool={tool.pluginTool}
                             phone={phone}
                           />
                         </span>
@@ -713,7 +719,11 @@ function AgentRecordCards({
               label: "Vendor",
               value: (
                 <span className={layout.line}>
-                  <HarnessLogo harness={identity.harness} presentation="icon" />
+                  <HarnessLogo
+                    harness={identity.harness}
+                    namedBy={identity.vendor}
+                    presentation="icon"
+                  />
                   {identity.vendor}
                 </span>
               ),

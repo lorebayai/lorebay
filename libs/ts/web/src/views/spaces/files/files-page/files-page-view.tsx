@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -42,7 +43,6 @@ import {
 } from "../../../../shell/frame-offline-notice";
 import { SearchField } from "@lorebay/ui/search-field";
 import { SidePanel } from "@lorebay/ui/side-panel";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { Storage } from "@lorebay/ui/storage";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
@@ -79,6 +79,7 @@ import {
   useFileOperations,
   type FileActionResult,
 } from "../file-view/file-view-activity";
+import { FilesPageLoading, filesTitle } from "./files-loading";
 import css from "./files-page-view.module.css";
 
 export type FilesWidget = {
@@ -164,28 +165,8 @@ function isInFlight(outcome: FileActionResult) {
   return outcome?.kind === "pending" && !outcome.message;
 }
 
-export function FilesPageLoading() {
-  return (
-    <>
-      <PageHeader className={css.loadingHeader} title="Files" />
-      <div
-        className={css.loading}
-        role="status"
-        aria-busy="true"
-        aria-label="Loading Files"
-      >
-        <Skeleton className={css.searchPlaceholder} shape="block" />
-        <div className={css.placeholders}>
-          {[1, 2, 3, 4, 5].map((slot) => (
-            <Skeleton key={slot} shape="block" />
-          ))}
-        </div>
-      </div>
-    </>
-  );
-}
-
 export function FilesPageView(props: FilesPageViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const operations = useFileOperations();
   const library =
@@ -209,7 +190,7 @@ export function FilesPageView(props: FilesPageViewProps) {
     <AddressStateView
       state="unknown"
       phone={props.phone}
-      backLabel="Back to Spaces"
+      backLabel={t("web.files.filesPage.backToSpaces")}
       onBack={props.onBack}
     />
   );
@@ -252,6 +233,7 @@ function FilesPage(
     webBase: string;
   },
 ) {
+  const t = useTranslations();
   const { namespace, spaceId, spaceSlug, navigation, webBase } = props;
   const parentActive = useContext(FileViewActivity);
   const operations = useContext(FileOperations);
@@ -279,9 +261,8 @@ function FilesPage(
           catalog: {
             context: "files" as const,
             limit: 12,
-            limitReason:
-              "A Files page holds up to 12 widgets. Remove one to add another.",
-            groups: fileGalleryGroups(released),
+            limitReason: t("web.files.filesPage.widgetLimit", { limit: 12 }),
+            groups: fileGalleryGroups(released, t),
             templates: [],
             widgetOrder: furtherFileWidgets.map(({ id }) => id),
             galleryOpen: gallery?.open ?? false,
@@ -501,11 +482,11 @@ function FilesPage(
     },
     label:
       file && props.phone
-        ? (selectedFile?.title ?? "File")
+        ? (selectedFile?.title ?? t("web.files.filesPage.file"))
         : file
-          ? "File"
-          : (review?.title ?? "All files"),
-    closeLabel: "Close",
+          ? t("web.files.filesPage.file")
+          : (review?.title ?? t("web.files.filesPage.allFiles")),
+    closeLabel: t("web.files.filesPage.close"),
     contentKey: swap.contentKey,
     footer:
       verdictActions || (verdictOutcome && !isInFlight(verdictOutcome)) ? (
@@ -565,8 +546,8 @@ function FilesPage(
         <div className={css.search}>
           <SearchField
             data-section-search=""
-            label="Search files"
-            placeholder="Search files"
+            label={t("web.files.filesPage.search")}
+            placeholder={t("web.files.filesPage.search")}
             value={props.search}
             onValueChange={props.onSearch}
           />
@@ -604,7 +585,7 @@ function FilesPage(
           <>
             <PageHeader
               className={css.pageHeader}
-              title="Files"
+              title={filesTitle(t)}
               description={props.count}
               actions={
                 <>
@@ -615,7 +596,7 @@ function FilesPage(
                       trailingIcon={ChevronRight}
                       onClick={props.onLibrary}
                     >
-                      All files
+                      {t("web.files.filesPage.allFiles")}
                     </Button>
                   )}
                   {edit}
@@ -701,10 +682,12 @@ function FilesPage(
                 <Button
                   variant="ghost"
                   size="sm"
-                  aria-label={`See all · ${widget.name}`}
+                  aria-label={t("web.files.filesPage.seeAllLabel", {
+                    name: widget.name,
+                  })}
                   onClick={widget.onOpen}
                 >
-                  See all
+                  {t("web.files.filesPage.seeAll")}
                 </Button>
               ),
             menu:

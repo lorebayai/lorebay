@@ -505,7 +505,7 @@ async function expectNotificationsSettings(page: Page, hasEmail: boolean) {
     return;
   }
   const requestToggle = page.getByRole("switch", {
-    name: "Email me at once when something waits on me",
+    name: "Request emails",
   });
   const wasChecked = await requestToggle.isChecked();
   const toggleAndWait = async () => {

@@ -202,7 +202,7 @@ async function checkReceipt(
   const receipt = await canvas.findByRole("status");
   await expect(receipt).toBeVisible();
   await expect(receipt).toHaveTextContent(
-    `${outcome} · Approved by Elena Ortiz ${decidedIn} · 10:42`,
+    `${outcome} · Approved by Elena Ortiz ${decidedIn} · 10:42 AM`,
   );
 }
 

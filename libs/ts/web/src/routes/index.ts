@@ -100,6 +100,14 @@ const sharedRoutes = {
     frame: "standalone",
     hints: [],
   },
+  sign_in_download: {
+    path: "/sign-in/download",
+    surface: "sign_in",
+    built: true,
+    audience: "any",
+    frame: "standalone",
+    hints: [],
+  },
   cli_code: {
     path: "/sign-in/code",
     surface: "cli_sign_in",
@@ -167,7 +175,7 @@ const sharedRoutes = {
   api_reference: {
     path: "/docs/api",
     surface: "api_reference",
-    built: false,
+    built: true,
     audience: "any",
     frame: "standalone",
     hints: [],
@@ -397,7 +405,15 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["spaces", "knowledge", "requests", "members", "agents", "tenant"],
+    hints: [
+      "spaces",
+      "knowledge",
+      "requests",
+      "members",
+      "agents",
+      "tenant",
+      "inbox",
+    ],
   },
   namespace_settings: {
     path: "/[namespace]/settings",

@@ -100,6 +100,7 @@ type ProfileState =
       onPanelChange: (panel: ProfilePanel | null) => void;
       initialDraft?: string;
       timeZones: readonly string[];
+      deviceZone?: string;
       deviceZoneOffer?: string;
       onDismissZoneOffer: (zone: string) => void;
       onSaveField: (field: ProfileField, value: string) => void;
@@ -123,13 +124,6 @@ export type ProfileViewProps = ProfileState & {
 
 export type DownloadRefusal = "expired" | "refused" | "voided";
 
-export const profileFields = {
-  name: "Name",
-  username: "Username",
-  email: "Email",
-  zone: "Time zone",
-} satisfies Record<ProfileField, string>;
-
 const letters = new Intl.Segmenter();
 
 export function profileInitial(name: string) {
@@ -137,6 +131,6 @@ export function profileInitial(name: string) {
   const glyphs = parts
     .map((part) => letters.segment(part).containing(0)?.segment ?? "")
     .join("")
-    .toLocaleUpperCase();
+    .toUpperCase();
   return glyphs || "?";
 }

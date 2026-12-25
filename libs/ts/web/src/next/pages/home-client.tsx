@@ -1,12 +1,14 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { rebase } from "../../shell/layout-rebase";
+import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   takesSpaces,
   widgetKind,
@@ -18,12 +20,13 @@ import {
   SaveRefused,
 } from "../../views/home/home-page/home-page-view";
 import type { HomeSecondaryData } from "../../views/home/home-page/secondary";
-import type {
-  HomeEdit,
-  HomeLayout,
-  HomeMode,
-  HomePanel,
-  HomeWidgetStatus,
+import {
+  homeWidgetLimit,
+  type HomeEdit,
+  type HomeLayout,
+  type HomeMode,
+  type HomePanel,
+  type HomeWidgetStatus,
 } from "../../views/home/home-page/model";
 import type { PersonalUpdate } from "../../views/home/personal-namespace/personal-namespace-model";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -43,6 +46,7 @@ import {
   type HomeWriteResult,
 } from "../actions/home";
 import { ConnectAi } from "./connect-ai-client";
+import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
@@ -74,7 +78,6 @@ const openKinds: Readonly<Record<string, string>> = {
   space: "space",
 };
 const saveFailed = "The Home layout was not saved.";
-const tooMany = "Home holds at most 50 widgets. Remove some, then save.";
 
 type Editing = {
   base: HomeLayoutAnswer;
@@ -112,6 +115,8 @@ export interface HomeClientProps {
   connectUnread?: boolean;
   /** The Host's banner, such as a waiting invitation. */
   inboxBanner?: ReactNode;
+  /** The lost-access banner when redirected from a removed or deleted organization. */
+  lostAccess?: { message?: string };
   /** The Host's content below a personal Home with no card. */
   homeEmpty?: ReactNode;
   /** The server's line under the Connect your AI card. */
@@ -215,9 +220,11 @@ export function HomeClient({
   connect,
   connectUnread,
   inboxBanner,
+  lostAccess,
   homeEmpty,
   inboxEmpty,
 }: HomeClientProps) {
+  const t = useTranslations();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("HomeClient requires FrameContext from FrameRoute.");
@@ -228,6 +235,12 @@ export function HomeClient({
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
+  const holdMove = useContext(HoldMove);
+  const editingLayout = editing !== undefined;
+  useEffect(
+    () => (editingLayout ? holdMove() : undefined),
+    [editingLayout, holdMove],
+  );
   const [showSetup, setShowSetup] = useState(setupLine);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [held, setHeld] = useState({ connect, inboxEmpty });
@@ -419,7 +432,10 @@ export function HomeClient({
         setEditing((old) => old && { ...old, layoutChanged: true });
         return false;
       }
-      if (!result.ok && result.code === "limit") throw new SaveRefused(tooMany);
+      if (!result.ok && result.code === "limit")
+        throw new SaveRefused(
+          t("web.shell.home.tooMany", { limit: homeWidgetLimit }),
+        );
       throw new Error(saveFailed);
     },
     onCancel: () => {
@@ -499,6 +515,27 @@ export function HomeClient({
     frame.onNavigate(href);
   }
 
+  const [lostClosed, setLostClosed] = useState(false);
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner
+      message={lostAccess.message}
+      onDismiss={() => {
+        setLostClosed(true);
+      }}
+    />
+  ) : null;
+  const hasOpenBanner =
+    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
+  const combinedBanner =
+    lostBanner && inboxBanner ? (
+      <>
+        {lostBanner}
+        {inboxBanner}
+      </>
+    ) : (
+      (lostBanner ?? inboxBanner)
+    );
+
   return (
     <HomePageView
       frame={frame}
@@ -515,7 +552,8 @@ export function HomeClient({
       }}
       phone={phone}
       mode={mode}
-      inboxBanner={inboxBanner}
+      inboxBanner={combinedBanner}
+      hasBanner={hasOpenBanner}
       homeEmpty={homeEmpty}
       emptyCard={
         start && (
@@ -529,8 +567,7 @@ export function HomeClient({
             line={held.inboxEmpty}
             onSteps={setStepsOpen}
             secondary={
-              Boolean(inboxBanner) ||
-              (mode === "ready" && reads.queue.length > 0)
+              hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
             }
           />
         )

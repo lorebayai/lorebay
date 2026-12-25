@@ -1,8 +1,6 @@
 import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
-import {
-  tombstoneWords,
-  type FileRecords,
-} from "../views/spaces/files/file-view/file-record";
+import { type FileRecords } from "../views/spaces/files/file-view/file-record";
+import { tombstoneWords } from "./file-tombstone";
 import {
   sameCheckReview,
   type GoalCheck,
@@ -14,10 +12,14 @@ import {
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
-import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
+import {
+  defaultGoalFinding,
+  type GoalSetupDraft,
+} from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import { world } from "@lorebay/ui/story-data";
 import { formats } from "@lorebay/ui/format";
+import { englishTranslator } from "./translator";
 import { createContext, useRef, useState } from "react";
 import { checkFindingAccess, goalNow } from "./goal";
 import {
@@ -224,7 +226,7 @@ export function goalProofWords(check: GoalCheck) {
   if (check.proof) return check.proof.label;
   return check.state === "unchecked" &&
     check.finding !== "Not checked yet." &&
-    check.finding !== "a link or a note"
+    check.finding !== defaultGoalFinding
     ? check.finding
     : "";
 }
@@ -443,7 +445,11 @@ export function applyCheckFinding(
         ? {
             ...figure,
             readings,
-            lines: [...readings].reverse().map(datedReadingWords),
+            lines: [...readings]
+              .reverse()
+              .map((reading) =>
+                datedReadingWords(englishTranslator, formats("en"), reading),
+              ),
           }
         : figure,
     summary: verdict === "passed" ? "Passed" : "Failed",

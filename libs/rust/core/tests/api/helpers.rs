@@ -34,11 +34,12 @@ use lorebay_core::{
     get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
     prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store,
+    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
+use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
@@ -62,6 +63,23 @@ use super::agent_file_stores::support::{StoreFixture, blob_streams};
 mod sqlite_busy;
 
 pub use sqlite_busy::*;
+
+/// The test Host's catalog, registered on every test state.
+pub mod messages {
+    use lorebay_messages::{Catalog, File};
+
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "testing",
+        "test-held-join = Agent waits for host verification.\n\
+         test-approve = Approve\n\
+         test-decline = Decline\n\
+         test-allow-vendor = Allow vendor\n\
+         test-refuse-vendor = Refuse vendor\n\
+         test-choose-vendor = Choose vendor\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
 pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
@@ -1446,6 +1464,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             purge_functions(),
             comment_purge_functions(),
             pin_purge_functions(),
+            view_choice_purge_functions(),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::space_rows_purge_functions(),
         ]
@@ -1455,13 +1474,11 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
     .unwrap();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
-    let state = state(
-        database.clone(),
-        Gates {
-            personal_context_erasure: Some(personal_context_erasure.clone()),
-            ..Gates::default()
-        },
-    );
+    let gates = Gates {
+        personal_context_erasure: Some(personal_context_erasure.clone()),
+        ..Gates::default()
+    };
+    let state = state(database.clone(), gates);
     Fixture {
         runtime,
         database,
@@ -1510,6 +1527,12 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     }
     surfaces.extend(take(&mut gates.surfaces));
     LibrarySettings::builder()
+        .catalogs(Arc::new(Catalogs::new(&[
+            &lorebay_problem::MESSAGES,
+            &lorebay_http::MESSAGES,
+            &lorebay_core::MESSAGES,
+            &messages::MESSAGES,
+        ])))
         .released(
             lorebay_types::Released::builder()
                 .surfaces(surfaces)

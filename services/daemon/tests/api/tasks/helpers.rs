@@ -291,6 +291,7 @@ fn assert_task_flag_schema(document: &Value, summary: &Value) {
             "agent_silent",
             "blocked",
             "claim_lapsed",
+            "not_in_plan",
             "not_started",
             "quiet",
             "upstream_canceled"
@@ -506,7 +507,7 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         let schema = &schemas[name];
         let optional = match name {
             "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse" => 1,
-            "CheckpointResponse" => 2,
+            "CheckpointResponse" => 3,
             _ => 0,
         };
         assert_eq!(

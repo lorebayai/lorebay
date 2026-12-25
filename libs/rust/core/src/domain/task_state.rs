@@ -1,7 +1,8 @@
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
+use utoipa::ToSchema;
 
 use super::TASK_REASON_MAX_CHARACTERS;
 use super::task_access::{TaskAccessError, TaskStateHint, invalid_state_hint};
@@ -10,7 +11,7 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
 use crate::{Caller, messages};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskState {
     Canceled,
@@ -22,12 +23,17 @@ pub enum TaskState {
 }
 
 #[derive(Debug, Error)]
-#[error("Expected planned, working, waiting, done, failed or canceled.")]
+#[error("{}", self.message().english())]
 pub struct TaskStateError;
 
 impl TaskStateError {
     pub const FIELD: &str = "state";
     pub const FIELD_CODE: &str = "invalid";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-state")
+    }
 }
 
 impl TaskState {
@@ -63,7 +69,7 @@ impl TryFrom<&str> for TaskState {
     }
 }
 
-pub(super) fn change_state(
+pub(in crate::domain) fn change_state(
     task: &mut Model,
     next: TaskState,
     reason: Option<String>,

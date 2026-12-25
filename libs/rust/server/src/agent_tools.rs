@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, join_space_key, named_space_key};
+use lorebay_auth::{
+    AuthState, CreateSpaceOutcome, JoinSpaceInput, NamedAgentError, join_space_key, named_space_key,
+};
 use lorebay_core::{
     Caller, CreatedAgentSpace, NamespaceIdentity, NewSpace, SessionStart, SpaceVisibility,
     TenantKind,
@@ -205,15 +207,22 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
         .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
     let session = args.session_id.as_deref();
     let keyed = create_keyed(state, &caller, &args)?;
-    let suggests = (args.agent_name.is_some() || caller.agent.is_none())
-        && lorebay_auth::plugin_suggestion_due(state, &caller)
+    let suggestion_tool = if args.agent_name.is_some() || caller.agent.is_none() {
+        lorebay_auth::plugin_suggestion_due(state, &caller)
             .await
-            .map_err(|error| create_failure(state, error))?;
+            .map_err(|error| create_failure(state, error))?
+    } else {
+        None
+    };
     let created = match args.agent_name.as_deref() {
         Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
         None => create_default_space(state, caller, session, input, keyed).await,
     };
-    let (space, session_start, notice) = created.map_err(|error| create_failure(state, error))?;
+    let (space, session_start, notice) =
+        match created.map_err(|error| create_failure(state, error))? {
+            SpaceOutcome::Created(created) => *created,
+            SpaceOutcome::Waiting(waiting) => return Ok(serde_json::to_value(waiting)?),
+        };
     let namespace = &session_start.namespace.identity;
     let mut answer = json!({
         "outcome": "done",
@@ -226,15 +235,20 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     if let Some(notice) = notice {
         answer["notice"] = json!(notice);
     }
-    if suggests && space.first_agent {
+    if let Some(tool) = suggestion_tool
+        && space.first_agent
+    {
         let source_ref = &state.library.settings().source_ref;
-        let suggestion = lorebay_core::plugin_suggestion(source_ref, &space.space.name);
+        let suggestion = lorebay_core::plugin_suggestion(tool, source_ref, &space.space.name);
         answer["plugin_suggestion"] = json!(suggestion);
     }
     Ok(answer)
 }
 
-type SpaceOutcome = Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError>;
+enum SpaceOutcome {
+    Created(Box<(CreatedAgentSpace, SessionStart, Option<String>)>),
+    Waiting(Box<lorebay_auth::NamedJoin>),
+}
 
 fn create_keyed(
     state: &AuthState,
@@ -269,17 +283,14 @@ async fn create_default_space(
     session: Option<&str>,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> SpaceOutcome {
+) -> Result<SpaceOutcome, NamedAgentError> {
     let caller = Caller {
         agent_session_key: session.map(str::to_owned),
         ..caller
     };
-    let (space, fresh_caller, notice) =
+    let outcome =
         lorebay_auth::create_space_without_agent_name(state, &caller, input, keyed).await?;
-    let delivery = (session, true);
-    let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
-    Ok((space, session_start, notice))
+    finish_space_outcome(state, outcome, (session, true)).await
 }
 
 async fn create_named_space(
@@ -288,17 +299,37 @@ async fn create_named_space(
     (agent_name, session): (&str, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError> {
+) -> Result<SpaceOutcome, NamedAgentError> {
     let caller = Caller {
         agent_session_key: session.map(str::to_owned),
         ..caller
     };
-    let (space, fresh_caller, notice) =
+    let outcome =
         lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
-    let delivery = (session, true);
-    let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
-    Ok((space, session_start, notice))
+    finish_space_outcome(state, outcome, (session, true)).await
+}
+
+async fn finish_space_outcome(
+    state: &AuthState,
+    outcome: CreateSpaceOutcome,
+    delivery: (Option<&str>, bool),
+) -> Result<SpaceOutcome, NamedAgentError> {
+    match outcome {
+        CreateSpaceOutcome::Created {
+            space,
+            caller,
+            notice,
+        } => {
+            let session_start =
+                created_session_start(state, &caller, &space.space.id, delivery).await?;
+            Ok(SpaceOutcome::Created(Box::new((
+                *space,
+                session_start,
+                notice,
+            ))))
+        }
+        CreateSpaceOutcome::Waiting(waiting) => Ok(SpaceOutcome::Waiting(waiting)),
+    }
 }
 
 /// A create's session start, which asks for a first goal as a join's does, replayed or not.
@@ -358,8 +389,12 @@ fn create_tool(state: AuthState) -> McpTool {
     McpTool::builder()
         .origin(lorebay_mcp::ToolOrigin::ServerBuiltIn)
         .name("create_space")
-        .description("Create a new space for your person and start working in it. Setting up Lorebay is not work: record no task about it. Use this when they ask for a space, project area or workspace, such as \"make me a space for the spring campaign\". No join code is needed, even if you are in no space yet. Take name from their words; ask only if they gave none. Leave out slug even if the name has no English letters or digits: Lorebay picks an address. Leave out agent_name unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here (then pass your agent_id or existing agent_name). In an organization, ask whether the space is open (anyone there can find it) or private, unless they said. The space is made in the organization this connection belongs to; if you have several Lorebay connections and it isn't clear which one they mean, ask first. If no answer comes, send the same call again: you get the space you made, never a second one. If the address is taken, offer your person the suggested one. Then tell your person, in their language, what the message in the answer says, with its link. Keep the space's ID for later calls.")
-        .input_schema(create_schema())
+        .description(create_description(TenantKind::Org))
+        .input_schema(create_schema(TenantKind::Org))
+        .personal_listing(Some((
+            create_description(TenantKind::Personal),
+            create_schema(TenantKind::Personal),
+        )))
         .handler(Arc::new(move |caller: Caller, value: Value| {
             let state = state.clone();
             async move { create_call(&state, caller, value).await }.boxed()
@@ -367,8 +402,19 @@ fn create_tool(state: AuthState) -> McpTool {
         .build()
 }
 
-fn create_schema() -> Map<String, Value> {
-    json!({
+fn create_description(kind: TenantKind) -> String {
+    let visibility = if kind == TenantKind::Personal {
+        ""
+    } else {
+        " In an organization, ask whether the space is open (anyone there can find it) or private, unless they said."
+    };
+    format!(
+        "Create a new space for your person and start working in it. Setting up Lorebay is not work: record no task about it. Use this when they ask for a space, project area or workspace, such as \"make me a space for the spring campaign\". No join code is needed, even if you are in no space yet. Take name from their words; ask only if they gave none. Leave out slug even if the name has no English letters or digits: Lorebay picks an address. Leave out agent_name unless this tool has no agent here yet and you want a specific name, or this tool already has several agents here (then pass your agent_id or existing agent_name).{visibility} The space is made in the organization this connection belongs to; if you have several Lorebay connections and it isn't clear which one they mean, ask first. If no answer comes, send the same call again: you get the space you made, never a second one. If the address is taken, offer your person the suggested one. Then tell your person, in their language, what the message in the answer says, with its link. Keep the space's ID for later calls."
+    )
+}
+
+fn create_schema(kind: TenantKind) -> Map<String, Value> {
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "name": {"type": "string", "description": "The space's name, such as Spring campaign, in your person's own words and script."},
@@ -383,5 +429,11 @@ fn create_schema() -> Map<String, Value> {
     })
     .as_object()
     .cloned()
-    .unwrap_or_default()
+    .unwrap_or_default();
+    if kind == TenantKind::Personal
+        && let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        properties.remove("visibility");
+    }
+    schema
 }

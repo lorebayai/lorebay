@@ -1,10 +1,10 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
 import { Tag } from "@lorebay/ui/tag";
-import { formats, useFormats } from "@lorebay/ui/format";
+import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
@@ -42,6 +42,7 @@ import {
   countFilesSummary,
   duplicateStoredFileNames,
   fileBasename,
+  fileKindLabel,
   filesSearchParams,
   resultState,
   spaceActor,
@@ -49,7 +50,6 @@ import {
   spaceFileHref,
   spaceFileTargetPath,
   spaceFilesHref,
-  spaceFileKindLabel,
   spaceFileRoleLabel,
   type FilesAnswer,
   type FilesQuery,
@@ -62,8 +62,6 @@ import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 
 const noop = () => {};
-const allPresets = [["all", "All"]] as const;
-const allOrders = [{ value: "newest", label: "Newest" }] as const;
 const layout: SpaceLayout = {
   items: [{ id: "latest", kind: "latest", size: "L" }],
 };
@@ -152,20 +150,21 @@ function filterGroupsBySearch(
   groups: readonly FileGroup[],
   search: string,
 ): readonly FileGroup[] {
-  const needle = search.trim().toLowerCase();
-  if (!needle) return groups;
+  if (!search.trim()) return groups;
   return groups.flatMap((group) => {
     const taskMatches =
-      group.task.title.toLowerCase().includes(needle) ||
-      group.task.key.toLowerCase().includes(needle);
+      matchesFoldedText(group.task.title, search) ||
+      matchesFoldedText(group.task.key, search);
     const matchingFiles = taskMatches
       ? group.files
       : group.files.filter(
           (file) =>
-            file.title.toLowerCase().includes(needle) ||
-            file.name.toLowerCase().includes(needle) ||
-            (file.summary?.toLowerCase().includes(needle) ?? false) ||
-            (file.link?.address.toLowerCase().includes(needle) ?? false),
+            matchesFoldedText(file.title, search) ||
+            matchesFoldedText(file.name, search) ||
+            (file.summary !== undefined &&
+              matchesFoldedText(file.summary, search)) ||
+            (file.link !== undefined &&
+              matchesFoldedText(file.link.address, search)),
         );
     return matchingFiles.length > 0
       ? [{ task: group.task, files: matchingFiles }]
@@ -199,6 +198,7 @@ export function FilesClient({
   readAt: number;
   timeZone: string;
 }) {
+  const t = useTranslations();
   const locale = useLocale();
   const format = useFormats();
   const router = useRouter();
@@ -322,7 +322,7 @@ export function FilesClient({
       Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
     );
     const actor = spaceActor(result.agent.name);
-    const kindLabel = spaceFileKindLabel(chosen.kind);
+    const kindLabel = fileKindLabel(t, chosen.kind);
     const facts = chosen.size !== undefined ? format.size(chosen.size) : "";
     const isImage =
       chosen.kind === "image" || fileNameKind(chosen.title) === "image";
@@ -377,7 +377,10 @@ export function FilesClient({
     !query.name;
   const prompt =
     canActInSpace(space) && spaceHref
-      ? `Add a file to a task in ${space.name}: ${spaceHref}`
+      ? t("web.files.filesClient.addFilePrompt", {
+          name: space.name,
+          href: spaceHref,
+        })
       : undefined;
   const today = formats(locale, timeZone).isoDay(current.now);
 
@@ -409,13 +412,20 @@ export function FilesClient({
 
   const fields: FilterField[] = [
     ...(taskOptions.length
-      ? [{ id: "task", label: "Task", single: true, options: taskOptions }]
+      ? [
+          {
+            id: "task",
+            label: t("web.files.filesClient.filterTask"),
+            single: true,
+            options: taskOptions,
+          },
+        ]
       : []),
     ...(query.name
       ? [
           {
             id: "name",
-            label: "File",
+            label: t("web.files.filesClient.filterFile"),
             single: true,
             options: [{ value: query.name, label: fileBasename(query.name) }],
           },
@@ -429,44 +439,51 @@ export function FilesClient({
   };
 
   const count =
-    current.nextCursor === null ? countFilesSummary(current.groups) : "";
+    current.nextCursor === null ? countFilesSummary(t, current.groups) : "";
   const filteredGroups = filterGroupsBySearch(current.groups, search);
   const searchingIncomplete =
     current.nextCursor !== null && Boolean(search.trim());
   const searchPagingError =
     current.paging === "failed" || current.paging === "offline";
-  const rawFilteredSummary = countFilesSummary(filteredGroups);
+  const rawFilteredSummary = countFilesSummary(t, filteredGroups);
   const filteredCount =
     current.nextCursor === null
-      ? rawFilteredSummary || "0 files"
+      ? rawFilteredSummary || t("web.files.filesClient.zeroFiles")
       : searchingIncomplete
         ? rawFilteredSummary
-          ? `${rawFilteredSummary} (${searchPagingError ? "in loaded files" : "searching more…"})`
+          ? searchPagingError
+            ? t("web.files.filesClient.countInLoaded", {
+                summary: rawFilteredSummary,
+              })
+            : t("web.files.filesClient.countSearching", {
+                summary: rawFilteredSummary,
+              })
           : searchPagingError
-            ? "No match in loaded files"
-            : "Searching remaining files…"
+            ? t("web.files.filesClient.noMatchInLoaded")
+            : t("web.files.filesClient.searchingRemaining")
         : "";
   const noMatchMessage = searchingIncomplete
     ? searchPagingError
-      ? "No match in loaded files"
-      : "Searching remaining files…"
+      ? t("web.files.filesClient.noMatchInLoaded")
+      : t("web.files.filesClient.searchingRemaining")
     : undefined;
   const [onlyGroup] = filteredGroups;
   const singleGroupSummary =
     filteredGroups.length === 1 && onlyGroup
-      ? countFileItems(onlyGroup.files) || "0 files"
+      ? countFileItems(t, onlyGroup.files) ||
+        t("web.files.filesClient.zeroFiles")
       : "";
   const headerResultCount =
     singleGroupSummary === filteredCount ? "" : filteredCount;
 
   const moreLabel =
     current.paging === "offline"
-      ? "You’re offline. Try again"
+      ? t("web.files.filesClient.moreOffline")
       : current.paging === "failed"
-        ? "Couldn’t load more files. Try again"
+        ? t("web.files.filesClient.moreFailed")
         : current.paging === "loading"
-          ? "Loading…"
-          : "Show more files";
+          ? t("web.files.filesClient.moreLoading")
+          : t("web.files.filesClient.showMore");
 
   const library = query.all
     ? {
@@ -475,7 +492,7 @@ export function FilesClient({
         webBase,
         phone,
         heading: true,
-        back: { label: "Files", href: filesHref },
+        back: { label: t("web.files.filesClient.backFiles"), href: filesHref },
         onNavigate: (href: string) => {
           router.push(href, { scroll: false });
         },
@@ -487,10 +504,15 @@ export function FilesClient({
           replaceQuery({ task: next.task?.[0], name: next.name?.[0] });
         },
         fields,
-        presets: allPresets,
+        presets: [["all", t("web.files.filesClient.presetAll")] as const],
         preset: "all",
         onPreset: noop,
-        orders: allOrders,
+        orders: [
+          {
+            value: "newest",
+            label: t("web.files.filesClient.orderNewest"),
+          },
+        ] as const,
         order: "newest",
         onOrder: noop,
         resultCount: headerResultCount,
@@ -512,7 +534,8 @@ export function FilesClient({
           return {
             id: task.task_id,
             title: `${task.key} · ${task.title}`,
-            summary: countFileItems(files) || "0 files",
+            summary:
+              countFileItems(t, files) || t("web.files.filesClient.zeroFiles"),
             rows: visible.map((file) => {
               const targetPath = spaceFileTargetPath(file, duplicateNames);
               const href = spaceFileHref(
@@ -524,9 +547,9 @@ export function FilesClient({
               const coverKind = file.link
                 ? ("link" as const)
                 : fileNameKind(file.title);
-              const work = workState(file.state);
+              const work = workState(t, file.state, true);
               const detail = [
-                work && `W${work.slice(1)}`,
+                work,
                 ...(file.link
                   ? [linkHost(file.link.address)]
                   : [
@@ -547,7 +570,11 @@ export function FilesClient({
                     detail
                   ) : (
                     <span>
-                      <Tag truncate={false}>{`v${String(file.version)}`}</Tag>{" "}
+                      <Tag truncate={false}>
+                        {t("web.files.filesClient.versionTag", {
+                          version: file.version,
+                        })}
+                      </Tag>{" "}
                       {detail}
                     </span>
                   ),
@@ -565,10 +592,10 @@ export function FilesClient({
                       : undefined,
                 },
                 mark: file.link
-                  ? spaceFileRoleLabel(file, "Link")
+                  ? spaceFileRoleLabel(t, file, t("web.files.filesClient.link"))
                   : unscanned
-                    ? "Not scanned for secrets"
-                    : spaceFileRoleLabel(file),
+                    ? t("web.files.filesClient.notScanned")
+                    : spaceFileRoleLabel(t, file),
                 warning: unscanned,
                 phone,
                 onOpen: href
@@ -581,7 +608,10 @@ export function FilesClient({
             more:
               !shownAll && files.length > 5
                 ? {
-                    label: `Show all ${String(files.length)} in ${task.key}`,
+                    label: t("web.files.filesClient.showAllInTask", {
+                      count: format.number(files.length),
+                      key: task.key,
+                    }),
                     show: () => {
                       setExpanded((prev) => ({
                         ...prev,

@@ -143,7 +143,7 @@ const summaries = {
     .filter(({ sponsor }) => sponsor === world.me.name)
     .map(({ name }) => name)
     .join(" and "),
-  notifications: "Waiting on you · digest 8:00 AM",
+  notifications: "Waiting on you · summary email 8:00 AM",
 };
 
 const recentGoalRoute = {
@@ -572,7 +572,7 @@ function ShellSpecimen({
               {currentSpace.people} people · {currentSpace.agents} agents
             </Header>
           ) : (
-            <Header title="Good morning, Elena" edit>
+            <Header title="Hello, Elena" edit>
               <b>
                 {count
                   ? `${String(count)} wait${count === 1 ? "s" : ""} on you.`

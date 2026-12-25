@@ -46,11 +46,13 @@ pub(crate) enum ToolName {
     GetFile,
     GetGoal,
     GetKnowledge,
+    GetLink,
     GetPersonRequest,
     GetPersonalContext,
     GetSpace,
     GetTask,
     GetTaskHistory,
+    GetTaskOutline,
     JoinGoal,
     LinkFile,
     ListArrivals,
@@ -72,6 +74,7 @@ pub(crate) enum ToolName {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    RevisePlan,
     SetPersonalContext,
     StartTask,
     UploadAgentFile,
@@ -106,11 +109,13 @@ impl ToolName {
             Self::GetFile => "get_file",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
+            Self::GetLink => "get_link",
             Self::GetPersonRequest => "get_request",
             Self::GetPersonalContext => "get_personal_context",
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
+            Self::GetTaskOutline => "get_task_outline",
             Self::JoinGoal => "join_goal",
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
@@ -129,6 +134,7 @@ impl ToolName {
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
+            Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
             Self::UploadAgentFile => "upload_file",
@@ -175,7 +181,8 @@ pub(crate) fn tool_target(
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
         | ToolName::PursueGoal
-        | ToolName::ReleaseGoal => {
+        | ToolName::ReleaseGoal
+        | ToolName::RevisePlan => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -209,6 +216,7 @@ pub(crate) fn tool_target(
         | ToolName::FinishTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
+        | ToolName::GetTaskOutline
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -230,9 +238,10 @@ pub(crate) fn tool_target(
         | ToolName::WithdrawRequest => {
             arg("request_id").map(|id| OwnedCallTarget::Object(TargetKind::Request, id))
         }
-        ToolName::ListPeople | ToolName::ListSpaces | ToolName::ListArrivals => {
-            Some(OwnedCallTarget::None)
-        }
+        ToolName::ListPeople
+        | ToolName::ListSpaces
+        | ToolName::ListArrivals
+        | ToolName::GetLink => Some(OwnedCallTarget::None),
     }
 }
 
@@ -332,7 +341,7 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
 }
 
 pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    vec![
+    let mut tools = vec![
         list_spaces(),
         get_space(),
         list_members(),
@@ -347,6 +356,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_tasks(settings.core.tasks.done_shown_for),
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
+        get_task_outline(),
         add_checkpoint(),
         claim_task(),
         verify_task(),
@@ -360,15 +370,9 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
-        goals::get_goal(),
-        goals::list_goals(),
-        goals::pursue_goal(),
-        goals::join_goal(),
-        goals::release_goal(),
-        goals::add_finding(),
-        goals::add_round(),
-        goals::confirm_goal(),
-        goals::not_yet_goal(),
+    ];
+    tools.extend(goals::tools(&settings.core.tasks));
+    tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),
@@ -385,7 +389,19 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::set_personal_context(),
         knowledge::propose_personal_context(),
         list_arrivals(),
-    ]
+        get_link(),
+    ]);
+    tools
+}
+
+fn get_link() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetLink,
+        "Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. Takes link (a short link or a web address of this server naming a space, goal, task, request, file or Knowledge entry). An unknown link, one for another organization, one you may not read, or a hand-off link answers not_found.generic.",
+        json!({"link":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"A Lorebay short link or web address on this server."}}),
+        &["link"],
+        true,
+    )
 }
 
 fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
@@ -424,7 +440,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, planned task results, tasks left out of a goal's plan, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -446,6 +462,22 @@ fn get_task_history() -> (ToolName, Tool) {
         ToolName::GetTaskHistory,
         "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent, at, and result (the snapshot kept with that checkpoint when one was sent, with added and notes_since). count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
         paged(json!({"task_id":{"type":"string"}})),
+        &["task_id"],
+        true,
+    )
+}
+
+fn get_task_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTaskOutline,
+        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers \"Read the outline again.\" after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.",
+        json!({
+            "task_id": {"type":"string"},
+            "chapter": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "part": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "revision": {"type":"string"},
+            "order": {"type":"string", "enum":["oldest", "newest"]}
+        }),
         &["task_id"],
         true,
     )
@@ -907,7 +939,7 @@ fn list_tasks(done_shown_for: Duration) -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
         format!(
-            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
+            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
         ),
         task_list_properties(),
         &[],

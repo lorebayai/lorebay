@@ -7,7 +7,7 @@ import { Button } from "../../primitives/button";
 import { DialogClose } from "../../primitives/dialog";
 import { IconButton } from "../../primitives/icon-button";
 import { Textarea } from "../../primitives/textarea";
-import { FullScreenViewPreview } from "../../patterns/full-screen-view/full-screen-view-preview";
+import { FullScreenViewPreview } from "../../patterns/full-screen-view/full-screen-view-story";
 import { HarnessLogo } from "../agents/harness-logo";
 import { AgentMark } from "../shared/agent-mark";
 import { world } from "../story-data/world";
@@ -19,7 +19,7 @@ const meta = {
   component: FullScreenViewPreview,
   title: "Product/Compositions/FullScreenView",
   args: {
-    harness: <HarnessLogo harness={scout.harness} />,
+    harness: <HarnessLogo harness={scout.harness} namedBy={scout.name} />,
     mark: <AgentMark name={scout.name} tone="tint-2" />,
   },
 } satisfies Meta<typeof FullScreenViewPreview>;

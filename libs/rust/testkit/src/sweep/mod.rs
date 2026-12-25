@@ -168,14 +168,17 @@ pub async fn foreign_calls_from(
 
     let response = server
         .client
-        .post(format!("{}/{}", server.mcp, target.namespace.slug))
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, target.namespace.slug, target.namespace.id
+        ))
         .bearer_auth(&agent.bearer)
         .header("accept", "application/json, text/event-stream")
         .json(&serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/list", "params":{}}))
         .send()
         .await?;
     routes::problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
-    record(ledger, Method::POST.as_str(), "/mcp/{namespace}");
+    record(ledger, Method::POST.as_str(), "/mcp/{namespace}/{id}");
     Ok(())
 }
 
@@ -242,6 +245,7 @@ macro_rules! isolation_sweep {
             NotYetGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet"),
             AddFinding => $crate::IsolationWriteDriver::Tool("add_finding"),
             AddRound => $crate::IsolationWriteDriver::Tool("add_round"),
+            RevisePlan => $crate::IsolationWriteDriver::Tool("revise_plan"),
             JoinGoal => $crate::IsolationWriteDriver::Tool("join_goal"),
             PursueGoal => $crate::IsolationWriteDriver::Tool("pursue_goal"),
             ReleaseGoal => $crate::IsolationWriteDriver::Tool("release_goal"),
@@ -328,10 +332,15 @@ macro_rules! isolation_sweep {
                 "POST",
                 "/v1/namespaces/{namespace}/spaces/{space}/join-as-owner",
             ),
+            LeaveSpace => $crate::IsolationWriteDriver::Http(
+                "POST",
+                "/v1/namespaces/{namespace}/spaces/{space}/leave",
+            ),
             LinkFile => $crate::IsolationWriteDriver::Tool("link_file"),
             MarkInboxRead => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/inbox/mark-read"),
             AddHomeOpen => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/home/opens"),
             ChangeHomeLayout => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/layout"),
+            ChangeViewChoice => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/views/{view}"),
             ChangeHomePins => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/pins"),
             ChangeHomeTemplate => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/template"),
             CreateHomeLayout => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/home/layout"),

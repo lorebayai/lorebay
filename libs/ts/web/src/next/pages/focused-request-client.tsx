@@ -2,7 +2,13 @@
 
 import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useTransition,
+} from "react";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -20,6 +26,7 @@ import {
 } from "../../views/spaces/requests/focused-request/focused-request-view";
 import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import type { DecisionReview } from "../../api/decision-review";
+import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
   clientHold,
@@ -41,8 +48,11 @@ function normalizeAlreadyDecidedText(detail: string): string {
   return detail
     .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
     .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
-    .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
-    .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");
+    .replace(
+      / CLI, ([^:]+?) at (\d{1,2}:\d{2} [AP]M):/u,
+      " via CLI ($1) at $2:",
+    )
+    .replace(/ CLI at (\d{1,2}:\d{2} [AP]M):/u, " via CLI at $1:");
 }
 
 type FailedWrite = {
@@ -184,6 +194,15 @@ export function FocusedRequestClient({
     setOptimisticOutcome(undefined);
   }
 
+  const holdMove = useContext(HoldMove);
+  const keepingWork =
+    (model?.status === "pending" && hold !== undefined) ||
+    failedWrite !== undefined;
+  useEffect(
+    () => (keepingWork ? holdMove() : undefined),
+    [keepingWork, holdMove],
+  );
+
   useEffect(() => {
     if (!hold) return;
     const timer = setTimeout(() => {
@@ -297,14 +316,16 @@ export function FocusedRequestClient({
           });
           router.refresh();
           return;
-        case "decline":
+        case "decline": {
+          const verb = intent.dismiss ? "Dismissed" : "Declined";
           setOptimisticOutcome({
-            verb: "Declined",
+            verb,
             answer: currentModel.request.question,
-            message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+            message: intent.reason ? `${verb} · ${intent.reason}` : undefined,
           });
           router.refresh();
           return;
+        }
         case "approve_knowledge":
         case "decline_knowledge": {
           const value = result.value;

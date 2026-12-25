@@ -5,6 +5,7 @@ mod confirming;
 mod departure;
 mod findings;
 mod health;
+mod plans;
 mod pursuit;
 mod rounds;
 mod tasks;
@@ -182,7 +183,7 @@ fn assert_record(value: &Value) {
         value["no_agent"]["line"],
         "No agent is working on this yet."
     );
-    assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in Team:");
+    assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in team:");
     assert_eq!(value["no_agent"]["needs_connect"], false);
 }
 

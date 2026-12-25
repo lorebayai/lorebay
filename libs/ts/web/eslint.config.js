@@ -12,27 +12,25 @@ const unconverted = [
   //
   "src/next/pages/task*",
   //
-  "src/views/spaces/goals/**",
+  "src/views/spaces/goals/{goal-page,goals-list}/**",
   //
-  "src/views/spaces/outlines/**",
+  "src/views/spaces/outlines/goal-live-view/**",
   //
-  "src/views/spaces/knowledge/**",
+  "src/views/spaces/knowledge/{health,personal-context,review}/**",
   //
   "src/views/spaces/requests/**",
   //
-  "src/next/pages/{focused-request,knowledge}*",
+  "src/next/pages/focused-request*",
   //
   "src/server/knowledge-review.ts",
   //
-  "src/views/spaces/files/**",
   //
   "src/views/spaces/spaces/**",
   //
-  "src/next/pages/{file,namespace,space}*",
+  "src/next/pages/{namespace,space}*",
   //
-  "src/next/layouts/space*",
   //
-  "src/views/account/**",
+  "src/views/account/accounts/{sign-in,sign-up,setup-link}/**",
   //
   "src/next/pages/{auth-confirm,cli-code,consent,settings}*",
   //
@@ -46,13 +44,9 @@ const unconverted = [
   //
   "src/next/pages/{agent,audit,members,my-agents}*",
   //
-  "src/views/catch-up/**",
-  //
-  "src/views/home/**",
-  //
   "src/shell/**",
   //
-  "src/next/pages/{connect-ai,feed,home,inbox,overview,use-setup-card}*",
+  "src/next/pages/{connect-ai,overview,use-setup-card}*",
   //
   "src/next/layouts/agent-panel.tsx",
   //

@@ -6,17 +6,18 @@ use chrono::{DateTime, Utc};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
     LockBehavior, LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     FromQueryResult, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
-    Select,
+    Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::knowledge::folded_condition;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
@@ -27,6 +28,7 @@ use super::{
     TaskKnowledgeRepository,
 };
 use crate::domain::id::decode_task_id;
+use crate::domain::key::{KeyKind, parse_key};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{
     GroupPosition, GroupQuery, LapseCursor, TaskGroup, TaskReviewState, TaskState,
@@ -40,6 +42,7 @@ use crate::entity::{
     space_task_result_open_note as task_result_open_note,
     space_task_verified_item as task_verified_item,
 };
+use crate::search_text::folded_text;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -382,7 +385,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         agents: &[Uuid],
         spaces: &[Uuid],
-    ) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
@@ -407,10 +410,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .and_where(Expr::col(Alias::new("position")).eq(1))
             .to_owned();
         self.query()
-            .select_only()
-            .columns([Column::AgentId, Column::EndedAt])
             .filter(Column::Id.in_subquery(latest))
-            .into_tuple()
             .all(self.connection)
             .await
     }
@@ -837,17 +837,18 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         filter: &TaskListFilter<'_>,
         done_after: i64,
     ) -> Result<Vec<(String, i64)>, DbErr> {
+        let mut old_done = Condition::all()
+            .add(Column::State.eq(TaskGroup::Done.state().as_str()))
+            .add(Column::StateChangedAt.lt(stored_time(done_after)?))
+            .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
+            .add(Expr::expr(returned_result()).not());
+        if let Some(number) = filter.keyword.and_then(task_key_number) {
+            old_done = old_done.add(Column::Number.ne(number));
+        }
         self.query()
             .filter(Column::SpaceId.eq(space_id))
             .filter(filter.condition(self.connection.get_database_backend()))
-            .filter(
-                Condition::all()
-                    .add(Column::State.eq(TaskGroup::Done.state().as_str()))
-                    .add(Column::StateChangedAt.lt(stored_time(done_after)?))
-                    .add(Expr::expr(unreviewed_result().and(open_result_request())).not())
-                    .add(Expr::expr(returned_result()).not())
-                    .not(),
-            )
+            .filter(old_done.not())
             .select_only()
             .column_as(group_expression(), "task_group")
             .column_as(Expr::col(Asterisk).count(), "total")
@@ -858,6 +859,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
+        let exact_key = group.filter.keyword.and_then(task_key_number);
         let query = self
             .query()
             .filter(Column::SpaceId.eq(group.space_id))
@@ -868,22 +870,29 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .condition(self.connection.get_database_backend()),
             )
             .limit(group.limit);
+        let (query, after) = apply_exact_key(query, exact_key, group.after);
         if matches!(
             group.group,
             TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned
         ) {
+            let group = GroupQuery { after, ..group };
             return self.list_special_group(query, group).await;
         }
         let query = match group.group {
-            TaskGroup::Planned => planned_order(query, group.after),
-            TaskGroup::Working => newest_first(query, Column::LastActivityAt, group.after)?,
+            TaskGroup::Planned => planned_order(query, after),
+            TaskGroup::Working => newest_first(query, Column::LastActivityAt, after)?,
             _ => {
                 let query = if group.group == TaskGroup::Done {
-                    query.filter(Column::StateChangedAt.gte(stored_time(group.done_after)?))
+                    let recent = Column::StateChangedAt.gte(stored_time(group.done_after)?);
+                    let condition = match exact_key {
+                        Some(number) => Condition::any().add(recent).add(Column::Number.eq(number)),
+                        None => Condition::all().add(recent),
+                    };
+                    query.filter(condition)
                 } else {
                     query
                 };
-                newest_first(query, Column::StateChangedAt, group.after)?
+                newest_first(query, Column::StateChangedAt, after)?
             }
         };
         Ok(query
@@ -991,6 +1000,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(row)
     }
 
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<Vec<Model>, DbErr> {
+        let rows = Entity::insert_many(models)
+            .exec_with_returning(self.connection)
+            .await?;
+        SearchNameRepository(self.connection)
+            .insert_many(&rows)
+            .await?;
+        Ok(rows)
+    }
+
     pub async fn end_departed_tasks(
         &self,
         reasons: &BTreeMap<&str, Vec<Uuid>>,
@@ -1026,7 +1045,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        if (model.title.is_set() || model.result_headline.is_set())
+            && let Some(title) = model.title.try_as_ref()
+        {
+            let headline = model
+                .result_headline
+                .try_as_ref()
+                .and_then(Option::as_deref);
+            model.text_folded = Set(folded_text([Some(title.as_str()), headline]));
+        }
         let row = model.update(self.connection).await?;
         SearchNameRepository(self.connection).rename(&row).await?;
         Ok(row)
@@ -1051,6 +1079,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .tenant_id(tenant_id)
             .build()
             .delete_for_task(id)
+            .await?;
+        super::GoalPlanRepository::builder()
+            .connection(self.connection)
+            .build()
+            .delete_task_references(id)
             .await?;
         let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))
@@ -1469,32 +1502,69 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
     select.filter(listed)
 }
 
+fn apply_exact_key(
+    mut query: Select<Entity>,
+    exact_key: Option<i64>,
+    after: Option<&GroupPosition>,
+) -> (Select<Entity>, Option<&GroupPosition>) {
+    let Some(number) = exact_key else {
+        return (query, after);
+    };
+    if after.is_some() {
+        query = query.filter(Column::Number.ne(number));
+    } else {
+        let exact_first: Expr = CaseStatement::new()
+            .case(Column::Number.eq(number), 0)
+            .finally(1)
+            .into();
+        query = query.order_by_asc(exact_first);
+    }
+    (query, after.filter(|position| position.number != number))
+}
+
+fn task_key_number(keyword: &str) -> Option<i64> {
+    parse_key(KeyKind::Task, &keyword.trim().to_ascii_uppercase())
+}
+
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    super::knowledge::keyword_condition(
-        backend,
-        keyword,
-        [
-            (Entity, Column::Title).into_column_ref(),
-            (Entity, Column::ResultHeadline).into_column_ref(),
-        ],
-    )
-    .add(result_keyword_exists(backend, keyword))
+    let mut condition = Condition::any()
+        .add(folded_condition(
+            backend,
+            keyword,
+            [(Entity, Column::TextFolded).into_column_ref()],
+        ))
+        .add(result_keyword_exists(backend, keyword));
+    if let Some(number) = task_key_number(keyword) {
+        condition = condition.add(Column::Number.eq(number));
+    }
+    condition
 }
 
 fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
     let result_matches = Condition::any()
-        .add(super::knowledge::keyword_condition(
+        .add(folded_condition(
             backend,
             keyword,
-            [
-                (task_result::Entity, task_result::Column::Headline).into_column_ref(),
-                (task_result::Entity, task_result::Column::Next).into_column_ref(),
-                (task_result::Entity, task_result::Column::ConfidenceReason).into_column_ref(),
-            ],
+            [(task_result::Entity, task_result::Column::TextFolded).into_column_ref()],
         ))
-        .add(decision_keyword_exists(backend, keyword))
-        .add(verified_keyword_exists(backend, keyword))
-        .add(open_note_keyword_exists(backend, keyword));
+        .add(result_child_exists::<task_result_decision::Entity>(
+            backend,
+            keyword,
+            task_result_decision::Column::TaskResultId,
+            task_result_decision::Column::TextFolded,
+        ))
+        .add(result_child_exists::<task_verified_item::Entity>(
+            backend,
+            keyword,
+            task_verified_item::Column::TaskResultId,
+            task_verified_item::Column::TextFolded,
+        ))
+        .add(result_child_exists::<task_result_open_note::Entity>(
+            backend,
+            keyword,
+            task_result_open_note::Column::TaskResultId,
+            task_result_open_note::Column::TextFolded,
+        ));
     Expr::exists(
         Query::select()
             .expr(Expr::val(1))
@@ -1511,77 +1581,11 @@ fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
     )
 }
 
-fn decision_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_result_decision::Entity>(
-        backend,
-        keyword,
-        task_result_decision::Column::TaskResultId,
-        [
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::Choice,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::Reason,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::AlternativesRuledOut,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::DeadEnds,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
-fn verified_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_verified_item::Entity>(
-        backend,
-        keyword,
-        task_verified_item::Column::TaskResultId,
-        [
-            (task_verified_item::Entity, task_verified_item::Column::What).into_column_ref(),
-            (
-                task_verified_item::Entity,
-                task_verified_item::Column::Evidence,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
-fn open_note_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_result_open_note::Entity>(
-        backend,
-        keyword,
-        task_result_open_note::Column::TaskResultId,
-        [
-            (
-                task_result_open_note::Entity,
-                task_result_open_note::Column::Text,
-            )
-                .into_column_ref(),
-            (
-                task_result_open_note::Entity,
-                task_result_open_note::Column::IfHappens,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
 fn result_child_exists<E>(
     backend: DbBackend,
     keyword: &str,
     result_col: E::Column,
-    columns: impl IntoIterator<Item = ColumnRef>,
+    text_col: E::Column,
 ) -> SimpleExpr
 where
     E: EntityTrait,
@@ -1595,8 +1599,10 @@ where
                 Expr::col((E::default(), result_col))
                     .equals((task_result::Entity, task_result::Column::Id)),
             )
-            .cond_where(super::knowledge::keyword_condition(
-                backend, keyword, columns,
+            .cond_where(folded_condition(
+                backend,
+                keyword,
+                [(E::default(), text_col).into_column_ref()],
             ))
             .to_owned(),
     )
@@ -1677,12 +1683,12 @@ mod tests {
             keyword: Some("needle"),
             goal: None,
         };
-        for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
+        for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
             let statement = Entity::find()
                 .filter(filter.condition(backend))
                 .build(backend);
             let bind_count = statement.values.as_ref().map_or(0, |values| values.0.len());
-            assert_eq!(bind_count, expected_binds, "{backend:?}: {}", statement.sql);
+            assert_eq!(bind_count, 9, "{backend:?}: {}", statement.sql);
             let sql = statement.sql.to_ascii_lowercase();
             assert!(sql.contains("exists("), "{sql}");
             assert!(sql.contains("space_task_result"), "{sql}");

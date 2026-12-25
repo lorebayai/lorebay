@@ -294,8 +294,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
-pub(super) const DEFAULT_OFF_SURFACES: &str =
-    "comments personal_spaces overview achievement_requests step_up";
+pub(super) const DEFAULT_OFF_SURFACES: &str = "comments personal_spaces step_up";
 const REMOVED_FROM_ORG: &str = "was removed from Our organization";
 const ABSENT_SURFACES: &str = "account_deletion appearance single_key_shortcuts
     webhooks track_record lenses layout_versions quick_cards
@@ -403,7 +402,11 @@ async fn unreleased_surface_answers_not_released() {
         .await
         .unwrap();
     for (method, path, feature) in [
-        ("GET", "/mcp/team", "mcp"),
+        (
+            "GET",
+            "/mcp/team/00000000-0000-7000-8000-000000000001",
+            "mcp",
+        ),
         ("GET", "/api/v1/ref/closed", "personal_spaces"),
         ("GET", "/api/v1/namespaces/team/audit-events", "audit_log"),
     ] {
@@ -774,13 +777,14 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         assert_unsupported(call(&router, method, path, Some(&token)).await, "web_api").await;
     }
     assert_no_bootstrap_browser_off_gate().await;
-    assert_unsupported(call(&router, "POST", "/mcp/team", None).await, "mcp").await;
-    let response = call(&router, "POST", "/mcp/team", Some("bad")).await;
+    let mcp_path = "/mcp/team/00000000-0000-7000-8000-000000000001";
+    assert_unsupported(call(&router, "POST", mcp_path, None).await, "mcp").await;
+    let response = call(&router, "POST", mcp_path, Some("bad")).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         response.headers()["www-authenticate"],
         format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp/team\"",
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{mcp_path}\"",
             "http://127.0.0.1:8080"
         )
     );
@@ -1445,6 +1449,8 @@ async fn assert_personal_space_creation(internal: SocketAddr, released: bool) {
 
 #[tokio::test]
 async fn protected_resource_metadata_follows_the_mcp_gate() {
+    let sample_id = "00000000-0000-7000-8000-000000000001";
+    let mcp_path = format!("/mcp/team/{sample_id}");
     for (mcp, oauth) in [(false, true), (true, false)] {
         let mut fixture = Fixture::new().await;
         fixture.config.release.insert("mcp".into(), mcp);
@@ -1455,7 +1461,7 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
             let response = call(
                 &router,
                 "GET",
-                "/.well-known/oauth-protected-resource/mcp/team",
+                &format!("/.well-known/oauth-protected-resource{mcp_path}"),
                 bearer,
             )
             .await;
@@ -1465,7 +1471,7 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
                 assert_eq!(
                     response_json(response).await,
                     json!({
-                        "resource": format!("{}/mcp/team", "http://127.0.0.1:8080"),
+                        "resource": format!("{}{mcp_path}", "http://127.0.0.1:8080"),
                         "authorization_servers": ["http://127.0.0.1:8080/api"],
                         "bearer_methods_supported": ["header"],
                     })
@@ -1474,12 +1480,18 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
                 assert_unsupported(response, "mcp").await;
             }
         }
-        let response = call(&router, "POST", "/mcp/team", None).await;
+        let response = call(&router, "POST", &mcp_path, None).await;
         if mcp {
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
             assert!(response.headers().contains_key("www-authenticate"));
         } else {
             assert_unsupported(response, "mcp").await;
+            for bearer in [None, Some("bad")] {
+                assert_eq!(
+                    call(&router, "POST", "/mcp/team", bearer).await.status(),
+                    StatusCode::NOT_FOUND
+                );
+            }
         }
         fixture.close().await;
     }

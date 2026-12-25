@@ -1,7 +1,10 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Eye } from "lucide-react";
 import { useId, useState } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import { Button } from "../../../primitives/button";
 import {
   Meter,
@@ -36,22 +39,29 @@ export function ProposalCardDetail({
   agent: { name, letter, tone },
   rationale,
 }: ProposalCardDetailProps) {
+  const t = useTranslations();
   return (
     <>
       <dl className={styles.requestFacts}>
         <div>
-          <dt>Deadline</dt>
+          <dt>{t("ui.goals.proposalCard.deadline")}</dt>
           <dd>
-            <del>{change.deadline.before}</del>{" "}
-            <strong>{change.deadline.after}</strong>
+            <del>
+              <bdi>{change.deadline.before}</bdi>
+            </del>{" "}
+            <strong>
+              <bdi>{change.deadline.after}</bdi>
+            </strong>
           </dd>
         </div>
         <div>
-          <dt>Checks</dt>
+          <dt>{t("ui.goals.proposalCard.detailChecks")}</dt>
           <dd>
-            <Tag>Adds</Tag>{" "}
-            <span className={styles.mono}>{change.check.key}</span>{" "}
-            {change.check.text}
+            <Tag>{t("ui.goals.proposalCard.detailAdds")}</Tag>{" "}
+            <span className={styles.mono}>
+              <bdi>{change.check.key}</bdi>
+            </span>{" "}
+            <bdi>{change.check.text}</bdi>
           </dd>
         </div>
       </dl>
@@ -59,49 +69,54 @@ export function ProposalCardDetail({
         agent={{ name, letter, tone }}
         text={rationale}
         variant="reason"
-        label="says why"
+        label={t("ui.goals.proposalCard.detailSaysWhy")}
       />
     </>
   );
 }
 
 function FieldImpact({ impact }: { impact: "easier" | "harder" }) {
+  const t = useTranslations();
   return (
-    <Tag
-      className={styles.impact}
-      data-impact={impact}
-      role="cell"
-    >{`makes it ${impact}`}</Tag>
+    <Tag className={styles.impact} data-impact={impact} role="cell">
+      {t("ui.goals.proposalCard.impact", { impact })}
+    </Tag>
   );
 }
 
 export function ProposalFieldTable({ change }: { change: ProposalChange }) {
+  const t = useTranslations();
   return (
-    <div role="table" aria-label="Changed fields">
+    <div
+      role="table"
+      aria-label={t("ui.goals.proposalCard.changedFieldsLabel")}
+    >
       <div className={styles.row} role="row">
         <span className={styles.fieldName} role="rowheader">
-          Deadline
+          {t("ui.goals.proposalCard.deadline")}
         </span>
         <span className={styles.fieldValue} role="cell">
-          <del>
-            <VisuallyHidden>From </VisuallyHidden>
-            {change.deadline.before}
-          </del>{" "}
-          <ins>
-            <VisuallyHidden>to </VisuallyHidden>
-            {change.deadline.after}
-          </ins>
+          {t.rich("ui.goals.proposalCard.deadlineChange", {
+            before: change.deadline.before,
+            after: change.deadline.after,
+            del: (chunks) => <del>{chunks}</del>,
+            ins: (chunks) => <ins>{chunks}</ins>,
+            sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </span>
         <FieldImpact impact={change.deadline.impact} />
       </div>
       <div className={styles.row} role="row">
         <span className={styles.fieldName} role="rowheader">
-          New check
+          {t("ui.goals.proposalCard.newCheck")}
         </span>
         <span className={styles.fieldValue} role="cell">
           <ins>
-            <span className={styles.mono}>{change.check.key}</span>{" "}
-            {change.check.text}
+            <span className={styles.mono}>
+              <bdi>{change.check.key}</bdi>
+            </span>{" "}
+            <bdi>{change.check.text}</bdi>
           </ins>
         </span>
         <FieldImpact impact={change.check.impact} />
@@ -110,13 +125,36 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
   );
 }
 
-function tally({ passed, total }: ProposalCheckCount) {
-  return `${String(passed)} of ${String(total)}`;
+function tally(
+  t: Translate,
+  formats: Formats,
+  { passed, total }: ProposalCheckCount,
+) {
+  return t("ui.goals.proposalCard.tally", {
+    passed: formats.number(passed),
+    total: formats.number(total),
+  });
 }
 
-export function checkEffect(key: string, current: ProposalCheckCount) {
-  const next = { ...current, total: current.total + 1 };
-  return `Adds ${key}, so checks go from ${tally(current)} to ${tally(next)}`;
+export function checkEffect(
+  t: Translate,
+  formats: Formats,
+  key: string,
+  current: ProposalCheckCount,
+  sentence = false,
+) {
+  return t.rich(
+    sentence
+      ? "ui.goals.proposalCard.checkEffectSentence"
+      : "ui.goals.proposalCard.checkEffect",
+    {
+      key,
+      passed: formats.number(current.passed),
+      total: formats.number(current.total),
+      nextTotal: formats.number(current.total + 1),
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    },
+  );
 }
 
 function CheckLine({
@@ -128,12 +166,22 @@ function CheckLine({
   count: ProposalCheckCount;
   animate?: boolean;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const passed = formats.number(count.passed);
+  const total = formats.number(count.total);
   return (
     <Meter
       className={styles.checkLine}
       value={count.passed}
       max={Math.max(1, count.total)}
-      getValueLabel={() => `${tally(count)} checks passed`}
+      getValueLabel={() =>
+        t("ui.goals.proposalCard.checksPassedLabel", {
+          passed,
+          total,
+          totalNumber: count.total,
+        })
+      }
       data-enter={animate || undefined}
     >
       <MeterLabel className={styles.checkLabel}>{label}</MeterLabel>
@@ -141,7 +189,7 @@ function CheckLine({
         <MeterIndicator className={styles.indicator} />
       </MeterTrack>
       <span className={styles.tally} aria-hidden="true">
-        {tally(count)}
+        {tally(t, formats, count)}
       </span>
     </Meter>
   );
@@ -156,18 +204,20 @@ export function ProposalCheckPreview({
   checks: ProposalCheckCount;
   defaultOpen?: boolean;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const [open, setOpen] = useState(defaultOpen);
   const previewId = useId();
 
   return (
     <div className={styles.effect}>
-      <p>{checkEffect(checkKey, checks)}</p>
+      <p>{checkEffect(t, formats, checkKey, checks)}</p>
       <div className={styles.checks}>
-        <CheckLine label="Now" count={checks} />
+        <CheckLine label={t("ui.goals.proposalCard.now")} count={checks} />
         <div hidden={!open} id={previewId}>
           {open && (
             <CheckLine
-              label="If approved"
+              label={t("ui.goals.proposalCard.ifApproved")}
               count={{ ...checks, total: checks.total + 1 }}
               animate
             />
@@ -186,7 +236,9 @@ export function ProposalCheckPreview({
             setOpen(!open);
           }}
         >
-          {open ? "Hide preview" : "Preview as approved"}
+          {open
+            ? t("ui.goals.proposalCard.hidePreview")
+            : t("ui.goals.proposalCard.previewAsApproved")}
         </Button>
       </div>
     </div>

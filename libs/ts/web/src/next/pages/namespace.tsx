@@ -2,6 +2,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getNamespacePersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -25,7 +26,16 @@ import { withAreas } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
+import { readInbox } from "./inbox-data";
+import {
+  requestRowActivity,
+  requestView,
+  resolutionOutcome,
+  updateActivity,
+} from "./inbox-projection";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
+import { PersonalNamespaceUpdatesClient } from "./personal-namespace-client";
+import { PersonalUpdatesLoading } from "../../views/catch-up/catch-up/personal-namespace/personal-namespace-updates-view";
 import {
   directorySpace,
   namespaceQuery,
@@ -39,6 +49,8 @@ import {
   type FocusedRequestModel,
 } from "./request-projection";
 import { SpacePageFailure } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("spaces");
 
 async function Spaces({
   slug,
@@ -111,6 +123,106 @@ async function Spaces({
   );
 }
 
+async function PersonalUpdates({
+  namespace,
+  viewerId,
+  address,
+}: {
+  namespace: Awaited<ReturnType<typeof pageNamespace>>;
+  viewerId: string;
+  address: string;
+}) {
+  const result = await guardedRead(address, async () => {
+    const [data, { frame }, { navigation }, timeZone, t, locale] =
+      await Promise.all([
+        readInbox(namespace.slug, namespace.id, {
+          tab: "all",
+          order: "default",
+        }),
+        readFrameProjection(),
+        readNamespaceNavigation(),
+        readFrameTimeZone(),
+        getTranslations(),
+        getLocale(),
+      ]);
+    const scope = {
+      namespace: namespace.slug,
+      namespaceId: namespace.id,
+      viewer: viewerId,
+    };
+    const rows = data.items.map((item) =>
+      "row" in item
+        ? requestRowActivity(
+            item.row,
+            requestView(t, locale, item.row, scope, data.readAt),
+            data.readAt,
+            false,
+            resolutionOutcome(t, item.row, namespace.person_id),
+            t,
+          )
+        : updateActivity(
+            item.update,
+            data.readAt,
+            host.bases.web,
+            undefined,
+            t,
+          ),
+    );
+    return {
+      rows,
+      unreadIds: rows.filter((row) => row.unread).map((row) => row.id),
+      hasMore: Boolean(data.cursor),
+      readAt: data.readAt,
+      timeZone,
+      locale,
+      navigation,
+      orgActor: {
+        name: frame.namespace.name,
+        initial: frame.namespace.initial,
+        type: "org" as const,
+        logo: frame.namespace.logo,
+      },
+    };
+  });
+  if (result.kind === "failed") {
+    const t = await getTranslations();
+    return (
+      <SpacePageFailure
+        address={address}
+        detail={result.detail ?? t("web.spaces.personalUpdates.errorDetail")}
+      />
+    );
+  }
+  const {
+    rows,
+    unreadIds,
+    hasMore,
+    readAt,
+    timeZone,
+    locale,
+    navigation,
+    orgActor,
+  } = result.value;
+  const inboxAll = inboxAddress(namespace.slug);
+  inboxAll.searchParams.set("view", "all");
+  return (
+    <PersonalNamespaceUpdatesClient
+      key={viewStateKey(namespace.id)}
+      title={namespace.name}
+      rows={rows}
+      unreadIds={unreadIds}
+      orgActor={orgActor}
+      readAt={readAt}
+      timeZone={timeZone}
+      locale={locale}
+      navigation={navigation}
+      webBase={host.bases.web}
+      hasMore={hasMore}
+      inboxHref={inboxAll.href}
+    />
+  );
+}
+
 async function readNamespacePage(requestQuery: string | undefined) {
   const [access, released] = await Promise.all([
     gate("namespace"),
@@ -125,8 +237,12 @@ async function readNamespacePage(requestQuery: string | undefined) {
     namespace.kind === "personal" && !isReleased("personal_spaces", released);
   if (personalOff && !requestRef) {
     if (!isReleased("inbox", released)) return { kind: "notice" } as const;
-    const { href } = inboxAddress(namespace.slug);
-    return { kind: "redirect", href } as const;
+    if (!access.viewer || !namespace.person_id) notFound();
+    return {
+      kind: "personal_updates",
+      namespace,
+      viewerId: access.viewer.userId,
+    } as const;
   }
   let focusedRequest: FocusedRequestModel | undefined;
   if (requestRef) {
@@ -218,6 +334,21 @@ async function NamespacePage({
     redirectWithPageQuery(host.bases.web, result.value.href, address, [
       "request",
     ]);
+  if (result.value.kind === "personal_updates") {
+    const { namespace, viewerId } = result.value;
+    return (
+      <>
+        <DrawnNamespace id={namespace.id} address={address} />
+        <Suspense fallback={<PersonalUpdatesLoading />}>
+          <PersonalUpdates
+            namespace={namespace}
+            viewerId={viewerId}
+            address={address}
+          />
+        </Suspense>
+      </>
+    );
+  }
   const { namespace, focusedRequest, requestOnly, released } = result.value;
   if (requestOnly) {
     return (
@@ -251,6 +382,15 @@ async function NamespacePage({
 }
 
 export default withAreas(
-  ["agents", "files", "goals", "home", "knowledge", "requests", "spaces"],
+  [
+    "agents",
+    "catchUp",
+    "ui.files",
+    "goals",
+    "home",
+    "knowledge",
+    "requests",
+    "spaces",
+  ],
   NamespacePage,
 );

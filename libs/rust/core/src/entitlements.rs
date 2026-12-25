@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_messages::Message;
+use lorebay_messages::{Catalogs, Message};
 use lorebay_problem::ProblemMembers;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::live_archived_space;
+use crate::domain::{live_archived_space, valid_host_reason_code};
 use crate::{
     Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, TenantError, WriteOperation,
     active_space_count_in, require_live_tenant,
@@ -105,7 +105,11 @@ pub enum Allowance {
 #[builder(field_defaults(setter(into)))]
 pub struct HeldJoin {
     pub kind: String,
-    pub line: String,
+    /// The reason's code: lowercase ASCII letters, digits, `.`, `_` and `-`, at most 100.
+    pub code: &'static str,
+    /// Why the join waits: `code`'s message from the Host's registered catalogs, with text and
+    /// counts alone. Any other words fail the join.
+    pub line: Message,
     #[builder(default = None)]
     pub request: Option<Uuid>,
 }
@@ -399,6 +403,18 @@ pub fn default_entitlements(audit: AuditLog) -> Arc<dyn Entitlements> {
     Arc::new(Unlimited::new(audit))
 }
 
+/// The values to store beside a Host's reason `code` to word it again, or `None` where the
+/// reason can't be stored.
+pub(crate) fn host_reason_values(
+    catalogs: &Catalogs,
+    code: &str,
+    line: &Message,
+) -> Option<Map<String, Value>> {
+    valid_host_reason_code(code)
+        .then(|| catalogs.storable_values(code, line))
+        .flatten()
+}
+
 #[derive(DeriveIden)]
 enum Account {
     NamespaceTenantId,
@@ -460,6 +476,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DisconnectSignIn
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
+        | WriteOperation::LeaveSpace
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::RemoveAgent
@@ -501,6 +518,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
         | WriteOperation::ReleaseGoal
@@ -553,6 +571,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

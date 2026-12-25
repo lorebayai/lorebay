@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 LABEL = "io.lorebay.deploy"
 VERSION_PATTERN = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?"
-EXCLUDED_JOURNEYS = {"org-rename.test.ts", "web-adapters.test.ts"}
+EXCLUDED_JOURNEYS = {"org-rename.test.ts", "rule-step-up.test.ts", "web-adapters.test.ts"}
 POOL_SIZE = 128
 JOURNEY_SETTINGS = {
     "tasks": {

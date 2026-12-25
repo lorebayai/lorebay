@@ -33,12 +33,14 @@ pub const TOOLS: &[&str] = &[
     "get_file_url",
     "get_goal",
     "get_knowledge",
+    "get_link",
     "get_personal_context",
     "get_request",
     "get_session_start",
     "get_space",
     "get_task",
     "get_task_history",
+    "get_task_outline",
     "join_space",
     "link_file",
     "list_arrivals",
@@ -57,6 +59,7 @@ pub const TOOLS: &[&str] = &[
     "release_goal",
     "return_task",
     "review_task",
+    "revise_plan",
     "revise_request",
     "set_personal_context",
     "start_task",
@@ -80,7 +83,10 @@ pub async fn rpc(
     });
     let mut request = server
         .client
-        .post(format!("{}/{}", server.mcp, namespace.slug))
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, namespace.slug, namespace.id
+        ))
         .bearer_auth(&token.bearer)
         .header("accept", "application/json, text/event-stream")
         .header("mcp-protocol-version", "2026-07-28")
@@ -214,6 +220,7 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_finding" => json!({"goal_id":target.goal["id"],
             "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
         "add_round" => json!({"goal_id":target.goal["id"], "headline":"foreign round"}),
+        "revise_plan" => json!({"goal_id":target.goal["id"], "base":0, "reason":"foreign plan"}),
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
@@ -267,6 +274,7 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
         }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" | "list_arrivals" => json!({"agent_id":target.agent_id}),
+        "get_link" => json!({"link":target.space["short_link"]}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),

@@ -71,6 +71,7 @@ pub(crate) struct ClaimRenewalOutcome {
     pub task_id: String,
     pub state: String,
     pub claim: Option<TaskClaim>,
+    pub renewed: bool,
 }
 
 pub(crate) async fn mint_renewal_token(
@@ -184,7 +185,7 @@ pub(crate) async fn renew_claim_with_renewal_token(
     record_agent_call(&state.library, &selected)
         .await
         .map_err(map_library_error)?;
-    let read = state
+    let outcome = state
         .library
         .run_retrying_write(async |write| {
             renew_task_claim(
@@ -199,9 +200,10 @@ pub(crate) async fn renew_claim_with_renewal_token(
         })
         .await?;
     Ok(ClaimRenewalOutcome::builder()
-        .task_id(read.task.task_id.expose().to_owned())
-        .state(read.task.state.as_str().to_owned())
-        .claim(read.task.claim)
+        .task_id(outcome.task.task.task_id.expose().to_owned())
+        .state(outcome.task.task.state.as_str().to_owned())
+        .claim(outcome.task.task.claim)
+        .renewed(outcome.renewed)
         .build())
 }
 

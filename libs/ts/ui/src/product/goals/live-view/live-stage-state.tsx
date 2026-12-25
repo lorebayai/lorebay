@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "../../../primitives/button";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -15,6 +16,7 @@ export function LoadingLiveStage({
   phone: boolean;
   task?: boolean;
 }) {
+  const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = frame.current;
@@ -38,7 +40,7 @@ export function LoadingLiveStage({
         role="status"
         aria-busy="true"
       >
-        <VisuallyHidden>Loading live view</VisuallyHidden>
+        <VisuallyHidden>{t("ui.goals.liveStage.loadingTask")}</VisuallyHidden>
         <div className={css.taskLoadingRoad} aria-hidden="true" />
         <div className={css.loadingNow} aria-hidden="true">
           <Skeleton />
@@ -60,7 +62,7 @@ export function LoadingLiveStage({
       role="status"
       aria-busy="true"
     >
-      <VisuallyHidden>Loading live view…</VisuallyHidden>
+      <VisuallyHidden>{t("ui.goals.liveStage.loading")}</VisuallyHidden>
       <div className={css.loadingCanvas} aria-hidden="true">
         <svg
           className={css.loadingRoad}
@@ -125,6 +127,7 @@ export function UnassignedNotice({
   };
   onNavigate: (href: string) => void;
 }) {
+  const t = useTranslations();
   const stage = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
@@ -175,7 +178,7 @@ export function UnassignedNotice({
     <section
       ref={stage}
       className={css.unassigned}
-      aria-label="Give this goal to an agent"
+      aria-label={t("ui.goals.liveStage.giveGoal")}
       data-live-stage=""
       data-phone={phone || undefined}
     >
@@ -185,14 +188,18 @@ export function UnassignedNotice({
           <RecordHarness actor={actor} />
         </span>
         <h2>
-          {prompt.connected
-            ? "Give this goal to an agent"
-            : "Connect a tool to take this goal"}
+          {t(
+            prompt.connected
+              ? "ui.goals.liveStage.giveGoal"
+              : "ui.goals.liveStage.connectToTake",
+          )}
         </h2>
         <p>
-          {prompt.connected
-            ? "Paste the prompt in your agent’s chat."
-            : "A teammate can also pick it up."}
+          {t(
+            prompt.connected
+              ? "ui.goals.liveStage.pastePrompt"
+              : "ui.goals.liveStage.teammate",
+          )}
         </p>
         {prompt.connected ? (
           <Button
@@ -202,7 +209,7 @@ export function UnassignedNotice({
               copy(words);
             }}
           >
-            Copy a prompt for your agent
+            {t("ui.goals.liveStage.copyPrompt")}
           </Button>
         ) : (
           <div className={css.unassignedActions}>
@@ -213,7 +220,7 @@ export function UnassignedNotice({
                 if (prompt.connectHref) onNavigate(prompt.connectHref);
               }}
             >
-              Connect your tool
+              {t("ui.goals.liveStage.connectTool")}
             </Button>
             <Button
               variant="secondary"
@@ -222,7 +229,7 @@ export function UnassignedNotice({
                 copy(address);
               }}
             >
-              Copy link to ask a teammate
+              {t("ui.goals.liveStage.copyForTeammate")}
             </Button>
           </div>
         )}
@@ -231,7 +238,9 @@ export function UnassignedNotice({
             {prompt.connected ? words : address}
           </p>
         )}
-        <VisuallyHidden role="status">{copied ? "Copied" : ""}</VisuallyHidden>
+        <VisuallyHidden role="status">
+          {copied ? t("ui.goals.liveStage.copied") : ""}
+        </VisuallyHidden>
       </div>
     </section>
   );

@@ -112,7 +112,7 @@ pub(super) async fn readable_versions(
     let candidates: Vec<_> = versions
         .into_iter()
         .filter(|row| {
-            row.tombstone.is_none()
+            row.tombstone_code.is_none()
                 && files
                     .get(&row.file_id)
                     .is_some_and(|(space_id, _)| allowed_spaces.contains(space_id))

@@ -2,16 +2,15 @@ use std::io::{self, IsTerminal, Write};
 
 use chrono::{DateTime, NaiveDate};
 use clap::ArgMatches;
-use lorebay_types::is_reserved;
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, resolve_sign_in};
+use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalRound, GoalSet,
-    OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
+    GoalSet, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
@@ -25,7 +24,7 @@ use crate::writes::WriteKey;
 use super::context::confirm_or_preview;
 use super::records::{self, RecordKind};
 use super::space_members;
-use super::{Listing, api_path, content, display_value, page_outcome, read_page, spaces};
+use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
 
 pub(super) async fn run(
     command: GoalCommand,
@@ -62,6 +61,7 @@ pub(super) async fn run(
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
         GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
+        GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
             let body = json!({"reason": reason});
@@ -123,7 +123,6 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
 const GOALS: &str = "goals";
 const MEMBERS: &str = "members";
 const TITLE_LIMIT: usize = 200;
-const USERNAME_MAX_BYTES: usize = 63;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -702,6 +701,14 @@ async fn pursuit_write(
     if verb == "join" {
         lines.extend(verifier_lines(&body));
     }
+    if verb == "pursue" {
+        if let Some(progress) = body["plan"]["progress_words"].as_str() {
+            lines.push(progress.to_owned());
+        }
+        if let Some(say) = body["say"].as_str() {
+            lines.push(say.to_owned());
+        }
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -765,6 +772,37 @@ async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
     ))
 }
 
+async fn plan(store: &Store, options: GoalPlan) -> Result<Outcome> {
+    let text = content::read_source(&options.body_file)?;
+    let mut request = serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+        .map_err(|_| usage("Give the plan body as a JSON object."))?;
+    request.insert("reason".to_owned(), json!(options.reason));
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "plan", "revisions"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&Value::Object(request)),
+        )
+        .await?;
+    let mut lines = vec![display_value(&body["say"])];
+    if let Some(words) = body["diff"]["words"]
+        .as_str()
+        .filter(|words| !words.is_empty())
+    {
+        lines.push(words.to_owned());
+    }
+    if let Some(progress) = body["plan"]["progress_words"].as_str() {
+        lines.push(progress.to_owned());
+    }
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
 /// Who pursues the goal, or else why the last agent stopped.
 fn pursuit_line(body: &Value) -> Option<String> {
     body["pursuer"]["words"]
@@ -808,7 +846,7 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
         line.push_str(&format!(
             " · {attribution} by {} · {}",
             display_value(&terms["made"]["by"]["name"]),
-            display_value(&terms["made"]["at"])
+            display_time(&terms["made"]["at"])
         ));
     }
     line
@@ -945,15 +983,6 @@ async fn list_query(
     Ok(query)
 }
 
-fn valid_username(value: &str) -> bool {
-    let edge = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    value.len() <= USERNAME_MAX_BYTES
-        && value.bytes().next().is_some_and(edge)
-        && value.bytes().next_back().is_some_and(edge)
-        && value.bytes().all(|byte| edge(byte) || byte == b'-')
-        && !is_reserved(value)
-}
-
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
     parse_due(&options.due)?;
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
@@ -982,11 +1011,11 @@ async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Ou
             Some(&request),
         )
         .await?;
-    let name = spaces::space_name(&space).await;
+    let slug = body["space"]["slug"].as_str().unwrap_or(&space.slug);
     let lines = vec![
         record_line(&body),
         format!(
-            "Work on {} in {name}: {}",
+            "Work on {} in {slug}: {}",
             display_value(&body["key"]),
             display_value(&body["short_link"])
         ),
@@ -1263,7 +1292,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(format!(
             "Finished by {} · {}",
             display_value(&finished["by"]["name"]),
-            display_value(&finished["at"])
+            display_time(&finished["at"])
         ));
         if let Some(reason) = finished["reason"].as_str() {
             lines.push(reason.to_owned());

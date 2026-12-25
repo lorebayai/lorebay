@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Catalogs, Message, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -31,8 +31,8 @@ pub enum SpaceAccessError {
     AgentDeclined { agent: String, space: String },
     #[error("{}", self.message().english())]
     AgentDisconnected { agent: String, space: String },
-    #[error("{detail}")]
-    AgentJoinWaiting { detail: String },
+    #[error("{}", self.message().english())]
+    AgentJoinWaiting { detail: Message },
     #[error("{}", self.message().english())]
     AgentJoinWithdrawn {
         agent: String,
@@ -50,15 +50,13 @@ pub enum SpaceAccessError {
     Database(#[from] DbErr),
     #[error("{0}")]
     GoalDecisionOwnerRequired(String),
-    #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
+    #[error("{}", self.message().english())]
     GoalEditOwnerRequired { goal: String, owner: String },
-    #[error(
-        "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first."
-    )]
+    #[error("{}", self.message().english())]
     GoalOwnerRequired,
-    #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
+    #[error("{}", self.message().english())]
     GoalPersonRequired { goal: String, owner: String },
-    #[error("Viewers in {space} don't set goals.")]
+    #[error("{}", self.message().english())]
     GoalRoleRequired { space: String },
     #[error("{sentence}")]
     Held { reason: String, sentence: String },
@@ -159,13 +157,13 @@ impl SpaceAccessError {
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Tenant(error) => error.message(),
-            Self::AgentJoinWaiting { .. }
-            | Self::CommentRemovalRoleRequired { .. }
+            Self::AgentJoinWaiting { detail } => detail.clone(),
+            Self::GoalEditOwnerRequired { goal, owner }
+            | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
+            Self::GoalOwnerRequired => message!(messages, "goal-owner-required"),
+            Self::GoalRoleRequired { space } => goal_role_required(text(space)),
+            Self::CommentRemovalRoleRequired { .. }
             | Self::GoalDecisionOwnerRequired(_)
-            | Self::GoalEditOwnerRequired { .. }
-            | Self::GoalOwnerRequired
-            | Self::GoalPersonRequired { .. }
-            | Self::GoalRoleRequired { .. }
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
@@ -299,6 +297,23 @@ pub async fn resolve_caller_namespace(
             async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
+}
+
+fn goal_edit_owner(goal: &str, owner: &str) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-goal-edit-owner",
+        goal = Value::Text(goal.to_owned()),
+        owner = Value::Text(owner.to_owned())
+    )
+}
+
+fn goal_role_required(space: Value) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-goal-role",
+        space = space
+    )
 }
 
 fn member_role_required(role: SpaceRole, space: Value) -> Message {
@@ -662,7 +677,7 @@ pub(super) async fn check_space_membership(
     if lock_agent {
         share_agent_membership(handle, caller, space.id).await?;
     }
-    let role = role_in_space(handle.transaction(), caller, &space.id.to_string())
+    let role = role_in_space(handle, caller, &space.id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
@@ -676,7 +691,7 @@ pub(super) async fn share_agent_membership(
     caller: &Caller,
     space: Uuid,
 ) -> Result<(), DbErr> {
-    if matches!(handle, OperationHandle::Write(_))
+    if matches!(handle, OperationHandle::Write(..))
         && let Some(agent) = caller.agent_id()
     {
         MemberRepository::builder()
@@ -689,10 +704,11 @@ pub(super) async fn share_agent_membership(
 }
 
 pub(crate) async fn role_in_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     space_id: &str,
 ) -> Result<Option<SpaceRole>, SpaceAccessError> {
+    let transaction = handle.transaction();
     if !caller.is_agent() {
         return read_role(transaction, caller.person_id(), space_id).await;
     }
@@ -710,7 +726,7 @@ pub(crate) async fn role_in_space(
         return Ok(None);
     };
     if member.state != "active" {
-        refuse_membership(transaction, caller, &member).await?;
+        refuse_membership(transaction, handle.catalogs(), caller, &member).await?;
     }
     let Some(sponsor) = read_role(transaction, caller.person_id(), space_id).await? else {
         return Ok(None);
@@ -724,11 +740,12 @@ pub(crate) async fn role_in_space(
 }
 
 pub(crate) async fn roles_in_spaces(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     spaces: &[Uuid],
 ) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
-    membership_roles(transaction, caller, spaces, true).await
+    let refusing = Some(handle.catalogs());
+    membership_roles(handle.transaction(), refusing, caller, spaces).await
 }
 
 pub(super) async fn readable_space_roles(
@@ -736,14 +753,15 @@ pub(super) async fn readable_space_roles(
     caller: &Caller,
     spaces: &[Uuid],
 ) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
-    membership_roles(transaction, caller, spaces, false).await
+    membership_roles(transaction, None, caller, spaces).await
 }
 
+/// With `refusing`, an agent's inactive membership is refused in those words, else skipped.
 async fn membership_roles(
     transaction: &DatabaseTransaction,
+    refusing: Option<&Catalogs>,
     caller: &Caller,
     spaces: &[Uuid],
-    require_active: bool,
 ) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
     let repo = MemberRepository::builder().connection(transaction).build();
     let sponsors = repo
@@ -762,8 +780,8 @@ async fn membership_roles(
             .filter(|row| row.account_id.to_string() == caller.person_id())
         {
             if member.state != "active" {
-                if require_active {
-                    refuse_membership(transaction, caller, &member).await?;
+                if let Some(catalogs) = refusing {
+                    refuse_membership(transaction, catalogs, caller, &member).await?;
                 }
                 continue;
             }
@@ -793,6 +811,7 @@ async fn membership_roles(
 
 pub(super) async fn refuse_membership(
     transaction: &DatabaseTransaction,
+    catalogs: &Catalogs,
     caller: &Caller,
     member: &member::Model,
 ) -> Result<(), SpaceAccessError> {
@@ -840,10 +859,9 @@ pub(super) async fn refuse_membership(
         "declined" => SpaceAccessError::AgentDeclined { agent, space },
         "pending" => {
             let detail = super::agent_members::pending_waiting_line(
-                transaction,
+                (transaction, catalogs),
                 &caller.tenant_id,
-                &agent,
-                &space,
+                (&agent, &space),
                 member.id,
             )
             .await
@@ -859,8 +877,16 @@ pub(crate) async fn check_active_person(
     caller: &Caller,
 ) -> Result<(), SpaceAccessError> {
     handle.check_live_tenant(&caller.tenant_id).await?;
+    require_active_person(handle.transaction(), caller).await
+}
+
+/// `check_active_person`'s person check, for a caller that has only the transaction.
+pub(crate) async fn require_active_person(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<(), SpaceAccessError> {
     PersonRepository::builder()
-        .connection(handle.transaction())
+        .connection(transaction)
         .build()
         .by_id(&caller.tenant_id, caller.person_id())
         .await?

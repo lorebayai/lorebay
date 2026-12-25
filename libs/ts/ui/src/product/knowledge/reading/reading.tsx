@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   MarkdownView,
@@ -50,24 +52,31 @@ export function EntryMenu({
   disabled?: boolean;
   pin?: RecordPinControls;
 }) {
+  const t = useTranslations();
   const trigger = (
     <IconButton
       className={styles.tool}
       data-phone={phone || undefined}
       data-on-cover={cover || undefined}
+      data-entry-menu=""
       icon={Ellipsis}
-      label={`More for ${name}`}
+      label={t("ui.knowledge.reading.moreFor", { name })}
     />
   );
-  const copyLink = { id: "/copy-link", label: "Copy link" };
+  const copyLink = {
+    id: "/copy-link",
+    label: t("ui.knowledge.reading.copyLink"),
+  };
   const entryActions: { id: string; label: string; disabled?: boolean }[] = [
-    ...(!proposed ? [{ id: "/history", label: "History" }] : []),
+    ...(!proposed
+      ? [{ id: "/history", label: t("ui.knowledge.reading.history") }]
+      : []),
     copyLink,
     ...(canEdit && !proposed
-      ? [{ id: "/edit", label: "Edit entry", disabled }]
+      ? [{ id: "/edit", label: t("ui.knowledge.reading.editEntry"), disabled }]
       : []),
     ...(activity && !proposed
-      ? [{ id: "/entry-reads", label: "Agent reads" }]
+      ? [{ id: "/entry-reads", label: t("ui.knowledge.reading.agentReads") }]
       : []),
     ...(actions ?? []).filter(({ id }) => !pin || id !== "/pin"),
   ];
@@ -179,10 +188,19 @@ function RelatedEntries({
   entries?: ReadingProps["entries"];
   onEntry: ReadingProps["onEntry"];
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const broken = links.filter(({ entryId }) => !entryId).length;
   return (
     <Group
-      title={broken > 0 ? `${label} · ${String(broken)} broken` : label}
+      title={
+        broken > 0
+          ? t("ui.knowledge.reading.linksGroupBroken", {
+              label,
+              count: formats.number(broken),
+            })
+          : label
+      }
       count={links.length}
     >
       {links.map(({ name, entryId }, index) => {
@@ -195,7 +213,9 @@ function RelatedEntries({
           <Row
             key={entryId ?? `${name}:${String(index)}`}
             title={name}
-            reason={entryId ? folders?.at(-1) : "Link broken"}
+            reason={
+              entryId ? folders?.at(-1) : t("ui.knowledge.reading.linkBroken")
+            }
             leading={<Icon icon={entryId ? Link2 : Unlink} />}
             openLabel={name}
             onOpen={
@@ -233,6 +253,9 @@ export function Reading({
   onEntry,
   onAddress,
 }: ReadingProps) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
   const hasLinks = backlinks.length > 0 || outgoing.length > 0;
   const brokenCount = outgoing.filter(({ entryId }) => !entryId).length;
   const menuInByline = Boolean(
@@ -271,13 +294,17 @@ export function Reading({
       <Byline {...byline} phone={phone} actions={menuInByline && menu} />
       {rule && (
         <p className={styles.note}>
-          Agents read this in full at the start of every session in{" "}
-          {spaceName ?? "this space"}.
+          {spaceName
+            ? t.rich("ui.knowledge.reading.ruleInSpace", {
+                space: spaceName,
+                v: bdi,
+              })
+            : t("ui.knowledge.reading.ruleThisSpace")}
         </p>
       )}
       {changeWaiting && (
         <p className={styles.note}>
-          A change is waiting for review. Agents read this version.
+          {t("ui.knowledge.reading.changeWaiting")}
           {changeLink && (
             <>
               {" "}
@@ -316,7 +343,7 @@ export function Reading({
         {!hasLinks && trailingMenu}
       </div>
       {!!attachments?.length && (
-        <Group title="Attachments">
+        <Group title={t("ui.knowledge.reading.attachments")}>
           {attachments.map(({ name, by, date, onOpen }, index) => (
             <AttachmentRow
               key={`${name}:${String(index)}`}
@@ -324,14 +351,27 @@ export function Reading({
               title={name}
               reason={
                 <span className={styles.attachmentByline}>
-                  <span className={styles.attachmentLabel}>attached by</span>
-                  <span className={styles.attachmentAuthor}>
-                    <span className={styles.attachmentFace}>
-                      <Face name={by} />
-                    </span>
-                    <span className={styles.attachmentName}>{by}</span>
-                  </span>
-                  <span className={styles.attachmentDate}>{date}</span>
+                  {t.rich("ui.knowledge.reading.attachedByLine", {
+                    by,
+                    date,
+                    label: (chunks) => (
+                      <span className={styles.attachmentLabel}>{chunks}</span>
+                    ),
+                    author: (chunks) => (
+                      <span className={styles.attachmentAuthor}>{chunks}</span>
+                    ),
+                    face: () => (
+                      <span className={styles.attachmentFace}>
+                        <Face name={by} />
+                      </span>
+                    ),
+                    name: (chunks) => (
+                      <bdi className={styles.attachmentName}>{chunks}</bdi>
+                    ),
+                    when: (chunks) => (
+                      <span className={styles.attachmentDate}>{chunks}</span>
+                    ),
+                  })}
                 </span>
               }
               onOpen={onOpen}
@@ -343,13 +383,17 @@ export function Reading({
         <div className={trailingMenu ? styles.withEntryTools : undefined}>
           <ReadingFold
             title={
-              brokenCount ? `Links · ${String(brokenCount)} broken` : "Links"
+              brokenCount
+                ? t("ui.knowledge.reading.linksBroken", {
+                    count: formats.number(brokenCount),
+                  })
+                : t("ui.knowledge.reading.links")
             }
           >
-            <section aria-label="Connected entries">
+            <section aria-label={t("ui.knowledge.reading.connectedEntries")}>
               {!!backlinks.length && (
                 <RelatedEntries
-                  label="Linked from"
+                  label={t("ui.knowledge.reading.linkedFrom")}
                   links={backlinks}
                   entries={entries}
                   onEntry={onEntry}
@@ -357,7 +401,7 @@ export function Reading({
               )}
               {!!outgoing.length && (
                 <RelatedEntries
-                  label="Links to"
+                  label={t("ui.knowledge.reading.linksTo")}
                   links={outgoing}
                   entries={entries}
                   onEntry={onEntry}
@@ -369,7 +413,10 @@ export function Reading({
         </div>
       )}
       {(previous || next) && (
-        <nav className={styles.neighbors} aria-label="Entries in this folder">
+        <nav
+          className={styles.neighbors}
+          aria-label={t("ui.knowledge.reading.entriesInFolder")}
+        >
           {previous && previousId && (
             <Button
               variant="ghost"
@@ -378,7 +425,10 @@ export function Reading({
                 onEntry(previousId);
               }}
             >
-              Previous · {previous.name}
+              {t.rich("ui.knowledge.reading.previousEntry", {
+                name: previous.name,
+                v: bdi,
+              })}
             </Button>
           )}
           {next && nextId && (
@@ -389,7 +439,10 @@ export function Reading({
                 onEntry(nextId);
               }}
             >
-              Next · {next.name}
+              {t.rich("ui.knowledge.reading.nextEntry", {
+                name: next.name,
+                v: bdi,
+              })}
             </Button>
           )}
         </nav>

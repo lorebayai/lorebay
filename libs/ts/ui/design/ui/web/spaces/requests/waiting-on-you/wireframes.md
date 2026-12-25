@@ -27,9 +27,22 @@ Stories in Storybook
 - Waiting on you, questions and results, then open the question
 - Waiting on you, every kind
 - Question · no target
+- Question on a finished task
+- Question on a finished task · phone
 - Approval
 - Approval · nothing left to change
 - You can also decide
+
+## Question on a finished task
+
+A question asked on a task that finished Done stays in Other requests, marked
+"Task finished" on the row and in the pane header. It no longer blocks the
+task. The person can answer it as usual or dismiss it with one tap via Dismiss.
+
+Stories in Storybook
+
+- Question on a finished task
+- Question on a finished task · phone
 
 ## The full review in the pane
 
@@ -149,19 +162,22 @@ waiting on you": with no card or next step, nothing stands under the banner.
 In an organization the card's title names the organization. A server may put
 one line under the card, in its `inboxEmpty` place.
 
-The card offers Claude, Claude Code and Codex, with the rest under More. A
-choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
+The card offers Claude, Claude Code and Codex, with Cursor, Copilot CLI,
+Gemini CLI, Antigravity (with the generic plug mark) and Other compatible
+tool under More. More stays open once the person opens it to pick a tool. A choice
+opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
 with an address short enough to type there, and to copy. It shows no
 `https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next
-step: go back to Claude Code and say you're signed in, paste the message again
-in a new Codex chat, or paste the prompt into any other tool. Under every
+step: go back to Claude Code or Antigravity and say what you want to work on
+(with nothing to paste), paste the message again in a new Codex chat, or paste
+the prompt into any other tool. Under every
 connected line, a quiet row holds Connect another tool, which shows the tool
-choice in place, and for Claude Code also Copy the message again. While Lorebay
-hasn't heard from Claude Code's plugin, the card then holds the
+choice in place, and for Claude Code also Copy the message again. While Lorebay hasn't heard
+from Claude Code's or Codex's plugin, the card then holds the
 [suggestion to add it](../../../agents/join-prompt/wireframes.md). Once an agent
 works in a space, "Nothing is waiting on you" says which agent and space, or,
 with several, where their questions show. What follows a connection shows
@@ -178,6 +194,8 @@ Stories in Storybook
 - Claude Code steps on a phone
 - Codex steps
 - Codex steps on a phone
+- Antigravity steps
+- Antigravity steps on a phone
 - Claude steps
 - Claude steps on a phone
 - Another tool’s steps
@@ -186,6 +204,8 @@ Stories in Storybook
 - Claude Code connected on a phone
 - Codex connected
 - Codex connected on a phone
+- Antigravity connected
+- Antigravity connected on a phone
 - Another tool connected
 - Another tool connected on a phone
 - Connect your AI with an invitation waiting

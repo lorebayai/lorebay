@@ -8,9 +8,10 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::join_approval_action;
+use super::person_request_list::{AchievementWords, join_approval_action};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::spaces::space_address;
 use crate::HostTarget;
@@ -222,7 +223,7 @@ async fn load_open_context<'a>(
     let goals = load_goal_targets(c, open).await?;
     let assignments = load_assignments(c, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(c, tenant_id, open).await?;
-    let (space_names, agent_names) = load_join_names(c, tenant_id, open).await?;
+    let (space_names, agent_names) = load_join_names(c, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
@@ -326,7 +327,7 @@ async fn load_space_slugs(
 
 async fn load_join_names(
     c: &impl ConnectionTrait,
-    tenant_id: Uuid,
+    (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
 ) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, String>), DbErr> {
     let space_ids: Vec<Uuid> = open
@@ -346,7 +347,9 @@ async fn load_join_names(
             .all(c)
             .await?;
         spaces.extend(rows);
-        agents.extend(super::agent_names::agent_names(c, chunk).await?);
+        let tenant = tenant_id.to_string();
+        let reader = person_id.to_string();
+        agents.extend(super::agent_names::agent_names_for(c, &tenant, chunk, &reader).await?);
     }
     Ok((spaces, agents))
 }
@@ -419,6 +422,11 @@ fn build_open_facts(
                 context.space_names.get(&space_id)?,
             )
         }
+        // The stored prompt is the server's label, which an email would quote as the asker's.
+        "achievement" => AchievementWords::builder()
+            .checks(AchievementValues::read(row).ok()?.checks)
+            .build()
+            .wordings(),
         _ => row.prompt.clone().unwrap_or_default(),
     };
     let identical_open = if row.kind == "question" {
@@ -451,7 +459,7 @@ fn build_open_facts(
 fn is_relayable(row: &spr::Model) -> bool {
     let kind_ok = matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
         || (row.kind == "achievement"
-            && super::goals::AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
+            && AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
     kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()
 }
 

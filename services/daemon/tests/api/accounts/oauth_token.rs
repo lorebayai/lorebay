@@ -470,19 +470,78 @@ async fn refresh_token_fails_when_person_sign_in_is_expired() {
     server.stop().await;
 }
 
+async fn assert_unknown_code_grants(server: &Server, client: &str, resources: &[&str]) {
+    for resource in resources {
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", "unknown-code"),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+            ("resource", resource),
+        ];
+        assert_oauth_error(server.token_request(&form).await, "invalid_grant").await;
+    }
+}
+
+async fn assert_refresh_resource_checks(
+    server: &Server,
+    client: &str,
+    tokens: &Value,
+    issuer: &str,
+    nobody: &str,
+) {
+    let refresh_tok = tokens["refresh_token"].as_str().unwrap();
+    for bad in ["https://untrusted.invalid/mcp", nobody] {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", refresh_tok),
+            ("resource", bad),
+        ];
+        assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
+    }
+    let renewed = assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", refresh_tok),
+                ("resource", issuer),
+            ])
+            .await,
+    )
+    .await;
+    assert_tokens(
+        server
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client),
+                ("refresh_token", renewed["refresh_token"].as_str().unwrap()),
+            ])
+            .await,
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn token_grants_fail_when_resource_is_not_lorebay() {
-    let server = Server::start().await;
+    let server = Server::configured(|config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
     let client = server.register_client("Example client").await;
     let code = server.approve_code(&client).await;
-    let nobody = format!("{}/nobody", server.mcp_resource);
-    let team = format!("{}/team", server.mcp_resource);
+    let nobody = format!("{}/nobody/{}", server.mcp_resource, Uuid::now_v7());
+    let team = format!("{}/team/{}", server.mcp_resource, server.team_id().await);
+    let slug_only = format!("{}/team", server.mcp_resource);
     let mut form = exchange_form(&client, &code);
-    for bad in ["https://untrusted.invalid/mcp", "", nobody.as_str()] {
+    for bad in ["https://untrusted.invalid/mcp", "", &nobody, &slug_only] {
         form.push(("resource", bad));
         assert_oauth_error(server.token_request(&form).await, "invalid_target").await;
         form.pop();
     }
+    assert_unknown_code_grants(&server, &client, &[&team, &nobody]).await;
     let issuer = format!("http://{}/api", server.address);
     form.push(("resource", &issuer));
     let tokens = assert_tokens(server.token_request(&form).await).await;
@@ -491,29 +550,7 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
     let mut team_form = exchange_form(&team_client, &team_code);
     team_form.push(("resource", &team));
     let team_tokens = assert_tokens(server.token_request(&team_form).await).await;
-    let mut refresh = vec![
-        ("grant_type", "refresh_token"),
-        ("client_id", client.as_str()),
-        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
-        ("resource", "https://untrusted.invalid/mcp"),
-    ];
-    assert_oauth_error(server.token_request(&refresh).await, "invalid_target").await;
-    refresh.pop();
-    refresh.push(("resource", &nobody));
-    assert_oauth_error(server.token_request(&refresh).await, "invalid_target").await;
-    refresh.pop();
-    refresh.push(("resource", &issuer));
-    let renewed = assert_tokens(server.token_request(&refresh).await).await;
-    assert_tokens(
-        server
-            .token_request(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", &client),
-                ("refresh_token", renewed["refresh_token"].as_str().unwrap()),
-            ])
-            .await,
-    )
-    .await;
+    assert_refresh_resource_checks(&server, &client, &tokens, &issuer, &nobody).await;
     assert_tokens(
         server
             .token_request(&[
@@ -534,10 +571,12 @@ async fn token_grants_fail_when_resource_is_not_lorebay() {
 }
 
 async fn assert_mismatched_namespace_token_grant(server: &Server, client: &str) {
-    let person = server.tokens().await;
+    let person = create_password_session_ok(server, DEVICE_A).await;
     let person_token = person["access_token"].as_str().unwrap();
-    let team = format!("{}/team", server.mcp_resource);
-    let personal = format!("{}/alice", server.mcp_resource);
+    let team_id = server.namespace_id(Some(person_token), "team").await;
+    let alice_id = server.namespace_id(Some(person_token), "alice").await;
+    let team = format!("{}/team/{team_id}", server.mcp_resource);
+    let personal = format!("{}/alice/{alice_id}", server.mcp_resource);
     let code = server
         .approve_code_for(client, person_token, Some(&team))
         .await;
@@ -578,7 +617,8 @@ async fn assert_mismatched_namespace_token_grant(server: &Server, client: &str) 
         rotated["refresh_token"].as_str().unwrap(),
     )
     .await;
-    assert_mismatched_replay_preserves_cli_sign_in(server, &person).await;
+    let cli = server.tokens().await;
+    assert_mismatched_replay_preserves_cli_sign_in(server, &cli).await;
     assert_mismatched_device_poll_preserves_interval().await;
 }
 
@@ -588,8 +628,12 @@ async fn assert_mismatched_replay_preserves_sign_in(
     prior_refresh: &str,
     current_refresh: &str,
 ) {
-    let team = format!("{}/team", server.mcp_resource);
-    let personal = format!("{}/alice", server.mcp_resource);
+    let person = create_password_session_ok(server, DEVICE_A).await;
+    let person_token = person["access_token"].as_str().unwrap();
+    let team_id = server.namespace_id(Some(person_token), "team").await;
+    let alice_id = server.namespace_id(Some(person_token), "alice").await;
+    let team = format!("{}/team/{team_id}", server.mcp_resource);
+    let personal = format!("{}/alice/{alice_id}", server.mcp_resource);
     assert_oauth_error(
         server
             .token_request(&[
@@ -616,8 +660,12 @@ async fn assert_mismatched_replay_preserves_sign_in(
 }
 
 async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person: &Value) {
-    let team = format!("{}/team", server.mcp_resource);
-    let personal = format!("{}/alice", server.mcp_resource);
+    let browser = create_password_session_ok(server, DEVICE_A).await;
+    let browser_token = browser["access_token"].as_str().unwrap();
+    let team_id = server.namespace_id(Some(browser_token), "team").await;
+    let alice_id = server.namespace_id(Some(browser_token), "alice").await;
+    let team = format!("{}/team/{team_id}", server.mcp_resource);
+    let personal = format!("{}/alice/{alice_id}", server.mcp_resource);
     let prior_refresh = person["refresh_token"].as_str().unwrap();
     let rotated = assert_tokens(server.refresh_oauth(CLI_CLIENT, prior_refresh).await).await;
     let current_refresh = rotated["refresh_token"].as_str().unwrap();
@@ -650,6 +698,7 @@ async fn assert_mismatched_device_poll_preserves_interval() {
     let server = Server::configured(|config| {
         config["sign_in"]["advanced"]["device"]["code"] = json!("1h");
         config["sign_in"]["advanced"]["device"]["poll"] = json!("1m");
+        config["release"]["personal_spaces"] = json!(true);
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;
@@ -678,8 +727,11 @@ async fn assert_mismatched_device_poll_preserves_interval() {
     server
         .expire_oauth_credential("device_sign_in_request", "last_polled_at")
         .await;
-    let personal = format!("{}/alice", server.mcp_resource);
-    let team = format!("{}/team", server.mcp_resource);
+    let person_token = person["access_token"].as_str().unwrap();
+    let team_id = server.namespace_id(Some(person_token), "team").await;
+    let alice_id = server.namespace_id(Some(person_token), "alice").await;
+    let personal = format!("{}/alice/{alice_id}", server.mcp_resource);
+    let team = format!("{}/team/{team_id}", server.mcp_resource);
     assert_oauth_error(
         poll_device(&server, device_code, Some(&personal)).await,
         "invalid_target",

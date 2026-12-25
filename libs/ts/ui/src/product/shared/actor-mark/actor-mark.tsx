@@ -1,8 +1,10 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
+import { useFormats } from "../../../format";
 import {
   Avatar,
   AvatarFallback,
@@ -69,8 +71,6 @@ function PersonFace({
   );
 }
 
-const memberLabels = { invited: "Invited", removed: "Removed" } as const;
-
 export function ActorMark({
   actor,
   viewer,
@@ -78,8 +78,16 @@ export function ActorMark({
   render,
   ...props
 }: ActorMarkProps) {
+  const t = useTranslations();
   const state = actor.kind === "person" ? actor.state : undefined;
-  const label = state ? memberLabels[state] : viewer ? "You" : undefined;
+  const label =
+    state === "invited"
+      ? t("ui.shared.actorMark.invited")
+      : state === "removed"
+        ? t("ui.shared.actorMark.removed")
+        : viewer
+          ? t("ui.shared.actorMark.you")
+          : undefined;
 
   return renderElement(
     "span",
@@ -126,6 +134,7 @@ export function ActorMention({
   render,
   ...props
 }: ActorMentionProps) {
+  const t = useTranslations();
   return renderElement(
     "span",
     mergeProps(
@@ -137,7 +146,12 @@ export function ActorMention({
           <>
             @{name}
             {variant === "removed" && (
-              <VisuallyHidden> (removed)</VisuallyHidden>
+              <>
+                {" "}
+                <VisuallyHidden>
+                  {t("ui.shared.actorMark.removedNote")}
+                </VisuallyHidden>
+              </>
             )}
           </>
         ),
@@ -163,12 +177,27 @@ export function ActorStack({
   render,
   ...props
 }: ActorStackProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const hasExtra = extraCount > 0;
   if (!actors.length && !hasExtra) return null;
 
-  const names = actors.map(({ name }) => name).join(", ");
-  const extra = `${String(extraCount)} more`;
-  const label = hasExtra ? [names, extra].filter(Boolean).join(" and ") : names;
+  const names = formats.list(
+    actors.map(({ name }) => `\u2068${name}\u2069`),
+    "comma",
+  );
+  const label = hasExtra
+    ? names
+      ? t("ui.shared.actorStack.namesAndExtra", {
+          names,
+          number: extraCount,
+          count: formats.number(extraCount),
+        })
+      : t("ui.shared.actorStack.extra", {
+          number: extraCount,
+          count: formats.number(extraCount),
+        })
+    : names;
 
   return renderElement(
     "span",
@@ -191,7 +220,7 @@ export function ActorStack({
               )}
               {hasExtra && (
                 <span className={styles.more} aria-hidden="true">
-                  {extraCount >= 99 ? "99+" : extraCount}
+                  {extraCount >= 99 ? "99+" : formats.number(extraCount)}
                 </span>
               )}
             </span>

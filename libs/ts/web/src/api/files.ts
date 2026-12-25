@@ -118,6 +118,8 @@ const spaceIdentitySchema = z.object({
 export const erasedVersionSchema = z.object({
   number: z.number().int().positive(),
   tombstone: z.string(),
+  tombstone_code: z.string().optional(),
+  tombstone_values: z.record(z.string(), z.unknown()).optional(),
 });
 
 const fileVersionSchema = z.union([

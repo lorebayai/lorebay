@@ -55,12 +55,16 @@ export function healthCounts(goals: readonly Health[]) {
     .filter(({ total }) => total > 0);
 }
 
-export function byAttention(first: DirectorySpace, second: DirectorySpace) {
+export function byAttention(
+  first: DirectorySpace,
+  second: DirectorySpace,
+  compare: (a: string, b: string) => number,
+) {
   for (const health of attention) {
     const difference =
       second.goals.filter((goal) => goal === health).length -
       first.goals.filter((goal) => goal === health).length;
     if (difference) return difference;
   }
-  return first.name.localeCompare(second.name);
+  return compare(first.name, second.name);
 }

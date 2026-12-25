@@ -15,7 +15,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_goal;
 use crate::entity::space_task::Model;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, boxed};
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
@@ -136,7 +136,7 @@ pub(super) async fn check_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
-    Ok(checked_task(access, caller, check, None).await?.0)
+    Ok(boxed(|| checked_task(access, caller, check, None)).await?.0)
 }
 
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
@@ -146,7 +146,7 @@ pub(super) async fn check_task_with_goal(
     check: TaskCheck<'_>,
     also_lock: &[Uuid],
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    let (task, goal, _) = checked_task(access, caller, check, Some(also_lock)).await?;
+    let (task, goal, _) = boxed(|| checked_task(access, caller, check, Some(also_lock))).await?;
     Ok((task, goal))
 }
 
@@ -156,7 +156,7 @@ pub(super) async fn check_cancel_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, Vec<Model>), TaskAccessError> {
-    let (task, _, descendants) = checked_task(access, caller, check, None).await?;
+    let (task, _, descendants) = boxed(|| checked_task(access, caller, check, None)).await?;
     Ok((task, descendants))
 }
 
@@ -221,7 +221,7 @@ async fn check_task_party_with_goal(
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
-            role_in_space(connection, caller, &space.id.to_string())
+            role_in_space(handle, caller, &space.id.to_string())
                 .await?
                 .ok_or(SpaceAccessError::NotFound)?,
         ),
@@ -230,7 +230,7 @@ async fn check_task_party_with_goal(
     let task = task.ok_or(TaskAccessError::NotFound)?;
     let role = match path_role {
         Some(role) => role,
-        None => role_in_space(connection, caller, &task.space_id.to_string())
+        None => role_in_space(handle, caller, &task.space_id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
@@ -238,7 +238,7 @@ async fn check_task_party_with_goal(
     let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
     let also_lock = planned_child.unwrap_or_default();
     let (task, descendants) = lock_task(handle, task, (check.action, also_lock)).await?;
-    let role = role_in_space(connection, caller, &task.space_id.to_string())
+    let role = role_in_space(handle, caller, &task.space_id.to_string())
         .await?
         .ok_or(TaskAccessError::NotFound)?;
     check_named_party(connection, &task, caller, role, check.action).await?;
@@ -416,10 +416,13 @@ fn check_party(
             messages,
             "core-task-claim-lapsed",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
-            at = Value::Text(
-                task.claim_lapsed_at
-                    .map(|at| at.format("%H:%M").to_string())
-                    .unwrap_or_default()
+            at = task.claim_lapsed_at.map_or_else(
+                || Value::Text(String::new()),
+                |at| Value::Time {
+                    at: at.to_utc(),
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             )
         )));
     }
@@ -735,12 +738,12 @@ async fn lock_task(
     task: Model,
     (action, also_lock): (TaskAction, &[Uuid]),
 ) -> Result<(Model, Vec<Model>), TaskAccessError> {
-    if let OperationHandle::Write(_) = handle
+    if let OperationHandle::Write(..) = handle
         && action == TaskAction::Cancel
     {
         // Lock open descendants and root together in ID order before any request lock.
         let mut ids =
-            super::task_leases::open_descendant_ids(handle.transaction(), task.id).await?;
+            super::task_leases::open_descendant_ids(handle.transaction(), &[task.id]).await?;
         ids.push(task.id);
         let mut rows = TaskRepository::builder()
             .connection(handle.transaction())
@@ -754,7 +757,7 @@ async fn lock_task(
         let root = rows.remove(pos);
         return Ok((root, rows));
     }
-    if let OperationHandle::Write(_) = handle
+    if let OperationHandle::Write(..) = handle
         && !also_lock.is_empty()
     {
         // One ascending lock over the parent and the blockers can't deadlock with another writer's.
@@ -770,9 +773,9 @@ async fn lock_task(
         _ => LockType::Update,
     };
     match (handle, action) {
-        (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
-        | (OperationHandle::Read(_), _) => Ok((task, Vec::new())),
-        (OperationHandle::Write(_), _) => TaskRepository::builder()
+        (OperationHandle::Write(..), TaskAction::DeleteAgentFile)
+        | (OperationHandle::Read(..), _) => Ok((task, Vec::new())),
+        (OperationHandle::Write(..), _) => TaskRepository::builder()
             .connection(handle.transaction())
             .build()
             .lock_by_id_with(&task.id.to_string(), lock)

@@ -1161,7 +1161,7 @@ async fn assert_namespaced_browser_replay_preserves_session(
     current_refresh: &str,
     session_id: &str,
 ) -> Value {
-    let team = format!("{}/team", server.mcp_resource);
+    let team = format!("{}/team/{}", server.mcp_resource, server.team_id().await);
     let replay = server
         .token_request(&[
             ("grant_type", "refresh_token"),
@@ -1659,6 +1659,38 @@ async fn session_list_pages_current_first_and_omits_old_devices() {
             .all(|item| item["current"] == false)
     );
     assert!(page["next_cursor"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_list_omits_signed_out_device() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let other = create_password_session_ok(&server, &device_id(2)).await;
+    settings_end(&server, &current, &session_id(&other)).await;
+    let page = settings_read(&server, &current, "/v1/me/sessions").await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["current"], true);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn accept_username_suggests_name_when_reserved() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let response = idempotency::send(
+        &server,
+        &current,
+        (Method::POST, "/v1/me/username/accept", &key),
+        json!({"username":"settings"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "validation.failed");
+    assert_eq!(body["suggestion"], "settings-2");
     server.stop().await;
 }
 

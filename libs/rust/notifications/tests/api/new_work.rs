@@ -26,9 +26,9 @@ async fn list_inbox_new_work_holds_finished_task_until_its_results_are_marked_re
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         harness.space("alice").await?;
-        let ready = finished_task(&harness, "alice", None).await?;
+        let ready = finished_task(db, &harness, "alice", None).await?;
         let review = ReviewerRef::Id(harness.person.to_string());
-        finished_task(&harness, "alice", Some(review)).await?;
+        finished_task(db, &harness, "alice", Some(review)).await?;
         deliver_to_alice(db, &harness, 2).await?;
         let (_, listed) = harness.get_uri(NEW_WORK, "password:alice").await?;
         let (_, counted) = harness.get("team", "password:alice").await?;
@@ -53,7 +53,7 @@ async fn list_inbox_names_task_of_update_outside_new_work() -> Result<()> {
         let harness = InboxHarness::new(db).await?;
         harness.space("alice").await?;
         let review = ReviewerRef::Id(harness.person.to_string());
-        finished_task(&harness, "alice", Some(review)).await?;
+        finished_task(db, &harness, "alice", Some(review)).await?;
         deliver_to_alice(db, &harness, 1).await?;
 
         let (_, all) = harness
@@ -71,7 +71,7 @@ async fn mark_inbox_read_by_task_changes_only_the_callers_updates_in_its_org() -
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         harness.space("alice").await?;
-        let ready = finished_task(&harness, "alice", None).await?;
+        let ready = finished_task(db, &harness, "alice", None).await?;
         deliver_to_alice(db, &harness, 1).await?;
         let task = json!({"task": ready});
 
@@ -92,7 +92,7 @@ async fn mark_inbox_read_by_task_leaves_removed_task_unread() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         harness.space("alice").await?;
-        let removed = finished_task(&harness, "alice", None).await?;
+        let removed = finished_task(db, &harness, "alice", None).await?;
         let stored = deliver_to_alice(db, &harness, 1).await?;
         let scope = Scope::builder()
             .kind(ScopeKind::Record)
@@ -115,7 +115,7 @@ async fn list_inbox_new_work_leaves_out_task_in_space_reader_cant_open() -> Resu
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         harness.space("bob").await?;
-        let hidden = finished_task(&harness, "bob", None).await?;
+        let hidden = finished_task(db, &harness, "bob", None).await?;
         deliver_to_alice(db, &harness, 1).await?;
 
         let (_, listed) = harness.get_uri(NEW_WORK, "password:alice").await?;
@@ -155,11 +155,12 @@ async fn inbox_new_work_refuses_other_callers_and_shapes() -> Result<()> {
 
 /// A task `username`'s agent finished in the space named after them; returns its public ID.
 pub(super) async fn finished_task(
+    db: &TestDatabase,
     harness: &InboxHarness,
     username: &str,
     reviewer: Option<ReviewerRef>,
 ) -> Result<String> {
-    let connection = harness.auth.database.connection();
+    let connection = db.database.connection();
     let person = people_in_tenant(connection, &harness.tenant.to_string())
         .await?
         .into_iter()
@@ -176,7 +177,8 @@ pub(super) async fn finished_task(
         .tenant_kind(TenantKind::Org)
         .org_role(Some(OrgRole::Member))
         .build();
-    let library = &harness.auth.library;
+    // The harness's auth library refuses an ask from an agent without a sign-in, as this one is.
+    let library = &db.library;
     library
         .run_write(async |write| admit(write, &agent, username).await)
         .await?;

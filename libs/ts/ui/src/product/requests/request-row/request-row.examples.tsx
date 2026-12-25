@@ -40,7 +40,6 @@ import { RequestRow } from "./request-row";
 import { RequestRowHeld } from "./request-row-held";
 import {
   answerOptionsFor,
-  ownAnswer,
   storyRequest,
   type StoryRequest,
 } from "./request-row.fixtures";
@@ -144,8 +143,8 @@ function fromPick(pick: AnswerPick, source: Decision["source"]): Decision {
 
 function recorded(decision: Decision) {
   return decision.status.state === "not-me"
-    ? `${decision.detail} asks someone else · 10:24`
-    : `You ${decision.verb.toLowerCase()} ${decision.detail} · on the web · 10:24`;
+    ? `${decision.detail} asks someone else · 10:24 AM`
+    : `You ${decision.verb.toLowerCase()} ${decision.detail} · on the web · 10:24 AM`;
 }
 
 function recordedOutcome(progress: Progress | undefined) {
@@ -199,8 +198,7 @@ function RowAnswerOptions({
       className={styles.choices}
       data-placement={placement}
       data-long={
-        options.some(({ label }) => label !== ownAnswer && label.length > 13) ||
-        undefined
+        options.some(({ own, label }) => !own && label.length > 13) || undefined
       }
       options={placement === "count" ? options.slice(0, 1) : options}
       asker={request.data.asker?.name}
@@ -1103,7 +1101,7 @@ export function RequestStates() {
           variant="inbox"
           result={
             <Outcome status={{ object: "request", state: "approved" }}>
-              You approved $1,240 · on the web · 10:24
+              You approved $1,240 · on the web · 10:24 AM
             </Outcome>
           }
         />,
@@ -1118,7 +1116,7 @@ export function RequestStates() {
               <Icon icon={MessageSquare} />
               <div>
                 <p>
-                  <strong>Already answered by you in chat at 10:24</strong>
+                  <strong>Already answered by you in chat at 10:24 AM</strong>
                 </p>
                 <p>“Keep 20%” · your pick, Lower to 15%, wasn't recorded</p>
               </div>
@@ -1134,7 +1132,7 @@ export function RequestStates() {
           dimmed
           result={
             <Outcome status={{ object: "request", state: "withdrawn" }}>
-              Tide withdrew it at 9:40
+              Tide withdrew it at 9:40 AM
             </Outcome>
           }
         />,
@@ -1179,7 +1177,7 @@ export function RequestStates() {
           result={
             withdrawn ? (
               <Outcome status={{ object: "request", state: "withdrawn" }}>
-                <span role="status">You withdrew it · 10:24</span>
+                <span role="status">You withdrew it · 10:24 AM</span>
               </Outcome>
             ) : (
               <Outcome

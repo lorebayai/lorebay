@@ -151,7 +151,10 @@ impl Apps {
 
     async fn consent(&self, client: &str, redirect: &str, expected: StatusCode) -> Result<Value> {
         let mut query = form_urlencoded::Serializer::new(String::new());
-        for (key, value) in request(client, redirect).as_object().context("request")? {
+        for (key, value) in request(&self.state, client, redirect)?
+            .as_object()
+            .context("request")?
+        {
             query.append_pair(key, value.as_str().context("parameter")?);
         }
         let path = format!("/me/sign-in-requests/authorize?{}", query.finish());
@@ -160,14 +163,15 @@ impl Apps {
 
     async fn decide(&self, client: &str, redirect: &str, expected: StatusCode) -> Result<Value> {
         let body = json!({
-            "request": request(client, redirect), "decision": "connect", "posts": false,
+            "request": request(&self.state, client, redirect)?, "decision": "connect", "posts": false,
         });
         self.call(Method::POST, "/namespaces/seed/sign-ins", body, expected)
             .await
     }
 
     async fn cancel(&self, client: &str, expected: StatusCode) -> Result<Value> {
-        let body = json!({"request": request(client, CALLBACK), "decision": "cancel"});
+        let body =
+            json!({"request": request(&self.state, client, CALLBACK)?, "decision": "cancel"});
         self.call(Method::POST, "/namespaces/seed/sign-ins", body, expected)
             .await
     }
@@ -208,12 +212,13 @@ fn document(url: &str, name: &str, redirect: &str) -> Value {
     json!({"client_id": url, "client_name": name, "redirect_uris": [redirect]})
 }
 
-fn request(client: &str, redirect: &str) -> Value {
-    json!({
+fn request(state: &AuthState, client: &str, redirect: &str) -> Result<Value> {
+    let seed_id = state.org_tenant.get().context("missing seed tenant")?;
+    Ok(json!({
         "client_id": client, "redirect_uri": redirect, "response_type": "code",
         "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
-        "resource": "http://127.0.0.1:8080/mcp/seed",
-    })
+        "resource": format!("http://127.0.0.1:8080/mcp/seed/{seed_id}"),
+    }))
 }
 
 fn code_grant(client: &str, redirect: &str, code: &str) -> Value {

@@ -2,23 +2,20 @@ use std::error::Error as StdError;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, Request};
-use axum::http::header::CONTENT_TYPE;
+use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, HttpLimits, IDEMPOTENCY_IN_PROGRESS,
+    AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
     ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED, browser_only_detail,
-    feature_unsupported, invalid_cursor, invalid_limit, malformed, missing_content_type,
-    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
-    unsupported_media_type, validation_failed,
+    feature_unsupported, invalid_cursor, invalid_limit, prepend_problem_notice, server_internal,
+    server_timeout, validation_failed,
 };
-use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -92,7 +89,7 @@ impl AuthProblem {
                 messages,
                 "agent-sign-in-too-many-connects",
                 limit = MessageValue::Count(i64::from(limit)),
-                retry_at = stamp(retry_at)
+                retry_at = retry_clock(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -123,7 +120,7 @@ impl AuthProblem {
             .detail(message!(
                 messages,
                 "sign-in-too-many-app-checks",
-                retry_at = stamp(retry_at)
+                retry_at = retry_clock(retry_at)
             ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
@@ -566,34 +563,13 @@ pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), AuthProb
 }
 
 pub(crate) async fn read_json<T: DeserializeOwned>(
-    mut request: Request,
+    request: Request,
     state: &AuthState,
 ) -> Result<T, AuthProblem> {
-    let content_type = request
-        .headers()
-        .get(CONTENT_TYPE)
-        .map(|value| {
-            String::from_utf8_lossy(value.as_bytes())
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-        })
-        .filter(|value| !value.is_empty());
-    let limit = HttpLimits::of(request.extensions()).body_limit;
-    DefaultBodyLimit::max(limit).apply(&mut request);
-    match Json::<T>::from_request(request, state).await {
-        Ok(Json(value)) => Ok(value),
-        Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
-            .as_deref()
-            .map_or_else(missing_content_type, unsupported_media_type)
-            .into()),
-        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(limit).into())
-        }
-        Err(_) => Err(malformed().into()),
-    }
+    ApiJson::<T>::from_request(request, state)
+        .await
+        .map(|ApiJson(value)| value)
+        .map_err(Into::into)
 }
 
 pub(crate) fn not_found_problem() -> Problem {
@@ -795,6 +771,14 @@ fn stamp(at: ApiTime) -> MessageValue {
         at: at.0,
         zone: None,
         style: TimeStyle::Stamp,
+    }
+}
+
+fn retry_clock(at: ApiTime) -> MessageValue {
+    MessageValue::Time {
+        at: ceil_minute(at.0),
+        zone: None,
+        style: TimeStyle::Clock,
     }
 }
 
@@ -1002,6 +986,12 @@ fn tenant_problem_inner(error: TenantError, operation: &'static str) -> Problem 
 
 fn refused_problem(refusal: Refusal) -> Problem {
     CallerError::Refused(refusal).problem()
+}
+
+impl From<ProblemResponse> for AuthProblem {
+    fn from(response: ProblemResponse) -> Self {
+        response.into_problem().into()
+    }
 }
 
 impl From<lorebay_http::IdempotencyError> for AuthProblem {

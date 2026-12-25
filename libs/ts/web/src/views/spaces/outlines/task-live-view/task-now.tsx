@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   FileThumbnail,
@@ -9,21 +11,27 @@ import {
   RecordMark,
   TaskRow,
   TaskSteps,
-  count,
   type RoadActor,
+  type ShelfFile,
 } from "@lorebay/ui/goal-live-road";
 import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { OutlineActionRow } from "../outline-menu";
 import { recordSelection } from "./chapter-body";
 import {
   isStopped,
   type TaskLiveChapter,
   type TaskLiveFile,
+  type TaskLiveRecord,
   type TaskLiveScene,
   type TaskLiveSelection,
 } from "./model";
 import css from "./task-live-view.module.css";
 
-export type OpenTaskRecord = (selection: TaskLiveSelection) => void;
+export type OpenTaskRecord = (
+  selection: TaskLiveSelection,
+  origin?: HTMLElement,
+) => void;
 
 function previewOf(file: TaskLiveFile): FileThumbnailPreview {
   return {
@@ -45,12 +53,17 @@ export function TaskShelf({
   actor,
   open,
   outline,
+  fileAction,
+  proposalAction,
 }: {
   scene: TaskLiveScene;
   actor: RoadActor;
   open: OpenTaskRecord;
   outline?: boolean;
+  fileAction?: (file: ShelfFile) => ReactNode;
+  proposalAction?: ReactNode;
 }) {
+  const t = useTranslations();
   const files = scene.files.filter(({ group }) => group !== "support");
   return (
     <LatestFilesShelf
@@ -58,11 +71,16 @@ export function TaskShelf({
       supporting={scene.files.length - files.length}
       empty={
         isStopped(scene)
-          ? "No files were added."
-          : `${actor.name}’s files will appear here.`
+          ? t("web.outlines.task.noFilesAdded")
+          : t.rich("web.outlines.now.filesAppearHere", {
+              name: actor.name,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })
       }
       proposal={scene.proposal}
       outline={outline}
+      fileAction={fileAction}
+      proposalAction={proposalAction}
       onOpen={() => {
         open({ kind: "files" });
       }}
@@ -85,6 +103,7 @@ export function TaskNow({
   incoming,
   outline,
   suggest,
+  recordAction,
 }: {
   scene: TaskLiveScene;
   chapter: TaskLiveChapter;
@@ -94,7 +113,10 @@ export function TaskNow({
   incoming: boolean;
   outline?: boolean;
   suggest?: boolean;
+  recordAction?: (record: TaskLiveRecord) => ReactNode;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const waiting = scene.children.filter((child) => child.status === "Waiting");
   const failed = scene.children.filter((child) => child.status === "Failed");
   const waitingOn = waiting[0]?.waitingOn;
@@ -105,13 +127,13 @@ export function TaskNow({
   return (
     <NowChapterCard
       title={chapter.title}
-      label={
+      label={t(
         isStopped(scene)
-          ? "Last checkpoint"
+          ? "web.outlines.now.lastCheckpoint"
           : scene.status === "To review"
-            ? "Latest checkpoint"
-            : "Now"
-      }
+            ? "web.outlines.now.latestCheckpoint"
+            : "web.outlines.now.now",
+      )}
       onOpen={onDetail}
       outline={outline}
       taskCheckpoint={{ incoming }}
@@ -121,45 +143,62 @@ export function TaskNow({
           chapter.time
         ) : (
           <>
-            <span>{scene.liveAge} in</span>
-            <span>Updated {scene.updated}</span>
+            <span>
+              {t("web.outlines.now.elapsedIn", { age: scene.liveAge })}
+            </span>
+            <span>
+              {t("web.outlines.now.updatedAt", { when: scene.updated })}
+            </span>
           </>
         )}
       </p>
       {scene.steps && !isStopped(scene) && (
         <div className={css.nowRow}>
-          <span>{scene.agent}’s steps</span>
+          <span>
+            {t.rich("web.outlines.now.agentSteps", {
+              agent: scene.agent,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
           <TaskSteps {...scene.steps} />
         </div>
       )}
       {scene.status === "To review" && (
         <div className={css.nowRow}>
           <span>
-            {count(
-              scene.files.filter(({ group }) => group === "review").length,
-              "file",
-            )}{" "}
-            for review
+            {t("web.outlines.now.filesForReview", {
+              count: scene.files.filter(({ group }) => group === "review")
+                .length,
+            })}
           </span>
-          <span>Version {scene.version}</span>
+          <span>
+            {scene.version !== undefined &&
+              t("web.outlines.task.version", {
+                version: format.number(scene.version),
+              })}
+          </span>
         </div>
       )}
       {waiting.length > 0 && (
         <div className={css.childFact}>
-          <span>
-            {count(waiting.length, "child task")} waiting{waitingOn && " on"}
-          </span>
-          {waitingOn && (
-            <>
-              <RecordMark actor={actor(waitingOn)} size="xs" />
-              <span>{waitingOn}</span>
-            </>
-          )}
+          {waitingOn
+            ? t.rich("web.outlines.now.childTasksWaitingOn", {
+                count: waiting.length,
+                person: () => (
+                  <>
+                    <RecordMark actor={actor(waitingOn)} size="xs" />
+                    <span>{waitingOn}</span>
+                  </>
+                ),
+              })
+            : t("web.outlines.now.childTasksWaiting", {
+                count: waiting.length,
+              })}
         </div>
       )}
       {failed.length > 0 && (
         <div className={css.childFact}>
-          {count(failed.length, "child task")} failed
+          {t("web.outlines.now.childTasksFailed", { count: failed.length })}
         </div>
       )}
       {scene.verdict === "returned" && scene.verdictBy && (
@@ -167,7 +206,9 @@ export function TaskNow({
           <span className={css.verdictByline}>
             <RecordMark actor={actor(scene.verdictBy)} size="xs" />
             <span>{scene.verdictBy}</span>
-            <span className={css.verdictLabel}>Requested changes</span>
+            <span className={css.verdictLabel}>
+              {t("web.outlines.now.requestedChanges")}
+            </span>
           </span>
           <p>{scene.verdictReason}</p>
         </div>
@@ -183,27 +224,28 @@ export function TaskNow({
             open({ kind: "suggest", id: anchor.id, revision: anchor.revision });
           }}
         >
-          Suggest…
+          {t("web.outlines.task.suggestEllipsis")}
         </Button>
       )}
       {isStopped(scene) && scene.reason && (
         <p className={css.muted}>{scene.reason}</p>
       )}
       {visibleRecords.map((record) => (
-        <TaskRow
-          key={record.id}
-          thing={{
-            id: record.id,
-            kind: "decided",
-            title: record.title,
-            line: record.detail ?? "",
-          }}
-          detail
-          outcome={record.mark}
-          onClick={() => {
-            open(recordSelection(record));
-          }}
-        />
+        <OutlineActionRow key={record.id} action={recordAction?.(record)}>
+          <TaskRow
+            thing={{
+              id: record.id,
+              kind: "decided",
+              title: record.title,
+              line: record.detail ?? "",
+            }}
+            detail
+            outcome={record.mark}
+            onClick={() => {
+              open(recordSelection(record));
+            }}
+          />
+        </OutlineActionRow>
       ))}
     </NowChapterCard>
   );

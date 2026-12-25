@@ -382,6 +382,36 @@ impl Server {
             .unwrap_or_else(|_| panic!("HTTP {status}: {}", String::from_utf8_lossy(&bytes)))
     }
 
+    pub async fn namespace_id(&self, bearer: Option<&str>, slug: &str) -> String {
+        let token = match bearer {
+            Some(token) => token.to_owned(),
+            None => self
+                .internal_json(
+                    Method::POST,
+                    "/v1/me/sessions",
+                    json!({"method":"password","login":self.username,"password":PASSWORD}),
+                    None,
+                )
+                .await["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        };
+        let namespace = self
+            .internal_json(
+                Method::GET,
+                &format!("/v1/namespaces/{slug}"),
+                Value::Null,
+                Some(&token),
+            )
+            .await;
+        namespace["id"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn team_id(&self) -> String {
+        self.namespace_id(None, "team").await
+    }
+
     pub async fn agent(&self, name: &str) -> Value {
         self.agent_as(name, &self.username).await
     }
@@ -413,8 +443,11 @@ impl Server {
                 None,
             )
             .await;
+        let team_id = self
+            .namespace_id(person["access_token"].as_str(), "team")
+            .await;
         let resource = format!(
-            "{}/team",
+            "{}/team/{team_id}",
             discovery["bases"]["mcp"]
                 .as_str()
                 .unwrap()

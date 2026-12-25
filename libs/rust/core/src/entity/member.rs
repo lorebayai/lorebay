@@ -20,6 +20,8 @@ pub struct Model {
     pub agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub agent_name: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub agent_name_folded: Option<String>,
     pub agent_admission: Option<Uuid>,
     pub session_start_due: bool,
     #[sea_orm(column_type = "Text")]
