@@ -261,8 +261,8 @@ export function MeterMarks({
             <TooltipTrigger
               {...graphics}
               aria-label={t("ui.primitives.meterMarks.markLabel", {
-                label: mark.label,
-                detail: mark.detail,
+                label: `\u2068${mark.label}\u2069`,
+                detail: `\u2068${mark.detail}\u2069`,
               })}
               style={
                 {

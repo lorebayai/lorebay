@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Pagination as UiPagination,
   PaginationEllipsis as UiPaginationEllipsis,
@@ -64,6 +65,7 @@ export function Pagination({
   children,
   ...props
 }: PaginationProps) {
+  const t = useTranslations();
   const { number: formatNumber } = useFormats();
   const siblingCount = normalizeWindowCount(siblings);
   const boundaryCount = normalizeWindowCount(boundaries);
@@ -93,7 +95,10 @@ export function Pagination({
                   {labels.range(
                     <b>
                       {total > 0
-                        ? `${formatNumber((page - 1) * pageSize + 1)}–${formatNumber(Math.min(page * pageSize, total))}`
+                        ? t("ui.primitives.pagination.range", {
+                            from: formatNumber((page - 1) * pageSize + 1),
+                            to: formatNumber(Math.min(page * pageSize, total)),
+                          })
                         : formatNumber(0)}
                     </b>,
                     <b>{formatNumber(total)}</b>,
@@ -101,7 +106,15 @@ export function Pagination({
                 </p>
               ) : (
                 <p className={styles.count}>
-                  <b>{formatNumber(total)}</b> {itemLabel}
+                  {itemLabel ? (
+                    t.rich("ui.primitives.pagination.count", {
+                      total: formatNumber(total),
+                      label: itemLabel,
+                      b: (chunks) => <b>{chunks}</b>,
+                    })
+                  ) : (
+                    <b>{formatNumber(total)}</b>
+                  )}
                 </p>
               ))}
             {(pageCount > 1 || (variant === "numbered" && total !== 0)) && (

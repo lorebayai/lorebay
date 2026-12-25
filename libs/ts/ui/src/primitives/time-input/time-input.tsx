@@ -1,8 +1,8 @@
 "use client";
 
-import { useTranslations } from "#translator";
 import { useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
+import { useFormats } from "../../format";
 import { Input, type InputProps } from "../input";
 import { cx } from "../../styles/cx";
 import styles from "./time-input.module.css";
@@ -39,14 +39,12 @@ const step = 15;
 function formatTime(
   value: number | null,
   clock: Clock,
-  periods: { am: string; pm: string },
+  clockTime: (hhmm: string) => string,
 ) {
   if (value === null) return "";
 
-  const hours = Math.floor(value / 60);
-  const minutes = String(value % 60).padStart(2, "0");
-  if (clock === "24") return `${String(hours).padStart(2, "0")}:${minutes}`;
-  return `${String(hours % 12 || 12)}:${minutes} ${hours < 12 ? periods.am : periods.pm}`;
+  const hhmm = `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+  return clock === "24" ? hhmm : clockTime(hhmm);
 }
 
 function parseTime(raw: string): number | null | undefined {
@@ -90,15 +88,12 @@ export function TimeInput({
   "aria-invalid": ariaInvalid,
   ...props
 }: TimeInputProps) {
-  const t = useTranslations();
+  const { clockTime } = useFormats();
   const [localValue, setLocalValue] = useState(defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const committed = value === undefined ? localValue : value;
-  const canonical = formatTime(committed, clock, {
-    am: t("ui.primitives.timeInput.am"),
-    pm: t("ui.primitives.timeInput.pm"),
-  });
+  const canonical = formatTime(committed, clock, clockTime);
 
   function updateInvalid(next: boolean) {
     if (next === invalid) return;
@@ -150,7 +145,8 @@ export function TimeInput({
     const input = event.currentTarget;
     if (event.key === "Enter") {
       event.preventDefault();
-      commit(input.value);
+      if (draft === null) accept(committed);
+      else commit(input.value);
       return;
     }
     if (event.key === "Escape" && (invalid || input.value !== canonical)) {

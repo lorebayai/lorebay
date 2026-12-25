@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   FileInput as UiFileInput,
   FileInputDropzone as UiFileInputDropzone,
@@ -134,7 +135,9 @@ function fileExtension(file: File) {
 }
 
 function fileSize(formats: Formats, bytes: number) {
-  return formats.size(Math.max(1024, bytes));
+  return formats.size(
+    bytes < megabyte ? Math.max(1024, Math.round(bytes / 1024) * 1024) : bytes,
+  );
 }
 
 function fileError(
@@ -270,6 +273,7 @@ export function FileInput({
   renderAdjust,
   ...props
 }: FileInputProps) {
+  const t = useTranslations();
   const formats = useFormats();
   const [uncontrolledImage, setUncontrolledImage] = useState(defaultValue);
   const image = value === undefined ? uncontrolledImage : value;
@@ -492,8 +496,13 @@ export function FileInput({
                         <Icon icon={Upload} className={styles.logoUploadIcon} />
                       </span>
                       <span>
-                        {over ? labels.dropOver : labels.drop}{" "}
-                        <span className={styles.choose}>{labels.choose}</span>
+                        {t.rich("ui.primitives.fileInput.dropPrompt", {
+                          prompt: over ? labels.dropOver : labels.drop,
+                          choose: labels.choose,
+                          highlight: (chunks) => (
+                            <span className={styles.choose}>{chunks}</span>
+                          ),
+                        })}
                       </span>
                     </FileInputTrigger>
                   )}

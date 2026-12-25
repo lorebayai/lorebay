@@ -1,7 +1,12 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { startOfMonth, todayDate, type ISODate } from "@ui-sdk/core/date";
+import {
+  addDays,
+  startOfMonth,
+  todayDate,
+  type ISODate,
+} from "@ui-sdk/core/date";
 import {
   DatePicker as UiDatePicker,
   DatePickerContent,
@@ -84,14 +89,20 @@ export function DatePicker({
     monthOf(applied && applied >= today ? applied : today),
   );
   const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<"" | "past" | "invalid">("");
   const [motion, setMotion] = useState<"instant" | "fade">();
   const [controller] = useState(createDatePickerController);
   const t = useTranslations();
   const { locale, firstWeekday, dateTime, monthDay } = useFormats();
-  const example = monthDay(exampleDate);
-  const pastMessage = t("ui.primitives.datePicker.pastDate", { example });
-  const invalidMessage = t("ui.primitives.datePicker.invalidDate", { example });
+  const example = locale.startsWith("en")
+    ? monthDay(exampleDate)
+    : addDays(today, 14);
+  const errorMessage =
+    error === "past"
+      ? t("ui.primitives.datePicker.pastDate", { example })
+      : error === "invalid"
+        ? t("ui.primitives.datePicker.invalidDate", { example })
+        : "";
   const errorId = useId();
   const content = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -342,6 +353,10 @@ export function DatePicker({
                       )
                         return;
                       event.preventDefault();
+                      if (text === null) {
+                        choose(applied, event.nativeEvent);
+                        return;
+                      }
                       const result = parseDateText(
                         event.currentTarget.value,
                         today,
@@ -356,16 +371,14 @@ export function DatePicker({
                           event.nativeEvent,
                         );
                       } else {
-                        setError(
-                          result.status === "past"
-                            ? pastMessage
-                            : invalidMessage,
-                        );
+                        setError(result.status === "past" ? "past" : "invalid");
                         event.currentTarget.select();
                       }
                     }}
                   />
-                  {error && <DateError id={errorId}>{error}</DateError>}
+                  {errorMessage && (
+                    <DateError id={errorId}>{errorMessage}</DateError>
+                  )}
                 </>
               )}
               <div

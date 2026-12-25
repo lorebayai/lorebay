@@ -130,10 +130,23 @@ export function CopyButton({
   const idleText = label ?? t("ui.primitives.copyButton.copy");
   const copiedText = copiedLabel ?? t("ui.primitives.copyButton.copied");
   const failedText = failedLabel ?? t("ui.primitives.copyButton.failed");
-  const copiedSaid = copiedAnnouncement ?? t("ui.primitives.copyButton.copied");
   const onClipboardCompletion = useContext(ClipboardCompletion);
   const [state, setState] = useState(defaultState);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{
+    result: CopyResult;
+    hasSelection: boolean;
+  } | null>(null);
+  const message =
+    feedback === null
+      ? ""
+      : feedback.result === "copied"
+        ? (copiedAnnouncement ?? t("ui.primitives.copyButton.copied"))
+        : (failureAnnouncement ??
+          t(
+            feedback.hasSelection
+              ? "ui.primitives.copyButton.failedSelect"
+              : "ui.primitives.copyButton.failedAnnouncement",
+          ));
   const currentState = useRef(defaultState);
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   const mounted = useRef(false);
@@ -159,23 +172,14 @@ export function CopyButton({
     clearTimeout(reset.current);
     currentState.current = result;
     setState(result);
-    const selected = selectionRef?.current;
-    setMessage(
-      result === "copied"
-        ? copiedSaid
-        : (failureAnnouncement ??
-            t(
-              selected
-                ? "ui.primitives.copyButton.failedSelect"
-                : "ui.primitives.copyButton.failedAnnouncement",
-            )),
-    );
+    const hasSelection = Boolean(selectionRef?.current);
+    setFeedback({ result, hasSelection });
     if (result === "copied" || !persistFailure) {
       reset.current = setTimeout(
         () => {
           currentState.current = "idle";
           setState("idle");
-          setMessage("");
+          setFeedback(null);
         },
         result === "copied" ? copiedDuration : failedDuration,
       );

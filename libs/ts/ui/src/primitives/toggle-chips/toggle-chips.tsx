@@ -106,6 +106,7 @@ export function FilterChip({
   ...props
 }: FilterChipProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const active = value !== undefined || onClear !== undefined;
   const clearText =
     clearLabel ??
@@ -119,6 +120,9 @@ export function FilterChip({
           label: `\u2068${label}\u2069`,
           value: `\u2068${value}\u2069`,
         });
+  const filterLabel = formats.locale.startsWith("en")
+    ? label.toLowerCase()
+    : label;
   return (
     <span
       className={styles.filter}
@@ -137,14 +141,15 @@ export function FilterChip({
                   name: `\u2068${name}\u2069`,
                 })
               : t("ui.primitives.toggleChips.filterBy", {
-                  label: `\u2068${label.toLowerCase()}\u2069`,
+                  label: `\u2068${filterLabel}\u2069`,
                 }),
             title: active ? name : undefined,
             children: (
               <>
                 <span className={styles.field}>
-                  {label}
-                  {value !== undefined && ":"}
+                  {value !== undefined
+                    ? t("ui.primitives.toggleChips.fieldLabel", { label })
+                    : label}
                 </span>
                 {leading && (
                   <span className={styles.leading} aria-hidden="true">

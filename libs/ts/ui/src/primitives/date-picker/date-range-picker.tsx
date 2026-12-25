@@ -72,7 +72,7 @@ const sortRange = (from: ISODate | null, to: ISODate): DateRangeValue =>
 type RangeDraft =
   DateRangeValue | { from: ISODate | null; to: null; preset?: never };
 type Endpoint = "from" | "to";
-type FieldError = { field: Endpoint; message: string };
+type FieldError = { field: Endpoint; code: "future" | "invalid" };
 
 export function DateRangePicker({
   className,
@@ -178,14 +178,7 @@ export function DateRangePicker({
       const result = parseDateText(raw, today, "range");
       setError({
         field,
-        message:
-          result.status === "future"
-            ? t("ui.primitives.dateRangePicker.futureError")
-            : t("ui.primitives.dateRangePicker.invalidError", {
-                example: isoFields
-                  ? addDays(today, -29)
-                  : shortDate(locale, addDays(today, -29), today),
-              }),
+        code: result.status === "future" ? "future" : "invalid",
       });
     }
     return next;
@@ -319,7 +312,17 @@ export function DateRangePicker({
             </span>
             {field("to")}
           </div>
-          {error && <DateError id={errorId}>{error.message}</DateError>}
+          {error && (
+            <DateError id={errorId}>
+              {error.code === "future"
+                ? t("ui.primitives.dateRangePicker.futureError")
+                : t("ui.primitives.dateRangePicker.invalidError", {
+                    example: isoFields
+                      ? addDays(today, -29)
+                      : shortDate(locale, addDays(today, -29), today),
+                  })}
+            </DateError>
+          )}
           <Calendar
             key={calendarKey}
             className={styles.rangeMonths}

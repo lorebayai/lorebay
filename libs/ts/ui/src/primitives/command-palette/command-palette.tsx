@@ -478,7 +478,9 @@ function PaletteBody({
                   <>
                     <span aria-hidden="true">{group.label}</span>
                     <span className={styles.groupCount} aria-hidden="true">
-                      {group.items.filter((item) => !item.more).length}
+                      {formats.number(
+                        group.items.filter((item) => !item.more).length,
+                      )}
                     </span>
                     <VisuallyHidden>
                       {t("ui.primitives.commandPalette.groupResults", {

@@ -93,6 +93,9 @@
   "drawer": {
     "close": "Close"
   },
+  "fileInput": {
+    "dropPrompt": "{prompt} <highlight>{choose}</highlight>"
+  },
   "imageCropper": {
     "cancel": "Cancel",
     "save": "Save",
@@ -128,7 +131,8 @@
     "reading": "<strong>{value}</strong> of {max}",
     "spokenWithContext": "{value}, {context}",
     "breakdown": "{name} breakdown",
-    "segmentDetail": "{value} · {percent}"
+    "segmentDetail": "{value} · {percent}",
+    "segmentItem": "<strong>{value}</strong> {label}"
   },
   "meterMarks": {
     "showDetails": "Show details for {labels}",
@@ -148,6 +152,10 @@
     "wrong": "That code didn't work. Check your app and try again.",
     "locked": "Too many tries. Try again later.",
     "done": "Two-step sign-in is on"
+  },
+  "pagination": {
+    "range": "{from}–{to}",
+    "count": "<b>{total}</b> {label}"
   },
   "passwordInput": {
     "show": "Show password",
@@ -171,7 +179,8 @@
     "symbol": "QR code for two-step sign-in"
   },
   "relativeTime": {
-    "exact": "{date} at {time}"
+    "exact": "{date} at {time}",
+    "prefixed": "{prefix} {exact}"
   },
   "scrollArea": {
     "previous": "Scroll back",
@@ -185,10 +194,6 @@
   "table": {
     "label": "Table"
   },
-  "timeInput": {
-    "am": "AM",
-    "pm": "PM"
-  },
   "timeline": {
     "showOlder": "Show {count} older"
   },
@@ -199,6 +204,7 @@
   "toggleChips": {
     "removeFilter": "Remove the {label} filter",
     "labelValue": "{label}: {value}",
+    "fieldLabel": "{label}:",
     "change": "{name}. Change",
     "filterBy": "Filter by {label}"
   }

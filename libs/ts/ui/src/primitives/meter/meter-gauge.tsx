@@ -113,7 +113,7 @@ export function MeterGauge({
   const spokenValue = typeof label === "string" ? label : formatted;
   const spoken =
     valueText ??
-    (typeof context === "string"
+    (typeof context === "string" && context
       ? t("ui.primitives.meterGauge.spokenWithContext", {
           value: spokenValue,
           context,
@@ -264,7 +264,7 @@ export function MeterGauge({
       />
       {descriptions.length > 0 && (
         <span className={styles.hidden} id={descriptionId}>
-          {descriptions.join(". ")}
+          {formats.list(descriptions, "comma")}
         </span>
       )}
       {form === "right" ? (
@@ -295,11 +295,15 @@ export function MeterGauge({
                   key={`${String(index)}-${segment.label}`}
                   data-zero={!segment.value || undefined}
                 >
-                  <strong>{formatReading(segment.value)}</strong>{" "}
-                  {!keepLabelCase && /^[A-Z][a-z]/.test(segment.label)
-                    ? segment.label.charAt(0).toLowerCase() +
-                      segment.label.slice(1)
-                    : segment.label}
+                  {t.rich("ui.primitives.meterGauge.segmentItem", {
+                    value: formatReading(segment.value),
+                    label:
+                      !keepLabelCase && /^[A-Z][a-z]/.test(segment.label)
+                        ? segment.label.charAt(0).toLowerCase() +
+                          segment.label.slice(1)
+                        : segment.label,
+                    strong: (chunks) => <strong>{chunks}</strong>,
+                  })}
                 </span>
               ))}
             </p>
