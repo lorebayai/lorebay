@@ -23,6 +23,11 @@ tasks:
     inputs:
       - "src/**/*.css"
       - "stylelint.config.js"
+      - "design/DESIGN.md"
+      - "scripts/tokens.ts"
+      - "package.json"
+      - "/pnpm-lock.yaml"
+      - "/pnpm-workspace.yaml"
   format:
     toolchains: ["javascript", "node", "typescript"]
     inputs: ["@group(ui)"]
@@ -54,6 +59,7 @@ tasks:
     inputs:
       - "@group(typescript)"
       - "@group(ui)"
+      - "design/DESIGN.md"
       - "design/brand/**/*"
     outputs:
       - "storybook-static"
