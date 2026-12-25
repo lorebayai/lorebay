@@ -14,7 +14,8 @@ organizations.
 Lorebay's MCP tools are named here by their bare names, such as
 `add_checkpoint`; follow the descriptions and argument schemas the server
 returns. A server may list more tools for more features: use the tools the
-server lists and follow each tool's description. When the server answers "This
+server lists and follow each tool's description. When your person pastes a
+Lorebay link, open it with `get_link`. When the server answers "This
 Lorebay server doesn't support <feature>.", say that sentence as written and
 never work around it.
 
@@ -40,6 +41,12 @@ Otherwise, call `get_session_start` first and use its identity, binding, held
 tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
 Lorebay call; without a `session_id` the connection is the session.
+
+If asked whether Lorebay's hooks are on, say they are on when this chat
+received a `Lorebay session_id` line from the plugin (and mention it if that
+line said Codex's Lorebay sign-in couldn't be read). Otherwise say they haven't run
+in this chat; in Codex, new or changed hooks run only after the person trusts
+them under `/hooks`.
 
 The plugin applies the most specific saved choice (a folder entry over a
 repository entry). If the connection carries several agents and session context
@@ -478,4 +485,6 @@ server's discovery answer gives, then the org's slug. Name it `lorebay-` and
 the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
 address from the server's own. When the person asks to turn off Lorebay's
 plugin in Claude Code, run `claude plugin disable lorebay`; if that is
-refused, tell them to type `/plugin` and open Installed.
+refused, tell them to type `/plugin` and open Installed. When the person asks
+to turn off Lorebay's plugin in Codex, run `codex plugin remove lorebay@lorebay`;
+if that is refused, tell them to remove it in Codex's `/plugins`.

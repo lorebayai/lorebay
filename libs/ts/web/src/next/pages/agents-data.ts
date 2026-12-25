@@ -23,6 +23,7 @@ import type { Person } from "../../api/people";
 import { requestDetail } from "../../api/requests";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { spaceOnlyTarget } from "../../views/spaces/requests/request";
+import type { PluginTool } from "../../views/agents/join-prompt/join-view";
 import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
   AgentOrder,
@@ -171,6 +172,8 @@ function statusDisplay(
   switch (item.status) {
     case "waiting_on_you":
       return { status: "Waiting on you", statusLabel: "Waiting on you" };
+    case "failed":
+      return { status: "Failed", statusLabel: "Failed" };
     case "quiet": {
       const age = item.last_write_at
         ? registryAge(item.last_write_at, nowMs)
@@ -186,6 +189,13 @@ function statusDisplay(
         statusLabel: item.waiting_on_name
           ? `Waiting on ${item.waiting_on_name}`
           : "Waiting on another person",
+      };
+    case "blocked":
+      return {
+        status: "Blocked by a task",
+        statusLabel: item.status_task
+          ? `Blocked by ${item.status_task.key}`
+          : "Blocked by a task",
       };
     case "working":
       return { status: "Working", statusLabel: "Working" };
@@ -346,8 +356,10 @@ export type RegistryQuery = {
 
 const registryStatusLabels: Record<AgentStatusCode, string> = {
   waiting_on_you: "Waiting on you",
+  failed: "Failed",
   quiet: "Quiet",
   waiting_on: "Waiting",
+  blocked: "Blocked by a task",
   working: "Working",
   idle: "Idle",
 };
@@ -699,6 +711,7 @@ export function agentRow(
     role: space.role === "viewer" ? "Viewer" : "Contributor",
   }));
 
+  const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
   const record: AgentRecord = {
     id: item.id,
     name: item.name,
@@ -733,8 +746,8 @@ export function agentRow(
         : "never used",
       personalContext: signIn.receives_personal_context,
     })),
-    pluginRequest: item.sign_ins.find((signIn) => signIn.plugin_request)
-      ?.plugin_request,
+    pluginRequest: pluginSignIn?.plugin_request,
+    pluginTool: pluginSignIn ? pluginToolForSignIn(pluginSignIn) : undefined,
     refusal: item.refusal ?? undefined,
   };
 
@@ -804,6 +817,11 @@ export function agentFilters(
           count: statusCounts?.waiting_on_you,
         },
         {
+          value: "failed",
+          label: "Failed",
+          count: statusCounts?.failed,
+        },
+        {
           value: "quiet",
           label: "Quiet",
           count: statusCounts?.quiet,
@@ -812,6 +830,11 @@ export function agentFilters(
           value: "waiting_on",
           label: "Waiting on someone",
           count: statusCounts?.waiting_on,
+        },
+        {
+          value: "blocked",
+          label: "Blocked by a task",
+          count: statusCounts?.blocked,
         },
         {
           value: "working",
@@ -922,6 +945,16 @@ function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
   return `${where}${source}`;
 }
 
+function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
+  const code = signIn.tool.software_id;
+  if (code === "codex" || code === "claude-code") return code;
+  const base = signIn.tool.name
+    .trim()
+    .replace(/\s*\([^()]*\)\s*$/u, "")
+    .toLowerCase();
+  return base === "codex" ? "codex" : "claude-code";
+}
+
 function harnessForSignIn(
   signIn: AgentSignIn,
   fallback: string | undefined,
@@ -1019,6 +1052,9 @@ export function agentDetail(
       detail: posts,
       personalContext: signIn.receives_personal_context,
       pluginRequest: signIn.plugin_request,
+      pluginTool: signIn.plugin_request
+        ? pluginToolForSignIn(signIn)
+        : undefined,
       unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0

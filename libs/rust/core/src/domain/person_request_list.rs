@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -16,15 +16,15 @@ use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use super::control_members::stored_member;
+use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::readable_entries;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::request_decide::{decision_channel, decision_outcome, live_database_now, option_label};
+use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, reopened_proposal};
-use super::request_relays::relay_channel;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
@@ -180,6 +180,10 @@ pub struct RequestResolution {
     pub by: Option<PersonRequestPerson>,
     pub resolved_at: ApiTime,
     pub channel: String,
+    /// Null, with no values, where `channel` names none.
+    #[schema(required = true)]
+    pub channel_code: Option<String>,
+    pub channel_values: Map<String, Value>,
     pub decision: String,
     pub outcome: String,
     pub version: i64,
@@ -253,6 +257,9 @@ pub struct HeldOption {
 pub struct RequestBeaten {
     pub by: PersonRequestPerson,
     pub channel: String,
+    #[schema(required = true)]
+    pub channel_code: Option<String>,
+    pub channel_values: Map<String, Value>,
     pub at: ApiTime,
 }
 
@@ -1064,7 +1071,7 @@ impl RequestProjection<'_> {
                         required_parts: decision.required_parts,
                         ..request_decision(
                             decision.operation.as_str(),
-                            &decision.label,
+                            &decision.label.english(),
                             row.target_version,
                         )
                     })
@@ -1223,7 +1230,7 @@ impl RequestProjection<'_> {
                     && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
             })
             .and_then(|agent| self.agent_counts.get(&(row.requested_by, *agent)).copied())
-            .filter(|count| *count > 5)
+            .filter(|count| *count > i64::from(self.settings.core.requests.collapse_after))
     }
 
     fn resolution(
@@ -1245,17 +1252,25 @@ impl RequestProjection<'_> {
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
         let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
-        let channel = match row.decided_by {
-            Some(_) => self.relay_channel(row)?,
-            None => String::new(),
-        };
+        let channel = row
+            .decided_by
+            .map(|_| self.decided_channel(row))
+            .transpose()?;
         Ok(Some(RequestResolution {
             by: row
                 .decided_by
                 .map(|by| person(self.names, by))
                 .transpose()?,
             resolved_at: ApiTime(at.with_timezone(&Utc)),
-            channel,
+            channel: channel
+                .as_ref()
+                .map(|channel| channel.message().english())
+                .unwrap_or_default(),
+            channel_code: channel.as_ref().map(|channel| channel.code().to_owned()),
+            channel_values: channel
+                .as_ref()
+                .map(DecisionChannel::values)
+                .unwrap_or_default(),
             decision: decision.to_owned(),
             outcome,
             version: row.target_version,
@@ -1336,15 +1351,15 @@ impl RequestProjection<'_> {
         }
     }
 
-    fn relay_channel(
+    fn decided_channel(
         &self,
         row: &space_person_request::Model,
-    ) -> Result<String, PersonRequestError> {
+    ) -> Result<DecisionChannel, PersonRequestError> {
         let Some(relay) = row.decision_id.and_then(|id| self.relays.get(&id)) else {
-            return Ok(decision_channel(row));
+            return Ok(DecisionChannel::of_request(row));
         };
         let agent = agent_name(self.bare_agents, relay.agent_id)?;
-        Ok(relay_channel(relay, &agent))
+        Ok(DecisionChannel::relayed(relay, &agent))
     }
 
     fn relay(
@@ -1424,18 +1439,18 @@ impl RequestProjection<'_> {
         })
     }
 
-    /// The winner's channel words, read from its relay so they outlive a later Not me.
+    /// The winner's channel, read from its relay so it outlives a later Not me.
     fn beaten_channel(
         &self,
         row: &space_person_request::Model,
         hold: &space_request_hold::Model,
-    ) -> Result<String, PersonRequestError> {
+    ) -> Result<DecisionChannel, PersonRequestError> {
         let relay = hold.decision_id.and_then(|id| self.relays.get(&id));
         let Some(relay) = relay.filter(|_| hold.beaten_channel.as_deref() == Some("relay")) else {
-            return Ok(decision_channel(row));
+            return Ok(DecisionChannel::of_request(row));
         };
         let agent = agent_name(self.bare_agents, relay.agent_id)?;
-        Ok(relay_channel(relay, &agent))
+        Ok(DecisionChannel::relayed(relay, &agent))
     }
 
     fn result_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
@@ -1500,9 +1515,12 @@ impl RequestProjection<'_> {
         let beaten_by = hold
             .beaten_by
             .map(|id| {
+                let channel = self.beaten_channel(row, hold)?;
                 Ok::<_, PersonRequestError>(RequestBeaten {
                     by: person(self.names, id)?,
-                    channel: self.beaten_channel(row, hold)?,
+                    channel: channel.message().english(),
+                    channel_code: Some(channel.code().to_owned()),
+                    channel_values: channel.values(),
                     at: ApiTime(
                         hold.beaten_at
                             .ok_or_else(|| anyhow::anyhow!("Beaten hold has no time"))?

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use rmcp::model::Tool;
 
-use lorebay_core::TenantKind;
+use lorebay_core::{LibrarySettings, TenantKind};
 use lorebay_types::{Released, Surface};
 
 use crate::McpTool;
@@ -41,10 +41,10 @@ pub(crate) struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    pub(crate) fn new(host_tools: Vec<McpTool>) -> Result<Self> {
+    pub(crate) fn new(host_tools: Vec<McpTool>, settings: &LibrarySettings) -> Result<Self> {
         let mut names = HashSet::new();
         let mut tools = Vec::new();
-        for (name, mut definition) in core_tools() {
+        for (name, mut definition) in core_tools(settings) {
             selectors(&mut definition);
             names.insert(definition.name.to_string());
             tools.push(RegisteredTool {

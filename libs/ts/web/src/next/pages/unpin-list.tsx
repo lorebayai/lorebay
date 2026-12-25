@@ -15,13 +15,12 @@ import type { OverviewAnswers } from "./overview-data";
 const undoWindow = 10_000;
 // Outside the component, where the purity rule doesn't take an event's clock read for a render's.
 const undoEnd = () => Date.now() + undoWindow;
-const unremoved = "Couldn't unpin. Try again.";
-const kinds = {
-  entry: "Entry",
-  file: "File",
-  goal: "Goal",
-  link: "Link",
-  "live-view": "Live view",
+const kindKeys = {
+  entry: "web.spaces.unpin.kindEntry",
+  file: "web.spaces.unpin.kindFile",
+  goal: "web.spaces.unpin.kindGoal",
+  link: "web.spaces.unpin.kindLink",
+  "live-view": "web.spaces.unpin.kindLiveView",
 } as const;
 
 /** What this list has done to a pin, drawn over what the page last read. */
@@ -89,7 +88,8 @@ export function UnpinList({
     // The row keeps its Undo only where trying again can help.
     const refuse = (reason: string, final = false) => {
       change({ ...row, until: final ? undefined : row.until, error: reason });
-      if (closed.current) say(t(said, { name: row.pin.title, reason }));
+      if (closed.current)
+        say(t(said, { name: `\u2068${row.pin.title}\u2069`, reason }));
     };
     const result = await networkResult(write).catch((thrown: unknown) => {
       refuse(unanswered);
@@ -104,7 +104,8 @@ export function UnpinList({
     const input = { ...scope, record: pin.id, idempotencyKey: newKey() };
     const said = "web.spaces.unpin.stillPinned";
     const write = () => unpinAction(input);
-    if (!(await answer({ pin, at }, unremoved, said, write))) return;
+    if (!(await answer({ pin, at }, t("web.spaces.unpin.failed"), said, write)))
+      return;
     const until = undoEnd();
     change({ pin, at, unpinned: true, until });
     setTimeout(() => {
@@ -155,7 +156,7 @@ export function UnpinList({
           : {
               id: pin.id,
               name: pin.title,
-              kind: kinds[pin.kind],
+              kind: t(kindKeys[pin.kind]),
               space: space.name,
               pinnedBy: pin.pinnedBy,
               pinned: !unpinned,

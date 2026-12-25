@@ -22,6 +22,7 @@ use api_helpers::{join_agent_in_space, named_agent_id};
 use helpers::*;
 
 pub(super) mod helpers;
+mod leave;
 
 #[tokio::test]
 async fn joining_a_private_space_is_refused() {

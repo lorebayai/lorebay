@@ -34,6 +34,10 @@
   padding: 7px var(--space-sm) 7px var(--space-xs);
 }
 
+.item:not([data-review], [data-phone]) .layout:where(:not(:has(.trailing))) {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+
 .item[data-openable] .layout > :first-child {
   pointer-events: none;
 }
@@ -97,10 +101,6 @@
   text-align: end;
 }
 
-.meta:empty {
-  display: none;
-}
-
 .mark {
   display: inline-flex;
   gap: var(--space-2xs);
@@ -118,19 +118,19 @@
   border-radius: var(--radius-full);
 }
 
-.mark[data-mark="Checked"] i {
+.mark[data-mark="checked"] i {
   background: var(--color-dot-success);
 }
 
-.mark[data-mark="Accepted"] i {
+.mark[data-mark="accepted"] i {
   background: var(--color-success);
 }
 
-.mark:is([data-mark="Returned"], [data-warning]) i {
+.mark:is([data-mark="returned"], [data-warning]) i {
   background: var(--color-warning);
 }
 
-.mark[data-mark="To review"] i {
+.mark[data-mark="to-review"] i {
   background: var(--color-dot-warning);
 }
 
@@ -262,7 +262,9 @@
   .item[data-action]:not([data-review], [data-phone]) .layout {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
-  .item:not([data-review], [data-phone]) .layout > :first-child {
+  .item:not([data-review], [data-phone])
+    .layout:where(:has(.meta))
+    > :first-child {
     grid-row: 1 / span 2;
   }
   .item:not([data-review], [data-phone]) .trailing {
@@ -275,8 +277,11 @@
   }
   .item:not([data-review], [data-phone]) .menu {
     grid-column: 3;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     align-self: center;
+  }
+  .item:not([data-review], [data-phone]) :where(.layout:has(.meta)) .menu {
+    grid-row: 1 / span 2;
   }
 }
 @container file-list-row (inline-size < 19rem) {

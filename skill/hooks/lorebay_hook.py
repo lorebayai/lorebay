@@ -1694,10 +1694,18 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
     token = read_access_token(harness, mcp_url)
     if not token:
-        return _emit_hook_context(
-            "SessionStart",
-            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session.",
+        uses_codex_file = (
+            harness == "codex"
+            and _read_codex_config().get("mcp_oauth_credentials_store") == "file"
         )
+        note = (
+            "Lorebay's hooks are on, but they couldn't find or read Codex's Lorebay sign-in here, so "
+            "briefings, arrivals and claim renewals don't run automatically. Tell your person once if "
+            "they haven't heard this, and call get_session_start over MCP to sign in or start your Lorebay session."
+            if harness == "codex" and not uses_codex_file
+            else "Call get_session_start over MCP to sign in or start your Lorebay session."
+        )
+        return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{note}")
 
     if agent_needs_resolve and agent_spec:
         check_params = {"check": "true", "agent_id": agent_spec}
@@ -3857,8 +3865,10 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
                     claim = body.get("claim") if isinstance(body.get("claim"), dict) else {}
                     if isinstance(state, str) and state not in HELD_TASK_STATES:
                         pruned.add(task_id)
+                    elif body.get("renewed") is False:
+                        pruned.add(task_id)
                     elif claim.get("lapsed") is True:
-                        # Same-session renewals within 24h return lapsed=false; true appears only for another holder.
+                        # Older servers omit renewed; same-session renewals within 24h return lapsed=false while true appears only for another holder.
                         pruned.add(task_id)
                     elif isinstance(state, str) and state in HELD_TASK_STATES:
                         task_updates[task_id] = {"state": state}

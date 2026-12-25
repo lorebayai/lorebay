@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -30,9 +31,6 @@ export type ScanNoticeProps = Omit<PartProps<"span">, "children"> & {
       }
   );
 
-const noticeLabel = "Not scanned for secrets";
-const infoLabel = "Why isn't it scanned?";
-
 export function ScanNotice({
   className,
   render,
@@ -42,8 +40,11 @@ export function ScanNotice({
   presentation,
   ...props
 }: ScanNoticeProps) {
+  const t = useTranslations();
   if (scanned) return null;
 
+  const noticeLabel = t("ui.knowledge.scanNotice.notScanned");
+  const infoLabel = t("ui.knowledge.scanNotice.whyNotScanned");
   const details =
     variant === "header" ? (
       <Popover presentation={presentation}>

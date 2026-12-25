@@ -191,7 +191,10 @@ test("web/host-pages/roles: Offer a host role only while released", async ({
   await page.goto(discovery.bases.web + "/help?roles=filter&phone=1");
   await page.getByRole("button", { name: "Filters · 1", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Remove Role: Reader", exact: true }),
+    page.getByRole("button", {
+      name: "Remove Role: \u2068Reader\u2069",
+      exact: true,
+    }),
   ).toBeVisible();
 });
 

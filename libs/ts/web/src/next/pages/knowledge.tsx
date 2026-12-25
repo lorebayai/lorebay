@@ -1,6 +1,7 @@
 import { getLocale } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";
@@ -37,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("knowledge");
 
 type Params = { namespace: string; space: string; path?: string[] };
 type Search = {

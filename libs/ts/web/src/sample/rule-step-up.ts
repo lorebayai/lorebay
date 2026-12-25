@@ -4,6 +4,7 @@ import type {
   RuleStepUpModel,
   RuleStepUpOpenChange,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
+import { sharedFrame } from "./frame";
 import { stepUpRecords } from "./people-step-up";
 
 const baseReview = stepUpRecords.rule.subject.knowledge.review.proposals[0];
@@ -85,6 +86,15 @@ const baseModel: RuleStepUpModel = {
   inboxHref: routePath("inbox"),
   changes: [sampleRuleOpenChange],
   released: ["step_up", "short_links", "space_pages", "inbox"],
+  navigation: {
+    permissions: ["read_tenant", "read_content"],
+    restrictedTo: null,
+    spaces: sharedFrame.spaces.map(({ id, href, lead }) => ({
+      id,
+      href,
+      lead,
+    })),
+  },
 };
 
 export const sampleRuleStepUp = {
@@ -148,6 +158,17 @@ export const sampleRuleStepUp = {
         ...sampleRuleOpenChange,
         canApprove: false,
         canDecline: false,
+      },
+    ],
+  } satisfies RuleStepUpModel,
+  noLongerARule: {
+    ...baseModel,
+    changes: [
+      sampleRuleOpenChange,
+      {
+        kind: "not_rule",
+        id: sampleSecondRuleOpenChange.id,
+        title: sampleSecondRuleOpenChange.title,
       },
     ],
   } satisfies RuleStepUpModel,

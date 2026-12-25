@@ -2,6 +2,10 @@
   margin-block-start: var(--space-xs);
 }
 
+.apiLink {
+  margin-block: var(--space-sm) 0;
+}
+
 .bindings {
   display: grid;
   gap: var(--space-xs);

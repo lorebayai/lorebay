@@ -1259,7 +1259,10 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
                 .as_ref()
                 .is_none_or(|record| record.id.to_string() != *withdrawn_id)
     }));
-    assert_eq!(hold.beaten_by.unwrap().channel, "CLI");
+    let beaten = hold.beaten_by.unwrap();
+    assert_eq!(beaten.channel, "CLI");
+    assert_eq!(beaten.channel_code.as_deref(), Some("cli_sign_in"));
+    assert!(beaten.channel_values.is_empty());
     Ok(())
 }
 
@@ -2143,8 +2146,12 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting_renew = waiting_state
         .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await?;
-    assert_eq!(waiting_renew.task.state, lorebay_core::TaskState::Waiting);
-    assert!(waiting_renew.task.claim.is_none());
+    assert!(waiting_renew.renewed);
+    assert_eq!(
+        waiting_renew.task.task.state,
+        lorebay_core::TaskState::Waiting
+    );
+    assert!(waiting_renew.task.task.claim.is_none());
     {
         let committed = waiting_reads.lock().unwrap();
         assert_eq!(committed.len(), 1);
@@ -2195,7 +2202,7 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let delayed = fixture.state_with(Gates {
         records: Some(reads.clone()),
         clock: Some(hold_clock.clone()),
-        task_timers: Some(lorebay_core::TaskTimers {
+        task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: StdDuration::from_secs(5),
             quiet: StdDuration::from_secs(2),
             quiet_early: StdDuration::from_secs(2),
@@ -2237,9 +2244,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let renewed = delayed
         .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await?;
-    assert_eq!(renewed.task.state, lorebay_core::TaskState::Working);
+    assert_eq!(renewed.task.task.state, lorebay_core::TaskState::Working);
     assert_eq!(
-        renewed.task.claim.context("renewed claim")?.lapses_at,
+        renewed.task.task.claim.context("renewed claim")?.lapses_at,
         renew_at.timestamp_millis() + 5_000
     );
     assert!(

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   type PartProps,
@@ -36,8 +37,8 @@ export type FileThumbnailPreview =
   | { kind: "md"; head: string; lines: readonly string[] }
   | {
       kind: "sheet";
-      rows: string;
-      cols: string;
+      rows: number;
+      cols: number;
       cells: readonly (readonly string[])[];
     }
   | {
@@ -97,6 +98,7 @@ function Bars({ widths }: { widths: readonly number[] }) {
 }
 
 function Page({ preview }: { preview: PagePreview }) {
+  const t = useTranslations();
   switch (preview.draw) {
     case "invoice":
       return (
@@ -105,7 +107,9 @@ function Page({ preview }: { preview: PagePreview }) {
           <span className={styles.letterhead}>
             <span className={styles.logo} />
             <Text className={styles.organization}>{preview.org}</Text>
-            <Text className={styles.dim}>Invoice</Text>
+            <Text className={styles.dim}>
+              {t("ui.files.fileThumbnail.invoice")}
+            </Text>
           </span>
           <Text className={styles.dim}>{preview.to}</Text>
           <span className={styles.items}>
@@ -117,7 +121,7 @@ function Page({ preview }: { preview: PagePreview }) {
             ))}
           </span>
           <span className={styles.sum}>
-            <Text>Total</Text>
+            <Text>{t("ui.files.fileThumbnail.total")}</Text>
             <Text className={cx(styles.mono, styles.amount, styles.keep)}>
               {preview.total}
             </Text>
@@ -138,11 +142,15 @@ function Page({ preview }: { preview: PagePreview }) {
       return (
         <span className={styles.page}>
           <span className={styles.band} />
-          <Text className={styles.dim}>Refund receipt</Text>
-          <Text className={styles.heading}>Order #{preview.no}</Text>
+          <Text className={styles.dim}>
+            {t("ui.files.fileThumbnail.refundReceipt")}
+          </Text>
+          <Text className={styles.heading}>
+            {t("ui.files.fileThumbnail.orderNumber", { number: preview.no })}
+          </Text>
           <Bars widths={[84, 62]} />
           <span className={styles.sum}>
-            <Text>Refunded</Text>
+            <Text>{t("ui.files.fileThumbnail.refunded")}</Text>
             <Text className={cx(styles.mono, styles.amount, styles.keep)}>
               {preview.amount}
             </Text>
@@ -190,6 +198,7 @@ function Preview({
   wide: boolean;
   onDownload?: () => void;
 }) {
+  const t = useTranslations();
   switch (preview.kind) {
     case "cover":
       return <FileCover file={preview.file} wide={wide} />;
@@ -251,8 +260,11 @@ function Preview({
             )}
           </span>
           <Text className={cx(styles.count, styles.keep)}>
-            {preview.rows} rows
-            <span className={styles.more}> · {preview.cols} columns</span>
+            {t.rich("ui.files.fileThumbnail.sheetSize", {
+              rows: preview.rows,
+              cols: preview.cols,
+              more: (chunks) => <span className={styles.more}>{chunks}</span>,
+            })}
           </Text>
         </span>
       );
@@ -302,7 +314,7 @@ function Preview({
           <Glyph icon={preview.icon} />
           <Bars widths={[72, 92, 56]} />
           <Text className={cx(styles.wait, styles.keep)}>
-            Preparing preview
+            {t("ui.files.fileThumbnail.preparingPreview")}
           </Text>
         </span>
       );
@@ -326,12 +338,12 @@ function Preview({
                 leadingIcon={Download}
                 onClick={onDownload}
               >
-                Download
+                {t("ui.files.fileThumbnail.download")}
               </Button>
               <IconButton
                 className={styles.compactDownload}
                 icon={Download}
-                label="Download"
+                label={t("ui.files.fileThumbnail.download")}
                 onClick={onDownload}
               />
             </>

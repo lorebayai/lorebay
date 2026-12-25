@@ -162,7 +162,7 @@ pub async fn readable_agent_departure(
                 .map(|item| require_stored_id(&item.space_id))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let roles = super::space_access::roles_in_spaces(
-                handle.transaction(),
+                handle,
                 caller,
                 &spaces.into_iter().collect::<Vec<_>>(),
             )
@@ -1334,7 +1334,7 @@ impl SpaceDeparture {
         Ok(())
     }
 
-    pub async fn preview(&self, write: &Write<'_>) -> anyhow::Result<ArchivePreview> {
+    pub async fn preview(&self, write: &Write<'_>, space: Uuid) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
         let counts = self.rows.counts();
         let mut requests = self
@@ -1365,11 +1365,17 @@ impl SpaceDeparture {
                 }
             }
         }
+        let goals_frozen = GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .count_active_in_space(space)
+            .await?;
         Ok(ArchivePreview {
             agents_disconnected: self.rows.members.len() as u64,
             tasks_canceled: counts.working_tasks,
             planned_tasks_returned: counts.planned_assignments,
             requests_withdrawn: requests,
+            goals_frozen,
         })
     }
 
@@ -1742,17 +1748,14 @@ async fn record_departure_flags(
         .await?;
     let episodes = task_episodes(write.transaction(), tasks).await?;
     let empty = HoldEpisodes::default();
-    let timers = (write.task_timers().claim_lease, write.task_timers().lapse);
+    let settings = write.task_settings();
+    let (lapse, stalled_after) = (settings.lapse, settings.stalled_after);
     for row in final_rows {
         if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let before = flags(
-                before,
-                now,
-                pause,
-                task_claim(before, now, pause, timers.1)?,
-            );
-            let after = flags(&row, now, pause, task_claim(&row, now, pause, timers.1)?);
+            let at = (now, stalled_after);
+            let before = flags(before, at, pause, task_claim(before, now, pause, lapse)?);
+            let after = flags(&row, at, pause, task_claim(&row, now, pause, lapse)?);
             record_flag_change(
                 write,
                 tenant,

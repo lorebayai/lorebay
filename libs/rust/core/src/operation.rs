@@ -8,7 +8,6 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -1202,7 +1201,8 @@ impl LibraryState {
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
         // Domain read callbacks must not inflate enclosing transaction futures.
-        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
+        let handle = OperationHandle::Read(&transaction, &self.settings.catalogs);
+        let result = Box::pin(read(handle)).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {
@@ -1471,21 +1471,28 @@ impl<'a> OperationAccess<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum OperationHandle<'a> {
-    Read(&'a DatabaseTransaction),
-    Write(&'a DatabaseTransaction),
+    Read(&'a DatabaseTransaction, &'a Catalogs),
+    Write(&'a DatabaseTransaction, &'a Catalogs),
 }
 
 impl<'a> OperationHandle<'a> {
     pub(crate) async fn check_live_tenant(self, tenant: &str) -> Result<(), TenantError> {
         match self {
-            Self::Read(transaction) => require_live_tenant(transaction, tenant).await,
-            Self::Write(transaction) => lock_tenant_for_write(transaction, tenant).await,
+            Self::Read(transaction, _) => require_live_tenant(transaction, tenant).await,
+            Self::Write(transaction, _) => lock_tenant_for_write(transaction, tenant).await,
         }
     }
 
     pub fn transaction(self) -> &'a DatabaseTransaction {
         match self {
-            Self::Read(transaction) | Self::Write(transaction) => transaction,
+            Self::Read(transaction, _) | Self::Write(transaction, _) => transaction,
+        }
+    }
+
+    /// The server's catalogs, which word what a person or agent is told.
+    pub fn catalogs(self) -> &'a Catalogs {
+        match self {
+            Self::Read(_, catalogs) | Self::Write(_, catalogs) => catalogs,
         }
     }
 }
@@ -1726,11 +1733,11 @@ impl<'a> Write<'a> {
     pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
         Ok(self.pick_clock().await?.0)
     }
-    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.core.task_timers
+    pub(crate) fn task_settings(&self) -> &crate::TaskSettings {
+        &self.state.settings.core.tasks
     }
-    pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.core.request_reminder
+    pub(crate) fn request_settings(&self) -> &crate::RequestSettings {
+        &self.state.settings.core.requests
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
@@ -2384,6 +2391,62 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Asks the caller policy and Entitlements for a space-less sign-in continuation, returning `Allowance`.
+    pub async fn begin_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::First)
+            .await
+    }
+
+    /// Asks only the caller policy when replaying a confirmed space-less sign-in continuation.
+    pub async fn begin_agent_sign_in_link_repeat(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.ask_agent_sign_in_link(caller, new_agent, JoinPass::Repeat)
+            .await
+    }
+
+    async fn ask_agent_sign_in_link(
+        &mut self,
+        caller: &Caller,
+        new_agent: bool,
+        pass: JoinPass,
+    ) -> InterfaceResult<Allowance> {
+        self.begin(Some(caller))?;
+        self.current_operation = Some(WriteOperation::JoinSpace);
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            target: CallTarget::None,
+            space: None,
+            person_add: None,
+            new_agent,
+            host_kind: None,
+        };
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if pass == JoinPass::First
+            && !matches!(allowance, Allowance::Refused(_))
+            && let Err(error) = self
+                .allow_write(caller, WriteOperation::JoinSpace, None, None)
+                .await?
+        {
+            return match error {
+                CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                error => Err(error.into()),
+            };
+        }
+        Ok(allowance)
+    }
+
     async fn begin_named_join(
         &mut self,
         caller: &Caller,
@@ -2983,7 +3046,7 @@ impl<'a> Write<'a> {
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'a> {
-        OperationHandle::Write(self.transaction)
+        OperationHandle::Write(self.transaction, &self.state.settings().catalogs)
     }
 
     pub fn finish_without_record(&mut self) {
@@ -3206,6 +3269,7 @@ pub enum WriteOperation {
     JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
+    LeaveSpace,
     LinkFile,
     MarkInboxRead,
     MarkRequestOpened,

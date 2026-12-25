@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { StateChip } from "../../../primitives/state-chip";
 import styles from "./row-mark.module.css";
 
@@ -10,28 +12,27 @@ export interface MarkCounts {
 const marks = [
   {
     id: "review",
-    label: "Review",
-    singular: "change to review",
-    plural: "changes to review",
+    label: "ui.knowledge.rowMark.reviewLabel",
+    title: "ui.knowledge.rowMark.reviewTitle",
     tone: "info",
   },
   {
     id: "fix",
-    label: "Fix",
-    singular: "entry to fix",
-    plural: "entries to fix",
+    label: "ui.knowledge.rowMark.fixLabel",
+    title: "ui.knowledge.rowMark.fixTitle",
     tone: "risk",
   },
   {
     id: "new",
-    label: "New",
-    singular: "new since you looked",
-    plural: "new since you looked",
+    label: "ui.knowledge.rowMark.newLabel",
+    title: "ui.knowledge.rowMark.newTitle",
     tone: "info",
   },
 ] as const;
 
 export function RowMark({ counts }: { counts: MarkCounts }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const mark = marks.find(({ id }) => counts[id] > 0);
   if (!mark) return null;
   const count = counts[mark.id];
@@ -41,9 +42,9 @@ export function RowMark({ counts }: { counts: MarkCounts }) {
         className={styles.mark}
         data-mark={mark.id}
         tone={mark.tone}
-        title={`${String(count)} ${count === 1 ? mark.singular : mark.plural}`}
+        title={t(mark.title, { number: count, count: formats.number(count) })}
       >
-        {mark.label}
+        {t(mark.label)}
       </StateChip>
     </span>
   );

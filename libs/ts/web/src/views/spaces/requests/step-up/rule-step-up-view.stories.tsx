@@ -143,3 +143,23 @@ export const OutOfDate: Story = {
 export const ReadOnly: Story = {
   args: { model: sampleRuleStepUp.readOnly },
 };
+
+export const NoLongerARule: Story = {
+  args: { model: sampleRuleStepUp.noLongerARule },
+};
+
+export const NoLongerARulePhone: Story = {
+  args: { model: sampleRuleStepUp.noLongerARule, phone: true },
+};
+
+export const RefreshFailed: Story = {
+  args: { model: sampleRuleStepUp.twoChanges, refreshFailed: true },
+};
+
+export const RefreshFailedPhone: Story = {
+  args: {
+    model: sampleRuleStepUp.twoChanges,
+    refreshFailed: true,
+    phone: true,
+  },
+};

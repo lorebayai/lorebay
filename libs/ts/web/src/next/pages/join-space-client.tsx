@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { announce, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 import { useRouter } from "next/navigation";
@@ -11,9 +12,6 @@ import { joinSpaceAction } from "../actions/space";
 import { networkResult } from "./network-result";
 import { usePhone } from "./use-phone";
 
-const unavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
-
 export function JoinSpaceClient({
   namespace,
   space,
@@ -23,6 +21,7 @@ export function JoinSpaceClient({
   space: DirectorySpace;
   linked: boolean;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const phone = usePhone();
   const [outcome, setOutcome] = useState<WriteOutcome>();
@@ -40,7 +39,11 @@ export function JoinSpaceClient({
       );
       // The refresh replaces this page with the space, so Join stays pending until then.
       if (result.ok) {
-        announce(`You joined ${space.name}.`);
+        announce(
+          t("web.spaces.joinSpace.joined", {
+            name: `\u2068${space.name}\u2069`,
+          }),
+        );
         startTransition(() => {
           router.refresh();
         });
@@ -57,7 +60,10 @@ export function JoinSpaceClient({
     } catch (error) {
       // A gateway error page rejects the action, and the join may have landed.
       pending.current = false;
-      setOutcome({ kind: "unknown", message: unavailable });
+      setOutcome({
+        kind: "unknown",
+        message: t("web.spaces.joinSpace.unavailable", { brand: t("brand") }),
+      });
       throw error;
     }
   }

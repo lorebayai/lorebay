@@ -323,7 +323,8 @@ pub async fn reopen_goal(
         .states_at(&[(row.id, draft.terms.version)])
         .await?;
     // A dropped goal holds no pursuit, and any earlier one ended before this new start.
-    let derived = health::for_goal(&facts, &draft.terms, (None, waiting), &standings, now);
+    let at = (now, write.task_settings().stalled_after);
+    let derived = health::for_goal(&facts, &draft.terms, (None, waiting), &standings, at);
     let mut active = row.clone().into_active_model();
     active.state = Set("active".into());
     active.active_since = Set(now.fixed_offset());

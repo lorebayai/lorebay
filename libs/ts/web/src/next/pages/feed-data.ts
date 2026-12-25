@@ -16,13 +16,13 @@ import { readAllSpaces } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
 import type { Search } from "./query-values";
 
-export const kindOptions = {
-  goal_updates: "Goal updates",
-  results: "Results",
-  answers: "Answers",
-  knowledge: "Knowledge",
-  people_and_live_views: "People and live views",
-};
+export const kindValues = [
+  "goal_updates",
+  "results",
+  "answers",
+  "knowledge",
+  "people_and_live_views",
+] as const;
 
 export const feedFilters = z.object({
   space: liveSlug.optional(),
@@ -40,9 +40,7 @@ export const feedFilters = z.object({
         ),
       ].sort(),
     )
-    .pipe(
-      z.array(z.enum(Object.keys(kindOptions) as (keyof typeof kindOptions)[])),
-    ),
+    .pipe(z.array(z.enum(kindValues))),
 });
 
 export type FeedFilters = Omit<z.output<typeof feedFilters>, "kind"> & {
@@ -331,10 +329,7 @@ export async function readFeed(
       ? { items: history, cursor: ordinary.next_cursor }
       : undefined,
     total: ordinary.total,
-    kinds: Object.entries(kindOptions).map(([value, label]) => ({
-      value,
-      label,
-    })),
+    kinds: kindValues.map((value) => ({ value })),
     actorSource,
   };
 }

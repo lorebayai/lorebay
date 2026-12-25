@@ -22,7 +22,7 @@ use lorebay_core::{
     savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification,
     EXPORT_READY_TYPE_KEY, EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts,
@@ -43,6 +43,7 @@ pub(crate) struct ServerNotificationDirectory {
     web_base: Url,
     short_links_released: bool,
     policy: Arc<dyn CallerPolicy>,
+    catalogs: Arc<Catalogs>,
 }
 
 impl Debug for ServerNotificationDirectory {
@@ -57,13 +58,14 @@ impl ServerNotificationDirectory {
     pub(crate) fn new(
         database: Database,
         (web_base, short_links_released): (Url, bool),
-        policy: Arc<dyn CallerPolicy>,
+        (policy, catalogs): (Arc<dyn CallerPolicy>, Arc<Catalogs>),
     ) -> Self {
         Self {
             database,
             web_base,
             short_links_released,
             policy,
+            catalogs,
         }
     }
 
@@ -145,7 +147,8 @@ impl ServerNotificationDirectory {
             && let Some(caller) = self.reader_caller(tx, r).await?
         {
             let ids: Vec<_> = candidates.iter().filter_map(export).collect();
-            names = savable_exports_in(tx, self.policy.as_ref(), &caller, &ids).await?;
+            let asked = (self.policy.as_ref(), self.catalogs.as_ref());
+            names = savable_exports_in(tx, asked, &caller, &ids).await?;
         }
         Ok(candidates
             .iter()

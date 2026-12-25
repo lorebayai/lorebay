@@ -201,17 +201,6 @@
 
 .coverEdit {
   --button-ghost-text-color: var(--cover-ink);
-  --button-ghost-hover-text-color: var(--cover-ink);
-  --button-ghost-background-color: color-mix(
-    in oklab,
-    var(--cover-ink) 14%,
-    transparent
-  );
-  --button-ghost-hover-background-color: color-mix(
-    in oklab,
-    var(--cover-ink) 22%,
-    transparent
-  );
 }
 
 .notice {
@@ -306,7 +295,7 @@
   margin-inline-start: auto;
 }
 
-.trail nav[aria-label="Folders above"] [dir="auto"] {
+.trail nav[data-path-bar] [dir="auto"] {
   overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;

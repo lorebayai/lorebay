@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import {
   useLayoutEffect,
@@ -52,6 +53,7 @@ export function TrailRow({
   href,
   onOpen,
 }: TrailRowProps) {
+  const t = useTranslations();
   const folder = item.kind === "folder";
   const marked = Object.values(item.counts).some((count) => count > 0);
   const attributes = {
@@ -82,7 +84,11 @@ export function TrailRow({
       </span>
       <span className={styles.rowName}>
         {!folder && item.proposed && (
-          <VisuallyHidden>Proposed entry </VisuallyHidden>
+          <>
+            <VisuallyHidden>
+              {t("ui.knowledge.column.proposedEntry")}
+            </VisuallyHidden>{" "}
+          </>
         )}
         <span className={styles.rowTitle} dir="auto">
           {item.name}
@@ -140,18 +146,6 @@ export function TrailRow({
 }
 
 const pageSize = 60;
-const pageLabels: PaginationLabels = {
-  previous: "Previous",
-  previousPage: "Previous page of entries",
-  next: "Next",
-  nextPage: "Next page of entries",
-  page: (page) => `Entries page ${page}`,
-  range: (range, total) => (
-    <>
-      {range} of {total}
-    </>
-  ),
-};
 
 function isOpen(row: HTMLElement) {
   return (
@@ -182,7 +176,7 @@ export interface ColumnProps {
 }
 
 function firstLetter(value: string) {
-  return Array.from(value)[0]?.toLocaleUpperCase();
+  return Array.from(value)[0]?.toUpperCase();
 }
 
 export function Column({
@@ -203,6 +197,19 @@ export function Column({
   beforeRows,
   afterRows,
 }: ColumnProps) {
+  const t = useTranslations();
+  const pageLabels: PaginationLabels = {
+    previous: t("ui.knowledge.column.previous"),
+    previousPage: t("ui.knowledge.column.previousPage"),
+    next: t("ui.knowledge.column.next"),
+    nextPage: t("ui.knowledge.column.nextPage"),
+    page: (page) => t("ui.knowledge.column.page", { page }),
+    range: (range, total) =>
+      t.rich("ui.knowledge.column.range", {
+        range: () => range,
+        total: () => total,
+      }),
+  };
   const firstEntry = useRef<HTMLLIElement>(null);
   const paged = useRef(false);
   const entries = items.filter(({ kind }) => kind === "entry");
@@ -283,7 +290,7 @@ export function Column({
   return (
     <nav
       className={styles.column}
-      aria-label={root ? "Knowledge folders" : name}
+      aria-label={root ? t("ui.knowledge.column.knowledgeFolders") : name}
       onKeyDown={move}
       data-column=""
       data-phone={phone || undefined}
@@ -340,7 +347,7 @@ export function Column({
       {pages > 1 && (
         <Pagination
           className={styles.paging}
-          aria-label={`${name} pages`}
+          aria-label={t("ui.knowledge.column.folderPages", { name })}
           size="compact"
           labels={pageLabels}
           page={page + 1}

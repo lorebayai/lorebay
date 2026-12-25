@@ -43,8 +43,6 @@ use crate::{
     SpaceRole, TargetKind, person_by_username, short_link_address,
 };
 
-const GOAL_WORK_ITEM_LIMIT: u64 = 20;
-
 /// Reads one goal by its space-local key or ID, optionally at earlier terms.
 pub async fn get_goal(
     state: &LibraryState,
@@ -278,7 +276,7 @@ async fn goal_work(
     let tx = handle.transaction();
     let now = state.now_millis()?;
     let db_now = live_database_now(tx).await?;
-    let timers = &state.settings().core.task_timers;
+    let timers = &state.settings().core.tasks;
     let snapshot =
         TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()
@@ -286,7 +284,8 @@ async fn goal_work(
         .snapshot(Some(snapshot))
         .build();
     let counts = goal_work_counts(&tasks, goal.id).await?;
-    let done = tasks.done_under_goal(goal.id, GOAL_WORK_ITEM_LIMIT).await?;
+    let shown = timers.goal_items_shown;
+    let done = tasks.done_under_goal(goal.id, shown).await?;
     let results = task_list::summaries(handle, (state, caller), done, (now, db_now, timers))
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?
@@ -301,7 +300,7 @@ async fn goal_work(
     let questions = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .open_questions_for_goal(goal.id, db_now, GOAL_WORK_ITEM_LIMIT)
+        .open_questions_for_goal(goal.id, db_now, shown)
         .await?
         .into_iter()
         .map(|request| GoalWorkQuestion {
@@ -478,7 +477,7 @@ async fn no_agent(
     Ok(Some(GoalNoAgent {
         line: "No agent is working on this yet.".into(),
         prompt: Some(GoalPrompt {
-            words: format!("Work on {} in {}:", goal.key, space.space.name),
+            words: format!("Work on {} in {}:", goal.key, space.slug),
             short_link: goal.short_link.clone(),
         }),
         needs_connect,
@@ -558,7 +557,8 @@ async fn list_in_spaces(
             deadline: query.order.as_deref() == Some("deadline"),
             after,
             limit: page.page_size + 1,
-            finished_since: (state.read_time() - chrono::Duration::days(30)).fixed_offset(),
+            finished_since: (state.read_time() - state.settings().core.tasks.goals_done_shown_for)
+                .fixed_offset(),
         })
         .await?;
     let more = rows.len() as u64 > page.page_size;

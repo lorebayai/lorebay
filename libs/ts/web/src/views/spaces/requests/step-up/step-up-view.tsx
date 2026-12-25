@@ -976,7 +976,11 @@ function RelayScreen({
   );
 }
 
-const ownAnswer = { id: "own", label: "Write my own answer" };
+const ownAnswer = {
+  id: "own",
+  label: "Write my own answer",
+  own: true as const,
+};
 
 function OpenQuestionActions({
   question,

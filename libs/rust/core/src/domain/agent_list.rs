@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_types::KeysetPosition;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -11,8 +12,10 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::TaskState;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::live::readable_live_tasks;
 use super::person_request_input::PersonRequestError;
 use super::person_request_list::{
     PersonRequestListItem, PersonRequestPerson, RequestAsker, RequestProjectionMode,
@@ -22,10 +25,11 @@ use super::reject_nul;
 use super::space_access::SpaceRole;
 use super::spaces::SpaceVisibility;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{member, space_person_request, space_task};
+use super::task_links::open_blockers;
+use crate::entity::{member, space_person_request, space_task, space_task_blocker};
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository, TaskSnapshot,
+    SpaceSlugRepository, TaskRepository, TaskSnapshot, active_space_holds,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, TenantError};
 
@@ -72,10 +76,10 @@ pub struct AgentSpaceMembership {
     pub role: SpaceRole,
 }
 
-/// Reader-visible details of an agent's active `working` or `waiting` task.
+/// Reader-visible details of a task an agent's row names.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct AgentCurrentTaskFacts {
+pub struct AgentTaskFacts {
     pub task_id: String,
     pub key: String,
     pub space_id: String,
@@ -104,9 +108,16 @@ impl AgentSpacesSummary {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentTaskSummary {
-    pub current: Option<AgentCurrentTaskFacts>,
+    pub current: Option<AgentTaskFacts>,
     pub active: bool,
     pub quiet: bool,
+    /// Every `working` task has a blocker that is neither done nor canceled.
+    pub blocked: bool,
+    /// The lowest-numbered such blocker the reader can read, of the latest active `working` task.
+    pub blocked_by: Option<AgentTaskFacts>,
+    /// The latest ended task, while it failed, the agent has claimed nothing since and its
+    /// sponsor, who is the reader and can open it, hasn't.
+    pub failed_task: Option<AgentTaskFacts>,
     pub last_write_at: Option<i64>,
     pub last_ended_at: Option<i64>,
 }
@@ -205,10 +216,22 @@ pub struct AgentListFacts {
 #[builder(field_defaults(setter(into)))]
 struct SpaceCatalog {
     ids: Vec<Uuid>,
+    active_ids: HashSet<Uuid>,
     meta: HashMap<Uuid, (String, String)>,
     reader_id: Uuid,
     reader_ids: HashSet<Uuid>,
     findable_ids: HashSet<Uuid>,
+}
+
+/// What the open and ended tasks leave to decide once the reader's access is known.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskLeads {
+    waiting_requests: Vec<(Uuid, Uuid)>,
+    /// Each agent's `working` tasks, as their last activity and ID.
+    working: HashMap<Uuid, Vec<(DateTimeWithTimeZone, Uuid)>>,
+    last_claimed: HashMap<Uuid, DateTimeWithTimeZone>,
+    failed: Vec<(Uuid, space_task::Model)>,
 }
 
 /// Runs `list_agents` caller policy once, prepares candidate inputs inside that read transaction, and loads Core facts.
@@ -221,7 +244,7 @@ where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
 {
     let now_ms = state.now_millis().map_err(AgentListError::from)?;
-    let claim_lease = state.settings().core.task_timers.claim_lease;
+    let claim_lease = state.settings().core.tasks.claim_lease;
     state
         .run_read(caller, "list_agents", CallTarget::None, async |handle| {
             handle
@@ -281,8 +304,13 @@ pub(super) async fn load_facts_in_tx(
     let agents = if request.agent_ids.is_empty() || catalog.ids.is_empty() {
         HashMap::new()
     } else {
-        let (mut facts, waiting_people) =
-            collect_agent_facts(tx, &catalog, &request.agent_ids, snapshot).await?;
+        let (mut facts, waiting_people) = collect_agent_facts(
+            (state, caller),
+            tx,
+            (&catalog, &request.agent_ids),
+            snapshot,
+        )
+        .await?;
         let person_ids: Vec<Uuid> = waiting_people.values().copied().collect();
         let names = load_person_names(tx, &caller.tenant_id, &person_ids).await?;
         for (agent_id, person_id) in waiting_people {
@@ -326,6 +354,11 @@ async fn load_space_catalog(
         .in_tenant(tenant)
         .await?;
     let ids: Vec<Uuid> = spaces.iter().map(|space| space.id).collect();
+    let active_ids = spaces
+        .iter()
+        .filter(|space| space.state == "active")
+        .map(|space| space.id)
+        .collect();
     let slugs = SpaceSlugRepository::builder()
         .connection(tx)
         .build()
@@ -356,6 +389,7 @@ async fn load_space_catalog(
     let findable_ids = load_findable_ids(tx, tenant, (reader_id, &reader_ids), open_ids).await?;
     Ok(SpaceCatalog {
         ids,
+        active_ids,
         meta,
         reader_id,
         reader_ids,
@@ -476,23 +510,23 @@ async fn load_person_names(
 }
 
 async fn collect_agent_facts(
+    reader: (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
-    catalog: &SpaceCatalog,
-    agent_ids: &[Uuid],
+    (catalog, agent_ids): (&SpaceCatalog, &[Uuid]),
     snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
 ) -> Result<(HashMap<Uuid, AgentListItemFacts>, HashMap<Uuid, Uuid>), AgentListError> {
     let mut facts: HashMap<Uuid, AgentListItemFacts> = HashMap::new();
     apply_membership_facts(tx, catalog, agent_ids, &mut facts).await?;
-    let waiting_request_ids =
-        apply_task_facts(tx, catalog, agent_ids, snapshot, &mut facts).await?;
+    let leads = apply_task_facts(tx, catalog, agent_ids, snapshot, &mut facts).await?;
     let waiting_people = apply_request_facts(
         tx,
         (catalog, snapshot.1),
         agent_ids,
-        &waiting_request_ids,
+        &leads.waiting_requests,
         &mut facts,
     )
     .await?;
+    apply_status_tasks(reader, tx, catalog, leads, &mut facts).await?;
     Ok((facts, waiting_people))
 }
 
@@ -580,7 +614,7 @@ async fn apply_task_facts(
     agent_ids: &[Uuid],
     snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
-) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
+) -> Result<TaskLeads, AgentListError> {
     let open_repo = TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(
@@ -588,36 +622,53 @@ async fn apply_task_facts(
                 .await?,
         ))
         .build();
-    let waiting_requests = apply_open_tasks(
+    let mut leads = TaskLeads::default();
+    apply_open_tasks(
         &open_repo,
-        catalog,
+        (catalog, snapshot.0.timestamp_millis()),
         agent_ids,
         facts,
-        snapshot.0.timestamp_millis(),
+        &mut leads,
     )
     .await?;
     let ended_repo = TaskRepository::builder().connection(tx).build();
-    apply_ended_tasks(&ended_repo, catalog, agent_ids, facts).await?;
-    Ok(waiting_requests)
+    apply_ended_tasks(&ended_repo, catalog, agent_ids, facts, &mut leads).await?;
+    Ok(leads)
+}
+
+fn note_claims(open_tasks: &[space_task::Model], leads: &mut TaskLeads) {
+    for task in open_tasks {
+        let Some(owner) = task.holder else {
+            continue;
+        };
+        if let Some(claimed_at) = task.claimed_at {
+            let latest = leads.last_claimed.entry(owner).or_insert(claimed_at);
+            *latest = claimed_at.max(*latest);
+        }
+        if task.state == "working" {
+            let working = leads.working.entry(owner).or_default();
+            working.push((task.last_activity_at, task.id));
+        }
+    }
 }
 
 async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
     task_repo: &TaskRepository<'_, C>,
-    catalog: &SpaceCatalog,
+    (catalog, now): (&SpaceCatalog, i64),
     agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
-    now: i64,
-) -> Result<Vec<(Uuid, Uuid)>, AgentListError> {
+    leads: &mut TaskLeads,
+) -> Result<(), AgentListError> {
     let open_tasks = task_repo.open_for_agents(agent_ids, &catalog.ids).await?;
+    note_claims(&open_tasks, leads);
     let episodes = super::task_leases::task_episodes(task_repo.connection, &open_tasks).await?;
     let mut best_open: HashMap<Uuid, (_, Uuid, space_task::Model)> = HashMap::new();
-    let mut waiting_requests = Vec::new();
     for task in open_tasks {
         let Some(owner) = task.holder else {
             continue;
         };
         if task.state == "waiting" {
-            waiting_requests.push((owner, task.id));
+            leads.waiting_requests.push((owner, task.id));
         } else if task.state == "working" && task.quiet {
             let entry = facts.entry(owner).or_default();
             entry.tasks.quiet = true;
@@ -643,21 +694,25 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
         let entry = facts.entry(agent_id).or_default();
         entry.tasks.active = true;
         if catalog.reader_ids.contains(&task.space_id) {
-            let (slug, name) = catalog
-                .meta
-                .get(&task.space_id)
-                .cloned()
-                .unwrap_or_default();
-            entry.tasks.current = Some(AgentCurrentTaskFacts {
-                task_id: encode_task_id(task.random_id),
-                key: format_key(KeyKind::Task, task.number),
-                space_id: task.space_id.to_string(),
-                space_slug: slug,
-                space_name: name,
-            });
+            entry.tasks.current = Some(task_facts(catalog, &task));
         }
     }
-    Ok(waiting_requests)
+    Ok(())
+}
+
+fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFacts {
+    let (slug, name) = catalog
+        .meta
+        .get(&task.space_id)
+        .cloned()
+        .unwrap_or_default();
+    AgentTaskFacts {
+        task_id: encode_task_id(task.random_id),
+        key: format_key(KeyKind::Task, task.number),
+        space_id: task.space_id.to_string(),
+        space_slug: slug,
+        space_name: name,
+    }
 }
 
 async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
@@ -665,13 +720,115 @@ async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
     catalog: &SpaceCatalog,
     agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
+    leads: &mut TaskLeads,
 ) -> Result<(), AgentListError> {
-    let ended_tasks = task_repo.ended_for_agents(agent_ids, &catalog.ids).await?;
-    for (agent_id, ended_at) in ended_tasks {
+    for task in task_repo.ended_for_agents(agent_ids, &catalog.ids).await? {
+        let (Some(agent_id), Some(ended_at)) = (task.agent_id, task.ended_at) else {
+            continue;
+        };
         let entry = facts.entry(agent_id).or_default();
         entry.tasks.last_ended_at = Some(wire_time(ended_at));
+        let claimed_since = leads
+            .last_claimed
+            .get(&agent_id)
+            .is_some_and(|claimed_at| *claimed_at >= ended_at);
+        if !claimed_since && awaits_sponsor(catalog, &task) {
+            leads.failed.push((agent_id, task));
+        }
     }
     Ok(())
+}
+
+// An archived space stores no opening, so a failure there could never clear; a held one is
+// checked with the holds.
+fn awaits_sponsor(catalog: &SpaceCatalog, task: &space_task::Model) -> bool {
+    task.state == TaskState::Failed.as_str()
+        && task.person_id == catalog.reader_id
+        && task.sponsor_opened_at.is_none()
+        && catalog.reader_ids.contains(&task.space_id)
+        && catalog.active_ids.contains(&task.space_id)
+}
+
+async fn apply_status_tasks(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    catalog: &SpaceCatalog,
+    leads: TaskLeads,
+    facts: &mut HashMap<Uuid, AgentListItemFacts>,
+) -> Result<(), AgentListError> {
+    if leads.failed.is_empty() && leads.working.is_empty() {
+        return Ok(());
+    }
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let scopes = leads.failed.iter().map(|(_, task)| (tenant, task.space_id));
+    let held = active_space_holds(tx, scopes).await?;
+    let working: Vec<Uuid> = leads
+        .working
+        .values()
+        .flatten()
+        .map(|(_, id)| *id)
+        .collect();
+    let (links, blockers) = open_blockers(tx, tenant, &working).await?;
+    let failed: Vec<_> = leads
+        .failed
+        .into_iter()
+        .filter(|(_, task)| !held.contains_key(&task.space_id))
+        .collect();
+    let named: Vec<_> = blockers
+        .iter()
+        .filter(|task| catalog.reader_ids.contains(&task.space_id))
+        .chain(failed.iter().map(|(_, task)| task))
+        .cloned()
+        .collect();
+    let readable = readable_live_tasks(state, tx, Some(caller), &named).await?;
+    for (agent_id, task) in failed {
+        if readable.contains(&task.id) {
+            let entry = facts.entry(agent_id).or_default();
+            entry.tasks.failed_task = Some(task_facts(catalog, &task));
+        }
+    }
+    apply_blocked(
+        catalog,
+        leads.working,
+        (&links, &blockers),
+        &readable,
+        facts,
+    );
+    Ok(())
+}
+
+fn apply_blocked(
+    catalog: &SpaceCatalog,
+    working: HashMap<Uuid, Vec<(DateTimeWithTimeZone, Uuid)>>,
+    (links, blockers): (&[space_task_blocker::Model], &[space_task::Model]),
+    readable: &HashSet<Uuid>,
+    facts: &mut HashMap<Uuid, AgentListItemFacts>,
+) {
+    let open: HashMap<Uuid, &space_task::Model> =
+        blockers.iter().map(|task| (task.id, task)).collect();
+    let mut blocking: HashMap<Uuid, Vec<&space_task::Model>> = HashMap::new();
+    for link in links {
+        if let Some(blocker) = open.get(&link.blocked_by_id) {
+            blocking.entry(link.task_id).or_default().push(blocker);
+        }
+    }
+    for (agent_id, tasks) in working {
+        let Some((_, latest)) = tasks.iter().max() else {
+            continue;
+        };
+        if !tasks.iter().all(|(_, id)| blocking.contains_key(id)) {
+            continue;
+        }
+        let entry = facts.entry(agent_id).or_default();
+        entry.tasks.blocked = true;
+        entry.tasks.blocked_by = blocking
+            .get(latest)
+            .into_iter()
+            .flatten()
+            .filter(|task| readable.contains(&task.id))
+            .min_by_key(|task| task.number)
+            .map(|task| task_facts(catalog, task));
+    }
 }
 
 async fn apply_request_facts(

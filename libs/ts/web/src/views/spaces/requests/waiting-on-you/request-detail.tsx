@@ -13,6 +13,7 @@ import {
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import { HoldMove } from "../../../../shell/hold-move";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -27,6 +28,7 @@ import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import {
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -52,7 +54,11 @@ import type {
 import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
-const ownAnswer = { id: "own", label: "Write my own answer" };
+const ownAnswer = {
+  id: "own",
+  label: "Write my own answer",
+  own: true as const,
+};
 export function RequestDetail({
   request,
   shortcuts,
@@ -162,6 +168,14 @@ export function RequestDetail({
   const [draft, setDraft] = useState(written ?? "");
   // A recorded answer ends the draft; a held pick can still be undone.
   if (draft && outcome && !held) setDraft("");
+  const holdMove = useContext(HoldMove);
+  const hasDraft =
+    draft !== "" &&
+    !stepUp &&
+    request.kind === "Question" &&
+    (waiting || Boolean(held)) &&
+    (Boolean(held) || isDecisionAllowed("Answered"));
+  useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation);
   const changes = request.changes;
@@ -263,10 +277,7 @@ export function RequestDetail({
       isDecisionAllowed("Answered") && (
         <AnswerOptions
           key={editorKeys?.Answered ?? request.id}
-          options={[
-            ...(request.options ?? []),
-            { id: "own", label: "Write my own answer" },
-          ]}
+          options={[...(request.options ?? []), ownAnswer]}
           asker={{ name: actor.name, tint: actor.tint }}
           className={css.answerOptions}
           disabled={actionsSuspended}

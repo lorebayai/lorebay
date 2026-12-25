@@ -35,7 +35,7 @@ pub fn state(parts: &Parts) -> Result<McpState> {
         .context("missing LibraryState")?;
     let released = parts.get::<Released>().context("missing Released")?;
     let host_tools = parts.get::<Vec<McpTool>>().unwrap_or_default();
-    let tools = Arc::new(ToolRegistry::new(host_tools)?);
+    let tools = Arc::new(ToolRegistry::new(host_tools, library.settings())?);
     let streams = parts.get::<FileStreams>().context("missing FileStreams")?;
     let transport = transport(
         &library,

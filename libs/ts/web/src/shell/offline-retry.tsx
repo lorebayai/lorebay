@@ -25,6 +25,7 @@ export function OfflineWords() {
 export const FrameOfflineRetry = createContext<(() => void) | null>(null);
 
 export function OfflineRetry({ onRetry }: { onRetry?: () => void }) {
+  const t = useTranslations();
   const count = useContext(CountOfflineNotice);
   useLayoutEffect(() => count?.(), [count]);
 
@@ -38,7 +39,7 @@ export function OfflineRetry({ onRetry }: { onRetry?: () => void }) {
       size="sm"
       onClick={onRetry ?? reload}
     >
-      Try again
+      {t("web.shell.stateView.tryAgain")}
     </Button>
   );
 }

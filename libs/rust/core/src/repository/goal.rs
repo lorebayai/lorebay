@@ -4,7 +4,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -186,6 +186,13 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_space_and_number(
         &self,
         space: Uuid,
@@ -225,6 +232,14 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
             .into_tuple()
             .all(self.connection)
+            .await
+    }
+
+    pub async fn count_active_in_space(&self, space: Uuid) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::State.eq("active"))
+            .count(self.connection)
             .await
     }
 

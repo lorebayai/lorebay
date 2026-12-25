@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -180,9 +181,7 @@ function Attribution({
         <span>{copy.attachedBy}</span>
         <Avatar size="xs" aria-hidden="true">
           <AvatarFallback>
-            {(
-              source.initial ?? personInitials(source.name)
-            ).toLocaleUpperCase()}
+            {(source.initial ?? personInitials(source.name)).toUpperCase()}
           </AvatarFallback>
         </Avatar>
         <strong>{source.name}</strong>
@@ -249,15 +248,16 @@ function FileHeader({
 }
 
 function DownloadButton({
-  label = "Download",
+  label,
   onDownload,
 }: {
   label?: string;
   onDownload: () => void;
 }) {
+  const t = useTranslations();
   return (
     <Button leadingIcon={Download} onClick={onDownload}>
-      {label}
+      {label ?? t("ui.files.filePreview.download")}
     </Button>
   );
 }
@@ -594,13 +594,13 @@ function FilePreviewPane({
   | "onOpenTask"
   | "onOpenReview"
 >) {
+  const t = useTranslations();
   const task = file.source.kind === "agent" ? file.source.task : undefined;
-  const {
-    download = "Download",
-    copyLink = "Copy link",
-    previousFile = "Previous file",
-    nextFile = "Next file",
-  } = copy;
+  const download = copy.download ?? t("ui.files.filePreview.download");
+  const copyLink = copy.copyLink ?? t("ui.files.filePreview.copyLink");
+  const previousFile =
+    copy.previousFile ?? t("ui.files.filePreview.previousFile");
+  const nextFile = copy.nextFile ?? t("ui.files.filePreview.nextFile");
   return (
     <div className={styles.pane}>
       <header className={styles.toolbar}>

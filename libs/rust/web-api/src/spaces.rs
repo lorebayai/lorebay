@@ -11,10 +11,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, PLUGIN_TOOL, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview,
-    SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space,
-    create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in, list_spaces_filtered,
-    read_space, resolve_reach_space,
+    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole,
+    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
+    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
+    resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -111,6 +111,14 @@ pub(crate) struct ChangeSpaceRequest {
     )]
     #[schema(nullable = false, value_type = Option<SpaceAdders>)]
     adders: Option<String>,
+    /// When set by a person, refuses the change with `space.name_changed` if the space's name differs. Not accepted from agents.
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    expected_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -454,14 +462,17 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
             .as_deref()
             .map(SpaceAdders::try_from)
             .transpose()?;
-        Self::with_access(
+        let changes = Self::with_access(
             request.name,
             request.about,
             request.slug,
             (request.agent_ok, agent_role(request.agent_role.as_deref())?),
             (visibility, joining_role, adders),
-        )
-        .map_err(Into::into)
+        )?;
+        Ok(match request.expected_name {
+            Some(expected) => changes.with_expected_name(expected),
+            None => changes,
+        })
     }
 }
 
@@ -485,7 +496,7 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
-    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
 }
 
@@ -549,7 +560,7 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
-    /// The request a person copies into Claude Code, while Lorebay suggests the plugin there.
+    /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
@@ -609,13 +620,15 @@ async fn offered_plugin_request<S: WebApiState>(
     caller: &Caller,
     connected_tool: Option<&str>,
 ) -> Result<Option<String>, ApiProblem> {
-    let suggested = connected_tool == Some(PLUGIN_TOOL)
-        && state
-            .plugin_suggested(&caller.tenant_id, caller.person_id())
-            .await
-            .map_err(|error| ApiProblem::internal(error.as_ref()))?;
+    let Some(tool) = connected_tool.filter(|tool| lorebay_core::has_plugin(tool)) else {
+        return Ok(None);
+    };
+    let suggested = state
+        .plugin_suggested(&caller.tenant_id, caller.person_id(), tool)
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
     let source_ref = &state.library().settings().source_ref;
-    Ok(suggested.then(|| lorebay_core::plugin_request(source_ref)))
+    Ok(suggested.then(|| lorebay_core::plugin_request(tool, source_ref)))
 }
 
 async fn live_tools<S: WebApiState>(state: &S, caller: &Caller) -> Result<Vec<String>, ApiProblem> {
@@ -976,7 +989,7 @@ pub(crate) async fn join_as_owner<S: WebApiState>(
         (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.name_changed; space.slug_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -994,6 +1007,13 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
+        if request.expected_name.is_some() {
+            return Err(ApiProblem::invalid(
+                "expected_name",
+                "unsupported",
+                "Agents cannot send expected_name.",
+            ));
+        }
         let route = (path.space.as_str(), key, SPACE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
         return ask_for_change(&state, &caller, route, ("change_space", arguments)).await;

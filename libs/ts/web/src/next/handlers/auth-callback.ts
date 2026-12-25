@@ -15,6 +15,7 @@ import {
   localAuthDestination,
   mergeCookieChanges,
   returnAddress,
+  setsSession,
   signedInAddress,
 } from "../auth/auth-action";
 import { privateHeaders, readFailure } from "./response";
@@ -26,12 +27,16 @@ export async function GET(request: Request): Promise<Response> {
     const snapshot = Object.fromEntries(
       incoming.getAll().map(({ name, value }) => [name, value]),
     );
+    const error = params.get("error");
+    const errorDescription = params.get("error_description");
     const { result, change } = await startDevice(() =>
       host.auth.exchangeOidcCode({
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
         cookies: snapshot,
         freshChallenge: takeFreshChallenge(snapshot),
+        ...(error !== null ? { error } : {}),
+        ...(errorDescription !== null ? { errorDescription } : {}),
       }),
     );
 
@@ -40,16 +45,19 @@ export async function GET(request: Request): Promise<Response> {
       if (result.code === "session.fresh_sign_in_required")
         signIn.searchParams.set("fresh", "1");
       signIn.searchParams.set("notice", result.code);
-      return NextResponse.redirect(signIn, {
-        status: 303,
-        headers: privateHeaders,
-      });
+      const response = NextResponse.redirect(signIn, { status: 303 });
+      for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
+        response.headers.set(name, value);
+      for (const cookie of result.changes?.cookies ?? [])
+        response.cookies.set(cookie);
+      response.headers.set("Location", signIn.href);
+      response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
+      return response;
     }
 
-    const replaced =
-      result.kind === "signed_in"
-        ? await endReplacedSession(snapshot)
-        : undefined;
+    const replaced = setsSession(result)
+      ? await endReplacedSession(snapshot)
+      : undefined;
 
     const written = mergeCookieChanges(replaced, result.changes, change);
     const continuation =

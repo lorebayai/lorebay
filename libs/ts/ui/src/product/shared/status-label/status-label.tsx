@@ -41,6 +41,12 @@ function blocked(t: Translate, { name, self }: StatusContext) {
     : t("ui.shared.statusLabel.blocked");
 }
 
+function blockedAgent(t: Translate, { name, self }: StatusContext) {
+  return name
+    ? t("ui.shared.statusLabel.blockedBy", { name, self })
+    : t("ui.shared.statusLabel.blockedByTask");
+}
+
 function quiet(t: Translate, { since }: StatusContext) {
   return since
     ? t("ui.shared.statusLabel.quietFor", { since })
@@ -75,7 +81,7 @@ const statuses = {
     "waiting-you": ["ui.shared.statusLabel.waitingOnYou", "word"],
     working: ["ui.shared.statusLabel.working", "word"],
     waiting: [waiting, "word"],
-    blocked: [blocked, "word"],
+    blocked: [blockedAgent, "word"],
     failed: ["ui.shared.statusLabel.failed", "failure-word"],
     quiet: [quiet, "word"],
     idle: [

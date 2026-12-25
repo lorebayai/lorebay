@@ -198,7 +198,7 @@ async fn agent_summaries(
                     .is_some_and(|id| id.to_string() == caller.person_id())
             })
             .and_then(|agent| counts.get(&(row.requested_by, agent)).copied())
-            .filter(|count| *count > 5);
+            .filter(|count| *count > i64::from(state.settings().core.requests.collapse_after));
     }
     Ok(items)
 }

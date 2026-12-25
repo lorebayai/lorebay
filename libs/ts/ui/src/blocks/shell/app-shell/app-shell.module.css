@@ -309,8 +309,53 @@
   scrollbar-width: none;
 }
 
+.sectionsWrap {
+  position: relative;
+  min-inline-size: 0;
+}
+
 .sections {
   border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sectionsEdge {
+  position: absolute;
+  inset-block: 0 var(--space-border);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  inline-size: var(--space-2xl);
+  border: 0;
+  padding-block: 0;
+  padding-inline: var(--space-xs);
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sectionsEdge[data-edge="start"] {
+  inset-inline-start: 0;
+  justify-content: flex-start;
+  background: linear-gradient(
+    calc(90deg * var(--inline-direction-sign)),
+    var(--color-surface) 60%,
+    transparent
+  );
+}
+
+.sectionsEdge[data-edge="end"] {
+  inset-inline-end: 0;
+  justify-content: flex-end;
+  background: linear-gradient(
+    calc(-90deg * var(--inline-direction-sign)),
+    var(--color-surface) 60%,
+    transparent
+  );
+}
+
+.sectionsEdge:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 :is(.sections, .tabs):is([data-fade-start], [data-fade-end]) {
@@ -329,6 +374,14 @@
 
 :is(.sections, .tabs)[data-fade-end] {
   --row-edge-end: var(--space-md);
+}
+
+.sections[data-fade-start] {
+  --row-edge-start: var(--space-2xl);
+}
+
+.sections[data-fade-end] {
+  --row-edge-end: var(--space-2xl);
 }
 
 .sectionList {

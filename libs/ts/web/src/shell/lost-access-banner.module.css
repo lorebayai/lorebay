@@ -1,0 +1,16 @@
+/* Ensure wrapping text and a 44px close target on phones even without coarse pointer media. */
+.banner[data-dismissed] + * {
+  margin-block-start: calc(-1 * var(--lost-access-parent-gap, 0px));
+}
+
+.banner [role="status"] {
+  overflow-x: visible;
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 640px) {
+  .banner button[aria-label] {
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}

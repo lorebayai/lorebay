@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_auth::notification_accounts_in;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
     LogHandler, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start,
@@ -12,13 +14,13 @@ use lorebay_core::{
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
 use lorebay_types::Parts;
-use sea_orm::DatabaseTransaction;
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
 
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
-pub const LIVE_HINTS_HANDLER_VERSION: i32 = 2;
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 3;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
@@ -101,7 +103,8 @@ impl LogHandler for LiveHintConsumer {
             if event.kind == "tenant.deleted" {
                 kinds.insert(crate::ACCESS_KIND.to_owned());
             }
-            let hints: Vec<_> = targets(event)
+            let accounts = added_member_accounts(transaction, from_ref(event)).await?;
+            let hints: Vec<_> = targets(event, &accounts)
                 .into_iter()
                 .map(|scope| Hint::builder().scope(scope).kinds(kinds.clone()).build())
                 .collect();
@@ -124,7 +127,11 @@ impl LogHandler for LiveHintConsumer {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let scopes: BTreeSet<_> = events.iter().flat_map(targets).collect();
+            let accounts = added_member_accounts(database.connection(), events).await?;
+            let scopes: BTreeSet<_> = events
+                .iter()
+                .flat_map(|event| targets(event, &accounts))
+                .collect();
             let hints: Vec<_> = scopes
                 .into_iter()
                 .map(|scope| hint(scope, RESYNC_KIND))
@@ -190,7 +197,34 @@ fn hint_kind(object: &str) -> &str {
     }
 }
 
-fn targets(event: &Event) -> Vec<Scope> {
+fn added_member_person(event: &Event) -> Option<(Uuid, Uuid)> {
+    if event.kind != "member.added" {
+        return None;
+    }
+    let tenant_id = event.tenant_id?;
+    let record = event.refs.record.as_ref()?;
+    (record.kind == "person").then_some((tenant_id, record.id))
+}
+
+async fn added_member_accounts(
+    connection: &impl ConnectionTrait,
+    events: &[Event],
+) -> Result<BTreeMap<(Uuid, Uuid), Uuid>> {
+    let mut by_tenant = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    for (tenant_id, person_id) in events.iter().filter_map(added_member_person) {
+        by_tenant.entry(tenant_id).or_default().push(person_id);
+    }
+    let mut resolved = BTreeMap::new();
+    for (tenant_id, person_ids) in by_tenant {
+        let accounts = notification_accounts_in(connection, tenant_id, &person_ids).await?;
+        for (person_id, account_id) in accounts {
+            resolved.insert((tenant_id, person_id), account_id);
+        }
+    }
+    Ok(resolved)
+}
+
+fn targets(event: &Event, accounts: &BTreeMap<(Uuid, Uuid), Uuid>) -> Vec<Scope> {
     let Some(tenant_id) = event.tenant_id else {
         return event
             .account_id
@@ -219,6 +253,11 @@ fn targets(event: &Event) -> Vec<Scope> {
             tenant_id,
             space_id,
         });
+    }
+    if let Some((tenant_id, person_id)) = added_member_person(event)
+        && let Some(&account_id) = accounts.get(&(tenant_id, person_id))
+    {
+        scopes.push(Scope::Account { account_id });
     }
     let outermost = event.refs.outermost.as_ref().or(event.refs.record.as_ref());
     if let Some(record) = outermost.filter(|record| matches!(record.kind.as_str(), "goal" | "task"))

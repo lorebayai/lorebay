@@ -315,6 +315,9 @@ async fn decline_knowledge_records_sams_decline_when_juno_relays_his_words() {
     let resolution = &current["resolution"];
     assert_eq!(resolution["by"]["name"], "alice");
     assert_eq!(resolution["channel"], "in chat, relayed by Juno (Claude)");
+    assert_eq!(resolution["channel_code"], "chat_relay");
+    let values = json!({"agent":"Juno","vendor":"Claude"});
+    assert_eq!(resolution["channel_values"], values);
     let relay = &resolution["relay"];
     assert_eq!(relay["agent"]["name"], "Juno");
     assert_eq!(relay["sponsor"]["name"], "alice");
@@ -549,6 +552,9 @@ async fn decline_knowledge_marks_relay_when_juno_raised_request() {
     .await;
     let current = read(&server, &sam, pending["id"].as_str().unwrap()).await;
     assert_eq!(current["resolution"]["channel"], "relayed by Juno (Claude)");
+    assert_eq!(current["resolution"]["channel_code"], "cli_relay");
+    let values = json!({"agent":"Juno","vendor":"Claude"});
+    assert_eq!(current["resolution"]["channel_values"], values);
     assert_eq!(
         current["resolution"]["relay"]["attribution"],
         format!(
@@ -1197,6 +1203,33 @@ async fn audit_kinds_through_void(server: &Server, sam: &Value) -> Vec<String> {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn held_answer_can_be_undone_for_the_configured_time() {
+    let server = Server::configured(|config| config["requests"]["undo"] = json!("20s")).await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let question = ask(&server, &juno, &sponsor_id(&server, &juno).await, None).await;
+    let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let option = &question["words"]["options"][0]["id"];
+
+    let key = uuid::Uuid::now_v7().to_string();
+    let input = json!({"option":option,"hold":true});
+    let response = send(&server, &web, (Method::POST, &path, &key), input).await;
+    let held = body(response, StatusCode::OK).await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let input = json!({"undo":true});
+    let response = send(&server, &web, (Method::POST, &path, &key), input).await;
+    let undone = body(response, StatusCode::OK).await;
+
+    let at =
+        |field: &str| DateTime::parse_from_rfc3339(held["hold"][field].as_str().unwrap()).unwrap();
+    let left = (at("deadline") - at("server_time")).num_milliseconds();
+    assert!(left > 10_000 && left <= 20_000, "{held}");
+    assert_eq!(undone["hold"]["state"], "taken_back", "{undone}");
 }
 
 #[tokio::test]

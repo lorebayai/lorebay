@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useContext } from "react";
 import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
@@ -47,6 +48,7 @@ export function ActivityView({
   namespace,
   ...props
 }: ActivityViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { navigation } = props;
@@ -102,7 +104,7 @@ export function ActivityView({
           decision: decisionTarget ? decision : undefined,
         }
       }
-      backLabel="Back to Spaces"
+      backLabel={t("web.spaces.activity.backToSpaces")}
       backHref={backHref}
     />
   );

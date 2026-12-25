@@ -93,10 +93,10 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     brief: Option<String>,
-    /// Keys or IDs, in this space, of up to 100 tasks a planned task is blocked by. Only with `parent`.
+    /// Keys or IDs, in this space, of the tasks a planned task is blocked by, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     blocked_by: Vec<String>,
-    /// Paths of up to 100 Knowledge entries a planned task links. Only with `parent`.
+    /// Paths of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knowledge: Vec<String>,
 }
@@ -622,6 +622,9 @@ pub(crate) struct TaskVerdictResponse {
     by: TaskVerdictPersonResponse,
     at: ApiTime,
     channel: String,
+    #[schema(required = true)]
+    channel_code: Option<String>,
+    channel_values: serde_json::Map<String, Value>,
     own_party: bool,
     words: String,
     #[schema(required = true)]
@@ -1321,6 +1324,8 @@ impl TryFrom<TaskVerdict> for TaskVerdictResponse {
             .by(verdict.by)
             .at(api_time(verdict.at)?)
             .channel(verdict.channel)
+            .channel_code(verdict.channel_code)
+            .channel_values(verdict.channel_values)
             .own_party(verdict.own_party)
             .words(verdict.words)
             .reason(verdict.reason)

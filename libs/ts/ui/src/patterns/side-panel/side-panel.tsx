@@ -18,6 +18,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import {
@@ -124,8 +125,8 @@ function PanelToolbar({
   onClose,
   expandRef,
   closeRef,
-  expandLabel = "Expand",
-  closeLabel = "Close the panel",
+  expandLabel,
+  closeLabel,
 }: {
   title?: ReactNode;
   description?: ReactNode;
@@ -137,10 +138,13 @@ function PanelToolbar({
   expandLabel?: string;
   closeLabel?: string;
 }) {
+  const t = useTranslations();
+  const resolvedExpandLabel = expandLabel ?? t("ui.patterns.sidePanel.expand");
+  const resolvedCloseLabel = closeLabel ?? t("ui.patterns.sidePanel.close");
   const closeButton = (
     <IconButton
       className={styles.close}
-      label={closeLabel}
+      label={resolvedCloseLabel}
       icon={X}
       onClick={onClose}
       ref={closeRef}
@@ -161,7 +165,7 @@ function PanelToolbar({
           onClick={onExpand}
           ref={expandRef}
         >
-          {expandLabel}
+          {resolvedExpandLabel}
         </Button>
       )}
       {onClose ? (
@@ -336,11 +340,12 @@ function PushPanel({
   className,
   returnFocus,
   list,
-  phoneBackLabel = "Back",
+  phoneBackLabel,
   phoneActions,
   phoneFooter,
   recordHeader,
 }: PushProps) {
+  const t = useTranslations();
   const phone = useSidePanelPhone();
   const root = useRef<HTMLDivElement>(null);
   const listRegion = useRef<HTMLDivElement>(null);
@@ -553,7 +558,7 @@ function PushPanel({
                 leadingIcon={ChevronLeft}
                 onClick={close}
               >
-                {phoneBackLabel}
+                {phoneBackLabel ?? t("ui.patterns.sidePanel.back")}
               </Button>
               {phoneActions}
             </div>
