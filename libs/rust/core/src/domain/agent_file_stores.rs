@@ -10,7 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, message};
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -59,7 +59,7 @@ use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
     FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
     PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
-    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
+    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -265,9 +265,10 @@ pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Opt
     Some(
         Problem::builder()
             .code(SERVER_FEATURE_UNSUPPORTED)
-            .detail(
-                "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead.",
-            )
+            .detail(message!(
+                messages,
+                "core-server-feature-unsupported-uploads"
+            ))
             .build(),
     )
 }

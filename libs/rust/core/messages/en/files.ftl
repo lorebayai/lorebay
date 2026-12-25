@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for files.
 
+agent-file-not-found = File not found
+agent-file-not-uploaded = The file content has not been uploaded
 core-access-role-not-allowed-storage = Only Owners and Admins of { $space } can see its storage.
 core-export-expired = This export has expired. Start a new one for a fresh copy.
 core-export-idempotency-key-required = Send an Idempotency-Key to do this.
@@ -11,11 +13,30 @@ core-export-role-space-owner = Only an Owner of { $name } can export it.
 core-export-running = An export of { $name } is already running, started by { $starter } at { $time }.
 core-export-running-former = An export of { $name } is already running, started by a former member at { $time }.
 core-export-voided = Content was removed from { $name } since this export was made. Export it again for a fresh one.
+core-server-feature-unsupported-uploads = This Lorebay server doesn't support uploads past 1 MiB. Record a link instead.
+core-validation-failed-file-filter-default = Expected a task and file name in T-1/file form.
+core-validation-failed-file-filter-space-id = This ID and this name are for different records. Send the ID alone.
+core-validation-failed-file-filter-task = Expected a task key or ID.
+core-validation-failed-file-filter-view = Choose results.
+core-validation-failed-file-text-address-secret = Must not contain a secret.
+core-validation-failed-file-text-invalid-timestamp = Must be an RFC 3339 timestamp.
+core-validation-failed-file-text-key-shaped-name = Must not start with a level shaped like a file key, such as F-3.
+core-validation-failed-file-text-not-http = Must be an http or https URL.
+core-validation-failed-file-text-too-many-bytes = Must be at most { $max } bytes.
+core-validation-failed-file-text-too-many-people = Must list at most { $max } people.
+core-validation-failed-sent-below-received = The reported size is below the received bytes
+core-validation-payload-too-large-part = The part exceeds the size limit
 file-gone-deleted = File version deleted.
 file-gone-deleted-at = deleted by a former member · { $at }
 file-gone-deleted-by = deleted by { $by } · { $at }
 file-gone-erased = File version erased.
 file-gone-removed = File version removed.
+file-larger-than-declared = The file is larger than its declared size
+    .title = File refused
+file-part-changed = The unfinished part has different bytes
+    .title = File refused
+file-part-misaligned = A part before the last must contain whole frames and be at least 5 MiB
+    .title = File refused
 file-scan-unfinished =
     { $why ->
         [encrypted] { $file } is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link.
@@ -29,5 +50,11 @@ file-secret-found =
        *[line] { $file } holds a secret on line { $number }; remove it and store again.
     }
     .title = Secret found
+file-store-ended = The store has ended
+    .title = File refused
+file-store-incomplete = The store is incomplete
+    .title = File refused
+file-too-large = The file exceeds the store size limit
+    .title = File refused
 file-version-deleted = The file version was deleted.
     .title = File refused

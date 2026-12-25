@@ -58,44 +58,39 @@ pub enum AgentFileError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("The file exceeds the store size limit")]
+    #[error("{}", self.message().english())]
     FileTooLarge,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("{}", match *.0 {
-        "task" => "Expected a task key or ID.",
-        "view" => "Choose results.",
-        "space_id" => "This ID and this name are for different records. Send the ID alone.",
-        _ => "Expected a task and file name in T-1/file form.",
-    })]
+    #[error("{}", self.message().english())]
     InvalidFilter(&'static str),
     #[error(transparent)]
     InvalidPageSize(#[from] super::PageSizeError),
-    #[error("The file is larger than its declared size")]
+    #[error("{}", self.message().english())]
     LargerThanDeclared,
-    #[error("File not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("The file content has not been uploaded")]
+    #[error("{}", self.message().english())]
     NotUploaded,
-    #[error("The unfinished part has different bytes")]
+    #[error("{}", self.message().english())]
     PartChanged { received: u64 },
-    #[error("A part before the last must contain whole frames and be at least 5 MiB")]
+    #[error("{}", self.message().english())]
     PartMisaligned,
-    #[error("The part exceeds the size limit")]
+    #[error("{}", self.message().english())]
     PartTooLarge,
     #[error("{}", detail.english())]
     ScanUnfinished { detail: Message },
     #[error("{}", detail.english())]
     SecretFound { detail: Message },
-    #[error("The reported size is below the received bytes")]
+    #[error("{}", self.message().english())]
     SentBelowReceived { received: u64 },
     #[error(transparent)]
     Storage(StorageError),
-    #[error("The store has ended")]
+    #[error("{}", self.message().english())]
     StoreEnded,
-    #[error("The store is incomplete")]
+    #[error("{}", self.message().english())]
     StoreIncomplete { received: u64 },
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -360,6 +355,39 @@ impl AgentFileError {
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Tenant(error) => error.code(),
             Self::Text { .. } => "validation.failed",
+        }
+    }
+
+    /// The refusal's words; empty for failures answered as server or storage errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
+            Self::FileTooLarge => message!(messages, "file-too-large"),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidFilter(field) => match *field {
+                "task" => message!(messages, "core-validation-failed-file-filter-task"),
+                "view" => message!(messages, "core-validation-failed-file-filter-view"),
+                "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
+                _ => message!(messages, "core-validation-failed-file-filter-default"),
+            },
+            Self::InvalidPageSize(error) => error.message(),
+            Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
+            Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
+            Self::PartChanged { .. } => message!(messages, "file-part-changed"),
+            Self::PartMisaligned => message!(messages, "file-part-misaligned"),
+            Self::PartTooLarge => message!(messages, "core-validation-payload-too-large-part"),
+            Self::ScanUnfinished { detail } | Self::SecretFound { detail } => detail.clone(),
+            Self::SentBelowReceived { .. } => {
+                message!(messages, "core-validation-failed-sent-below-received")
+            }
+            Self::StoreEnded => message!(messages, "file-store-ended"),
+            Self::StoreIncomplete { .. } => message!(messages, "file-store-incomplete"),
+            Self::Tenant(error) => error.message(),
+            Self::Text { error, .. } => error.message(),
+            Self::VersionDeleted { tombstone } => tombstone.clone(),
         }
     }
 

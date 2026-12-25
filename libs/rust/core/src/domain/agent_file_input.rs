@@ -1,9 +1,11 @@
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::key::{KeyKind, is_key_shaped};
+use crate::messages;
 
 pub const AGENT_FILE_NAME_MAX_BYTES: usize = 255;
 pub const AGENT_FILE_SUMMARY_MAX_CHARACTERS: usize = 500;
@@ -12,25 +14,57 @@ pub const LINK_AUDIENCE_MAX_PEOPLE: usize = 50;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
+#[error("{}", self.message().english())]
 pub enum AgentFileTextError {
-    #[error("Must not contain a secret.")]
     AddressContainsSecret,
-    #[error("Must not be empty.")]
     Empty,
-    #[error("Must be an RFC 3339 timestamp.")]
     InvalidTimestamp,
-    #[error("Must not start with a level shaped like a file key, such as F-3.")]
     KeyShapedName,
-    #[error("Must be an http or https URL.")]
     NotHttpAddress,
-    #[error("Must not contain NUL bytes.")]
     NulByte,
-    #[error("Must be at most {0} bytes.")]
     TooManyBytes(usize),
-    #[error("Must be at most {0} characters.")]
     TooManyCharacters(usize),
-    #[error("Must list at most {0} people.")]
     TooManyPeople(usize),
+}
+
+impl AgentFileTextError {
+    pub fn message(&self) -> Message {
+        let count = |value: usize| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::AddressContainsSecret => {
+                message!(messages, "core-validation-failed-file-text-address-secret")
+            }
+            Self::Empty => message!(messages, "core-validation-failed-empty"),
+            Self::InvalidTimestamp => {
+                message!(
+                    messages,
+                    "core-validation-failed-file-text-invalid-timestamp"
+                )
+            }
+            Self::KeyShapedName => {
+                message!(messages, "core-validation-failed-file-text-key-shaped-name")
+            }
+            Self::NotHttpAddress => {
+                message!(messages, "core-validation-failed-file-text-not-http")
+            }
+            Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
+            Self::TooManyBytes(max) => message!(
+                messages,
+                "core-validation-failed-file-text-too-many-bytes",
+                max = count(*max),
+            ),
+            Self::TooManyCharacters(max) => message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = count(*max),
+            ),
+            Self::TooManyPeople(max) => message!(
+                messages,
+                "core-validation-failed-file-text-too-many-people",
+                max = count(*max),
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
