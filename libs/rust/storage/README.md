@@ -20,9 +20,9 @@ named by purge rows or owners. Both jobs use the runner context database, and
 `jobs` returns both for the server to run.
 `retention_rules` removes done purge rows at the next retention run.
 `journal_entry`, `reapply_journal` and the purge job keep the erasure
-journal on a store that offers it: `reapply_journal` refuses a mark older than
-the store's lock less a day. The purge job logs late deletions by
-`DeletionLate`.
+journal on a store that offers it: `reapply_journal` refuses a mark more than
+41 days old, however long the store's lock is, or older than a shorter lock less
+a day. The purge job logs late deletions by `DeletionLate`.
 Journal listings read each name's oldest version, including across delete
 markers and replacement writes.
 
