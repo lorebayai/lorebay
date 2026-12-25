@@ -110,10 +110,10 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
 
 function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
   const format = formats(locale, timeZone);
-  const clock = format.clock(at);
+  const time = format.time(at);
   return format.isoDay(at) === format.isoDay(now)
-    ? clock
-    : `${format.date(at, now)}, ${clock}`;
+    ? time
+    : `${format.date(at, now)}, ${time}`;
 }
 
 function requestKind(kind: string) {
