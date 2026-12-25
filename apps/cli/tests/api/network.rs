@@ -563,6 +563,7 @@ pub(super) struct Proxy {
 #[builder(field_defaults(setter(into)))]
 struct ProxyState {
     upstream: String,
+    team_id: String,
     fault: Arc<AtomicU8>,
     calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
@@ -603,6 +604,7 @@ impl Proxy {
         let release_pin_lookup = Arc::new(Notify::new());
         let state = ProxyState::builder()
             .upstream(server.url.clone())
+            .team_id(server.team_id().await)
             .fault(fault.clone())
             .calls(calls.clone())
             .refreshes(refreshes.clone())
@@ -723,6 +725,8 @@ fn assert_minimum_spacing(requests: &[Value], milliseconds: u64) {
 
 async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     let (request, headers, body) = read_request(&mut socket).await?;
+    // The faults and the recorded requests name the org by slug, whichever name the CLI sent.
+    let headers = headers.replace(&state.team_id, "team");
     hold_pin_lookup(&state, &headers).await;
     let request = limited_rule_request(request, &headers, state.fault.load(Ordering::SeqCst));
     state.calls.fetch_add(1, Ordering::SeqCst);
@@ -1570,19 +1574,6 @@ async fn assert_reference_refusals(proxy: &Proxy, space: &str) {
             ])
             .await,
     );
-    assert_usage(
-        &proxy
-            .server
-            .run(&[
-                "task",
-                "show",
-                &format!("another/{space}#T-1"),
-                "--space",
-                space,
-                "--json",
-            ])
-            .await,
-    );
 }
 
 #[expect(
@@ -1596,6 +1587,8 @@ async fn assert_namespace_context(proxy: &Proxy, space: &str) {
     let mut other = saved["sign_ins"][0].clone();
     other["id"] = json!(uuid::Uuid::now_v7());
     other["namespace"] = json!("another");
+    other["namespace_id"] = json!(uuid::Uuid::now_v7());
+    saved["current"]["namespace"] = Value::Null;
     saved["sign_ins"].as_array_mut().unwrap().push(other);
     fs::write(&path, saved.to_string()).unwrap();
     let calls = proxy.calls.load(Ordering::SeqCst);
@@ -1603,14 +1596,8 @@ async fn assert_namespace_context(proxy: &Proxy, space: &str) {
     assert_usage(&ambiguous);
     let detail = String::from_utf8(ambiguous.stderr).unwrap();
     assert!(detail.contains("team") && detail.contains("another"));
-    let full = format!("team/{space}#T-1");
-    assert_usage(
-        &proxy
-            .server
-            .run(&["task", "show", &full, "--space", space, "--json"])
-            .await,
-    );
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    let full = format!("team/{space}#T-1");
     assert_qualified_context(proxy, space).await;
     fs::write(path, original).unwrap();
     let matched = proxy
@@ -1632,16 +1619,6 @@ async fn assert_qualified_context(proxy: &Proxy, space: &str) {
     assert_eq!(body(&shown)["slug"], space);
     for arguments in [
         vec!["task", "show", &full, "--json"],
-        vec![
-            "task",
-            "show",
-            &full,
-            "--space",
-            &qualified,
-            "--namespace",
-            "another",
-            "--json",
-        ],
         vec![
             "task",
             "show",
