@@ -853,14 +853,7 @@ pub(super) async fn withdraw_tasks_requests(
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
-    let cleared = keep_finished_questions(&mut rows, &finished_ids);
-    if !cleared.is_empty() {
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .clear_blocking(&cleared)
-            .await?;
-    }
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
     if rows.is_empty() {
         return Ok(());
     }
@@ -868,11 +861,28 @@ pub(super) async fn withdraw_tasks_requests(
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
     .await?;
+    clear_finished_questions(write, &mut rows, &finished_ids).await?;
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
         return Ok(());
     }
     withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+}
+
+async fn clear_finished_questions(
+    write: &mut Write<'_>,
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Result<(), PersonRequestError> {
+    let cleared = keep_finished_questions(rows, finished_ids);
+    if !cleared.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_blocking(&cleared)
+            .await?;
+    }
+    Ok(())
 }
 
 fn keep_finished_questions(
@@ -882,6 +892,7 @@ fn keep_finished_questions(
     let mut cleared = Vec::new();
     rows.retain(|row| {
         let keep = row.kind == "question"
+            && row.status == "pending"
             && row.host_kind.is_none()
             && row
                 .from_task_id
