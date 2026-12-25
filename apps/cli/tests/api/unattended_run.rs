@@ -220,11 +220,14 @@ async fn broken_run_variables_stop_command_naming_variable() {
     let secret = "s3cretRunValue";
     let good = format!("client.{secret}");
     let dot_first = format!(".{secret}");
+    let trailing_line = format!("{good}\n");
     let cases = [
         ("", Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
         (secret, Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
         (&dot_first, Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
         ("client.", Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
+        (&trailing_line, Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
+        (" . ", Some(url), 2, "LOREBAY_RUN_CREDENTIAL"),
         (&good, None, 2, "LOREBAY_SERVER"),
         (&good, Some(""), 2, "LOREBAY_SERVER"),
         (

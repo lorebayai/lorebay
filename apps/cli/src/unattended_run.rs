@@ -72,7 +72,9 @@ pub(crate) async fn sign_in(value: &OsStr) -> Result<AgentShell> {
         .build();
     let token = grant.access_token(&http).await?;
     let namespace = token_namespace(&token)?;
-    let path = api_path(&[NAMESPACES, &namespace, "session-start"])?;
+    // A claim that can't be a path segment is the server's fault, not the command's.
+    let path =
+        api_path(&[NAMESPACES, &namespace, "session-start"]).map_err(|_| invalid_response())?;
     let secrets = (token.expose().as_str(), grant.credential.expose().as_str());
     let start = http
         .get_with_token(&discovery.bases, secrets, &format!("{path}?check=true"))
@@ -112,6 +114,8 @@ fn run_shell(
 fn split_credential(value: &OsStr) -> Result<(String, Secret<String>)> {
     value
         .to_str()
+        // A pasted space or line break, which the server would only answer as an ended sign-in.
+        .filter(|text| !text.contains(|c: char| c.is_whitespace() || c.is_control()))
         .and_then(|text| text.rsplit_once('.'))
         .filter(|(client_id, credential)| !client_id.is_empty() && !credential.is_empty())
         .map(|(client_id, credential)| (client_id.to_owned(), credential.to_owned().into()))
