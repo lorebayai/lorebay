@@ -34,7 +34,11 @@ import {
   type GoalListCheck,
   type GoalListGoal,
 } from "./goals-list-model";
+import { healthKeys, periodCode } from "./goal-words";
 import css from "./goals-list-view.module.css";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
 const marks = {
   "Off track": X,
@@ -69,16 +73,22 @@ export function ChecksFigure({
   checks: readonly GoalListCheck[];
   trackOnly?: boolean;
 }) {
+  const t = useTranslations();
+  const tally = checkTally(checks);
   return (
     <span
       className={css.checkFigure}
       data-track-only={trackOnly || undefined}
       aria-hidden={trackOnly || undefined}
-      aria-label={trackOnly ? undefined : checkTally(checks) + " checks pass"}
+      aria-label={
+        trackOnly
+          ? undefined
+          : t("web.goalPages.list.checksPassCount", tally)
+      }
     >
       {!trackOnly && (
         <span className={css.checkCount}>
-          <bdi>{checkTally(checks)}</bdi>
+          <bdi>{t("web.goalPages.list.checksTally", tally)}</bdi>
         </span>
       )}
       <Pips checks={checks} />
@@ -87,14 +97,29 @@ export function ChecksFigure({
 }
 
 function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
+  const t = useTranslations();
   const locale = useLocale();
   const { due, period, checks, budget, spend } = goal;
   const facts: Array<Fact & { id?: "spend" }> = [
-    ...(due ? [{ label: "Due", value: keepTogether(due) }] : []),
-    ...(period ? [{ label: "Repeats", value: `Every ${period}` }] : []),
+    ...(due
+      ? [{ label: t("web.goalPages.page.factDue"), value: keepTogether(due) }]
+      : []),
+    ...(period
+      ? [
+          {
+            label: t("web.goalPages.record.factRepeats"),
+            value: keepTogether(
+              t("web.goalPages.record.everyPeriod", {
+                code: periodCode(period),
+                value: period,
+              }),
+            ),
+          },
+        ]
+      : []),
     {
-      label: "Checks",
-      value: checkTally(checks),
+      label: t("web.goalPages.page.factChecks"),
+      value: t("web.goalPages.list.checksTally", checkTally(checks)),
       figure: <Pips checks={checks} />,
     },
     ...(budget === undefined
@@ -102,13 +127,22 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
       : [
           {
             id: "spend" as const,
-            label: "Spend",
+            label: t("web.goalPages.record.factSpend"),
             value:
               spend === undefined
                 ? keepTogether(
-                    `${money(locale, budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
+                    t("web.goalPages.record.budgetSpendNone", {
+                      budget: money(locale, budget),
+                      code: periodCode(period),
+                      value: period ?? "",
+                    }),
                   )
-                : `${money(locale, spend)} of ${money(locale, budget)}${period ? ` per ${period}` : ""}`,
+                : t("web.goalPages.record.spendOfBudget", {
+                    spend: money(locale, spend),
+                    budget: money(locale, budget),
+                    code: periodCode(period),
+                    value: period ?? "",
+                  }),
             figure:
               spend === undefined ? undefined : (
                 <FactMeter share={budget ? spend / budget : 0} />
@@ -139,6 +173,7 @@ export interface GoalListRecordProps {
   goal: GoalListGoal;
   phone: boolean;
   reader: string;
+  readerId: string;
   waiting?: WaitingAction;
   unavailable?: string;
   offline: boolean;
@@ -154,6 +189,7 @@ export function GoalListRecord({
   goal,
   phone,
   reader,
+  readerId,
   waiting,
   unavailable,
   offline,
@@ -181,14 +217,18 @@ export function GoalListRecord({
             <span dir="auto">{goal.owner}</span>
           </span>
           {goal.updated && (
-            <span dir="auto">{keepTogether(`Updated ${goal.updated}`)}</span>
+            <span dir="auto">
+              {keepTogether(
+                t("web.goalPages.record.updated", { value: goal.updated }),
+              )}
+            </span>
           )}
           <span className={css.key}>{goal.key}</span>
         </div>
         {status ? (
           <StatusLine
             icon={marks[status]}
-            word={status}
+            word={t(healthKeys[status])}
             tone={
               status === "Off track"
                 ? "off"
@@ -214,7 +254,9 @@ export function GoalListRecord({
                           setMore(!more);
                         }}
                       >
-                        {more ? "Fewer reasons" : "1 more reason"}
+                        {more
+                          ? t("web.goalPages.record.fewerReasons")
+                          : t("web.goalPages.record.oneMoreReason")}
                       </Link>
                     </span>
                   </>
@@ -238,13 +280,20 @@ export function GoalListRecord({
         <WaitingCard
           action={{
             id: request.id,
-            heading: `Waiting on ${String(request.decider === reader ? "you" : request.decider.split(" ")[0])}`,
+            heading: t("web.goalPages.record.waitingOn", {
+              you: request.decider === reader ? "yes" : "no",
+              name: isolate(request.decider.split(" ")[0] ?? request.decider),
+            }),
             lead: requester,
             title: request.question,
             short: request.question,
             detail: (
               <>
-                <bdi>{keepTogether(`Asked ${request.age} ago`)}</bdi>
+                <bdi>
+                  {keepTogether(
+                    t("web.goalPages.record.askedAgo", { age: request.age }),
+                  )}
+                </bdi>
                 {unavailable &&
                   (offline ? (
                     <p>{unavailable}</p>
@@ -255,21 +304,29 @@ export function GoalListRecord({
                   ))}
               </>
             ),
-            openLabel: "Review",
+            openLabel: t("web.goalPages.waiting.review"),
             actions: undefined,
           }}
         />
       )}
       <section
         className={css.checks}
-        aria-label={goal.finished ? "Final checks" : "What’s left"}
+        aria-label={
+          goal.finished
+            ? t("web.goalPages.record.finalChecks")
+            : t("web.goalPages.page.tabChecks")
+        }
       >
         <h3 className={css.subheading}>
-          {goal.finished ? "Final checks" : "What’s left"}{" "}
+          {goal.finished
+            ? t("web.goalPages.record.finalChecks")
+            : t("web.goalPages.page.tabChecks")}{" "}
           <span>
-            {goal.finished
-              ? goal.checks.length
-              : goal.checks.filter(({ state }) => state !== "passed").length}
+            {format.number(
+              goal.finished
+                ? goal.checks.length
+                : goal.checks.filter(({ state }) => state !== "passed").length,
+            )}
           </span>
         </h3>
         <div className={css.checkList}>
@@ -286,9 +343,11 @@ export function GoalListRecord({
             onCheck={onCheck}
             finalStep={
               !goal.finished && !goal.period && request?.kind !== "confirm"
-                ? goal.owner === reader
-                  ? "You, when all pass"
-                  : `${String(goal.owner.split(" ")[0])}, when all pass`
+                ? t.rich("web.goalPages.record.whenAllPass", {
+                    you: goal.ownerId === readerId ? "yes" : "no",
+                    name: goal.owner.split(" ")[0] ?? goal.owner,
+                    v: bdi,
+                  })
                 : undefined
             }
           />
@@ -313,15 +372,24 @@ export function GoalListRecord({
           <Agent {...goal.agent} small label />
           {goal.agent.sponsor && (
             <span className={css.person}>
-              for <Face name={goal.agent.sponsor} />
-              <span>{goal.agent.sponsor}</span>
+              {t.rich("web.goalPages.record.forSponsor", {
+                name: goal.agent.sponsor,
+                who: (chunks) => (
+                  <>
+                    <Face name={goal.agent?.sponsor ?? ""} />
+                    <span>{chunks}</span>
+                  </>
+                ),
+              })}
             </span>
           )}
         </p>
       )}
       {goal.updates && (
         <Disclosure defaultOpen={openUpdates}>
-          <DisclosureTrigger>Latest update</DisclosureTrigger>
+          <DisclosureTrigger>
+            {t("web.goalPages.record.latestUpdate")}
+          </DisclosureTrigger>
           <DisclosurePanel>
             <UpdatesTab {...goal.updates} />
           </DisclosurePanel>
@@ -329,19 +397,25 @@ export function GoalListRecord({
       )}
       {goal.workSummary && (
         <Disclosure defaultOpen={openWork}>
-          <DisclosureTrigger>Work and results</DisclosureTrigger>
+          <DisclosureTrigger>
+            {t("web.goalPages.record.workAndResults")}
+          </DisclosureTrigger>
           <DisclosurePanel className={css.requestFacts}>
             <p>{keepTogether(goal.workSummary)}</p>
             {(
               [
-                ["Waiting on people", goal.workQuestions],
-                ["Results", goal.workResults],
+                [
+                  "questions",
+                  t("web.goalPages.record.waitingOnPeople"),
+                  goal.workQuestions,
+                ],
+                ["results", t("web.goalPages.work.results"), goal.workResults],
               ] as const
-            ).map(([title, items]) =>
+            ).map(([key, title, items]) =>
               items?.length ? (
-                <section key={title}>
+                <section key={key}>
                   <h4>
-                    {title} <small>{items.length}</small>
+                    {title} <small>{format.number(items.length)}</small>
                   </h4>
                   <ul className={css.resultList}>
                     {items.map(({ id, title, about }) => (
@@ -362,16 +436,38 @@ export function GoalListRecord({
         goal.constraints ||
         gates.length > 0) && (
         <Disclosure>
-          <DisclosureTrigger>Terms</DisclosureTrigger>
+          <DisclosureTrigger>
+            {t("web.goalPages.record.terms")}
+          </DisclosureTrigger>
           <DisclosurePanel className={css.requestFacts}>
             {goal.outcome && <p dir="auto">{goal.outcome}</p>}
             {goal.constraints && (
-              <p>{keepTogether(`Constraints · ${goal.constraints}`)}</p>
+              <p>
+                {keepTogether(
+                  t("web.goalPages.record.constraints", {
+                    value: goal.constraints,
+                  }),
+                )}
+              </p>
             )}
-            {goal.cadence && <p>{keepTogether(`Updates · ${goal.cadence}`)}</p>}
+            {goal.cadence && (
+              <p>
+                {keepTogether(
+                  t("web.goalPages.record.updatesCadence", {
+                    value: cadenceWords(t, goal.cadence),
+                  }),
+                )}
+              </p>
+            )}
             {gates.map((gate) => {
               const words = gateWords(t, gate);
-              return <p key={words}>{keepTogether(`Ask before · ${words}`)}</p>;
+              return (
+                <p key={words}>
+                  {keepTogether(
+                    t("web.goalPages.record.askBeforeGate", { value: words }),
+                  )}
+                </p>
+              );
             })}
           </DisclosurePanel>
         </Disclosure>

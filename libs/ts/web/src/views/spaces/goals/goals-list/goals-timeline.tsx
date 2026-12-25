@@ -11,6 +11,7 @@ import {
 import { goalDate } from "../goal-page/goal-model";
 import { healthTone } from "./goal-list-record";
 import type { GoalListGoal } from "./goals-list-model";
+import { healthKeys, periodCode } from "./goal-words";
 import css from "./goals-list-view.module.css";
 
 const timelineHealth = {
@@ -27,13 +28,6 @@ const periodAppearance = {
   missing: "missing",
   open: "open",
 } as const;
-
-const cadences = new Map([
-  ["day", "daily"],
-  ["week", "weekly"],
-  ["two weeks", "every two weeks"],
-  ["month", "monthly"],
-]);
 
 const dayMilliseconds = 86400000;
 
@@ -72,7 +66,7 @@ export function GoalsTimeline({
       owner: { label: goal.owner, agendaLabel: goal.owner.split(" ")[0] },
       state: health
         ? {
-            label: health,
+            label: t(healthKeys[health]),
             content: null,
             health: timelineHealth[healthTone(health)],
           }
@@ -87,14 +81,17 @@ export function GoalsTimeline({
         kind: "recurring",
         keyLabel: key,
         label: title,
-        cadence: cadences.get(period) ?? `every ${period}`,
+        cadence: t("web.goalPages.timeline.cadence", {
+          code: periodCode(period),
+          value: period,
+        }),
         periods: periods.map(({ id, label, outcome }) => ({
           id,
           label,
           appearance: periodAppearance[outcome],
         })),
         summary: closed
-          ? `held ${String(held)} of ${String(closed)} periods`
+          ? t("web.goalPages.timeline.heldPeriods", { held, closed })
           : undefined,
         next: goal.periodEnds,
       });
@@ -130,31 +127,33 @@ export function GoalsTimeline({
       : new Date((latest + 4) * dayMilliseconds).toISOString().slice(0, 10);
   const parts: string[] = [];
   if (proposed)
-    parts.push(`${String(proposed)} proposed goal${proposed === 1 ? "" : "s"}`);
-  if (finished)
-    parts.push(`${String(finished)} finished goal${finished === 1 ? "" : "s"}`);
-  if (undated)
     parts.push(
-      `${String(undated)} goal${undated === 1 ? "" : "s"} with no deadline`,
+      t("web.goalPages.timeline.proposedGoals", { count: proposed }),
     );
+  if (finished)
+    parts.push(
+      t("web.goalPages.timeline.finishedGoals", { count: finished }),
+    );
+  if (undated)
+    parts.push(t("web.goalPages.timeline.undatedGoals", { count: undated }));
 
   return (
     <>
       <Figure
-        name="Goals by deadline"
+        name={t("web.goalPages.timeline.figureName")}
         table={timelineChartTable(t, items, { today, locale })}
         state={
           items.length
             ? undefined
             : {
                 kind: "empty",
-                message: "No goals with a deadline.",
+                message: t("web.goalPages.timeline.empty"),
                 illustration: <TimelineChartDraft />,
               }
         }
       >
         <TimelineChart
-          name="Goals"
+          name={t("web.goalPages.timeline.chartName")}
           items={items}
           today={today}
           from={from}
@@ -165,7 +164,9 @@ export function GoalsTimeline({
         />
       </Figure>
       {parts.length > 0 && (
-        <p className={css.notShown}>Not shown: {parts.join(" · ")}</p>
+        <p className={css.notShown}>
+          {t("web.goalPages.timeline.notShown", { items: parts.join(" · ") })}
+        </p>
       )}
     </>
   );

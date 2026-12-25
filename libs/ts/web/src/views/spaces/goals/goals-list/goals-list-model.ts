@@ -162,7 +162,10 @@ export function goalRank(goal: GoalListGoal) {
 }
 
 export function checkTally(checks: readonly GoalListCheck[]) {
-  return `${String(checks.filter(({ state }) => state === "passed").length)} of ${String(checks.length)}`;
+  return {
+    passed: checks.filter(({ state }) => state === "passed").length,
+    total: checks.length,
+  };
 }
 
 export function hasAchievementBasis(goal: GoalListGoal) {
