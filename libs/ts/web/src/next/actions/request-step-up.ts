@@ -65,6 +65,7 @@ async function runStepUpAction(
     | "web.requests.stepUp.declineUnavailable",
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const t = await getTranslations();
+  const unavailable = t(unavailableKey, { brand: t("brand") });
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
     const surfaces = await readReleasedSurfaces();
@@ -75,12 +76,12 @@ async function runStepUpAction(
       throw new WebApiError(403, "server.feature_unsupported", "problem");
     }
     return run();
-  }, t(unavailableKey));
+  }, unavailable);
   if (result.ok) return result;
   return {
     ok: false,
     code: result.code,
-    detail: result.detail ?? t(unavailableKey),
+    detail: result.detail ?? unavailable,
     messageKey: result.messageKey,
   };
 }

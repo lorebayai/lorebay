@@ -62,7 +62,7 @@ function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
     return {
       kind: "agent",
       name: asker.name,
-      sponsorName: request.requested_by,
+      sponsorName: asker.sponsor.name,
       harness: asker.vendor?.name,
     };
   }
@@ -103,11 +103,11 @@ function hearsOf(
     return null;
   }
   if (request.asker?.kind === "agent") {
-    if (request.asker.sponsor && request.asker.sponsor !== viewerPersonId) {
+    if (request.asker.sponsor.id !== viewerPersonId) {
       return {
         kind: "both",
         agent: request.asker.name,
-        person: request.requested_by,
+        person: request.asker.sponsor.name,
       };
     }
     return { kind: "one", name: request.asker.name };

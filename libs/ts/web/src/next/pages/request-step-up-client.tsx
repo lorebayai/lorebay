@@ -153,7 +153,9 @@ export function RequestStepUpClient({
         password: "",
         refusal: {
           code: result.code,
-          detail: result.detail ?? t("web.requests.stepUp.approveUnavailable"),
+          detail:
+            result.detail ??
+            t("web.requests.stepUp.approveUnavailable", { brand: t("brand") }),
         },
       }));
       return;
@@ -181,7 +183,10 @@ export function RequestStepUpClient({
           refusal: {
             code: outcome.code,
             detail:
-              outcome.detail ?? t("web.requests.stepUp.approveUnavailable"),
+              outcome.detail ??
+              t("web.requests.stepUp.approveUnavailable", {
+                brand: t("brand"),
+              }),
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -238,7 +243,9 @@ export function RequestStepUpClient({
         pending: false,
         refusal: {
           code: result.code,
-          detail: result.detail ?? t("web.requests.stepUp.declineUnavailable"),
+          detail:
+            result.detail ??
+            t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
         },
       }));
       return;
@@ -252,7 +259,8 @@ export function RequestStepUpClient({
           mode: "declining",
           pending: false,
           declineError:
-            outcome.detail ?? t("web.requests.stepUp.declineUnavailable"),
+            outcome.detail ??
+            t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
         }));
         return;
       case "changed":
