@@ -8,12 +8,14 @@ import {
 import {
   goalGates,
   hasAchievementBasis,
+  type GoalGate,
   type GoalListGoal,
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import {
   defaultGoalFinding,
+  gateWords,
   type GoalSetupDraft,
 } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
@@ -63,7 +65,8 @@ export const tokenFindingGoal = {
 } satisfies Omit<GoalListGoal, "href" | "agent">;
 
 export type SavedGoalTerms = GoalDraft &
-  Pick<GoalSetupDraft, "gate" | "period"> & {
+  Pick<GoalListGoal, "gate"> &
+  Pick<GoalSetupDraft, "period"> & {
     checkRecords?: GoalSetupDraft["checks"];
     issuedCheckIds?: readonly string[];
   };
@@ -76,7 +79,7 @@ export type GoalRecordAction =
       requestId?: string;
     }
   | { kind: "defer"; reason: string; requestId?: string }
-  | { kind: "add-gate"; gate: string }
+  | { kind: "add-gate"; gate: GoalGate }
   | { kind: "drop" | "release"; reason: string }
   | { kind: "reopen" };
 
@@ -135,7 +138,13 @@ export function goalWithRecordAction(
   }
   if (goal.finished) return goal;
   if (action.kind === "add-gate") {
-    if (goal.health === "Proposed" || goalGates(goal).includes(action.gate))
+    const next = gateWords(englishTranslator, action.gate);
+    if (
+      goal.health === "Proposed" ||
+      goalGates(goal).some(
+        (existing) => gateWords(englishTranslator, existing) === next,
+      )
+    )
       return goal;
     return { ...goal, addedGates: [...(goal.addedGates ?? []), action.gate] };
   }

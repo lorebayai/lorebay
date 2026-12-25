@@ -47,11 +47,14 @@ import { formats } from "@lorebay/ui/format";
 import { Check, Circle, CircleAlert, TriangleAlert, X } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
 import { GoalSystemState } from "../views/spaces/goals/goal-page/goal-system-state";
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   goalGates,
+  type GoalGate,
   type GoalListGoal,
 } from "../views/spaces/goals/goals-list/goals-list-model";
-import { goalGateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
 import { englishTranslator } from "./translator";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
@@ -224,6 +227,7 @@ function recordedWords(words: RecordedWords) {
 }
 
 function recordedTerms(
+  t: Translate,
   owner: string,
   proposal?: RecordedProposal,
   record?: GoalListGoal,
@@ -239,7 +243,13 @@ function recordedTerms(
         ? []
         : [{ label: "Budget", value: money("en", budget) }]),
       ...(gates.length
-        ? [{ label: "Ask before", value: gates.join(" · ") }]
+        ? [
+            {
+              id: "ask_before" as const,
+              label: "Ask before",
+              value: gates.map((gate) => gateWords(t, gate)).join(" · "),
+            },
+          ]
         : []),
       ...(checks.length
         ? [
@@ -271,7 +281,15 @@ function recordedTerms(
     ...(budget
       ? [{ label: "Budget", value: recordedWords(budget.words) }]
       : []),
-    ...(gate ? [{ label: "Ask before", value: recordedWords(gate) }] : []),
+    ...(gate
+      ? [
+          {
+            id: "ask_before" as const,
+            label: "Ask before",
+            value: recordedWords(gate),
+          },
+        ]
+      : []),
     {
       label: "Checks",
       value: (
@@ -321,6 +339,7 @@ function GoalRecordStory({
   recordFrame,
   commentCount,
 }: GoalStoryProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const clipboard = useSampleCopy(phone);
   const sample = goalSample(state);
@@ -369,7 +388,7 @@ function GoalRecordStory({
     : undefined;
   const [waitingForm, setWaitingForm] = useState<"proposal" | "release">();
   const [offer, setOffer] = useState<string>();
-  const [addedGates, setAddedGates] = useState<readonly string[]>([]);
+  const [addedGates, setAddedGates] = useState<readonly GoalGate[]>([]);
   const addressedRequest = record?.request;
   const addressedQueue = !record
     ? undefined
@@ -778,7 +797,7 @@ function GoalRecordStory({
             setWaitingForm(undefined);
             requestAnimationFrame(() => {
               const selector = releasePursuit
-                ? '[aria-label="Goal actions"]'
+                ? "[data-goal-actions]"
                 : "[data-decline-proposal]";
               const opener = document.querySelector<HTMLElement>(selector);
               (
@@ -1067,11 +1086,11 @@ function GoalRecordStory({
   );
   if (record) {
     const keepSampleTerms = record.key === "G-1" && !visible.editorTerms;
-    details.terms = details.terms.filter(({ label }) => {
+    details.terms = details.terms.filter(({ id, label }) => {
       if (label === "Due") return !visible.period && Boolean(record.due);
       if (label === "Ownership offer") return Boolean(ownership);
       if (label === "Check-in") return keepSampleTerms && !record.cadence;
-      if (label === "Ask before") return false;
+      if (id === "ask_before") return false;
       return keepSampleTerms || label === "Owner" || label === "Key";
     });
     details.terms = [
@@ -1106,7 +1125,7 @@ function GoalRecordStory({
       : (draft?.recordedProposal ?? launchProposal);
     details.recorded = true;
     details.spend = undefined;
-    details.terms = recordedTerms(visible.owner, proposal, record);
+    details.terms = recordedTerms(t, visible.owner, proposal, record);
     if (record && proposal) {
       details.history = [
         {
@@ -1122,19 +1141,20 @@ function GoalRecordStory({
     });
     const gateTerms =
       gates.length === 1 ? (
-        gates[0]
+        gateWords(t, gates[0])
       ) : (
         <ul>
-          {gates.map((gate) => (
-            <li key={gate}>{gate}</li>
-          ))}
+          {gates.map((gate) => {
+            const words = gateWords(t, gate);
+            return <li key={words}>{words}</li>;
+          })}
         </ul>
       );
     const askBefore = gates.length
-      ? [{ label: "Ask before", value: gateTerms }]
+      ? [{ id: "ask_before" as const, label: "Ask before", value: gateTerms }]
       : [];
     details.terms = [
-      ...details.terms.filter(({ label }) => label !== "Ask before"),
+      ...details.terms.filter(({ id }) => id !== "ask_before"),
       ...askBefore,
     ];
     const mayChangeGates =
@@ -1153,14 +1173,17 @@ function GoalRecordStory({
           ...new Set([visible.owner, ...members.map(({ name }) => name)]),
         ],
         onAdd: (gate) => {
-          const words = goalGateWords(englishTranslator, gate);
-          if (record)
-            termsOwner?.act(record.href, { kind: "add-gate", gate: words });
+          const words = gateWords(englishTranslator, gate);
+          if (record) termsOwner?.act(record.href, { kind: "add-gate", gate });
           else
             setAddedGates((current) =>
-              words === visible.gate || current.includes(words)
+              (visible.gate !== undefined &&
+                words === gateWords(englishTranslator, visible.gate)) ||
+              current.some(
+                (existing) => gateWords(englishTranslator, existing) === words,
+              )
                 ? current
-                : [...current, words],
+                : [...current, gate],
             );
         },
       };
@@ -1227,12 +1250,14 @@ function GoalRecordStory({
         ]
       : []),
     {
+      id: "copy_link" as const,
       label: "Copy link",
       run: () => {
         copyGoalText(visible.href, "Link copied");
       },
     },
     {
+      id: "copy_done_condition" as const,
       label: "Copy the done condition",
       run: () => {
         copyGoalText(
@@ -1247,7 +1272,7 @@ function GoalRecordStory({
         setTab("details");
         requestAnimationFrame(() => {
           document
-            .querySelector('[aria-label="Versions and history"]')
+            .querySelector("[data-goal-history]")
             ?.scrollIntoView({ block: "nearest" });
         });
       },

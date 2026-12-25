@@ -9,6 +9,9 @@ import {
   type GoalTab,
   type StandingPeriod,
 } from "../views/spaces/goals/goal-page/goal-model";
+import type { GoalGate } from "../views/spaces/goals/goals-list/goals-list-model";
+import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { englishTranslator } from "./translator";
 import type { GoalPageViewProps } from "../views/spaces/goals/goal-page/goal-page-view";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { Request } from "../views/spaces/requests/request";
@@ -362,7 +365,7 @@ export function goalSample(state: string) {
     cadence: "Weekly",
     editorTerms: undefined as SavedGoalTerms | undefined,
     period: undefined as string | undefined,
-    gate: (key === "G-1" ? octoberPrintGate : undefined) as string | undefined,
+    gate: (key === "G-1" ? octoberPrintGate : undefined) as GoalGate | undefined,
   };
 }
 
@@ -659,7 +662,15 @@ export function sampleDetails(
         label: "Check-in",
         value: standing ? "Every week · standing goal" : "Weekly",
       },
-      ...(sample.gate ? [{ label: "Ask before", value: sample.gate }] : []),
+      ...(sample.gate
+        ? [
+            {
+              id: "ask_before" as const,
+              label: "Ask before",
+              value: gateWords(englishTranslator, sample.gate),
+            },
+          ]
+        : []),
       ...(offer
         ? [
             {

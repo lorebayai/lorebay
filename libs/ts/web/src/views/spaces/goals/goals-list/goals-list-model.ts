@@ -2,6 +2,7 @@ import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { Request } from "../../requests/request";
 import type { GoalCheck } from "../goal-page/goal-model";
 import type { UpdatesTabProps } from "../goal-page/updates-tab";
+import type { GoalGateDraft } from "../new-goal/goal-setup-view";
 
 export const goalGroups = [
   "Waiting on people",
@@ -20,8 +21,15 @@ export const goalHealthOrder = [
   "Proposed",
 ] as const;
 export type GoalHealth = (typeof goalHealthOrder)[number];
+export type GoalGate = string | GoalGateDraft;
+export type GoalTargetTerms =
+  | string
+  | Pick<
+      NonNullable<GoalCheck["target"]>,
+      "direction" | "target" | "baseline" | "unit"
+    >;
 export type GoalListCheck = GoalCheck & {
-  targetTerms?: string;
+  targetTerms?: GoalTargetTerms;
   mayDecide?: boolean;
 };
 export interface GoalListRequest {
@@ -91,8 +99,8 @@ export interface GoalListGoal {
   outcome?: string;
   constraints?: string;
   cadence?: string;
-  gate?: string;
-  addedGates?: readonly string[];
+  gate?: GoalGate;
+  addedGates?: readonly GoalGate[];
 }
 
 export function reviewedGoalProposal(goal: GoalListGoal, row: GoalListRequest) {

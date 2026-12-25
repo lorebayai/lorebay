@@ -141,6 +141,7 @@ export interface DetailsTabProps {
     onAdd: (gate: GoalGateDraft) => void;
   };
   terms: readonly {
+    id?: "ask_before";
     label: string;
     value: ReactNode;
     inferred?: boolean;
@@ -219,9 +220,8 @@ export function DetailsTab({
 }: DetailsTabProps) {
   const locale = useLocale();
   const rows: DetailsTabProps["terms"] =
-    addGate?.approvers.length &&
-    !terms.some(({ label }) => label === "Ask before")
-      ? [...terms, { label: "Ask before", value: null }]
+    addGate?.approvers.length && !terms.some(({ id }) => id === "ask_before")
+      ? [...terms, { id: "ask_before", label: "Ask before", value: null }]
       : terms;
   return (
     <section className={css.tabBody} aria-label="Details">
@@ -240,13 +240,13 @@ export function DetailsTab({
               </dd>
             </div>
           )}
-          {rows.map(({ label, value, inferred, narrow }) => (
-            <div key={label} data-narrow={narrow || undefined}>
+          {rows.map(({ id, label, value, inferred, narrow }) => (
+            <div key={id ?? label} data-narrow={narrow || undefined}>
               <dt>{label}</dt>
               <dd>
                 {value}
                 {inferred && <small> · Inferred</small>}
-                {label === "Ask before" && !!addGate?.approvers.length && (
+                {id === "ask_before" && !!addGate?.approvers.length && (
                   <AddGoalGate {...addGate} />
                 )}
               </dd>
@@ -281,7 +281,7 @@ export function DetailsTab({
         </section>
       )}
       {!!history?.length && (
-        <section aria-label="Versions and history">
+        <section aria-label="Versions and history" data-goal-history="">
           <h2 className={css.sectionHeading}>Versions and history</h2>
           <ol className={css.history}>
             {history.map(({ title, detail }) => (

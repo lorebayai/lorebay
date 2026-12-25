@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import {
@@ -22,7 +22,9 @@ import {
   X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useFormats } from "@lorebay/ui/format";
 import { ChecksTab } from "../goal-page/checks-tab";
+import { gateWords, targetTermsWords } from "../new-goal/goal-setup-view";
 import { money } from "../goal-page/goal-model";
 import { UpdatesTab } from "../goal-page/updates-tab";
 import { keepTogether } from "../../space-words";
@@ -87,7 +89,7 @@ export function ChecksFigure({
 function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
   const locale = useLocale();
   const { due, period, checks, budget, spend } = goal;
-  const facts: Fact[] = [
+  const facts: Array<Fact & { id?: "spend" }> = [
     ...(due ? [{ label: "Due", value: keepTogether(due) }] : []),
     ...(period ? [{ label: "Repeats", value: `Every ${period}` }] : []),
     {
@@ -99,6 +101,7 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
       ? []
       : [
           {
+            id: "spend" as const,
             label: "Spend",
             value:
               spend === undefined
@@ -116,10 +119,10 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
   if (!phone) return <FactList facts={facts} phone={false} />;
   return (
     <dl className={css.phoneFacts}>
-      {facts.map(({ label, value, figure }) => (
+      {facts.map(({ id, label, value, figure }) => (
         <div
-          key={label}
-          data-full={(label === "Spend" && spend === undefined) || undefined}
+          key={id ?? label}
+          data-full={(id === "spend" && spend === undefined) || undefined}
         >
           <dt>{label}</dt>
           <dd>
@@ -161,6 +164,8 @@ export function GoalListRecord({
   onOpenCheck,
   onCheck,
 }: GoalListRecordProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const [more, setMore] = useState(false);
   const gates = goalGates(goal);
   const status = goal.finished ?? goal.health;
@@ -294,7 +299,9 @@ export function GoalListRecord({
               .filter(({ targetTerms }) => targetTerms)
               .map(({ id, title, targetTerms }) => (
                 <p key={id}>
-                  {keepTogether(`${title} · ${targetTerms ?? ""}`)}
+                  {keepTogether(
+                    `${title} · ${targetTerms ? targetTermsWords(t, format, targetTerms) : ""}`,
+                  )}
                 </p>
               ))}
           </div>
@@ -362,9 +369,10 @@ export function GoalListRecord({
               <p>{keepTogether(`Constraints · ${goal.constraints}`)}</p>
             )}
             {goal.cadence && <p>{keepTogether(`Updates · ${goal.cadence}`)}</p>}
-            {gates.map((gate) => (
-              <p key={gate}>{keepTogether(`Ask before · ${gate}`)}</p>
-            ))}
+            {gates.map((gate) => {
+              const words = gateWords(t, gate);
+              return <p key={words}>{keepTogether(`Ask before · ${words}`)}</p>;
+            })}
           </DisclosurePanel>
         </Disclosure>
       )}

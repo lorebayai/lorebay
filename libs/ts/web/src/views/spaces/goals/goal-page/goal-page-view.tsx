@@ -89,7 +89,11 @@ export interface GoalPageViewProps extends SceneNavigation {
   heldDecision?: HeldGoalDecision & { goalId: string; spaceId: string };
   commentCount?: number;
   onComments?: () => void;
-  menu?: readonly { label: string; run: () => void }[];
+  menu?: readonly {
+    id?: "copy_link" | "copy_done_condition";
+    label: string;
+    run: () => void;
+  }[];
   pin?: RecordPinControls;
   availability?: ReactNode;
   spaceBanner?: ReactNode;
@@ -246,9 +250,9 @@ function GoalPage(input: GoalPageViewProps) {
     waitingPosition: scopedWaiting ? input.waitingPosition : undefined,
     receipt: scopedReceipt,
     menu: input.menu?.filter(
-      ({ label }) =>
-        label === "Copy link" ||
-        (label === "Copy the done condition"
+      ({ id }) =>
+        id === "copy_link" ||
+        (id === "copy_done_condition"
           ? isReleased("copy_done_condition", navigation.released)
           : canWrite),
     ),
@@ -339,9 +343,14 @@ function GoalPage(input: GoalPageViewProps) {
   const pin = props.pin;
   const pinMore = phone ? pin : undefined;
   const moreTrigger = (
-    <IconButton icon={Ellipsis} label="Goal actions" size="md" />
+    <IconButton
+      icon={Ellipsis}
+      label="Goal actions"
+      size="md"
+      data-goal-actions=""
+    />
   );
-  const copyLink = menu?.find(({ label }) => label === "Copy link");
+  const copyLink = menu?.find(({ id }) => id === "copy_link");
   const count =
     waitingPosition && waitingPosition.size > 1
       ? `${String(waitingPosition.index + 1)} of ${String(waitingPosition.size)}`
@@ -440,10 +449,13 @@ function GoalPage(input: GoalPageViewProps) {
                               {copyLink.label}
                             </PhoneSheetAction>
                           )}
-                          {menu.map(({ label, run }) =>
-                            label === copyLink?.label ? null : (
-                              <PhoneSheetAction key={label} onClick={run}>
-                                {label}
+                          {menu.map((item) =>
+                            item === copyLink ? null : (
+                              <PhoneSheetAction
+                                key={item.id ?? item.label}
+                                onClick={item.run}
+                              >
+                                {item.label}
                               </PhoneSheetAction>
                             ),
                           )}
@@ -456,8 +468,8 @@ function GoalPage(input: GoalPageViewProps) {
                     <Menu presentation="popover">
                       <MenuTrigger render={moreTrigger} />
                       <MenuContent>
-                        {menu.map(({ label, run }) => (
-                          <MenuItem key={label} onClick={run}>
+                        {menu.map(({ id, label, run }) => (
+                          <MenuItem key={id ?? label} onClick={run}>
                             {label}
                           </MenuItem>
                         ))}
