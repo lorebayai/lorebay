@@ -25,7 +25,6 @@ const unconverted = [
   //
   "src/product/spaces/**",
   //
-  "src/product/account/**",
   //
   "src/product/agents/**",
   //
