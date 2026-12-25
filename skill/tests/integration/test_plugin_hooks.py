@@ -5891,19 +5891,40 @@ class UnattendedRunCommandTest(unittest.TestCase):
                 self.assertEqual(server.state["oauth_token_requests"], [])
                 self._assert_kept_private(proc, root)
 
-    def test_unattended_run_cleans_control_characters_while_keeping_lines(self):
+    def test_unattended_run_rejects_control_characters_in_credential(self):
         def dirty_token(handler):
             handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": "tok\n\x07\u202e1"})
 
-        for harness, expected_len in (("claude", 4), ("codex", 3)):
-            with self.subTest(harness), self._tool(harness, dirty_token) as (server, env, root):
-                _proc, reason = self._type(harness, env, root)
-                lines = reason.splitlines()
-                self.assertEqual(len(lines), expected_len)
-                self.assertEqual(lines[0], f"LOREBAY_RUN_CREDENTIAL={RUN_CLIENT_ID}.tok 1")
-                self.assertEqual(lines[1], f"LOREBAY_SERVER={server.state['api_base']}")
-                self.assertNotIn("\x07", reason)
-                self.assertNotIn("\u202e", reason)
+        def space_token(handler):
+            handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": "tok 1"})
+
+        def dirty_client_id(_server, env):
+            store = Path(env["CODEX_HOME"]) / ".credentials.json"
+            data = json.loads(store.read_text(encoding="utf-8"))
+            next(iter(data.values()))["client_id"] = f"{RUN_CLIENT_ID}\n\x07\u202e1"
+            store.write_text(json.dumps(data), encoding="utf-8")
+
+        def dirty_api_base(server, _env):
+            server.state["api_base"] = f"http://127.0.0.1:{server.server_port}/api\x07\u202e"
+
+        for case, harness, responder, arrange, expected, unsent in (
+            ("dirty refresh_token", "claude", dirty_token, None, "unusable run credential", False),
+            ("dirty refresh_token", "codex", dirty_token, None, "unusable run credential", False),
+            ("space refresh_token", "codex", space_token, None, "unusable run credential", False),
+            ("dirty client_id", "codex", _issue_run_credential, dirty_client_id, "the code is still unused", True),
+            ("dirty api_base", "codex", _issue_run_credential, dirty_api_base, "unusable server address", True),
+        ):
+            with self.subTest(case=case, harness=harness), self._tool(harness, responder) as (server, env, root):
+                if arrange:
+                    arrange(server, env)
+                proc, reason = self._type(harness, env, root)
+
+                self.assertIn(expected, reason)
+                for forbidden in ("LOREBAY_RUN_CREDENTIAL=", "LOREBAY_SERVER=", RUN_CREDENTIAL, RUN_CLIENT_ID, "tok", "\x07", "\u202e"):
+                    self.assertNotIn(forbidden, reason)
+                if unsent:
+                    self.assertEqual(server.state["oauth_token_requests"], [])
+                self._assert_kept_private(proc, root)
 
 
 if __name__ == "__main__":

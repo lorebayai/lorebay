@@ -537,7 +537,11 @@ def _extract_client_id(entry: dict[str, Any]) -> str | None:
     # Claude Code saves a registration before its sign-in finishes; only a signed-in entry counts.
     if not _extract_token_from_entry(entry):
         return None
-    return _nonempty_str(entry.get("clientId")) or _nonempty_str(entry.get("client_id"))
+    for key in ("clientId", "client_id"):
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return None
 
 
 def read_access_token(harness: str, mcp_url: str) -> str | None:
@@ -1214,6 +1218,10 @@ def _circuit_open(circuit_path: Path, mcp_url: str) -> bool:
 
 def _clean_line(value: str) -> str:
     return CONTROL_RUN_RE.sub(" ", TEXT_DIRECTION_RE.sub("", value)).strip()
+
+
+def _has_control_or_space(value: str) -> bool:
+    return _clean_line(value) != value or any(ch.isspace() for ch in value)
 
 
 def _clean_response(value: Any, path: tuple[str, ...] = ()) -> Any:
@@ -2452,8 +2460,12 @@ def _exchange_run_code(harness: str, code: str) -> str:
             client_id = _read_sign_in(harness, mcp_url, _extract_client_id)
             if not client_id:
                 return "The plugin can't read this tool's Lorebay sign-in, so the code is still unused."
+            if _has_control_or_space(client_id):
+                return "This tool's Lorebay sign-in client ID is unusable, so the code is still unused."
             ssl_ctx = build_ssl_context()
             api_base, _ = discover_api_base(mcp_url, state_paths(harness)["discovery"], deadline, ssl_ctx)
+            if api_base and _has_control_or_space(api_base):
+                return "Lorebay returned an unusable server address, so the code is still unused."
             endpoint = _token_endpoint(api_base, deadline - time.monotonic(), ssl_ctx) if api_base else None
             if not endpoint:
                 return RUN_NOT_SENT_LINE
@@ -2464,19 +2476,20 @@ def _exchange_run_code(harness: str, code: str) -> str:
     except Exception:
         return RUN_NO_ANSWER_LINE if sent else RUN_NOT_SENT_LINE
 
-    raw_credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
-    credential = _clean_line(raw_credential) if raw_credential else ""
-    if not credential:
+    raw_credential = body.get("refresh_token") if status == 200 and body else None
+    if not isinstance(raw_credential, str) or not raw_credential.strip():
         refusal = _nonempty_str(body.get("error_description")) if body else None
         return _clean_line(refusal or _problem_detail(status, body))
+    if _has_control_or_space(raw_credential):
+        return "Lorebay returned an unusable run credential, so the code may be used up. Disconnect that unattended run and add another."
     lines = [
-        f"LOREBAY_RUN_CREDENTIAL={client_id}.{credential}",
+        f"LOREBAY_RUN_CREDENTIAL={client_id}.{raw_credential}",
         f"LOREBAY_SERVER={api_base}",
         "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
     ]
     if harness == "claude":
         lines.append("Claude Code keeps this message in its session transcript on this computer.")
-    return "\n".join(_clean_line(line) for line in lines)
+    return "\n".join(lines)
 
 
 def _handle_unattended_run(harness: str, raw_args: str) -> int:
