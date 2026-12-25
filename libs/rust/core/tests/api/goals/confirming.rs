@@ -759,7 +759,7 @@ fn void_input(decision: &str) -> NotMeRequestInput {
     }
 }
 
-async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
+async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) -> Vec<String> {
     let target = PersonRequestTarget::Space {
         space: SPACE,
         request: req_key,
@@ -776,13 +776,14 @@ async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
     .unwrap();
     let confirm = NotMeRequestInput {
         confirm: Some(true),
-        preview: Some(preview),
+        preview: Some(preview.clone()),
         ..void_input(&decision.to_string())
     };
     r.state
         .run_write(async |w| not_me_request(w, &r.sam, target, confirm).await)
         .await
         .unwrap();
+    preview
 }
 
 async fn relay_preview_rev(state: &LibraryState, caller: &Caller) -> i64 {
@@ -1050,9 +1051,18 @@ async fn not_me_returns_goal_to_its_agent() {
         let planned = try_plan(&r.state, (&r.quill, SPACE), parent, "Draft post", None)
             .await
             .unwrap();
+        let owner = read(&r.state, &r.sam, "G-1").await.owner.name;
         let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
         r.clock.advance(15 * DAY);
-        confirm_not_me(&r, &req_key, decision).await;
+        let preview = confirm_not_me(&r, &req_key, decision).await;
+        assert_eq!(
+            preview,
+            vec![
+                "Makes G-1 active again with its checks as they were".to_owned(),
+                format!("Reopens {req_key} waiting on {owner}"),
+                "Returns Quill to G-1".to_owned(),
+            ]
+        );
         let after = read(&r.state, &r.sam, "G-1").await;
         assert_eq!(after.state, GoalState::Active);
         assert_eq!(after.pursuer.unwrap().agent.name, "Quill");
@@ -1094,7 +1104,14 @@ async fn not_me_keeps_what_the_owner_decided_later() {
             .run_write(async |w| reopen_goal(w, &r.sam, SPACE, "G-1").await)
             .await
             .unwrap();
-        confirm_not_me(&r, &req_key, decision).await;
+        let preview = confirm_not_me(&r, &req_key, decision).await;
+        assert_eq!(
+            preview,
+            vec![
+                "Keeps G-1 active".to_owned(),
+                format!("Keeps {req_key} resolved"),
+            ]
+        );
         let after = read(&r.state, &r.sam, "G-1").await;
         assert_eq!(after.state, GoalState::Active);
         assert_eq!(after.terms.version, 2);

@@ -1,4 +1,7 @@
-import { expect, test } from "../fixtures";
+import type { Discovery } from "@lorebay/web/api";
+import type { Page } from "@playwright/test";
+
+import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
@@ -11,6 +14,8 @@ import {
   toolRefusal,
   toolWrite,
 } from "../flows";
+import type { Agent } from "../mcp";
+import type { Org, Person, Target } from "../target";
 
 interface Goal {
   readonly id: string;
@@ -23,16 +28,24 @@ interface Goal {
   readonly confirmation: { readonly not_yet?: { reason: string } } | null;
 }
 
-test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on another", async ({
+async function setupGoalSpace({
   target,
   discovery,
   page,
   signIn,
   connect,
-}) => {
+}: {
+  target: Target;
+  discovery: Discovery;
+  page: Page;
+  signIn: (org: Org, person: Person) => Promise<Session>;
+  connect: (org: Org, person: Person, tool: string) => Promise<Agent>;
+}) {
   const org = await target.makeOrg(1);
   const needs = [...signInNeeds, "surface.web_api", ...agentNeeds] as const;
-  if (!(await needsWithRefusals({ discovery, page, org }, ...needs))) return;
+  if (!(await needsWithRefusals({ discovery, page, org }, ...needs))) {
+    return null;
+  }
   const person = personAt(org, 0);
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Goals ${person.username}`);
@@ -58,7 +71,25 @@ test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on anoth
     );
     return show(goal.key);
   };
+  return { org, person, session, space, inSpace, show, passed };
+}
 
+test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on another", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { session, inSpace, show, passed } = ctx;
   const launch = await passed("Launch the partner program");
   if (!test.needs("surface.achievement_requests")) {
     const refused = await session.cli.run(
@@ -85,7 +116,24 @@ test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on anoth
   );
   const answered = await show(next.key);
   expect(answered.confirmation?.not_yet?.reason).toBe("Not live yet");
+});
 
+test("core/spaces/goals: Relay a goal confirmation and undo it with Not me", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx || !test.needs("surface.achievement_requests")) return;
+  const { org, person, session, space, inSpace, show, passed } = ctx;
   const relay = await connect(org, person, "Relay");
   await joinSpace(session, relay, space, "Relay");
   const claimed = await passed("Verify claimed relay refusal");
