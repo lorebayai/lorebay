@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -44,13 +45,15 @@ export function RequestPane({
   render,
   ...props
 }: RequestPaneProps) {
+  const t = useTranslations();
   const foot = outcome ?? footer;
   return renderElement(
     "section",
     mergeProps(
       {
         className: partClassName(styles.paneCard, className),
-        "aria-label": "Selected record",
+        "data-request-pane": "",
+        "aria-label": t("ui.requests.requestPane.selectedRecord"),
         "data-flow": flow || undefined,
         children: (
           <>
@@ -87,7 +90,7 @@ export function PhonePane({
   open = true,
   title,
   keyLabel,
-  back = "Back to list",
+  back,
   close,
   children,
   headerStatus,
@@ -95,6 +98,7 @@ export function PhonePane({
   initialFocus = "content",
   finalFocus,
 }: PhonePaneProps) {
+  const t = useTranslations();
   return (
     <Dialog
       open={open}
@@ -119,7 +123,7 @@ export function PhonePane({
               leadingIcon={ArrowLeft}
               onClick={close}
             >
-              {back}
+              {back ?? t("ui.requests.requestPane.backToList")}
             </Button>
             {keyLabel && (
               <span className={styles.phonePaneKey}>{keyLabel}</span>

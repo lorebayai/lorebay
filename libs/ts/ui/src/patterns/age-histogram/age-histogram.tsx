@@ -109,6 +109,21 @@ function nonEmptyBucketPoints(
   return bucketPoints(counts, buckets).filter(({ value }) => value > 0);
 }
 
+/** The oldest wait and non-empty bucket words in display order. */
+export function ageHistogramParts(
+  t: Translate,
+  counts: AgeHistogramCounts,
+  oldest?: string,
+  labels?: Partial<AgeHistogramLabels>,
+): string[] {
+  const text = { ...ageHistogramLabels(t), ...labels };
+  const words = oldest ? [text.oldest(oldest)] : [];
+  for (const { tick, value } of nonEmptyBucketPoints(counts, text.buckets)) {
+    words.push(`${tick} ${countFormat.format(value)}`);
+  }
+  return words;
+}
+
 /** Summarize the oldest wait and the buckets with items in display order. */
 export function ageHistogramWords(
   t: Translate,
@@ -116,12 +131,7 @@ export function ageHistogramWords(
   oldest?: string,
   labels?: Partial<AgeHistogramLabels>,
 ): string {
-  const text = { ...ageHistogramLabels(t), ...labels };
-  const words = oldest ? [text.oldest(oldest)] : [];
-  for (const { tick, value } of nonEmptyBucketPoints(counts, text.buckets)) {
-    words.push(`${tick} ${countFormat.format(value)}`);
-  }
-  return words.join(" · ");
+  return ageHistogramParts(t, counts, oldest, labels).join(" · ");
 }
 
 export function ageHistogramTable(

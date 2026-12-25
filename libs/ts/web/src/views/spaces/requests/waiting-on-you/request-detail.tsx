@@ -52,7 +52,11 @@ import type {
 import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
-const ownAnswer = { id: "own", label: "Write my own answer" };
+const ownAnswer = {
+  id: "own",
+  label: "Write my own answer",
+  own: true as const,
+};
 export function RequestDetail({
   request,
   shortcuts,
@@ -263,10 +267,7 @@ export function RequestDetail({
       isDecisionAllowed("Answered") && (
         <AnswerOptions
           key={editorKeys?.Answered ?? request.id}
-          options={[
-            ...(request.options ?? []),
-            { id: "own", label: "Write my own answer" },
-          ]}
+          options={[...(request.options ?? []), ownAnswer]}
           asker={{ name: actor.name, tint: actor.tint }}
           className={css.answerOptions}
           disabled={actionsSuspended}

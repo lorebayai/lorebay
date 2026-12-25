@@ -136,7 +136,9 @@ function shareCopyRefused(state: "moved" | "removed" | "version"): Story {
       const page = within(canvasElement.ownerDocument.body);
       await userEvent.click(
         await page.findByRole("button", {
-          name: removed ? "More for Knowledge" : "More for Refund policy",
+          name: removed
+            ? "More for Knowledge"
+            : "More for \u2068Refund policy\u2069",
         }),
       );
       await userEvent.click(
