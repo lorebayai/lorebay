@@ -275,3 +275,30 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
   if (result.kind === "unknown") notFound();
   return result.namespace;
 });
+
+/** Resolves a namespace for personal settings pages without redirecting a deleted org to Inbox. */
+export const personalPageNamespace = cache(async (): Promise<PageNamespace> => {
+  const namespaces = await readNamespaces().catch(async (error: unknown) => {
+    endSessionOnRefusal(error, await requestAddress());
+    throw error;
+  });
+  const cookieStore = await cookies();
+  const currentId = cookieStore.get(tenantCookie)?.value;
+  const current = namespaces.find(({ id }) => id === currentId);
+  const orgs = namespaces.filter(({ kind }) => kind === "org");
+  const fallback =
+    orgs.length === 1
+      ? orgs[0]
+      : namespaces.find(({ kind }) => kind === "personal");
+  const chosen = current ?? fallback;
+  if (!chosen) notFound();
+  const [t, record] = await Promise.all([
+    getTranslations(),
+    call(getNamespace, { namespace: chosen.slug }),
+  ]);
+  return {
+    ...record,
+    name: namespaceName(t, record),
+    permissions: new Set(record.permissions),
+  };
+});

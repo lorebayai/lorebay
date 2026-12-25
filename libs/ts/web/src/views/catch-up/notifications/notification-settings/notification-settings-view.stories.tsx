@@ -160,13 +160,13 @@ export const RequestEmailOnlyPhone: Story = {
 export const PreferencesAfterReconnect: Story = {
   ...story("offline-cached", "Preferences after reconnecting"),
   play: async ({ canvas, userEvent }) => {
-    const digest = canvas.getByRole("switch", { name: "Send the digest" });
+    const digest = canvas.getByRole("switch", { name: "Summary email" });
     await expect(digest).toBeDisabled();
     await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
     await expect(digest).toBeEnabled();
     await userEvent.click(digest);
     await expect(digest).not.toBeChecked();
-    const waiting = canvas.getByRole("switch", { name: /Email me at once/ });
+    const waiting = canvas.getByRole("switch", { name: "Request emails" });
     await userEvent.click(waiting);
     await expect(waiting).not.toBeChecked();
     await expect(digest).not.toBeChecked();

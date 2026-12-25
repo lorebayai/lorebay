@@ -38,14 +38,12 @@ import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
 import { Tile } from "@lorebay/ui/tile";
-import { TimeInput } from "@lorebay/ui/time-input";
 import { Bell, ChevronDown, Target } from "lucide-react";
 import {
   useContext,
   useId,
   useLayoutEffect,
   useRef,
-  useState,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -53,7 +51,6 @@ import {
 import { EmailPreview } from "./email-preview";
 import {
   digestTime,
-  formatDigestHour,
   type MutedItem,
   type NotificationExample,
   type NotificationPreferences,
@@ -186,6 +183,8 @@ function LoadingSettings({ compact }: { compact: boolean }) {
   );
 }
 
+const digestHours = Array.from({ length: 24 }, (_, hour) => hour * 60);
+
 function Preferences({
   compact,
   mutes,
@@ -233,31 +232,9 @@ function Preferences({
       ? serverAlwaysSent.trim()
       : t("web.catchUp.notificationSettings.defaultAlwaysSent");
   const timeId = useId();
-  const timeErrorId = useId();
   const frequencyId = useId();
   const zoneId = useId();
-  const [timeDraft, setTimeDraft] = useState<number | null>();
-  const [timeError, setTimeError] = useState<string>();
-  const [lastDigestTime, setLastDigestTime] = useState(digest?.time);
-  const [lastDigestEnabled, setLastDigestEnabled] = useState(digest?.enabled);
-  if (
-    lastDigestTime !== digest?.time ||
-    lastDigestEnabled !== digest?.enabled
-  ) {
-    setLastDigestTime(digest?.time);
-    setLastDigestEnabled(digest?.enabled);
-    setTimeDraft(undefined);
-    setTimeError(undefined);
-  }
   const locale = useLocale();
-  const wholeHourRangeError = t(
-    "web.catchUp.notificationSettings.wholeHourRangeError",
-    { from: digestTime(0, locale), to: digestTime(23 * 60, locale) },
-  );
-  const wholeHourExampleError = t(
-    "web.catchUp.notificationSettings.wholeHourExampleError",
-    { example: digestTime(8 * 60, locale) },
-  );
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -317,21 +294,6 @@ function Preferences({
         trayClassName={compact ? styles.flatTray : undefined}
         description={
           email ? t("web.catchUp.notificationSettings.description") : undefined
-        }
-        actions={
-          compact &&
-          activePreferences && (
-            <Button
-              ref={previewTriggerRef}
-              size="page-action"
-              variant="secondary"
-              onClick={() => {
-                onPreviewOpenChange(true);
-              }}
-            >
-              {t("web.catchUp.notificationSettings.previewEmail")}
-            </Button>
-          )
         }
       >
         {!email && (
@@ -417,65 +379,38 @@ function Preferences({
               value={
                 <div className={styles.schedule}>
                   <div>
-                    <label htmlFor={timeId}>
+                    <span id={timeId}>
                       {t("web.catchUp.notificationSettings.time")}
-                    </label>
+                    </span>
                     <p id={zoneId}>{digest.timeZone}</p>
                   </div>
-                  <TimeInput
-                    id={timeId}
-                    aria-describedby={
-                      timeError ? `${zoneId} ${timeErrorId}` : zoneId
-                    }
-                    aria-invalid={Boolean(timeError) || undefined}
-                    className={styles.control}
-                    appearance="settings"
-                    clock={
-                      new Intl.Locale(locale).language === "en" ? "12" : "24"
-                    }
-                    value={timeDraft !== undefined ? timeDraft : digest.time}
-                    required
+                  <Select
+                    value={String(digest.time)}
                     disabled={disabled}
                     onValueChange={(value) => {
-                      if (value === null) {
-                        setTimeDraft(null);
-                        setTimeError(wholeHourRangeError);
-                        return;
-                      }
-                      if (!formatDigestHour(value)) {
-                        setTimeDraft(value);
-                        setTimeError(wholeHourExampleError);
-                        return;
-                      }
-                      setTimeDraft(undefined);
-                      setTimeError(undefined);
-                      changeDigest({ time: value });
-                    }}
-                    onInvalidChange={(invalid) => {
-                      if (invalid) {
-                        setTimeError(wholeHourRangeError);
-                      } else if (timeDraft === undefined) {
-                        setTimeError(undefined);
-                      } else {
-                        setTimeError(
-                          timeDraft === null
-                            ? wholeHourRangeError
-                            : formatDigestHour(timeDraft)
-                              ? undefined
-                              : wholeHourExampleError,
-                        );
+                      const next = Number(value);
+                      if (Number.isInteger(next) && next >= 0 && next < 1440) {
+                        changeDigest({ time: next });
                       }
                     }}
-                  />
-                  {timeError && (
-                    <p
-                      id={timeErrorId}
-                      role="alert"
-                      className={styles.fieldError}
+                  >
+                    <SelectTrigger
+                      className={styles.control}
+                      aria-labelledby={timeId}
+                      aria-describedby={zoneId}
                     >
-                      {timeError}
-                    </p>
-                  )}
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectList>
+                        {digestHours.map((minutes) => (
+                          <SelectItem key={minutes} value={String(minutes)}>
+                            {digestTime(minutes, locale)}
+                          </SelectItem>
+                        ))}
+                      </SelectList>
+                    </SelectContent>
+                  </Select>
                 </div>
               }
             />
@@ -560,6 +495,20 @@ function Preferences({
           >
             <p>{alwaysSentText}</p>
           </Fold>
+        )}
+        {compact && activePreferences && (
+          <div className={styles.previewRow}>
+            <Button
+              ref={previewTriggerRef}
+              size="touch"
+              variant="secondary"
+              onClick={() => {
+                onPreviewOpenChange(true);
+              }}
+            >
+              {t("web.catchUp.notificationSettings.previewEmail")}
+            </Button>
+          </div>
         )}
       </SettingsTray>
       {!activePreferences ? null : compact ? (

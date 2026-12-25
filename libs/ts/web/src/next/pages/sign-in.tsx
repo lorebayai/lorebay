@@ -1,4 +1,5 @@
 import { host } from "@host";
+import type { Metadata } from "next";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { webAddress } from "../../server/address";
@@ -24,7 +25,9 @@ import {
 import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export function generateMetadata(): Metadata {
+  return { title: "Sign in", referrer: "strict-origin" };
+}
 
 function exportAsking(
   query: URLSearchParams,

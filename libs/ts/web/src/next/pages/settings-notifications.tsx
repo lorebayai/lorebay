@@ -1,4 +1,7 @@
 import { host } from "@host";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Notifications" };
 
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered } from "../../capabilities";
@@ -6,7 +9,7 @@ import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import { personalPageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -23,7 +26,7 @@ async function SettingsNotificationsPage() {
     const viewer = await requireViewer(address);
     const [discovery, namespace] = await Promise.all([
       readDiscovery(),
-      pageNamespace(),
+      personalPageNamespace(),
     ]);
     const hasEmail = emailOffered(discovery.capabilities);
     const initialSettings = hasEmail

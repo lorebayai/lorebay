@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/namespace";
+export { default, metadata } from "@lorebay/web/next/pages/namespace";

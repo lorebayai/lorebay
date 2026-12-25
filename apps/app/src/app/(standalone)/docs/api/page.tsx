@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/api-reference";
+export { default, metadata } from "@lorebay/web/next/pages/api-reference";

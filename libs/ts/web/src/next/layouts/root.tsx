@@ -18,7 +18,12 @@ import { AppNavigation } from "../../shell/navigation";
 import { BaseMessages } from "../messages";
 
 export function generateMetadata(): Metadata {
-  return { title: host.brand.name };
+  return {
+    title: {
+      default: host.brand.name,
+      template: `%s · ${host.brand.name}`,
+    },
+  };
 }
 
 export function generateViewport(): Viewport {

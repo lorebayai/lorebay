@@ -1,1 +1,4 @@
-export { default } from "@lorebay/web/next/pages/settings-notifications";
+export {
+  default,
+  metadata,
+} from "@lorebay/web/next/pages/settings-notifications";

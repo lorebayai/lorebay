@@ -2,7 +2,13 @@
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
-import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 
 import type { HostRole } from "../../host";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -91,6 +97,14 @@ export function MembersClient({
     namespace: namespace.slug,
   });
 
+  useEffect(() => {
+    if (!selectedMember) return;
+    const current = new URL(window.location.href);
+    if (current.searchParams.get("person") === selectedMember.id) return;
+    current.searchParams.set("person", selectedMember.id);
+    window.history.replaceState(window.history.state, "", current.href);
+  }, [selectedMember]);
+
   useLayoutEffect(() => {
     const username = pendingMemberFocus;
     if (!username) return;
@@ -130,6 +144,7 @@ export function MembersClient({
           if (!targetUrl.search && window.location.search) {
             targetUrl.search = window.location.search;
           }
+          if (isList) targetUrl.searchParams.delete("person");
           router.push(targetUrl.href, { scroll: false });
           return;
         }

@@ -11,7 +11,7 @@ import { requestTargetHref } from "../../../spaces/requests/request-target";
 import { DotValues } from "@lorebay/ui/ltr-value";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
-import { Tile } from "@lorebay/ui/tile";
+import { Logo } from "@lorebay/ui/logo";
 import { Mail, MailX } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -42,7 +42,7 @@ function EmailSender({ recipient }: { recipient: string }) {
   const brand = t("brand");
   return (
     <div className={styles.sender}>
-      <Tile letter="L" size="sm" />
+      <Logo size="md" />
       <div>
         <strong>{brand}</strong>
         <p>

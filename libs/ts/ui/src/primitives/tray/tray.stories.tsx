@@ -152,7 +152,7 @@ export const SettingsOnAPhone: Story = {
           </Button>
         }
       >
-        <p>Send the digest to Александра Вишневская-Ковальчик.</p>
+        <p>Send the summary email to Александра Вишневская-Ковальчик.</p>
       </SettingsTray>
     </main>
   ),

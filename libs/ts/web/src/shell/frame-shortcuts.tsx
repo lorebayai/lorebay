@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Kbd } from "@lorebay/ui/kbd";
+import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { EmailUs } from "./email-us";
@@ -21,6 +22,7 @@ export function FrameShortcuts({
   singleKeys,
   refused,
   helpEmail,
+  apiReferenceHref,
   onOpenChange,
   onSingleKeys,
 }: {
@@ -29,6 +31,7 @@ export function FrameShortcuts({
   singleKeys: boolean;
   refused?: boolean;
   helpEmail?: string;
+  apiReferenceHref?: string;
   onOpenChange: (open: boolean) => void;
   onSingleKeys?: (enabled: boolean) => void;
 }) {
@@ -69,6 +72,11 @@ export function FrameShortcuts({
           ))}
         </dl>
         {helpEmail && <EmailUs address={helpEmail} />}
+        {apiReferenceHref && (
+          <p className={css.apiLink}>
+            <Link href={apiReferenceHref}>API reference</Link>
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

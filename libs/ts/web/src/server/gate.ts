@@ -161,6 +161,15 @@ async function gateRoute(
   { path, audience, frame, surface }: PageRouteEntry,
 ): Promise<GateAnswer> {
   const address = await requestAddress();
+  if (audience === "signed_out") {
+    const viewer = await (!isRouteId(id) || checkedPages.has(id)
+      ? getAcceptedViewer()
+      : getViewer());
+    if (viewer) {
+      const { searchParams } = new URL(address, host.bases.web);
+      redirect(returnAddress(host.bases, searchParams.get("next")).href);
+    }
+  }
   if (surface !== undefined && !(await readReleasedSurfaces()).has(surface)) {
     const viewer = await requireAcceptedViewer(address);
     return { kind: "notice", address, viewer };
@@ -171,10 +180,6 @@ async function gateRoute(
   const viewer = publicAudience
     ? await (checked ? getAcceptedViewer() : getViewer())
     : await requireAcceptedViewer(address);
-  if (audience === "signed_out" && viewer) {
-    const { searchParams } = new URL(address, host.bases.web);
-    redirect(returnAddress(host.bases, searchParams.get("next")).href);
-  }
   let namespace: PageNamespace | undefined;
   if (audience === "space_lead" || typeof audience === "object") {
     namespace = await pageNamespace();

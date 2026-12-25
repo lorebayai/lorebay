@@ -790,11 +790,7 @@ export function SecurityStory({
         finish("Signed out everywhere else.");
         return;
       case "sign-out-browser":
-        setBrowsers((items) =>
-          items.map((item) =>
-            item.id === action.id ? { ...item, live: false } : item,
-          ),
-        );
+        setBrowsers((items) => items.filter((item) => item.id !== action.id));
         finish("Browser signed out.");
         return;
       case "password": {

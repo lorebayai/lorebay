@@ -1,8 +1,9 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
+import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { coreRoles } from "../../server/core-roles";
 import { readDiscovery } from "../../server/discovery";
@@ -16,11 +17,12 @@ import type { SponsoredAgent } from "../../views/people/members/model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import LinkNoticePage from "./link-notice";
 import { MembersClient } from "./members-client";
-import { membersQuery } from "./members-query";
+import { membersQuery, membersSearch } from "./members-query";
 import {
   isCoreRole,
   projectMember,
   readHostMembersPage,
+  readMemberById,
   readMemberByUsername,
   readPeoplePage,
   readSponsoredAgents,
@@ -95,7 +97,28 @@ export async function MembersPageView({
       ? (roster.items.find((person) => person.username === username) ??
         (await readMemberByUsername(namespace.slug, username)))
       : undefined;
-    if (username && !selectedPerson) return { kind: "missing" } as const;
+    if (username && !selectedPerson) {
+      const lookupId =
+        typeof search.person === "string" && search.person
+          ? search.person
+          : username;
+      const renamed = await readMemberById(namespace.slug, lookupId).catch(
+        (error: unknown) => {
+          endSessionOnRefusal(error, address);
+          return undefined;
+        },
+      );
+      if (renamed) {
+        const nextPath = routePath("member", {
+          namespace: namespace.slug,
+          username: renamed.username,
+        });
+        const nextUrl = new URL(nextPath, host.bases.web);
+        nextUrl.search = membersSearch(query).toString();
+        return { kind: "redirect", href: nextUrl.href } as const;
+      }
+      return { kind: "missing" } as const;
+    }
 
     const people = selectedPerson
       ? [...roster.items, selectedPerson]
@@ -158,6 +181,7 @@ export async function MembersPageView({
       />
     );
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "redirect") redirect(result.value.href);
   if (result.value.kind === "personal" || result.value.kind === "missing")
     notFound();
 

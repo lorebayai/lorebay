@@ -172,7 +172,8 @@ export function SecurityView({
   );
   const activeDialog =
     dialog && (showSecondStep || !needsSecondStep(dialog)) ? dialog : undefined;
-  const orderedBrowsers = [...browsers].sort(
+  const liveBrowsers = browsers.filter((browser) => browser.live !== false);
+  const orderedBrowsers = [...liveBrowsers].sort(
     (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
   );
   const status = useRef<HTMLParagraphElement>(null);
@@ -190,10 +191,10 @@ export function SecurityView({
           if (showSecondStep || !changesSecondStep(change.kind)) onOpen(change);
         });
         const required = showSecondStep && !authenticator && requiredBy;
-        const otherLiveBrowsers = browsers.filter(
-          (browser) => !browser.current && browser.live !== false,
+        const otherLiveBrowsers = liveBrowsers.filter(
+          (browser) => !browser.current,
         );
-        const scrollBrowsers = phone && browsers.length > 5;
+        const scrollBrowsers = phone && liveBrowsers.length > 5;
         const ways =
           methods.length > 0 ? (
             <SettingsTray
@@ -310,27 +311,19 @@ export function SecurityView({
                   <SettingsRow
                     key={browser.id}
                     className={styles.browserRow}
-                    data-has-action={
-                      browser.live !== false && !browser.current
-                        ? ""
-                        : undefined
-                    }
+                    data-has-action={!browser.current ? "" : undefined}
                     label={browser.name}
                     leading={
                       <Icon icon={browser.mobile ? Smartphone : Monitor} />
                     }
                     value={
-                      browser.live === false ? null : (
-                        <span className={styles.browserFacts}>
-                          {browser.current && <strong>This browser</strong>}
-                          <span>Signed in {browser.lastSignIn}</span>
-                        </span>
-                      )
+                      <span className={styles.browserFacts}>
+                        {browser.current && <strong>This browser</strong>}
+                        <span>Signed in {browser.lastSignIn}</span>
+                      </span>
                     }
                     action={
-                      browser.current ? undefined : browser.live === false ? (
-                        <span className={styles.muted}>Signed out</span>
-                      ) : (
+                      browser.current ? undefined : (
                         <Button
                           className={phone ? styles.browserSignOut : undefined}
                           size={phone ? "touch" : "page-action"}
@@ -350,7 +343,7 @@ export function SecurityView({
                   />
                 ))}
               </div>
-              {otherLiveBrowsers.length > 0 ? (
+              {otherLiveBrowsers.length > 0 && (
                 <div
                   className={styles.sessionsFoot}
                   data-phone={phone || undefined}
@@ -398,10 +391,6 @@ export function SecurityView({
                     )}
                   </p>
                 </div>
-              ) : (
-                <p className={styles.onlyBrowser}>
-                  This is the only browser signed in.
-                </p>
               )}
             </SettingsTray>
           </div>

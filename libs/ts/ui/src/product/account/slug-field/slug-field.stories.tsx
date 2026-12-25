@@ -347,7 +347,7 @@ const usernameInput = (
     <FieldLabel>Username</FieldLabel>
     <SlugInput prefix="lorebay.example.com/" defaultValue="elena-ortiz" />
     <FieldDescription>
-      Use 3 to 63 lowercase letters, numbers or hyphens.
+      Use 1 to 63 lowercase letters, numbers or hyphens.
     </FieldDescription>
   </Field>
 );

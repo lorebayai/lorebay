@@ -1,4 +1,5 @@
 import { host } from "@host";
+import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
@@ -26,7 +27,9 @@ import {
 import { withAreas } from "../messages";
 import { SignUpClient } from "./sign-up-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export function generateMetadata(): Metadata {
+  return { title: "Sign up", referrer: "strict-origin" };
+}
 
 export async function SignUpPageContent({
   setup,

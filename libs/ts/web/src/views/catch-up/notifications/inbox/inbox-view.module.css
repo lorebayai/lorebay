@@ -45,6 +45,11 @@
   overflow-wrap: anywhere;
 }
 
+.page[data-phone],
+.page:not([data-framed]) {
+  padding-block-start: var(--space-xs);
+}
+
 .effects {
   --consequence-list-count-columns: minmax(0, 1fr);
 }

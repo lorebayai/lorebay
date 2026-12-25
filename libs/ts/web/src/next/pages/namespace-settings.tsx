@@ -1,6 +1,9 @@
 import { host } from "@host";
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getLocale } from "next-intl/server";
+
+export const metadata: Metadata = { title: "Organization settings" };
 
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";

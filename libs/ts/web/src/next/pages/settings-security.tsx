@@ -1,7 +1,10 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
+import type { Metadata } from "next";
 import { getLocale } from "next-intl/server";
+
+export const metadata: Metadata = { title: "Sign-in & security" };
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
@@ -9,7 +12,7 @@ import { requestAddress } from "../../server/address";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import { personalPageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
@@ -72,9 +75,10 @@ function formatLastSignIn(
   const today = format.isoDay(nowMs);
   const yesterday = yesterdayKey(today);
   const target = format.isoDay(date);
-  if (target === today) return "today";
-  if (yesterday !== null && target === yesterday) return "yesterday";
-  return format.date(iso, nowMs);
+  const time = format.time(iso);
+  if (target === today) return `today at ${time}`;
+  if (yesterday !== null && target === yesterday) return `yesterday at ${time}`;
+  return `${format.date(iso, nowMs)} at ${time}`;
 }
 
 function deviceName(device: SessionDevice): string {
@@ -127,9 +131,11 @@ function mapBrowserSessions(
   timeZone: string,
 ): readonly BrowserSession[] {
   const nowMs = Date.now();
-  return devices.map((device, index) =>
-    toBrowserSession(locale, device, index, timeZone, nowMs),
-  );
+  return devices
+    .filter((device) => device.current || device.session !== null)
+    .map((device, index) =>
+      toBrowserSession(locale, device, index, timeZone, nowMs),
+    );
 }
 
 function formatDate(locale: string, iso: string, timeZone: string): string {
@@ -202,7 +208,7 @@ async function SettingsSecurityPage() {
         readDiscovery(),
         readSessionDevices(),
         readSignInMethods(),
-        pageNamespace(),
+        personalPageNamespace(),
         readFrameTimeZone(),
         readTwoStep(),
       ]);

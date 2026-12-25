@@ -1,5 +1,8 @@
 import { host } from "@host";
+import type { Metadata } from "next";
 import { getLocale, getTranslations } from "next-intl/server";
+
+export const metadata: Metadata = { title: "My agents" };
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";

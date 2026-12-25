@@ -1,6 +1,9 @@
 import { host } from "@host";
+import type { Metadata } from "next";
 import { Notice } from "@lorebay/ui/notice";
 import { getLocale, getTranslations } from "next-intl/server";
+
+export const metadata: Metadata = { title: "Feed" };
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";

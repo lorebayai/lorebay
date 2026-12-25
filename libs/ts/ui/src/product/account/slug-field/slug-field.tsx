@@ -18,7 +18,8 @@ import { cx } from "../../../styles/cx";
 import styles from "./slug-field.module.css";
 
 type SlugConflict =
-  { status: "taken"; suggestions: readonly string[] } | { status: "reserved" };
+  | { status: "taken"; suggestions: readonly string[] }
+  | { status: "reserved"; suggestions?: readonly string[] };
 
 export type SlugAvailability = { status: "free" } | SlugConflict;
 
@@ -64,11 +65,39 @@ function validationMessage(slug: string) {
     return "Use lowercase letters, digits and hyphens, starting and ending with a letter or digit.";
 }
 
-function normalizeSlug(slug: string) {
-  return slug
-    .toLowerCase()
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss",
+  æ: "ae",
+  ð: "d",
+  đ: "d",
+  ħ: "h",
+  ı: "i",
+  ł: "l",
+  ŋ: "n",
+  ø: "o",
+  œ: "oe",
+  ŧ: "t",
+  þ: "th",
+};
+
+/** Turns a name or draft into a slug using the server's Latin letter folding. */
+export function slugFromName(value: string): string {
+  let folded = "";
+  for (const character of value
+    .normalize("NFKD")
+    .replace(/\p{Mark}+/gu, "")
+    .toLowerCase()) {
+    folded += plainLetters[character] ?? character;
+  }
+  return folded
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/g, "");
+}
+
+function normalizeSlug(slug: string) {
+  return slugFromName(slug);
 }
 
 type Draft = { slug: string; verified?: true };
@@ -122,7 +151,12 @@ function feedback(
     case "reserved":
       return {
         icon: CircleX,
-        text: <>{quoted} is reserved for Lorebay&apos;s own pages.</>,
+        text: (
+          <>
+            {quoted} is reserved for Lorebay&apos;s own pages.
+            {hasSuggestions && " Try:"}
+          </>
+        ),
       };
     case "invalid":
       return { icon: Info, text: result.message };
@@ -211,7 +245,21 @@ export function SlugField({
         return;
       }
       try {
-        publish(await requestAvailability(draft.slug, { signal }));
+        const next = await requestAvailability(draft.slug, { signal });
+        if (next.status === "reserved" && !next.suggestions?.length) {
+          const stem = draft.slug.slice(0, 61).replace(/-+$/g, "");
+          const candidate = `${stem}-2`;
+          try {
+            const probed = await requestAvailability(candidate, { signal });
+            if (probed.status === "free") {
+              publish({ status: "reserved", suggestions: [candidate] });
+              return;
+            }
+          } catch {
+            // The reserved message stays actionable when probing a fallback fails.
+          }
+        }
+        publish(next);
       } catch {
         publish({ status: "check-error" });
       }
@@ -271,8 +319,8 @@ export function SlugField({
   const restoreInputFocus = () =>
     inputRef.current?.focus({ preventScroll: true });
   const suggestions =
-    result?.status === "taken"
-      ? [...new Set(result.suggestions)]
+    result?.status === "taken" || result?.status === "reserved"
+      ? [...new Set(result.suggestions ?? [])]
           .filter(
             (value) =>
               value !== slug && value !== original && !validationMessage(value),
@@ -339,7 +387,7 @@ export function SlugField({
                 changeDraft(suggestion, true);
               }}
             >
-              {status === "invalid" && "Use "}
+              {(status === "invalid" || status === "reserved") && "Use "}
               <span className={styles.mono} dir="ltr">
                 {suggestion}
               </span>

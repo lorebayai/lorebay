@@ -354,7 +354,7 @@ const waitingOnYou = {
   hint: "When off, requests still show in your Inbox and the digest.",
 };
 const sendDigest = {
-  label: "Send the digest",
+  label: "Send the summary email",
   value: "Daily at 8:00 AM, New York time",
 };
 
@@ -428,7 +428,7 @@ export function NotificationRows({
     <SettingsTray
       heading="Notifications"
       icon={Bell}
-      description="These apply in every namespace."
+      description="These apply everywhere."
     >
       <NotificationRow
         {...waitingOnYou}

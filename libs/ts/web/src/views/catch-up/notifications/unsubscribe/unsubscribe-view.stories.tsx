@@ -132,7 +132,7 @@ async function keepAndRetry(
   ).toBeVisible();
   await expect(
     canvas.getByRole("heading", {
-      name: request ? /Request emails are off/i : /The digest is off/i,
+      name: request ? /Request emails are off/i : /The summary email is off/i,
     }),
   ).toBeVisible();
 }

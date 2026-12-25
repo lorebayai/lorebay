@@ -63,6 +63,11 @@
   margin: 0;
 }
 
+.previewRow {
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .saveNotice {
   padding-block: var(--space-xs) var(--space-md);
 }
