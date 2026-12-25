@@ -24,7 +24,9 @@ use crate::domain::{
     erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
-use crate::domain::{pass_ineligible_goals, preview_passing_goals};
+use crate::domain::{
+    pass_ineligible_goals, pass_ineligible_goals_with_targets, preview_passing_goals_with_targets,
+};
 use crate::entity::{member, space, space_person};
 use crate::events::ALREADY_VIEWER;
 use crate::operation::object_refs;
@@ -82,6 +84,15 @@ impl MemberRemovalPreview {
             format!("{person}'s work stays marked as theirs."),
         ]
     }
+
+    /// What leaving a space says before its effects.
+    pub fn leave_lines(&self) -> [String; 2] {
+        let space = &self.space_name;
+        [
+            format!("You lose access to {space} now."),
+            "Your work stays marked as yours.".to_owned(),
+        ]
+    }
 }
 
 /// Work affected when a sponsored agent leaves.
@@ -130,6 +141,8 @@ pub enum SpaceMemberError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("Confirm leaving this space.")]
+    ConfirmLeavePreview(Box<MemberRemovalPreview>),
     #[error("Confirm this member removal.")]
     ConfirmPreview(Box<MemberRemovalPreview>),
     #[error("Confirm making this person a Viewer.")]
@@ -165,7 +178,8 @@ impl SpaceMemberError {
         match self {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
-            Self::ConfirmPreview(_)
+            Self::ConfirmLeavePreview(_)
+            | Self::ConfirmPreview(_)
             | Self::ConfirmViewerPreview(_)
             | Self::InvalidInput { .. }
             | Self::JoinPreview { .. } => "validation.failed",
@@ -185,7 +199,8 @@ impl SpaceMemberError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::InvalidPageSize(error) => error.message(),
-            Self::ConfirmPreview(_)
+            Self::ConfirmLeavePreview(_)
+            | Self::ConfirmPreview(_)
             | Self::ConfirmViewerPreview(_)
             | Self::InvalidCursor
             | Self::InvalidInput { .. }
@@ -1285,7 +1300,14 @@ pub(crate) async fn remove_member(
         .await?;
         return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
     }
-    let remover = removing_lead.map_or(Remover::Themself, Remover::Lead);
+    let remover = removing_lead.map_or(
+        Remover::Themself {
+            operation: WriteOperation::RemoveMember,
+            goals: BTreeMap::new(),
+            requests: None,
+        },
+        Remover::Lead,
+    );
     apply_member_removal(write, &caller.tenant_id, target, remover).await
 }
 
@@ -1407,13 +1429,63 @@ async fn promote_host_removal_successors(
     Ok(())
 }
 
-enum Remover {
+pub(super) enum Remover {
     Host(HostReason),
     Lead(Uuid),
-    Themself,
+    Themself {
+        operation: WriteOperation,
+        goals: BTreeMap<Uuid, Uuid>,
+        requests: Option<Uuid>,
+    },
 }
 
-async fn apply_member_removal(
+struct RemoverPlan<'a> {
+    actor: MemberRemovalActor,
+    sponsor_cause: &'static str,
+    member_cause: &'static str,
+    removing_lead: Option<Uuid>,
+    request_target: Option<Uuid>,
+    goal_targets: &'a BTreeMap<Uuid, Uuid>,
+    operation: WriteOperation,
+}
+
+fn remover_plan<'a>(remover: &'a Remover, empty: &'a BTreeMap<Uuid, Uuid>) -> RemoverPlan<'a> {
+    match remover {
+        Remover::Host(_) => RemoverPlan {
+            actor: MemberRemovalActor::Server,
+            sponsor_cause: "sponsor_removed",
+            member_cause: "member_removed",
+            removing_lead: None,
+            request_target: None,
+            goal_targets: empty,
+            operation: WriteOperation::RemoveMember,
+        },
+        Remover::Lead(lead) => RemoverPlan {
+            actor: MemberRemovalActor::Lead,
+            sponsor_cause: "sponsor_removed",
+            member_cause: "member_removed",
+            removing_lead: Some(*lead),
+            request_target: Some(*lead),
+            goal_targets: empty,
+            operation: WriteOperation::RemoveMember,
+        },
+        Remover::Themself {
+            operation,
+            goals,
+            requests,
+        } => RemoverPlan {
+            actor: MemberRemovalActor::SelfDeparture,
+            sponsor_cause: "sponsor_left",
+            member_cause: "member_left",
+            removing_lead: None,
+            request_target: *requests,
+            goal_targets: goals,
+            operation: *operation,
+        },
+    }
+}
+
+pub(super) async fn apply_member_removal(
     write: &mut Write<'_>,
     tenant: &str,
     target: member::Model,
@@ -1422,33 +1494,15 @@ async fn apply_member_removal(
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    let (actor, sponsor_cause, member_cause, removing_lead) = match &remover {
-        Remover::Host(_) => (
-            MemberRemovalActor::Server,
-            "sponsor_removed",
-            "member_removed",
-            None,
-        ),
-        Remover::Lead(lead) => (
-            MemberRemovalActor::Lead,
-            "sponsor_removed",
-            "member_removed",
-            Some(*lead),
-        ),
-        Remover::Themself => (
-            MemberRemovalActor::SelfDeparture,
-            "sponsor_left",
-            "member_left",
-            None,
-        ),
-    };
-    retire_removed_member(write, &target, actor).await?;
-    pass_ineligible_goals(
+    let empty_goals = BTreeMap::new();
+    let plan = remover_plan(&remover, &empty_goals);
+    retire_removed_member(write, &target, plan.actor).await?;
+    pass_ineligible_goals_with_targets(
         write,
         tenant,
         &[affected_space],
         (changed_person, None),
-        (member_cause, removing_lead),
+        (plan.member_cause, plan.removing_lead, plan.goal_targets),
     )
     .await?;
     let effects = end_locked_space_sponsored_agent_work(
@@ -1456,7 +1510,7 @@ async fn apply_member_removal(
         tenant,
         &changed_person.to_string(),
         (affected_space, crate::AgentMembershipEffect::Remove),
-        sponsor_cause,
+        plan.sponsor_cause,
     )
     .await?;
     pass_ineligible_requests(
@@ -1464,10 +1518,15 @@ async fn apply_member_removal(
         tenant,
         &[affected_space],
         changed_person,
-        (member_cause, removing_lead),
+        (plan.member_cause, plan.request_target),
     )
     .await?;
-    record_removal(write, tenant, refs, (effects.removal_metadata(), remover));
+    record_removal(
+        write,
+        tenant,
+        refs,
+        (plan.operation, effects.removal_metadata(), remover),
+    );
     write.record_departure(&effects)?;
     Ok(())
 }
@@ -1476,8 +1535,11 @@ fn record_removal(
     write: &mut Write<'_>,
     tenant: &str,
     refs: Refs,
-    (mut metadata, remover): (BTreeMap<String, Value>, Remover),
+    (operation, mut metadata, remover): (WriteOperation, BTreeMap<String, Value>, Remover),
 ) {
+    if operation == WriteOperation::LeaveSpace {
+        metadata.insert("before_state".into(), json!("active"));
+    }
     let mut names = BTreeMap::new();
     if let Remover::Host(reason) = remover {
         metadata.insert("cause".into(), json!(reason.code));
@@ -1492,12 +1554,7 @@ fn record_removal(
         };
         names.insert(HOST_WORDS_FACT, words);
     }
-    write.record_metadata_with_names(
-        WriteOperation::RemoveMember,
-        tenant,
-        (vec![refs], metadata),
-        names,
-    );
+    write.record_metadata_with_names(operation, tenant, (vec![refs], metadata), names);
 }
 
 async fn retire_removed_member(
@@ -1551,7 +1608,7 @@ async fn retire_removed_member(
     Ok(())
 }
 
-const READ_ROLES: &[SpaceRole] = &[
+pub(super) const READ_ROLES: &[SpaceRole] = &[
     SpaceRole::Owner,
     SpaceRole::Admin,
     SpaceRole::Contributor,
@@ -1878,9 +1935,9 @@ pub(crate) async fn keep_an_owner(
     Ok(())
 }
 
-struct AuthorizedSpace {
-    space: SpaceReference,
-    role: SpaceRole,
+pub(super) struct AuthorizedSpace {
+    pub(super) space: SpaceReference,
+    pub(super) role: SpaceRole,
 }
 
 async fn check_space(
@@ -1912,7 +1969,7 @@ async fn check_locked_space(
     Ok((check_role(handle, caller, space, MANAGE_ROLES).await?, name))
 }
 
-async fn check_role(
+pub(super) async fn check_role(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space: SpaceReference,
@@ -2172,7 +2229,7 @@ fn agent_member_identity(member: &member::Model) -> Result<(Uuid, &str), SpaceMe
         .ok_or(SpaceMemberError::NotFound)
 }
 
-async fn lock_member_person(
+pub(super) async fn lock_member_person(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     (username, resolved): (&str, Option<Uuid>),
@@ -2189,6 +2246,13 @@ async fn lock_member_person(
     }
 }
 
+pub(super) struct RemovalPreviewPlan<'a> {
+    pub(super) membership: AgentMembershipEffect,
+    pub(super) request_target: Option<Uuid>,
+    pub(super) goal_default: Option<Uuid>,
+    pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
+}
+
 pub(crate) async fn removal_preview(
     write: &Write<'_>,
     caller: &Caller,
@@ -2196,17 +2260,45 @@ pub(crate) async fn removal_preview(
     names: (String, String),
     (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    let empty_goals = BTreeMap::new();
+    removal_preview_with_targets(
+        write,
+        caller,
+        target,
+        names,
+        RemovalPreviewPlan {
+            membership,
+            request_target: removing_lead,
+            goal_default: removing_lead,
+            goal_targets: &empty_goals,
+        },
+    )
+    .await
+}
+
+pub(super) async fn removal_preview_with_targets(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &member::Model,
+    names: (String, String),
+    plan: RemovalPreviewPlan<'_>,
+) -> Result<MemberRemovalPreview, SpaceMemberError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
-    let departing = (target.account_id, removing_lead);
     let (tenant, space) = (&caller.tenant_id, target.space_id);
-    let goals =
-        preview_passing_goals(write, tenant, space, departing, PlannedRoster::Departs).await?;
+    let goals = preview_passing_goals_with_targets(
+        write,
+        tenant,
+        space,
+        (target.account_id, plan.goal_default, plan.goal_targets),
+        PlannedRoster::Departs,
+    )
+    .await?;
     let now = write.pick_now().await?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, membership),
+        (target.space_id, plan.membership),
         now,
     )
     .await
@@ -2215,10 +2307,10 @@ pub(crate) async fn removal_preview(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        departing,
+        (target.account_id, plan.request_target),
         (
             &withdrawn,
-            match membership {
+            match plan.membership {
                 AgentMembershipEffect::Keep => PlannedRoster::Lowered {
                     to: SpaceRole::Viewer,
                     new_owners: &[],

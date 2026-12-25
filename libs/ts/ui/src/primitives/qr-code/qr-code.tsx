@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -13,6 +14,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../format";
 import { partClassName } from "../../styles/part-class-name";
 import { Button } from "../button";
 import { Card } from "../card";
@@ -62,6 +64,7 @@ export function QrCode({
   variant,
   ...props
 }: QrCodeProps) {
+  const t = useTranslations();
   const { path, size } = useMemo(() => makeSymbol(value), [value]);
 
   return renderElement(
@@ -71,7 +74,7 @@ export function QrCode({
         className: partClassName(styles.symbol, className),
         "data-variant": variant,
         role: "img",
-        "aria-label": "QR code",
+        "aria-label": t("ui.primitives.qrCode.label"),
       },
       props,
       {
@@ -108,21 +111,6 @@ export interface QrCodeSetupLabels {
   copyKey: string;
   symbol: string;
 }
-
-const defaultSetupLabels: QrCodeSetupLabels = {
-  title: "Set up two-step sign-in",
-  openApp: "Open your authenticator app",
-  scan: "Scan this code",
-  enterCode: "Enter the 6-digit code",
-  addToApp: "Add Lorebay to your authenticator app",
-  openInApp: "Open in your authenticator",
-  showCode: "Show the QR code",
-  scanFromAnotherDevice: "Scan it from another device.",
-  cantScan: "Can't scan? Enter this key",
-  enterKey: "Or enter this key",
-  copyKey: "Copy the key",
-  symbol: "QR code for two-step sign-in",
-};
 
 type SetupFields = {
   /** Encodes the setup payload and supplies the authenticator link on the phone. */
@@ -187,10 +175,11 @@ function Step({
   labelId?: string;
   children?: ReactNode;
 }) {
+  const formats = useFormats();
   return (
     <li className={styles.step}>
       <span className={styles.stepNumber} aria-hidden="true">
-        {number}
+        {formats.number(number)}
       </span>
       <p id={labelId}>{label}</p>
       {children}
@@ -269,6 +258,21 @@ export function QrCodeSetup({
   labels,
   ...props
 }: QrCodeSetupProps) {
+  const t = useTranslations();
+  const defaultSetupLabels: QrCodeSetupLabels = {
+    title: t("ui.primitives.qrCodeSetup.title"),
+    openApp: t("ui.primitives.qrCodeSetup.openApp"),
+    scan: t("ui.primitives.qrCodeSetup.scan"),
+    enterCode: t("ui.primitives.qrCodeSetup.enterCode"),
+    addToApp: t("ui.primitives.qrCodeSetup.addToApp", { brand: t("brand") }),
+    openInApp: t("ui.primitives.qrCodeSetup.openInApp"),
+    showCode: t("ui.primitives.qrCodeSetup.showCode"),
+    scanFromAnotherDevice: t("ui.primitives.qrCodeSetup.scanFromAnotherDevice"),
+    cantScan: t("ui.primitives.qrCodeSetup.cantScan"),
+    enterKey: t("ui.primitives.qrCodeSetup.enterKey"),
+    copyKey: t("ui.primitives.qrCodeSetup.copyKey"),
+    symbol: t("ui.primitives.qrCodeSetup.symbol"),
+  };
   const layout: SetupLayout =
     variant === "phone" ? { variant, defaultOpen } : { variant: "paired" };
 

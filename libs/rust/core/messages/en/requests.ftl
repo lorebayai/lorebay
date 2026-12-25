@@ -147,6 +147,7 @@ request-relay-not-allowed =
     .title = Relay not allowed
 request-take-back-activates-goal = Makes { $goal } active again with its checks as they were
 request-take-back-and-removes = { $preview }; the Proposal removes the entry
+request-take-back-decision-id = Decision { $id }
 request-take-back-keeps-attempt = Keeps the next attempt on { $task } ({ $state })
 request-take-back-keeps-goal = Keeps { $goal } { $state ->
     [proposed] proposed

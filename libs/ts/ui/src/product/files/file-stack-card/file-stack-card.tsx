@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "../../../../messages";
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -15,6 +17,7 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
+import { useFormats, type Formats } from "../../../format";
 import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { DrawerClose } from "../../../primitives/drawer";
@@ -44,7 +47,6 @@ export type FileStackCardProps = Omit<PartProps<"div">, "children"> &
     presentation?: "auto" | "inline" | "sheet";
   };
 
-const number = new Intl.NumberFormat("en-US");
 const phoneQuery = "(width <= 520px)";
 
 function subscribeToPhone(update: () => void) {
@@ -63,21 +65,26 @@ function serverViewport() {
   return false;
 }
 
-function describe(stack: StackDetails, expanded = false) {
-  const kind =
-    stack.files.length === 1 && stack.fileType === "files"
-      ? "file"
-      : stack.fileType;
-  return [
-    `${number.format(stack.files.length)} ${kind}`,
-    expanded && stack.author,
-    stack.age,
-  ]
+function describe(
+  stack: StackDetails,
+  t: Translate,
+  format: Formats,
+  expanded = false,
+) {
+  const count =
+    stack.fileType === "files"
+      ? t("ui.files.fileStackCard.fileCount", { count: stack.files.length })
+      : t("ui.files.fileStackCard.typedCount", {
+          count: format.number(stack.files.length),
+          fileType: stack.fileType,
+        });
+  return [count, expanded && stack.author, stack.age]
     .filter(Boolean)
     .join(" · ");
 }
 
 function StackPile({ files }: { files: readonly FileTileProps[] }) {
+  const format = useFormats();
   const [top, second, third] = files;
   if (!top) return null;
 
@@ -107,19 +114,21 @@ function StackPile({ files }: { files: readonly FileTileProps[] }) {
         draft={top.draft}
       />
       {second && (
-        <span className={styles.count}>+{number.format(files.length - 1)}</span>
+        <span className={styles.count}>+{format.number(files.length - 1)}</span>
       )}
     </span>
   );
 }
 
 function StackCaption({ stack }: { stack: StackDetails }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <span className={styles.caption}>
       <span className={styles.name} title={stack.name}>
         {stack.name}
       </span>
-      <span className={styles.meta}>{describe(stack)}</span>
+      <span className={styles.meta}>{describe(stack, t, format)}</span>
     </span>
   );
 }
@@ -131,6 +140,8 @@ function StackContents({
   stack: StackDetails;
   gridRef?: Ref<HTMLDivElement>;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { files, allFilesHref, previewLimit } = stack;
   const visible =
     allFilesHref && previewLimit !== undefined
@@ -150,7 +161,9 @@ function StackContents({
       </div>
       {allFilesHref && visible.length < files.length && (
         <Link className={styles.all} href={allFilesHref}>
-          Show all {number.format(files.length)}
+          {t("ui.files.fileStackCard.showAll", {
+            count: format.number(files.length),
+          })}
           <Icon icon={ChevronRight} />
         </Link>
       )}
@@ -165,6 +178,8 @@ type PresentationProps = {
 };
 
 function Stack({ stack, rootProps, sheet }: PresentationProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const [state, setState] = useState<"closed" | "open" | "returning">("closed");
   const open = state === "open" || (!sheet && state === "returning");
   const sheetOpen = sheet && open;
@@ -307,7 +322,10 @@ function Stack({ stack, rootProps, sheet }: PresentationProps) {
       <div
         className={styles.panel}
         role="group"
-        aria-label={`${stack.name}, ${describe(stack)}`}
+        aria-label={t("ui.files.fileStackCard.groupLabel", {
+          name: `\u2068${stack.name}\u2069`,
+          description: describe(stack, t, format),
+        })}
         id={id}
         ref={panel}
         hidden={sheet || !open}
@@ -337,7 +355,7 @@ function Stack({ stack, rootProps, sheet }: PresentationProps) {
               <span title={stack.name}>
                 <bdi>{stack.name}</bdi>{" "}
                 <small>
-                  · <bdi>{describe(stack, true)}</bdi>
+                  · <bdi>{describe(stack, t, format, true)}</bdi>
                 </small>
               </span>
             </button>
@@ -355,13 +373,15 @@ function Stack({ stack, rootProps, sheet }: PresentationProps) {
           id={sheetId}
           className={styles.sheet}
           title={stack.name}
-          context={describe(stack, true)}
+          context={describe(stack, t, format, true)}
           finalFocus={() => (sheet ? trigger.current : close.current)}
         >
           <DrawerClose
-            aria-label="Close"
+            aria-label={t("ui.files.fileStackCard.close")}
             className={styles.sheetClose}
-            render={<IconButton label="Close" icon={X} />}
+            render={
+              <IconButton label={t("ui.files.fileStackCard.close")} icon={X} />
+            }
           >
             <Icon icon={X} size="md" />
           </DrawerClose>

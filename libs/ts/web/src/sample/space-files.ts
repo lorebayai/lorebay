@@ -144,11 +144,16 @@ export function fileFixtures(state: string): FileViewRecord[] {
           : doc.name.endsWith(".txt")
             ? "Text"
             : "Markdown",
+        kindCode: doc.name.endsWith(".csv")
+          ? "csv"
+          : doc.name.endsWith(".txt")
+            ? "plain_text"
+            : "markdown",
         detail:
           doc.pages.length === 1
             ? "1 page"
             : `${String(doc.pages.length)} pages`,
-        role: index < 3 ? "Requested" : "Supporting",
+        role: index < 3 ? undefined : "Supporting",
         document: doc,
         task,
         goal,

@@ -5,5 +5,9 @@
   "start": {
     "open": "Open <v>{name}</v>",
     "signIn": "Sign in"
+  },
+  "personalUpdates": {
+    "heading": "Inbox updates",
+    "emptyTitle": "No Inbox updates yet."
   }
 }

@@ -115,11 +115,11 @@ impl WebApiState for AppState {
         &'a self,
         tenant_id: &'a str,
         person_id: &'a str,
+        tool: &'a str,
     ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(lorebay_auth::plugin_suggested(
             &self.web_api.database,
-            tenant_id,
-            person_id,
+            (tenant_id, person_id, tool),
             self.web_api.clock.now(),
             self.web_api.agent_timers.unused,
         ))

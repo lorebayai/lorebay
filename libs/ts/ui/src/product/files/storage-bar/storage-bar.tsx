@@ -1,5 +1,6 @@
 import type { Translate } from "../../../../messages";
 import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { MeterGauge, type MeterSegment } from "../../../primitives/meter";
 import { cx } from "../../../styles/cx";
 import { formatStorage, storageShare } from "./storage-amount";
@@ -46,23 +47,28 @@ export function StorageBar({
   updated,
   stale = false,
   consequence = true,
-  name = "Storage",
+  name,
   className,
 }: StorageBarProps) {
   const t = useTranslations();
   const locale = useLocale();
+  const formatNumbers = useFormats();
   const format = (gb: number) => formatStorage(locale, gb, limitGb);
   const usage = format(usedGb);
   const empty = usedGb <= 0;
   const end =
     limitGb === undefined
       ? undefined
-      : `New files stop at ${formatStorage(locale, limitGb)}`;
+      : t("ui.files.storageBar.end", { limit: formatStorage(locale, limitGb) });
   const context =
     limitGb !== undefined && usedGb > limitGb
-      ? `${formatStorage(locale, usedGb - limitGb)} past the limit`
+      ? t("ui.files.storageBar.overLimit", {
+          amount: formatStorage(locale, usedGb - limitGb),
+        })
       : undefined;
-  const reading = empty ? "Nothing stored yet" : `${usage} stored`;
+  const reading = empty
+    ? t("ui.files.storageBar.empty")
+    : t("ui.files.storageBar.stored", { usage });
   const segments: MeterSegment[] | undefined = parts
     ?.toSorted((a, b) => partOrder.indexOf(a.id) - partOrder.indexOf(b.id))
     .map(({ gb, label }) => ({
@@ -72,13 +78,12 @@ export function StorageBar({
     }));
   const label = (
     <span className={styles.reading} data-empty={empty || undefined}>
-      {empty ? (
-        reading
-      ) : (
-        <>
-          <strong>{usage}</strong> stored
-        </>
-      )}
+      {empty
+        ? reading
+        : t.rich("ui.files.storageBar.storedRich", {
+            usage,
+            strong: (chunks) => <strong>{chunks}</strong>,
+          })}
     </span>
   );
   // With no limit and no parts, a bar has nothing to measure and would read as full.
@@ -88,20 +93,25 @@ export function StorageBar({
     <div className={cx(styles.root, className)}>
       {measured ? (
         <MeterGauge
-          name={name}
+          name={name ?? t("ui.files.storageBar.name")}
           value={usedGb}
           max={limitGb ?? (empty ? 1 : usedGb)}
           formatValue={format}
           label={label}
           context={context}
-          valueText={[reading, context, end].filter(Boolean).join(", ")}
+          valueText={formatNumbers.list(
+            [reading, context, end].filter((part): part is string =>
+              Boolean(part),
+            ),
+            "comma",
+          )}
           end={end}
           segments={segments}
           segmentLabels={partNames}
           keepLabelCase={parts?.some(({ id }) => !partOrder.includes(id))}
-          usedLabel="Stored"
-          restLabel="Room before new files stop"
-          overLabel="Held past the limit"
+          usedLabel={t("ui.files.storageBar.usedLabel")}
+          restLabel={t("ui.files.storageBar.restLabel")}
+          overLabel={t("ui.files.storageBar.overLabel")}
           draft={empty}
           stale={stale}
         />
@@ -111,7 +121,11 @@ export function StorageBar({
       {consequence && isNearStorageLimit(usedGb, limitGb) && (
         <p className={styles.consequence}>{storageLimitConsequence(t)}</p>
       )}
-      {updated && <p className={styles.age}>Figures updated {updated} ago</p>}
+      {updated && (
+        <p className={styles.age}>
+          {t("ui.files.storageBar.updated", { updated })}
+        </p>
+      )}
     </div>
   );
 }

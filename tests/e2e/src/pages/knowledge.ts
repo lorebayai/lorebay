@@ -83,7 +83,7 @@ export class KnowledgePage {
   /** Shows the open editor's Write tab and returns its body field. */
   async write(): Promise<Locator> {
     await this.page.getByRole("radio", { name: "Write", exact: true }).click();
-    return this.page.getByRole("textbox", { name: "Body", exact: true });
+    return this.page.getByRole("textbox", { name: "Body" });
   }
 
   /** Starts a new entry from the landing page and returns its body field. */

@@ -246,7 +246,7 @@ async fn read_resource_fails_when_uri_is_unknown() {
 fn introduction(server: &Server) -> String {
     let web = server.public_url.trim_end_matches('/');
     format!(
-        "{INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members."
+        "{INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members. To disconnect an agent or a tool (such as after a lost laptop), or for a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>."
     )
 }
 

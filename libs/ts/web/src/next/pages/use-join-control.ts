@@ -8,7 +8,11 @@ import {
   type JoinPromptAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
-import type { ToolConnection } from "../../views/agents/join-prompt/join-view";
+import type {
+  PluginOffer,
+  PluginTool,
+  ToolConnection,
+} from "../../views/agents/join-prompt/join-view";
 import type { AgentMemberSpace } from "./agents-data";
 import {
   joinTool,
@@ -128,10 +132,17 @@ export function useJoinControl({
     initialJoin?.connectedTool ? [initialJoin.connectedTool] : [],
   );
   const connectedTool = liveTools[0] ?? null;
-  const [pluginRequest, setPluginRequest] = useState(
-    initialJoin?.pluginRequest ?? null,
+  const [pluginRequests, setPluginRequests] = useState<
+    Partial<Record<PluginTool, string | null>>
+  >(() =>
+    initialJoin?.connectedTool === "claude-code" ||
+    initialJoin?.connectedTool === "codex"
+      ? { [initialJoin.connectedTool]: initialJoin.pluginRequest }
+      : {},
   );
-  const [pluginDismissed, setPluginDismissed] = useState(false);
+  const [pluginDismissed, setPluginDismissed] = useState<
+    Partial<Record<PluginTool, boolean>>
+  >({});
   const [server, setServer] = useState(() =>
     initialServer(initialJoin?.mcpAddress),
   );
@@ -181,7 +192,12 @@ export function useJoinControl({
           : seedSpaceId,
       );
       setLiveTools(seedConnected ? [seedConnected] : []);
-      setPluginRequest(initialJoin.pluginRequest);
+      if (seedConnected === "claude-code" || seedConnected === "codex") {
+        setPluginRequests((current) => ({
+          ...current,
+          [seedConnected]: initialJoin.pluginRequest,
+        }));
+      }
     }
   }
 
@@ -238,7 +254,10 @@ export function useJoinControl({
       connect_message: entry?.message ?? null,
       connect_step: entry?.step ?? null,
       connected_tool: connectedTool,
-      plugin_request: pluginRequest,
+      plugin_request:
+        code === "claude-code" || code === "codex"
+          ? (pluginRequests[code] ?? null)
+          : null,
     };
   }
 
@@ -285,8 +304,13 @@ export function useJoinControl({
         const others = current.filter((entry) => entry !== tool);
         return answer.connected_tool === tool ? [tool, ...others] : others;
       });
-      // Another tool's answer says nothing about the plugin in Claude Code.
-      if (tool === "claude-code") setPluginRequest(answer.plugin_request);
+      // Another tool's answer says nothing about this tool's plugin.
+      if (tool === "claude-code" || tool === "codex") {
+        setPluginRequests((current) => ({
+          ...current,
+          [tool]: answer.plugin_request,
+        }));
+      }
     },
     [],
   );
@@ -458,18 +482,18 @@ export function useJoinControl({
     prompt: prompts[space.id]?.prompt ?? "",
   }));
 
-  const offered =
-    pluginRequest && !pluginDismissed
-      ? {
-          request: pluginRequest,
-          onDismiss: () => {
-            setPluginDismissed(true);
-          },
-        }
-      : undefined;
-  // The block speaks of Claude Code, so it stands under that tool alone.
-  const offeredUnder = (tool: string | null) =>
-    tool === "claude-code" ? offered : undefined;
+  const offeredUnder = (tool: string | null): PluginOffer | undefined => {
+    if (tool !== "claude-code" && tool !== "codex") return undefined;
+    const request = pluginRequests[tool];
+    if (!request || pluginDismissed[tool]) return undefined;
+    return {
+      request,
+      tool,
+      onDismiss: () => {
+        setPluginDismissed((current) => ({ ...current, [tool]: true }));
+      },
+    };
+  };
 
   const joinValue =
     target && currentSpace && currentPrompt

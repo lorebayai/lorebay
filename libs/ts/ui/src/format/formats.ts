@@ -36,6 +36,30 @@ export function isTimeZone(value: string) {
 export const browserTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** The last millisecond of a calendar day (`YYYY-MM-DD`) in `timeZone`, as an ISO instant. */
+export function endOfDay(day: string, timeZone: string) {
+  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  let midnight = next.getTime();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = Date.parse(
+      format.format(new Date(midnight)).replace(" ", "T") + "Z",
+    );
+    if (local === next.getTime()) break;
+    midnight += next.getTime() - local;
+  }
+  return new Date(midnight - 1).toISOString();
+}
+
 function largestUnit(minutes: number) {
   const total = Math.max(1, Math.floor(minutes));
   if (total >= 1440) return [Math.floor(total / 1440), "day"] as const;

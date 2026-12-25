@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -128,11 +129,14 @@ export function ScrollArea({
   className,
   variant = "peek",
   expanded = false,
-  previousLabel = "Scroll back",
-  nextLabel = "Scroll on",
+  previousLabel,
+  nextLabel,
   children,
   ...props
 }: ScrollAreaProps) {
+  const t = useTranslations();
+  const previousText = previousLabel ?? t("ui.primitives.scrollArea.previous");
+  const nextText = nextLabel ?? t("ui.primitives.scrollArea.next");
   const viewportRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -168,12 +172,12 @@ export function ScrollArea({
               <>
                 <Paddle
                   direction="previous"
-                  label={previousLabel}
+                  label={previousText}
                   unavailable={expanded || state.atStart}
                 />
                 <Paddle
                   direction="next"
-                  label={nextLabel}
+                  label={nextText}
                   unavailable={expanded || state.atEnd}
                 />
               </>

@@ -5,18 +5,19 @@ use lorebay_core::{
     ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeProposalFilters,
     KnowledgeTarget, KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead,
     NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
-    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, Position, RelaySignIn,
-    RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget, add_pin, answer_request,
-    answer_request_in_namespace, delete_knowledge_entry, list_knowledge_proposals,
-    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
-    reject_person_request, submit_person_request, withdraw_person_request,
+    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
+    add_pin, add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
+    delete_knowledge_entry, list_knowledge_proposals, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, wait_for_database_lock_waiters,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, target as task_target,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 
@@ -109,7 +110,7 @@ pub(super) async fn void(
                 caller,
                 PersonRequestTarget::Id(request),
                 NotMeRequestInput {
-                    decision: decision.to_string(),
+                    decision: Some(decision.to_string()),
                     quote: None,
                     hold: None,
                     undo: None,
@@ -288,7 +289,7 @@ async fn assert_own_decline_refused(
                 caller,
                 PersonRequestTarget::Id(&own.details.id),
                 NotMeRequestInput {
-                    decision: own_decision.to_string(),
+                    decision: Some(own_decision.to_string()),
                     quote: None,
                     hold: None,
                     undo: None,
@@ -1230,4 +1231,103 @@ async fn assert_pick_beaten(state: &LibraryState, person: &Caller, id: &str) {
     assert_eq!(beaten.channel_code.as_deref(), Some("chat_relay"));
     let values = json!({"agent":"research","vendor":"Juno"});
     assert_eq!(serde_json::to_value(beaten.channel_values).unwrap(), values);
+}
+
+async fn not_me_latest(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    let input = serde_json::from_value(json!({})).unwrap();
+    let target = PersonRequestTarget::Id(id);
+    state
+        .run_write(async |w| not_me_request(w, caller, target, input).await)
+        .await
+        .map(|d| d.request)
+}
+
+async fn answered_question_id(fixture: &Fixture, state: &LibraryState, agent: &Caller) -> String {
+    let body = json!({"question":"Which way?"});
+    let asked = questions::question(fixture, &fixture.agent, &fixture.person, body).await;
+    let id = asked.unwrap().request.details.id;
+    let answer = RequestAnswer {
+        text: Some("East".into()),
+        quote: Some("Go East.".into()),
+        ..RequestAnswer::default()
+    };
+    state
+        .run_write(async |w| answer_request(w, agent, SPACE, &id, answer).await)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn not_me_request_without_decision_takes_back_latest_relay() {
+    with_sqlite(async |f, _| latest_relay_taken_back(f).await).await;
+    with_postgres(latest_relay_taken_back).await;
+}
+
+async fn latest_relay_taken_back(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let relayer = Caller {
+        agent_sign_in_id: agent.agent_sign_in_id.clone(),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent_named(&fixture.person, "relayer").await
+    };
+    let task = fixture.task("Batch task").await;
+    let contents = ["First", "Second"]
+        .map(|n| writes::create(n).unwrap())
+        .into();
+    let req = state
+        .run_write(async |w| {
+            let src = PersonRequestSource::Task(task_target(&task));
+            submit_person_requests(w, &agent, src, contents).await
+        })
+        .await
+        .unwrap()
+        .swap_remove(0)
+        .person_request;
+    let (id, p0, p1) = (
+        &req.details.id,
+        &req.details.proposals[0],
+        &req.details.proposals[1],
+    );
+    let mut rej = PersonRequestRejection::new(p0.hash.clone(), None, None, None).unwrap();
+    rej.quote = Some(WORDS.into());
+    state
+        .run_write(async |w| reject_person_request(w, &relayer, SPACE, &p0.id, rej).await)
+        .await
+        .unwrap();
+    let words = (p1.hash.clone(), Some("Looks good.".into()));
+    state
+        .run_write(async |w| approve_person_request(w, &relayer, SPACE, &p1.id, words).await)
+        .await
+        .unwrap();
+    let reopened = not_me_latest(&state, &fixture.person, id).await.unwrap();
+    assert_eq!(
+        reopened.details.proposals[0].status,
+        PersonRequestStatus::Pending
+    );
+    assert_eq!(
+        reopened.details.proposals[1].status,
+        PersonRequestStatus::Approved
+    );
+}
+
+#[tokio::test]
+async fn not_me_request_without_decision_refuses_another_person() {
+    with_sqlite(async |f, _| other_person_refused_latest(f).await).await;
+    with_postgres(other_person_refused_latest).await;
+}
+
+async fn other_person_refused_latest(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let other = writes::person(fixture, "other-decider").await.unwrap();
+    add_space_member(&state, &fixture.person, SPACE, "other-decider", None)
+        .await
+        .unwrap();
+    let id = answered_question_id(fixture, &state, &agent).await;
+    let err = not_me_latest(&state, &other, &id).await.unwrap_err();
+    assert_eq!(err.code(), "person_request.not_found");
 }

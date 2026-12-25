@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   OTPInput as UiOtpInput,
   OTPInputGroup as UiOtpInputGroup,
@@ -38,11 +39,11 @@ const slotGroups = [
   [3, 4, 5],
 ] as const;
 const defaultMessage = {
-  verifying: "Checking…",
-  wrong: "That code didn't work. Check your app and try again.",
-  locked: "Too many tries. Try again later.",
-  done: "Two-step sign-in is on",
-};
+  verifying: "ui.primitives.otpInput.verifying",
+  wrong: "ui.primitives.otpInput.wrong",
+  locked: "ui.primitives.otpInput.locked",
+  done: "ui.primitives.otpInput.done",
+} as const;
 
 export function VerificationStatus({
   id,
@@ -53,6 +54,7 @@ export function VerificationStatus({
   status: OtpInputStatus;
   message?: string;
 }) {
+  const t = useTranslations();
   const indicator = {
     verifying: <Spinner className={styles.spinner} />,
     wrong: <Icon icon={CircleAlert} />,
@@ -65,7 +67,7 @@ export function VerificationStatus({
       {status !== "idle" && (
         <>
           {indicator[status]}
-          <span>{message ?? defaultMessage[status]}</span>
+          <span>{message ?? t(defaultMessage[status])}</span>
         </>
       )}
     </p>

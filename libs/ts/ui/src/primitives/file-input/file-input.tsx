@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   FileInput as UiFileInput,
   FileInputDropzone as UiFileInputDropzone,
@@ -17,6 +18,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { useFormats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
@@ -132,17 +134,20 @@ function fileExtension(file: File) {
   return file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
 }
 
-function fileSize(bytes: number) {
-  if (bytes < megabyte)
-    return `${String(Math.max(1, Math.round(bytes / 1024)))} KB`;
-  const mb = bytes / megabyte;
-  return `${mb.toFixed(mb >= 10 ? 0 : 1).replace(/\.0$/, "")} MB`;
+function fileSize(formats: Formats, bytes: number) {
+  return formats.size(
+    bytes < megabyte ? Math.max(1024, Math.round(bytes / 1024) * 1024) : bytes,
+  );
 }
 
-function fileError(errors: FileInputErrors, { file, reasons }: FileRejection) {
+function fileError(
+  formats: Formats,
+  errors: FileInputErrors,
+  { file, reasons }: FileRejection,
+) {
   const { name } = file;
   if (!reasons.includes("file-type")) {
-    return errors.tooLarge({ name, size: fileSize(file.size) });
+    return errors.tooLarge({ name, size: fileSize(formats, file.size) });
   }
   const extension = fileExtension(file);
   if (!extension || imageExtensions.includes(extension)) {
@@ -268,6 +273,8 @@ export function FileInput({
   renderAdjust,
   ...props
 }: FileInputProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const [uncontrolledImage, setUncontrolledImage] = useState(defaultValue);
   const image = value === undefined ? uncontrolledImage : value;
   const [rejection, setRejection] = useState({ image, message: "" });
@@ -334,7 +341,7 @@ export function FileInput({
         reasons.some((reason) => reason !== "too-many-files"),
     );
     if (!uploading && rejectedChoice) {
-      rejectImage(fileError(labels.errors, rejectedChoice));
+      rejectImage(fileError(formats, labels.errors, rejectedChoice));
     }
   }
 
@@ -458,7 +465,9 @@ export function FileInput({
                       <span className={styles.filename}>
                         <b>{image.name}</b>
                         <small>
-                          {uploading ? labels.uploading : fileSize(image.size)}
+                          {uploading
+                            ? labels.uploading
+                            : fileSize(formats, image.size)}
                         </small>
                       </span>
                       {remove}
@@ -487,8 +496,13 @@ export function FileInput({
                         <Icon icon={Upload} className={styles.logoUploadIcon} />
                       </span>
                       <span>
-                        {over ? labels.dropOver : labels.drop}{" "}
-                        <span className={styles.choose}>{labels.choose}</span>
+                        {t.rich("ui.primitives.fileInput.dropPrompt", {
+                          prompt: over ? labels.dropOver : labels.drop,
+                          choose: labels.choose,
+                          highlight: (chunks) => (
+                            <span className={styles.choose}>{chunks}</span>
+                          ),
+                        })}
                       </span>
                     </FileInputTrigger>
                   )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   PasswordInput as UiPasswordInput,
   PasswordInputControl as UiPasswordInputControl,
@@ -54,6 +55,7 @@ export function PasswordInputToggle({
   render,
   ...props
 }: PasswordInputToggleProps) {
+  const t = useTranslations();
   return (
     <UiPasswordInputToggle
       {...props}
@@ -62,7 +64,13 @@ export function PasswordInputToggle({
         renderElement(
           "button",
           mergeProps(
-            { "aria-label": state.visible ? "Hide password" : "Show password" },
+            {
+              "aria-label": t(
+                state.visible
+                  ? "ui.primitives.passwordInput.hide"
+                  : "ui.primitives.passwordInput.show",
+              ),
+            },
             partProps,
           ),
           render,

@@ -428,7 +428,7 @@ pub(super) async fn not_me(
 ) -> Result<CallToolResult, ToolError> {
     let request_id = arguments.id("request_id")?;
     let input = lorebay_core::NotMeRequestInput {
-        decision: arguments.string("decision")?,
+        decision: arguments.optional_string("decision"),
         quote: arguments.optional_string("quote"),
         hold: None,
         undo: None,
