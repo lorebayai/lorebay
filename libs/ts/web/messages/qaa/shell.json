@@ -38,5 +38,6 @@
     "signOutFailed": "[qaa] Sign out didn’t finish. You’re still signed in.",
     "tryAgain": "[qaa] Try again",
     "dismiss": "[qaa] Dismiss"
-  }
+  },
+  "deleted": "[qaa] <v>{name}</v> is deleted."
 }

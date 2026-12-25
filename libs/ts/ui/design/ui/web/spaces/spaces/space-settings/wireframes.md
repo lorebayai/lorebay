@@ -81,4 +81,6 @@ first and Cancel under it.
 Story: Delete a space.
 
 Only an archived space can be deleted. The dialog names what
-goes and asks for the space's name.
+goes and asks for the space's name. After the space is deleted,
+the page its owner lands on says “Acme is deleted.” once, and
+it is gone after a reload.

@@ -36,6 +36,7 @@ import {
   WebApiError,
 } from "./caller";
 import { getConfig } from "./config";
+import { clearDeletedNotice, deletedCookie } from "./deleted-notice";
 import { inboxNavigation, isInboxScopeDenial } from "./gate";
 import {
   acceptedLanguages,
@@ -503,6 +504,17 @@ export function createProxy(
     }
     if (preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");
+    if (
+      isDocument &&
+      !malformed &&
+      !preflight?.kind &&
+      mountedRoute !== "start" &&
+      accountRoute === undefined &&
+      request.cookies.has(deletedCookie)
+    ) {
+      // Leave request.cookies intact so this response's layout can still show the notice once.
+      response.cookies.set(clearDeletedNotice());
+    }
     response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);
     if (policy) response.headers.set(cspHeader, policy);

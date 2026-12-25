@@ -85,5 +85,6 @@
   },
   "namespaceName": {
     "personal": "<person>{name}</person>'s org"
-  }
+  },
+  "deleted": "<v>{name}</v> is deleted."
 }
