@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { Notice } from "@lorebay/ui/notice";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -25,6 +26,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("feed");
 
 type Params = { namespace?: string; space?: string };
 

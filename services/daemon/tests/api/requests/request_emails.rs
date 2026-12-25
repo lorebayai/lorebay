@@ -13,15 +13,19 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
+use crate::accounts::account_stop::agent_tokens_in;
+use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts_with};
 use crate::helpers::server::TestIssuer;
 use crate::helpers::{
-    REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for_client, call, decode_claims,
-    login, namespace_path, namespace_space_path, observe_postgres_event_log,
+    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for_client, call,
+    create_password_session_ok, decode_claims, join_agent_in_namespace, login, namespace_path,
+    namespace_space_path, observe_postgres_event_log,
 };
 use crate::requests::inbox::{email_cfg, mail_contains, wait_for_mail};
 use crate::tasks::helpers::create as create_task;
 
 const ACT_DOMAIN: &str = "act.example.com";
+const TXN_DOMAIN: &str = "txn.example.com";
 const WEB_BASE: &str = "https://lorebay.example.com";
 const USERS: [(&str, &str); 4] = [
     (TEST_USERNAME, TEST_PASSWORD),
@@ -86,6 +90,103 @@ async fn request_email_goes_to_the_new_waiter_after_reassignment() -> Result<()>
                 .is_some_and(|subject| subject.contains("Which plan?"))
     }));
     server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn remove_person_emails_removal_notice_and_adding_back_resumes_mail() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let (server, alice, ren, ren_id) = team_of_two(&issuer, &stub_url).await?;
+    let space = create_space_as(&server, &alice, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &alice, slug, "ren", "contributor").await?;
+    let moss = browser_agent(&server, &ren, slug, "Moss").await;
+    let task = create_task(&server, &moss, slug, "Refund batch").await;
+    let task_key = task["key"].as_str().context("task key")?;
+
+    remove_person(&server, &alice, &ren_id).await?;
+
+    let subject = format!("You were removed from Team by alice · your agent's {task_key} canceled");
+    let removal = wait_for_mail(&stub, 0, TXN_DOMAIN, "ren@example.com", |mail| {
+        mail.subject.as_deref() == Some(subject.as_str())
+    })
+    .await?;
+    // The HTML part escapes the apostrophe and wraps the key, so the sentence is read as text.
+    let canceled = format!("Your agent's task {task_key} was canceled.");
+    let text = removal.text.as_deref().context("text")?;
+    assert!(text.contains(&canceled), "{text}");
+    let footer = "Lorebay always sends emails about changes to your access.";
+    assert!(mail_contains(&removal, footer), "{:?}", removal.text);
+    let html = removal.html.as_deref().context("html")?;
+    assert!(!html.contains("bgcolor=\"#1f6f78\""), "no button: {html}");
+
+    add_back(&server, &alice, &ren_id).await?;
+    ask_about_plan(&server, &alice, &space, &ren_id).await?;
+    wait_for_mail(&stub, 0, ACT_DOMAIN, "ren@example.com", |mail| {
+        mail_contains(mail, "Which plan?")
+    })
+    .await?;
+    server.stop().await;
+    Ok(())
+}
+
+/// A mailing server on database accounts where ren, with a verified address, joined alice's org.
+async fn team_of_two(issuer: &TestIssuer, stub_url: &Url) -> Result<(Server, Value, Value, Uuid)> {
+    // Database accounts give alice no password, so her browser session is made before the move.
+    let server = blocked_server(issuer).await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let directory = server.stop_gracefully().await;
+    let settings = issuer.settings();
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+        email_cfg(config, &settings, stub_url, None);
+    })
+    .await;
+    let (ren, ren_id) = join_ren(&server).await;
+    let claims = decode_claims(ren["access_token"].as_str().context("tokens")?);
+    let account = Uuid::parse_str(claims["sub"].as_str().context("account id")?)?;
+    set_account_email(&server, account, "ren@example.com").await?;
+    Ok((server, alice, ren, Uuid::parse_str(&ren_id)?))
+}
+
+/// A tool of the person signed in on this browser session, joined to the space.
+async fn browser_agent(server: &Server, session: &Value, space: &str, name: &str) -> Value {
+    let client = server.register_client(name).await;
+    let tokens = agent_tokens_in(server, &client, session, "team").await;
+    join_agent_in_namespace(server, session, &tokens, ("team", space), name).await;
+    tokens
+}
+
+async fn remove_person(server: &Server, admin: &Value, person: &Uuid) -> Result<()> {
+    let path = namespace_path(&format!("/people/{person}"));
+    let body = json!({"confirm": true});
+    let response = send_person(server, admin, Method::DELETE, &path, body).await;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "remove person failed: {}",
+        response.text().await?
+    );
+    Ok(())
+}
+
+async fn add_back(server: &Server, admin: &Value, person: &Uuid) -> Result<()> {
+    let body = json!({"name": "Ren", "id": person});
+    let path = namespace_path("/people");
+    let response = send_person(server, admin, Method::POST, &path, body).await;
+    ensure!(
+        response.status().is_success(),
+        "add person failed: {}",
+        response.text().await?
+    );
+    Ok(())
+}
+
+async fn ask_about_plan(server: &Server, asker: &Value, space: &Value, to: &Uuid) -> Result<()> {
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(server, asker, slug, "ren", "contributor").await?;
+    let harbor = browser_agent(server, asker, slug, "Harbor").await;
+    let space_id = space["id"].as_str().context("space id")?;
+    let question = json!({"question": "Which plan?", "options": []});
+    ask_question(server, &harbor, space_id, to, question).await?;
     Ok(())
 }
 
@@ -401,6 +502,49 @@ async fn request_reminder_shows_chat_footer_when_readers_agent_can_relay() -> Re
     );
     server.stop().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn confirmation_reminder_asks_to_confirm_the_checks() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, sam) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let space = create_space_as(&server, &sam, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    let request = pass_every_check(&server, &sam, slug).await?;
+    backdate_request(&server, request, 5).await?;
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let mail = wait_for_reminder(&stub, "alice@example.com").await?;
+    let (subject, text) = (mail.subject.unwrap_or_default(), mail.text);
+    let text = text.context("the reminder has a text part")?;
+    ensure!(
+        subject.ends_with(": alice asks to confirm on Launch plan · Annual plans")
+            && text.contains("alice asks to confirm: \"Ready; Priced\"")
+            && !text.contains("confirm it's achieved"),
+        "{subject}\n{text}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+/// Sets a goal of the person's and passes its two checks; returns the request that opens.
+async fn pass_every_check(server: &Server, person: &Value, slug: &str) -> Result<Uuid> {
+    let goals = format!("{}/goals", namespace_space_path(slug));
+    let goal = json!({"title":"Launch plan", "outcome":"The team can use it",
+        "checks":[{"wording":"Ready"}, {"wording":"Priced"}], "due":"2099-12-31"});
+    let response = send_person(server, person, Method::POST, &goals, goal).await;
+    ensure!(response.status() == StatusCode::CREATED, "set goal failed");
+    let pass = json!({"verdict":"pass", "evidence":"https://ci.example.com/runs/1",
+        "wording_version":1});
+    for check in ["C-1", "C-2"] {
+        let path = format!("{goals}/G-1/checks/{check}/findings");
+        let response = send_person(server, person, Method::POST, &path, pass.clone()).await;
+        ensure!(response.status().is_success(), "finding failed");
+    }
+    let path = namespace_path("/requests?view=waiting");
+    let waiting = list_page_as(server, person, &path).await?;
+    let id = waiting["items"][0]["id"].as_str().context("no request")?;
+    Ok(Uuid::parse_str(id)?)
 }
 
 #[tokio::test]

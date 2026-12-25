@@ -7,13 +7,14 @@ import { readConnectorCopy } from "../../tables/connector";
 import { ConnectorView } from "../../views/agents/joining/connector-view";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("connector");
 
 const Page = withAuthPageRetry(async function ConnectorPage({
   params,

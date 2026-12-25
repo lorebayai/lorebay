@@ -349,12 +349,12 @@ export function TwoStepSignIn({
 }
 
 const waitingOnYou = {
-  label: "Email me at once",
+  label: "Request emails",
   value: "When something waits on me",
-  hint: "When off, requests still show in your Inbox and the digest.",
+  hint: "When off, requests still show in Inbox and summary emails.",
 };
 const sendDigest = {
-  label: "Send the digest",
+  label: "Send the summary email",
   value: "Daily at 8:00 AM, New York time",
 };
 
@@ -428,7 +428,7 @@ export function NotificationRows({
     <SettingsTray
       heading="Notifications"
       icon={Bell}
-      description="These apply in every namespace."
+      description="These apply everywhere."
     >
       <NotificationRow
         {...waitingOnYou}
@@ -447,9 +447,9 @@ export function NotificationSettings({ phone = false }: { phone?: boolean }) {
       <SettingsTray heading="Waiting on you" icon={Inbox}>
         <NotificationRow {...waitingOnYou} variant={variant} />
       </SettingsTray>
-      <SettingsTray heading="Digest" icon={Mail}>
+      <SettingsTray heading="Summary email" icon={Mail}>
         <NotificationRow {...sendDigest} variant={variant} />
-        <NotificationRow label="Skip days with nothing new" variant={variant} />
+        <NotificationRow label="Skip quiet days" variant={variant} />
       </SettingsTray>
       <SettingsTray
         heading="Always sent"

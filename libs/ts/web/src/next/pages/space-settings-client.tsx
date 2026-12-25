@@ -862,7 +862,8 @@ export function SpaceSettingsClient({
       if (resume) {
         if (!result.ok && result.messageKey === connectionMissingKey) {
           setExportError(
-            refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable"),
+            refusalText(t, result) ??
+              t("web.spaces.spaceExport.unavailable", { brand: t("brand") }),
           );
           return;
         }
@@ -928,7 +929,8 @@ export function SpaceSettingsClient({
           return;
         }
         const detail =
-          refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable");
+          refusalText(t, result) ??
+          t("web.spaces.spaceExport.unavailable", { brand: t("brand") });
         if (resume) {
           setExportError(detail);
           setConfirmation(undefined);

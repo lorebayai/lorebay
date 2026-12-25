@@ -30,6 +30,7 @@ pub struct Model {
     pub signed_in_before: bool,
     pub signed_out_before: Option<DateTimeWithTimeZone>,
     pub stopped_at: Option<DateTimeWithTimeZone>,
+    pub restarted_at: Option<DateTimeWithTimeZone>,
     pub display_revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

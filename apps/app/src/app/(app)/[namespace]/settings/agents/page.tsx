@@ -1,1 +1,4 @@
-export { default } from "@lorebay/web/next/pages/agent-registry";
+export {
+  default,
+  generateMetadata,
+} from "@lorebay/web/next/pages/agent-registry";

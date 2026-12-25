@@ -25,7 +25,9 @@ import { withAreas } from "../messages";
 import { noticeWayBack } from "./notice-namespace";
 import { UnsubscribeClient } from "./unsubscribe-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata("unsubscribe");
 
 async function settingsContext() {
   try {

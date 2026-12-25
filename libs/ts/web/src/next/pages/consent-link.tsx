@@ -1,7 +1,8 @@
+import { authPageMetadata } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { ConsentPageContent } from "./consent";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("consent");
 
 async function ConsentLinkPage({
   params,

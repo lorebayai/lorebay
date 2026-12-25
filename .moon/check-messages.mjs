@@ -66,7 +66,7 @@ const catalog = (root, locale) =>
   ]);
 
 // Read as whole objects, so no key of theirs is written out.
-const readWhole = ["web.shell.pageNames."];
+const readWhole = ["web.shell.pageNames.", "web.shell.pageTitles."];
 const problems = checkCatalogs(roots, locales);
 for (const file of globSync("libs/rust/*/messages/*/mail.ftl")) {
   for (const [index, line] of read(file).split(/\r?\n/).entries()) {
@@ -115,7 +115,7 @@ function routeAreas() {
     );
     const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
     const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
-    return [...given.matchAll(/"(\w+)"/g)].map(([, area]) => area);
+    return [...given.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
   };
   return globSync("**/page.tsx", { cwd: app }).map((page) => {
     const above = layouts.filter((layout) =>
@@ -130,10 +130,16 @@ for (const locale of locales) {
   const catalogs = roots.map((root) => catalog(root, locale));
   const sizes = routes.map(({ page, areas }) => {
     const sent = catalogs.map((messages, at) => {
+      const pkg = Object.keys(baseAreas)[at];
       const base = Object.values(baseAreas)[at];
-      return messages.filter(([key]) =>
-        [...base, ...areas].includes(key.split(".")[0]),
-      );
+      return messages.filter(([key]) => {
+        const area = key.split(".")[0];
+        return (
+          base.includes(area) ||
+          areas.includes(area) ||
+          areas.includes(`${pkg}.${area}`)
+        );
+      });
     });
     return { page, size: gzipSync(JSON.stringify(sent)).length };
   });

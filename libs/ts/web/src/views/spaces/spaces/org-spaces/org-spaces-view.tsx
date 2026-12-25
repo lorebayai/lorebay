@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
@@ -240,7 +241,7 @@ export function OrgSpacesView({
     { params: { namespace } },
   );
   const back = allowedRouteHref(base, navigation, backHref);
-  const nameQuery = query.trim().toLocaleLowerCase();
+  const format = useFormats();
   const openHref = (space: DirectorySpace) =>
     allowedRouteHref(base, navigation, space.href, "space", {
       spaceId: space.id,
@@ -265,8 +266,10 @@ export function OrgSpacesView({
       ? Boolean(space.archived)
       : !space.archived &&
         (filter === "all" || space.visibility.toLowerCase() === filter)) &&
-    space.name.toLocaleLowerCase().includes(nameQuery);
-  const yours = readable.filter(matches).sort(byAttention);
+    matchesFoldedText(space.name, query);
+  const yours = readable
+    .filter(matches)
+    .sort((a, b) => byAttention(a, b, format.compare));
   const ledgerIds = new Set(readable.map(({ id }) => id));
   const others = spaces.filter(
     (space) => !ledgerIds.has(space.id) && matches(space),
@@ -762,7 +765,7 @@ export function OrgSpacesView({
             spaces={rows}
             portfolio={portfolio}
             loading={loading}
-            showOverview={!nameQuery && filter === "all"}
+            showOverview={!query.trim() && filter === "all"}
             showFilters={showVisibility}
             showPeopleFaces={showVisibility}
             showGoals={routeIsVisible(navigation, "goals")}

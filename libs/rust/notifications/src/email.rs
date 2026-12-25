@@ -113,7 +113,7 @@ pub(crate) fn footer(
             _,
             _,
         ) => vec![
-            "You're receiving this email because Digest email is on for your Lorebay account."
+            "You're receiving this email because Summary email is on for your Lorebay account."
                 .into(),
         ],
         (
@@ -255,7 +255,7 @@ struct UnsubscribeLink<'a> {
 
 fn category_label(category: Category) -> &'static str {
     match category {
-        Category::Digest => "Digest",
+        Category::Digest => "Summary",
         Category::WaitingOnYou => "Waiting on you",
     }
 }

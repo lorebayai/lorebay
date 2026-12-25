@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useEffect, useState } from "react";
+import { matchesFoldedText } from "../../../format/search-text";
 import { Button } from "../../../primitives/button";
 import { world } from "../../story-data/world";
 import {
@@ -48,9 +49,7 @@ function ListExample({
   }, [enlarged]);
   if (loading)
     return <SpacePageLoading page={loading} release={1} phone={phone} />;
-  const visible = tasks.filter((task) =>
-    task.title.toLowerCase().includes(query.toLowerCase()),
-  );
+  const visible = tasks.filter((task) => matchesFoldedText(task.title, query));
   return (
     <section
       data-space-phone={phone || undefined}

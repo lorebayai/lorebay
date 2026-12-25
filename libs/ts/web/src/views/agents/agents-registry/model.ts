@@ -1,3 +1,4 @@
+import { matchesFoldedText } from "@lorebay/ui/format";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
 
 const statusLabels = {
@@ -152,10 +153,11 @@ export type RegistryChoices = Record<
 
 export function registryChoices(
   agents: readonly RegistryAgentRecord[],
+  compare: (a: string, b: string) => number,
 ): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
-      (a, b) => a.label.localeCompare(b.label),
+      (a, b) => compare(a.label, b.label),
     );
   const statuses = new Set(
     agents.filter((agent) => !agent.disconnected).map(({ status }) => status),
@@ -188,10 +190,9 @@ export function matchingRegistryAgents(
   search: string,
   filters: RegistryFilters,
 ) {
-  const query = search.trim().toLocaleLowerCase();
   return agents.filter(
     (agent) =>
-      agent.name.toLocaleLowerCase().includes(query) &&
+      matchesFoldedText(agent.name, search) &&
       (!filters.sponsor || agent.sponsor.id === filters.sponsor) &&
       (!filters.vendor || registryVendor(agent) === filters.vendor) &&
       (!filters.space || agent.spaces.some(({ id }) => id === filters.space)) &&

@@ -101,8 +101,15 @@ const named = (options: readonly string[]) =>
   options.map((label) => ({ value: label, label }));
 const key = (options: readonly (readonly [value: string, label: string])[]) =>
   options.map(([value, label]) => ({ value, label }));
-const values = (options: readonly (string | undefined)[]) =>
-  named([...new Set(options.filter((item): item is string => !!item))].sort());
+const values = (
+  options: readonly (string | undefined)[],
+  compare: (a: string, b: string) => number,
+) =>
+  named(
+    [...new Set(options.filter((item): item is string => !!item))].sort(
+      compare,
+    ),
+  );
 
 export function widgetOptions(
   t: Translate,
@@ -111,6 +118,7 @@ export function widgetOptions(
     HomePageViewProps,
     "goals" | "agents" | "widgets" | "queue" | "spaces"
   >,
+  compare: (a: string, b: string) => number,
   fullList = false,
 ) {
   const { queue } = data;
@@ -154,6 +162,7 @@ export function widgetOptions(
           queue.requests
             .filter(({ target }) => allowed(target.spaceId))
             .map((item) => item.kind),
+          compare,
         ),
       },
     ],
@@ -161,7 +170,10 @@ export function widgetOptions(
       {
         key: "agent",
         label: "Agent",
-        options: values(widgets.askedByYou.map(({ request }) => request.asker)),
+        options: values(
+          widgets.askedByYou.map(({ request }) => request.asker),
+          compare,
+        ),
       },
     ],
     week: [
@@ -212,41 +224,62 @@ export function widgetOptions(
       {
         key: "state",
         label: "Status",
-        options: values(agents.map((item) => item.state)),
+        options: values(
+          agents.map((item) => item.state),
+          compare,
+        ),
       },
       {
         key: "vendor",
         label: "Vendor",
-        options: values(agents.map((item) => item.vendor)),
+        options: values(
+          agents.map((item) => item.vendor),
+          compare,
+        ),
       },
       {
         key: "connection",
         label: "Connection",
-        options: values(agents.map((item) => item.connection)),
+        options: values(
+          agents.map((item) => item.connection),
+          compare,
+        ),
       },
     ],
     live: [
       {
         key: "agent",
         label: "Agent",
-        options: values(widgets.live.map((item) => item.agent)),
+        options: values(
+          widgets.live.map((item) => item.agent),
+          compare,
+        ),
       },
       {
         key: "goal",
         label: "Goal",
-        options: values(widgets.live.map((item) => item.title)),
+        options: values(
+          widgets.live.map((item) => item.title),
+          compare,
+        ),
       },
     ],
     spend: [
       {
         key: "goal",
         label: "Goal",
-        options: values(widgets.spend.flatMap((item) => item.goalNames ?? [])),
+        options: values(
+          widgets.spend.flatMap((item) => item.goalNames ?? []),
+          compare,
+        ),
       },
       {
         key: "vendor",
         label: "Vendor",
-        options: values(widgets.spend.map((item) => item.vendor)),
+        options: values(
+          widgets.spend.map((item) => item.vendor),
+          compare,
+        ),
       },
     ],
     changes: [
@@ -269,17 +302,24 @@ export function widgetOptions(
               ? item.request.target.title
               : undefined,
           ),
+          compare,
         ),
       },
       {
         key: "agent",
         label: "Agent",
-        options: values(widgets.feed.map((item) => item.by)),
+        options: values(
+          widgets.feed.map((item) => item.by),
+          compare,
+        ),
       },
       {
         key: "kind",
         label: "Kind",
-        options: values(widgets.feed.map((item) => item.group)),
+        options: values(
+          widgets.feed.map((item) => item.group),
+          compare,
+        ),
       },
     ],
     knowledge: [
@@ -294,7 +334,10 @@ export function widgetOptions(
       {
         key: "flag",
         label: "Flag",
-        options: values(widgets.knowledge.batches.map((item) => item.flag)),
+        options: values(
+          widgets.knowledge.batches.map((item) => item.flag),
+          compare,
+        ),
       },
     ],
     pinned: [
@@ -316,6 +359,7 @@ export function widgetOptions(
           widgets.tools.flatMap((item) =>
             signInAgents(item).map(({ name }) => name),
           ),
+          compare,
         ),
       },
       {

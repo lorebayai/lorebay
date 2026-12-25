@@ -6,8 +6,8 @@ use lorebay_core::{
     claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
     list_arrivals_with_news, list_directory_people, list_space_members, list_spaces_filtered,
     list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
-    read_task_history, read_task_verdict, read_verified_item, resolve_result_passages, return_task,
-    review_task, verify_task,
+    read_task_history, read_task_outline_text, read_task_verdict, read_verified_item,
+    resolve_result_passages, return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -73,6 +73,7 @@ pub(super) async fn call(
         ToolName::ListTasks => Box::pin(tasks(state, caller, &arguments)).await,
         ToolName::GetTask => Box::pin(task(state, caller, &arguments)).await,
         ToolName::GetTaskHistory => Box::pin(history(state, caller, &arguments)).await,
+        ToolName::GetTaskOutline => Box::pin(outline_text(state, caller, &arguments)).await,
         ToolName::AddCheckpoint => Box::pin(append(state, streams, caller, &arguments)).await,
         ToolName::UploadAgentFile => {
             Box::pin(files::upload(state, streams, caller, &arguments)).await
@@ -478,6 +479,16 @@ async fn history(
     let task_id = arguments.string("task_id")?;
     let page = arguments.history_page();
     value(read_task_history(state, caller, target(&task_id), page).await?)
+}
+
+async fn outline_text(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let task_id = arguments.string("task_id")?;
+    let input = arguments.task_outline_text();
+    value(read_task_outline_text(state, caller, target(&task_id), input).await?)
 }
 
 async fn append(

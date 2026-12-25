@@ -1,6 +1,7 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -25,6 +26,8 @@ import {
   projectFocusedRequest,
 } from "./request-projection";
 import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("request");
 
 type Params = { namespace: string; space: string; key: string };
 

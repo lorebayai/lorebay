@@ -1,3 +1,4 @@
+import { useFormats } from "../../../format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
@@ -144,6 +145,7 @@ export function HomeLatestResults({
     historicalArrivals?: readonly LatestResultsHistoricalArrival[];
   };
 }) {
+  const format = useFormats();
   const stateFor = (record: ResultCard) =>
     record.id === data.reviewedResultId && resultReview
       ? resultReview
@@ -157,9 +159,8 @@ export function HomeLatestResults({
             Number(Boolean(a.reviewer) && stateFor(a) === "to-review")
           : 0) ||
         (order === "space"
-          ? (
-              spaces.find(({ id }) => id === a.spaceId)?.name ?? a.spaceId
-            ).localeCompare(
+          ? format.compare(
+              spaces.find(({ id }) => id === a.spaceId)?.name ?? a.spaceId,
               spaces.find(({ id }) => id === b.spaceId)?.name ?? b.spaceId,
             )
           : 0) ||

@@ -24,8 +24,8 @@ use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, EmailPace, EmailRule,
-    IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
+    AccountEmailRead, AccountEmailState, AccountStop, CurrentNotification, EmailLookup, EmailPace,
+    EmailRule, IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
     NotificationClass, NotificationConsumer, NotificationReadKind, NotificationReader,
     NotificationSource, NotificationType, Notifier, PipelineSettings, RecipientDirectory,
     SIGN_IN_SECURITY, TypeRegistry, core_types, list_inbox,
@@ -218,6 +218,7 @@ async fn pipeline_resync_returns_bus_failure_with_its_source() -> Result<()> {
 pub(super) struct Directory {
     pub accounts: HashMap<Uuid, Uuid>,
     pub deleting: HashSet<Uuid>,
+    pub stops: Arc<RwLock<HashMap<Uuid, AccountStop>>>,
     pub personal: HashMap<Uuid, (Uuid, Uuid)>,
     pub personal_failure: Option<HandlerFailure>,
     pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
@@ -260,6 +261,13 @@ impl RecipientDirectory for Directory {
             .copied()
             .filter(|id| self.deleting.contains(id))
             .collect())))
+    }
+
+    fn account_stops<'a>(
+        &'a self,
+        accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountStop>>> {
+        Box::pin(ready(select_locked(&self.stops, accounts)))
     }
 
     fn languages<'a>(

@@ -1,0 +1,37 @@
+import "server-only";
+
+import { host } from "@host";
+
+import { clearDeletedNotice } from "./deleted-notice";
+import { clearFreshChallenge } from "./fresh-challenge";
+import { forgetRecovery } from "./held-recovery";
+import {
+  cookieChange,
+  recoveryCookie,
+  tenantCookie,
+  type CookieChanges,
+  type SessionCookies,
+} from "./session-cookie";
+
+/** Revokes this browser's session when reachable and returns every cookie to clear. */
+export async function signOutChanges(
+  session: SessionCookies,
+): Promise<CookieChanges> {
+  let changes;
+  try {
+    changes = await host.auth.signOut(session);
+  } catch {
+    changes = host.session.clear(session);
+  }
+  return {
+    headers: changes.headers,
+    cookies: [
+      ...changes.cookies,
+      ...forgetRecovery(session),
+      clearFreshChallenge(),
+      clearDeletedNotice(),
+      cookieChange(recoveryCookie, "", 0),
+      cookieChange(tenantCookie, "", 0),
+    ],
+  };
+}

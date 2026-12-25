@@ -21,6 +21,7 @@ use uuid::Uuid;
 use super::super::helpers::{
     Fixture, SPACE, change_space_member_role, new_task, wait_for_events, with_postgres, with_sqlite,
 };
+use super::control_changes::{self, ask_on, assert_resolved};
 use super::relays::{decision, setup};
 use super::{questions, writes};
 
@@ -208,6 +209,38 @@ async fn assert_reopened_for_sam(fixture: &Fixture, relayed: &Relayed) {
             .unwrap()
             .contains(id.as_str())
     );
+}
+
+#[tokio::test]
+async fn approve_request_leaves_holder_events_unmarked_when_it_takes_back_not_me() {
+    with_postgres(async |fixture| takes_back(fixture).await).await;
+    with_sqlite(async |fixture, _| takes_back(fixture).await).await;
+}
+
+async fn takes_back(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let lee = member(fixture, "lee", SpaceRole::Contributor).await;
+    let relayer = Caller {
+        agent_sign_in_id: agent.agent_sign_in_id.clone(),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent_named(&lee, "Lee agent").await
+    };
+    let body = json!({"question":"Which way?"});
+    let asked = questions::question(fixture, &fixture.agent, &lee, body).await;
+    let id = asked.unwrap().request.details.id;
+    relay_answer(&state, &relayer, &id).await;
+    let held = json!({"decision":decision(fixture, &id).await,"hold":true});
+    not_me(&state, &lee, &id, held).await.unwrap();
+    let removal = ("remove_member", json!({"member":"lee"}));
+    let asked = ask_on(&state, &fixture.agent, SPACE, removal).await;
+    let approval = asked.unwrap().request.details.id;
+
+    let outcome = control_changes::approve(&state, &web(&fixture.person), &approval).await;
+    assert_resolved(&outcome.unwrap());
+    let taken_back = events(fixture, "request.hold_taken_back", 1).await;
+    let metadata = &taken_back[0].metadata;
+    let marked = metadata.contains_key("request") || metadata.contains_key("asked_by");
+    assert!(!marked, "{metadata:?}");
 }
 
 #[tokio::test]
