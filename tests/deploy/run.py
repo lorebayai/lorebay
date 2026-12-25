@@ -39,8 +39,8 @@ JOURNEY_SETTINGS = {
         "advanced": {"quiet_early": "120s"},
     },
     "requests": {"remind_after": "180s"},
+    "emails": {"advanced": {"digest_every": "60s"}},
     "timers": {
-        "digest": "60s",
         "sign_in_unused": "300s",
         "sign_in_disconnect": "600s",
         "sign_in_retention": "600s",

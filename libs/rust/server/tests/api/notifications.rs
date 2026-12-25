@@ -26,10 +26,10 @@ use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, DeliveryIntent, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields,
-    HostKind, InboxQuery, KindGroup, NotificationClass, NotificationType, NotifierAdapter,
-    QuietDays, RenderContext, RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox,
-    notification_instances, set_digest_setting,
+    Action, DeliveryIntent, DeliveryState, DigestFrequency, DigestSetting, EmailRule,
+    EmailSettings, Fields, HostKind, InboxQuery, KindGroup, NotificationClass, NotificationType,
+    NotifierAdapter, QuietDays, RenderContext, RenderedText, TypeHandler, UpdateKind,
+    list_deliveries, list_inbox, notification_instances, set_digest_setting,
 };
 use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
 use lorebay_storage::{
@@ -687,7 +687,7 @@ fn configure_digest_email(cfg: &mut ServerConfig) {
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let unsubscribe = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, unsubscribe)]);
-    cfg.timers.digest = Some("1s".into());
+    cfg.emails.advanced.digest_every = Some("1s".into());
 }
 
 /// Bob, a Contributor in Alice's Team space, proposes an entry under each path.
@@ -790,7 +790,8 @@ async fn send_digests_to(
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::UTC)
         .build();
-    set_digest_setting(&auth.database, &setting, auth.clock.as_ref(), timer).await?;
+    let emails = EmailSettings::builder().digest_every(timer).build();
+    set_digest_setting(&auth.database, &setting, auth.clock.as_ref(), &emails).await?;
     Ok(())
 }
 
@@ -1096,7 +1097,7 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-    cfg.timers.digest = Some("3s".into());
+    cfg.emails.advanced.digest_every = Some("3s".into());
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(3100)).await;
 
@@ -1181,8 +1182,10 @@ async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) ->
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::get("Europe/Berlin")?)
         .build();
-    let digest = Duration::from_secs(3);
-    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), digest).await?;
+    let emails = EmailSettings::builder()
+        .digest_every(Duration::from_secs(3))
+        .build();
+    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), &emails).await?;
     AccountInbound::new(auth.clone())
         .change_account_email(account, "alice-d@example.com", Utc::now())
         .await?;

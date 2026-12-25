@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_messages::{AccountLanguage, Catalog, Catalogs, File, Locale, message};
@@ -13,7 +13,7 @@ use lorebay_notifications::{
     NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
     TypeRegistry, confirm_link_type, list_deliveries,
 };
-use serde_json::Map;
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 use super::delivery::queue_mail;
@@ -102,7 +102,12 @@ async fn mail_uses_language_changed_after_it_was_queued() -> Result<()> {
 async fn addressed_mail_without_language_uses_server_default() -> Result<()> {
     with_database(async |db| {
         let record = Uuid::now_v7();
-        let mut event = moment(CONFIRM_LINK_TYPE_KEY, "AskToJoin", Map::new())?;
+        let expires_at = AT.parse::<DateTime<Utc>>()? + TimeDelta::hours(24);
+        let mut event = moment(
+            CONFIRM_LINK_TYPE_KEY,
+            "AskToJoin",
+            Map::from_iter([("expires_at".into(), json!(expires_at))]),
+        )?;
         event.tenant_id = Some(TENANT);
         event.recipients = vec![record];
         event.refs.record = Some(
