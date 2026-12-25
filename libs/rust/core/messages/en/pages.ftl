@@ -13,7 +13,6 @@ core-access-role-not-allowed-comment-viewer = Viewers in { $space } can read com
 core-comment-text-removed = An Owner removed the text of comment { $number } on { $label }, so it can't be edited.
 core-not-found-generic-comment = Not found.
 core-not-found-generic-feed = The record could not be found.
-core-not-found-generic-pin = Record not found.
 core-server-feature-unsupported-comments = This server does not offer comments.
 core-server-feature-unsupported-home = Home is unavailable.
 core-server-feature-unsupported-pins = Pins are unavailable.
