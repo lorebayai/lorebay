@@ -386,6 +386,8 @@ export function createProxy(
       path.startsWith("/web/") ||
       documentPath === "/web" ||
       path.startsWith("/_next/");
+    const signsOut =
+      request.method === "POST" && documentPath === "/web/sign-out";
     const malformed = isMalformed(path);
     const isPageRequest =
       !isData &&
@@ -502,7 +504,8 @@ export function createProxy(
       }
       for (const change of changes.cookies) {
         // Leave ended session cookies on data reads so the follow-up reload still reports why.
-        if (ended && isData) continue;
+        // Sign-out's handler can't see them, so they expire here.
+        if (ended && isData && !signsOut) continue;
         response.cookies.set(change);
       }
     }
