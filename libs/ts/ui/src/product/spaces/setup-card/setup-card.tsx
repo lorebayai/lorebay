@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Flag } from "lucide-react";
 import {
   useCallback,
@@ -57,6 +58,7 @@ export function SetupCard({
   plain = false,
   ...steps
 }: SetupCardProps) {
+  const t = useTranslations();
   const [activity, setActivity] = useState<SetupActivity>();
   const [copyPrompt, setCopyPrompt] = useState(() => ({ value: joinPrompt }));
   const [message, setMessage] = useState("");
@@ -81,7 +83,7 @@ export function SetupCard({
   if (announcedStep !== step) {
     setAnnouncedStep(step);
     if (announcedStep === "connect" && step === "join") {
-      setAnnouncement("Connected. Step 2 of 2: paste the join prompt.");
+      setAnnouncement(t("ui.spaces.setup.connectedAnnounce"));
     }
   }
 
@@ -130,7 +132,7 @@ export function SetupCard({
     try {
       await onConnect();
     } catch {
-      setMessage("Couldn’t connect your tool. Try again.");
+      setMessage(t("ui.spaces.setup.connectFailed"));
     } finally {
       busy.current = undefined;
       setActivity(undefined);
@@ -146,31 +148,35 @@ export function SetupCard({
       setManualPrompt(joinPrompt);
     } else {
       setActivity("copied");
-      setAnnouncement(`Join prompt copied. Paste it in ${steps.data.tool}.`);
+      setAnnouncement(
+        t("ui.spaces.setup.copiedAnnounce", {
+          tool: `\u2068${steps.data.tool}\u2069`,
+        }),
+      );
     }
     void Promise.resolve()
       .then(onJoinPromptCopied)
       .catch(() => {
         if (currentPrompt.current === copyPrompt) {
           setMessage((current) =>
-            [current, "Couldn’t advance setup. Try again."]
-              .filter(Boolean)
-              .join(" "),
+            current
+              ? t("ui.spaces.setup.connectAndAdvanceFailed")
+              : t("ui.spaces.setup.advanceFailed"),
           );
         }
       });
   }
 
-  const count = step === "join" ? "1" : "0";
+  const count = step === "join" ? 1 : 0;
   const heading =
     plain || step === "optional"
-      ? "Get started"
-      : `Get started · ${count} of 2`;
+      ? t("ui.spaces.setup.title")
+      : t("ui.spaces.setup.titleProgress", { done: count });
   const Heading = `h${String(headingLevel)}` as `h${typeof headingLevel}`;
 
   return (
     <>
-      <Tray aria-label="Get started" className={styles.tray}>
+      <Tray aria-label={t("ui.spaces.setup.title")} className={styles.tray}>
         <TrayHeader
           icon={Flag}
           heading={<Heading className={styles.heading}>{heading}</Heading>}
@@ -183,7 +189,7 @@ export function SetupCard({
                 loading={hiding}
                 onClick={onHide}
               >
-                Hide
+                {t("ui.spaces.setup.hide")}
               </Button>
             )
           }
@@ -213,11 +219,13 @@ export function SetupCard({
                   text={joinPrompt}
                   variant="primary"
                   size={size ? "sm" : undefined}
-                  label="Copy the join prompt"
+                  label={t("ui.spaces.setup.copyPrompt")}
                   copiedLabel={
-                    activity === "copied" ? "Copied" : "Copy the join prompt"
+                    activity === "copied"
+                      ? t("ui.spaces.setup.copied")
+                      : t("ui.spaces.setup.copyPrompt")
                   }
-                  failedLabel="Copy the join prompt"
+                  failedLabel={t("ui.spaces.setup.copyPrompt")}
                   disabled={activity === "copying" || activity === "copied"}
                   aria-busy={activity === "copying" || undefined}
                   focusableWhenDisabled

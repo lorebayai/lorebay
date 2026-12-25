@@ -1758,7 +1758,7 @@ fn comment_mentions_render_record_words_and_live_quotes() -> Result<()> {
         context.comment = Some(Box::new(lorebay_notifications::CommentNoticeFacts {
             quote: Some("Leave the @lark wording as written.".into()),
             erased: false,
-            removal_tombstone: None,
+            removal: None,
             link: None,
             records: vec![],
         }));

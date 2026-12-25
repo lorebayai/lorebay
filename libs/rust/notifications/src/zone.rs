@@ -19,8 +19,8 @@ pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> Value {
     time(at, zone, TimeStyle::LongDateClock)
 }
 
-pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
-    english(at, zone, TimeStyle::ShortDate)
+pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Value {
+    time(at, zone, TimeStyle::ShortDate)
 }
 
 /// When a request began waiting: the time on the day the reminder fell due, else the weekday.

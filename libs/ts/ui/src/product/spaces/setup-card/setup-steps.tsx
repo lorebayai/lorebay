@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -70,6 +71,7 @@ function Step({
   description?: ReactNode;
   action?: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <li
       value={number}
@@ -82,7 +84,9 @@ function Step({
       <span className={styles.label}>
         <span>
           {children}
-          {done && <VisuallyHidden>, done</VisuallyHidden>}
+          {done && (
+            <VisuallyHidden>{t("ui.spaces.setup.stepDone")}</VisuallyHidden>
+          )}
         </span>
         {description && <small>{description}</small>}
       </span>
@@ -103,12 +107,13 @@ function OptionalSteps({
   note?: string;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <ul role="list" className={styles.lines}>
       <li>
         <Collapsible defaultOpen={defaultOpen}>
           <CollapsibleTrigger className={cx(styles.go, note && styles.quiet)}>
-            <span>Bring your own agent</span>
+            <span>{t("ui.spaces.setup.bringYourOwn")}</span>
             {note && <span className={styles.quietNote}>{note}</span>}
             <Icon icon={ChevronRight} className={styles.chevron} />
           </CollapsibleTrigger>
@@ -117,7 +122,7 @@ function OptionalSteps({
       </li>
       {goalHref && (
         <li>
-          <NextLink href={goalHref}>Set a goal</NextLink>
+          <NextLink href={goalHref}>{t("ui.spaces.setup.setGoal")}</NextLink>
         </li>
       )}
     </ul>
@@ -125,16 +130,19 @@ function OptionalSteps({
 }
 
 function OwnAgentLines({ connectHref }: { connectHref: string }) {
+  const t = useTranslations();
   return (
     <ol role="list" className={styles.substeps}>
       <Step number={1}>
         {connectHref ? (
-          <NextLink href={connectHref}>Connect your tool</NextLink>
+          <NextLink href={connectHref}>
+            {t("ui.spaces.setup.connectTool")}
+          </NextLink>
         ) : (
-          "Connect your tool"
+          t("ui.spaces.setup.connectTool")
         )}
       </Step>
-      <Step number={2}>Paste the join prompt</Step>
+      <Step number={2}>{t("ui.spaces.setup.pastePrompt")}</Step>
     </ol>
   );
 }
@@ -152,6 +160,7 @@ export function SetupStepsContent({
   /** The setup card's own form: no progress bar, and a line at every size. */
   card?: boolean;
 }) {
+  const t = useTranslations();
   const {
     step,
     activity,
@@ -192,20 +201,29 @@ export function SetupStepsContent({
     <>
       <Spinner aria-hidden="true" className={styles.spinner} />
       <span>
-        Waiting for your agent to join <bdi>{data.space}</bdi>…
+        {t.rich("ui.spaces.setup.waitingForAgent", {
+          space: data.space,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </span>
     </>
   ) : (
     <span>
-      Paste it in <bdi>{data.tool}</bdi>. Your agent joins{" "}
-      <bdi>{data.space}</bdi>.
+      {t.rich("ui.spaces.setup.pasteWhere", {
+        tool: data.tool,
+        space: data.space,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </span>
   );
-  const connectDescription = "Claude, Claude Code or Codex";
+  const connectDescription = t("ui.spaces.setup.supportedTools");
   const connectedDescription = card
-    ? "Connected"
+    ? t("ui.spaces.setup.connected")
     : size && size !== "S"
-      ? `${data.tool} is connected`
+      ? t.rich("ui.spaces.setup.toolConnected", {
+          tool: data.tool,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        })
       : undefined;
   const firstDescription = plain
     ? connectDescription
@@ -231,7 +249,12 @@ export function SetupStepsContent({
           action={
             plain ? undefined : joining ? (
               !size && (
-                <span className={styles.note}>{data.tool} is connected</span>
+                <span className={styles.note}>
+                  {t.rich("ui.spaces.setup.toolConnected", {
+                    tool: data.tool,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
+                </span>
               )
             ) : (
               <Button
@@ -245,16 +268,16 @@ export function SetupStepsContent({
                 {activity === "connecting" ? (
                   <span className={styles.pending}>
                     <Spinner aria-hidden="true" className={styles.spinner} />
-                    Connecting…
+                    {t("ui.spaces.setup.connecting")}
                   </span>
                 ) : (
-                  "Connect your tool"
+                  t("ui.spaces.setup.connectTool")
                 )}
               </Button>
             )
           }
         >
-          Connect your tool
+          {t("ui.spaces.setup.connectTool")}
         </Step>
       )}
       {(both || joining) && (
@@ -272,17 +295,17 @@ export function SetupStepsContent({
                 size={size ? "sm" : undefined}
                 leadingIcon={Copy}
                 successful={copied}
-                successLabel="Copied"
+                successLabel={t("ui.spaces.setup.copied")}
                 loading={activity === "copying"}
                 disabled={!onCopy}
                 onClick={onCopy}
               >
-                Copy the join prompt
+                {t("ui.spaces.setup.copyPrompt")}
               </Button>
             ))
           }
         >
-          Paste the join prompt
+          {t("ui.spaces.setup.pastePrompt")}
         </Step>
       )}
       {!quiet && (plain || (size !== "S" && (!card || goalHref))) && (
@@ -290,11 +313,12 @@ export function SetupStepsContent({
           number={3}
           description={
             plain || size === "L"
-              ? "Done once any goal exists in your spaces."
+              ? t("ui.spaces.setup.goalDescription")
               : undefined
           }
         >
-          Set a goal <span className={styles.note}>· optional</span>
+          {t("ui.spaces.setup.setGoal")}{" "}
+          <span className={styles.note}>{t("ui.spaces.setup.optional")}</span>
         </Step>
       )}
     </ol>
@@ -307,7 +331,10 @@ export function SetupStepsContent({
         </p>
       )}
       {manualPrompt && (
-        <ManualCopy value={manualPrompt} label="Join prompt to copy by hand" />
+        <ManualCopy
+          value={manualPrompt}
+          label={t("ui.spaces.setup.manualPromptLabel")}
+        />
       )}
     </>
   );
@@ -321,7 +348,9 @@ export function SetupStepsContent({
         <div
           className={styles.progress}
           role="img"
-          aria-label={`${joining ? "1" : "0"} of 2 required steps done`}
+          aria-label={t("ui.spaces.setup.progressLabel", {
+            done: joining ? 1 : 0,
+          })}
         >
           <span data-done={joining ? "" : undefined} />
           <span />
@@ -333,8 +362,8 @@ export function SetupStepsContent({
           defaultOpen={defaultBringYourOwnOpen}
           note={
             joining
-              ? "Paste the join prompt"
-              : "Connect your tool · Paste the join prompt"
+              ? t("ui.spaces.setup.pastePrompt")
+              : t("ui.spaces.setup.quietNoteBoth")
           }
         >
           <div className={styles.quietPanel}>
@@ -347,7 +376,7 @@ export function SetupStepsContent({
       )}
       {!plain && !quiet && !joining && (!size || card) && goalHref && (
         <p className={styles.alternative}>
-          <NextLink href={goalHref}>Or set a goal first</NextLink>
+          <NextLink href={goalHref}>{t("ui.spaces.setup.goalFirst")}</NextLink>
         </p>
       )}
       {setupCardLine}

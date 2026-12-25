@@ -354,10 +354,14 @@ export const RoutedReadOnlyOwner: Story = {
       page.getAllByText("Miles Carter", { exact: true }),
     ).toHaveLength(2);
     await expect(
-      page.queryByRole("combobox", { name: "Role for Miles Carter" }),
+      page.queryByRole("combobox", {
+        name: "Role for \u2068Miles Carter\u2069",
+      }),
     ).not.toBeInTheDocument();
     await expect(
-      page.queryByRole("button", { name: "Actions for Miles Carter" }),
+      page.queryByRole("button", {
+        name: "Actions for \u2068Miles Carter\u2069",
+      }),
     ).not.toBeInTheDocument();
     await expect(
       page.queryByText(

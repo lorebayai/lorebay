@@ -64,12 +64,12 @@ export const PickWhoTakesWorkOnAPhone: Story = {
     await userEvent.click(await page.findByText("2 goals passing on"));
     await userEvent.click(
       await page.findByRole("combobox", {
-        name: "Pass to · Crew launch webinar",
+        name: "Pass to · \u2068Crew launch webinar\u2069",
       }),
     );
     await waitFor(async () => {
       await expect(
-        await page.findByText("Pass Crew launch webinar to"),
+        await page.findByText("Pass \u2068Crew launch webinar\u2069 to"),
       ).toBeVisible();
     });
   },

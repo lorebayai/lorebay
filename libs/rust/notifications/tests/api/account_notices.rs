@@ -16,7 +16,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::helpers::{
-    AT, WEB_BASE, append, moment, released, render_context, until, with_database, worded,
+    AT, WEB_BASE, append, in_english, moment, released, render_context, until, with_database,
+    worded,
 };
 use super::pipeline::{Directory, consumer, run};
 
@@ -553,26 +554,6 @@ fn account_event(kind: &str, operation: &str, metadata: Value) -> Result<Event> 
     let mut event = moment(kind, operation, serde_json::from_value(metadata)?)?;
     event.account_id = Some(Uuid::now_v7());
     Ok(event)
-}
-
-/// The text with its messages worded in English, so a test compares them as text.
-fn in_english(text: RenderedText) -> RenderedText {
-    RenderedText {
-        subject: text.subject.english().into(),
-        preheader: text.preheader.map(|words| words.english().into()),
-        lines: text
-            .lines
-            .iter()
-            .map(|line| line.english().into())
-            .collect(),
-        action: text.action.map(|action| Action {
-            sentence: action.sentence.map(|words| words.english().into()),
-            link: action.link.map(|link| Link {
-                label: link.label.english().into(),
-                url: link.url,
-            }),
-        }),
-    }
 }
 
 fn expected_action(sentence: &str, link: Option<(&str, &str)>) -> Result<Action> {

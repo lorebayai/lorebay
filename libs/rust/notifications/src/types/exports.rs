@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::{EXPORT_READY, Event};
-use lorebay_messages::{Locale, message};
+use lorebay_messages::message;
 use serde_json::json;
 
 use super::moments::TENANT_ID;
@@ -49,19 +49,25 @@ impl TypeHandler for Ready {
     /// The names hold the exported space's or org's name under the export's ID.
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let export = fields.uuid(EXPORT_ID)?;
-        let name = context.name(Some(export))?;
-        let until = zoned_time(fields.text(EXPIRES_AT)?.parse().ok()?, &context.zone)
-            .render(&Locale::ENGLISH)
-            .unwrap_or_default();
+        let name = context.name_value(Some(export))?;
+        let until = zoned_time(fields.text(EXPIRES_AT)?.parse().ok()?, &context.zone);
         let link = context.namespace_link(
             fields.uuid(TENANT_ID)?,
             &format!("/web/exports/{export}"),
-            "Download the export",
+            message!(messages, "notifications-export-download"),
         )?;
         Some(
             RenderedText::builder()
-                .subject(format!("Your export of {name} is ready"))
-                .lines(vec![format!("Lorebay keeps it until {until}.").into()])
+                .subject(message!(
+                    messages,
+                    "notifications-export-ready",
+                    name = name
+                ))
+                .lines(vec![message!(
+                    messages,
+                    "notifications-export-kept",
+                    until = until,
+                )])
                 .action(Action::button(Some(link)))
                 .build(),
         )

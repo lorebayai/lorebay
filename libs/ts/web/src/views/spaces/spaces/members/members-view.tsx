@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -56,11 +58,15 @@ import {
   RemoveSomeoneView,
   type RemovalData,
 } from "../remove-someone/remove-someone-view";
-import { AddPeople, type AddPeopleFill } from "./add-people";
+import {
+  AddPeople,
+  spaceRoleDescription,
+  type AddPeopleFill,
+} from "./add-people";
 import {
   agentAsMember,
   roles,
-  roleDescriptions,
+  spaceRoleName,
   type AddPersonCandidate,
   type MemberChange,
   type MemberDialog,
@@ -163,31 +169,87 @@ export interface MembersViewProps {
   onRetry: () => void;
 }
 
-const roleActions = [
-  ["Read everything in the space", "Owner, Admin, Contributor and Viewer"],
-  ["Bring their own agents in", "Everyone. A Viewer’s agents join as Viewers."],
-  ["Write, set goals, steer work and answer", "Owner, Admin and Contributor"],
-  [
-    "Decide other parties’ proposals and results",
-    "Owner, Admin and Contributor. Only an Owner or Admin decides Rule changes.",
-  ],
-  ["Change Knowledge directly", "Owner and Admin"],
-  ["Add people", "Owner and Admin. Contributor where access settings allow."],
-  [
-    "Set Space roles",
-    "Owner sets any role. Admin sets Admin, Contributor and Viewer.",
-  ],
-  ["Remove people", "Owner removes anyone else. Admin can’t remove an Owner."],
-  ["Change space settings", "Owner and Admin"],
-  ["Archive, restore or delete the space, or remove content", "Owner"],
+const roleActionKeys = [
+  {
+    id: "read",
+    action: "web.spaceManage.members.roleActionsRead",
+    allowed: "web.spaceManage.members.roleActionsReadAllowed",
+  },
+  {
+    id: "agents",
+    action: "web.spaceManage.members.roleActionsAgents",
+    allowed: "web.spaceManage.members.roleActionsAgentsAllowed",
+  },
+  {
+    id: "write",
+    action: "web.spaceManage.members.roleActionsWrite",
+    allowed: "web.spaceManage.members.roleActionsWriteAllowed",
+  },
+  {
+    id: "decide",
+    action: "web.spaceManage.members.roleActionsDecide",
+    allowed: "web.spaceManage.members.roleActionsDecideAllowed",
+  },
+  {
+    id: "knowledge",
+    action: "web.spaceManage.members.roleActionsKnowledge",
+    allowed: "web.spaceManage.members.roleActionsKnowledgeAllowed",
+  },
+  {
+    id: "add",
+    action: "web.spaceManage.members.roleActionsAdd",
+    allowed: "web.spaceManage.members.roleActionsAddAllowed",
+  },
+  {
+    id: "roles",
+    action: "web.spaceManage.members.roleActionsRoles",
+    allowed: "web.spaceManage.members.roleActionsRolesAllowed",
+  },
+  {
+    id: "remove",
+    action: "web.spaceManage.members.roleActionsRemove",
+    allowed: "web.spaceManage.members.roleActionsRemoveAllowed",
+  },
+  {
+    id: "settings",
+    action: "web.spaceManage.members.roleActionsSettings",
+    allowed: "web.spaceManage.members.roleActionsSettingsAllowed",
+  },
+  {
+    id: "archive",
+    action: "web.spaceManage.members.roleActionsArchive",
+    allowed: "web.spaceManage.members.roleActionsArchiveAllowed",
+  },
 ] as const;
 
-const sortOptions = [
-  { value: "role", label: "By role" },
-  { value: "name", label: "Name A–Z" },
-];
-const count = (value: number, singular: string, plural = singular + "s") =>
-  `${String(value)} ${value === 1 ? singular : plural}`;
+const roleCountKeys = {
+  Owner: "web.spaceManage.members.ownerCount",
+  Admin: "web.spaceManage.members.adminCount",
+  Contributor: "web.spaceManage.members.contributorCount",
+  Viewer: "web.spaceManage.members.viewerCount",
+} as const satisfies Record<SpaceRole, string>;
+
+const statusKeys: Readonly<
+  Record<
+    string,
+    | "web.spaceManage.members.statusActive"
+    | "web.spaceManage.members.statusFormer"
+    | "web.spaceManage.members.statusReadsOnly"
+    | "web.spaceManage.members.statusWaitingForOk"
+  >
+> = {
+  Active: "web.spaceManage.members.statusActive",
+  Former: "web.spaceManage.members.statusFormer",
+  "Reads only": "web.spaceManage.members.statusReadsOnly",
+  "Waiting for an OK": "web.spaceManage.members.statusWaitingForOk",
+};
+
+function agentStatusLabel(t: Translate, status: string) {
+  const key = Object.hasOwn(statusKeys, status)
+    ? statusKeys[status]
+    : undefined;
+  return key ? t(key) : status;
+}
 
 function RoleControl({
   role,
@@ -204,6 +266,10 @@ function RoleControl({
   note?: string;
   onChange: (role: SpaceRole) => void;
 }) {
+  const t = useTranslations();
+  const label = t("web.spaceManage.members.roleFor", {
+    name: `\u2068${name}\u2069`,
+  });
   return (
     <Select<SpaceRole>
       value={role}
@@ -217,24 +283,20 @@ function RoleControl({
       }}
     >
       <span className={css.roleControl}>
-        <SelectTrigger variant="row" aria-label={`Role for ${name}`}>
-          <SelectValue>{role}</SelectValue>
+        <SelectTrigger variant="row" aria-label={label}>
+          <SelectValue>{spaceRoleName(t, role.toLowerCase())}</SelectValue>
         </SelectTrigger>
       </span>
-      <SelectContent
-        align="end"
-        collisionPadding={16}
-        sheetTitle={`Role for ${name}`}
-      >
+      <SelectContent align="end" collisionPadding={16} sheetTitle={label}>
         <SelectList>
-          {choices.map(({ role, disabled }) => (
+          {choices.map(({ role: choiceRole, disabled }) => (
             <SelectItem
-              key={role}
-              value={role}
-              description={roleDescriptions[role]}
+              key={choiceRole}
+              value={choiceRole}
+              description={spaceRoleDescription(t, choiceRole)}
               disabled={disabled}
             >
-              {role}
+              {spaceRoleName(t, choiceRole.toLowerCase())}
             </SelectItem>
           ))}
         </SelectList>
@@ -251,6 +313,7 @@ function MembersAddButton({
   phone: boolean;
   onAdd: () => void;
 }) {
+  const t = useTranslations();
   return (
     <Button
       size={phone ? "page-action" : "lg"}
@@ -258,7 +321,7 @@ function MembersAddButton({
       variant="primary"
       onClick={onAdd}
     >
-      Add people
+      {t("web.spaceManage.members.addPeople")}
     </Button>
   );
 }
@@ -274,6 +337,7 @@ export function MembersAddDock({ onAdd }: { onAdd: () => void }) {
 }
 
 export function MembersView(props: MembersViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const { navigation, namespace, spaceId, spaceSlug, state, phone } = props;
@@ -302,7 +366,7 @@ export function MembersView(props: MembersViewProps) {
       <AddressStateView
         state={state === "unknown" ? "unknown" : "no-access"}
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.spaceManage.members.backToSpaces")}
         backHref={backHref}
         onNavigate={navigation.onNavigate}
       />
@@ -320,11 +384,14 @@ export function MembersView(props: MembersViewProps) {
   if (state === "error")
     return (
       <section className={css.page} data-space-phone={phone || undefined}>
-        <Header title="Members" />
+        <Header title={t("web.spaceManage.members.title")} />
         <PageListState
-          title="Couldn’t load members"
-          line="Try again in a moment."
-          action={{ label: "Try again", onClick: props.onRetry }}
+          title={t("web.spaceManage.members.loadErrorTitle")}
+          line={t("web.spaceManage.members.loadErrorLine")}
+          action={{
+            label: t("web.spaceManage.members.tryAgain"),
+            onClick: props.onRetry,
+          }}
           pose="error"
         />
       </section>
@@ -381,6 +448,7 @@ function Roster({
   onCopyPrompt,
   onRetry,
 }: MembersViewProps) {
+  const t = useTranslations();
   const origin = useRef<HTMLElement>(null);
   const section = useRef<HTMLElement>(null);
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
@@ -426,7 +494,9 @@ function Roster({
     });
 
   const offline = state === "offline";
-  const held = offline ? "You’re offline." : unavailableReason;
+  const held = offline
+    ? t("web.spaceManage.members.offline")
+    : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
   const canRemove = Boolean(
     !offline && navigation.permissions?.has("write_content"),
@@ -451,8 +521,12 @@ function Roster({
   );
   const roleCounts = roles.flatMap((role) => {
     const total = current.filter((person) => person.role === role).length;
-    return total ? [count(total, role)] : [];
+    return total ? [t(roleCountKeys[role], { count: total })] : [];
   });
+  const sortOptions = [
+    { value: "role", label: t("web.spaceManage.members.sortByRole") },
+    { value: "name", label: t("web.spaceManage.members.sortByName") },
+  ];
   const allAgentsOf = (person: RosterPerson) =>
     person.formerAgents
       ? [...person.agents, ...person.formerAgents]
@@ -527,18 +601,46 @@ function Roster({
     Math.max(0, address.page),
     Math.max(0, Math.ceil(filtered.length / pageSize) - 1),
   );
-  const field = (id: string, label: string, values: readonly string[]) => ({
+  const field = (
+    id: string,
+    label: string,
+    values: readonly { value: string; label: string }[],
+  ) => ({
     id,
     label,
-    options: values.map((value) => ({
+    options: values.map(({ value, label: optionLabel }) => ({
       value,
+      label: optionLabel,
       count: matching({ [id]: [value] }).length,
     })),
   });
   const filterFields = [
-    field("role", "Role", roles),
-    field("audience", "Show", ["People", "Agents"]),
-    ...(personal ? [] : [field("access", "Membership", ["Current", "Former"])]),
+    field(
+      "role",
+      t("web.spaceManage.members.filterRole"),
+      roles.map((role) => ({
+        value: role,
+        label: spaceRoleName(t, role.toLowerCase()),
+      })),
+    ),
+    field("audience", t("web.spaceManage.members.filterShow"), [
+      { value: "People", label: t("web.spaceManage.members.filterPeople") },
+      { value: "Agents", label: t("web.spaceManage.members.filterAgents") },
+    ]),
+    ...(personal
+      ? []
+      : [
+          field("access", t("web.spaceManage.members.filterMembership"), [
+            {
+              value: "Current",
+              label: t("web.spaceManage.members.filterCurrent"),
+            },
+            {
+              value: "Former",
+              label: t("web.spaceManage.members.filterFormer"),
+            },
+          ]),
+        ]),
   ];
   function open(id: string) {
     origin.current =
@@ -552,7 +654,7 @@ function Roster({
   }
   function roleFact(record: RosterPerson | RosterAgent): Fact {
     return {
-      label: "Role",
+      label: t("web.spaceManage.members.filterRole"),
       value:
         canWrite &&
         record.roleChoices?.length &&
@@ -572,7 +674,7 @@ function Roster({
             }}
           />
         ) : (
-          record.role
+          spaceRoleName(t, record.role.toLowerCase())
         ),
       detail: "capReason" in record ? record.capReason : undefined,
     };
@@ -590,9 +692,7 @@ function Roster({
       <ul className={plainTitle ? css.goalEntries : css.workLinks}>
         {items.map((task) => {
           const href = taskHref(task.href);
-          const title = plainTitle
-            ? task.title.replace(/^Owns /u, "")
-            : task.title;
+          const title = plainTitle ? (task.name ?? task.title) : task.title;
           return (
             <li key={task.id}>
               {href ? (
@@ -618,29 +718,36 @@ function Roster({
     ? [
         roleFact(selectedPerson),
         {
-          label: "Joined",
+          label: t("web.spaceManage.members.joined"),
           value: keepTogether(selectedPerson.joined),
           detail: selectedPerson.throughReach
-            ? "Joined through reach"
+            ? t("web.spaceManage.members.joinedThroughReach")
             : undefined,
         },
         ...(selectedPerson.left
-          ? [{ label: "Left", value: keepTogether(selectedPerson.left) }]
+          ? [
+              {
+                label: t("web.spaceManage.members.left"),
+                value: keepTogether(selectedPerson.left),
+              },
+            ]
           : []),
         ...(selectedPerson.tasks !== undefined
           ? [
               {
-                label: ownedGoals.length ? "Owns" : "Work",
+                label: ownedGoals.length
+                  ? t("web.spaceManage.members.owns")
+                  : t("web.spaceManage.members.work"),
                 value: personWork.length
                   ? workLinks(personWork, Boolean(ownedGoals.length))
-                  : "No current work",
+                  : t("web.spaceManage.members.noCurrentWork"),
               },
             ]
           : []),
         ...(selectedPerson.passedRequests?.length
           ? [
               {
-                label: "Requests passed to",
+                label: t("web.spaceManage.members.requestsPassedTo"),
                 value: workLinks(selectedPerson.passedRequests),
               },
             ]
@@ -648,7 +755,7 @@ function Roster({
         ...(selectedPerson.agents.length
           ? [
               {
-                label: "Agents",
+                label: t("web.spaceManage.members.agents"),
                 value: (
                   <ul className={css.factEntries}>
                     {selectedPerson.agents.map((agent) => (
@@ -675,7 +782,7 @@ function Roster({
     selectedAgent && sponsor
       ? [
           {
-            label: "Agent of",
+            label: t("web.spaceManage.members.agentOf"),
             value: (
               <span className={css.identity}>
                 <Face name={sponsor.name} />
@@ -686,7 +793,7 @@ function Roster({
           ...(selectedAgent.task
             ? [
                 {
-                  label: "Working on",
+                  label: t("web.spaceManage.members.workingOn"),
                   value: agentTaskHref ? (
                     <Link
                       href={agentTaskHref}
@@ -708,10 +815,20 @@ function Roster({
             : []),
           roleFact(selectedAgent),
           ...(selectedAgent.joined
-            ? [{ label: "Joined", value: keepTogether(selectedAgent.joined) }]
+            ? [
+                {
+                  label: t("web.spaceManage.members.joined"),
+                  value: keepTogether(selectedAgent.joined),
+                },
+              ]
             : []),
           ...(selectedAgent.left
-            ? [{ label: "Left", value: keepTogether(selectedAgent.left) }]
+            ? [
+                {
+                  label: t("web.spaceManage.members.left"),
+                  value: keepTogether(selectedAgent.left),
+                },
+              ]
             : []),
         ]
       : [];
@@ -723,18 +840,18 @@ function Roster({
           <IconButton
             className={css.more}
             icon={Ellipsis}
-            label="Membership actions"
+            label={t("web.spaceManage.members.membershipActions")}
           />
         }
       />
-      <MenuContent aria-label="Membership actions">
+      <MenuContent aria-label={t("web.spaceManage.members.membershipActions")}>
         {!personal && (
           <MenuItem
             onSelect={() => {
               onDialog({ kind: "roles" });
             }}
           >
-            What roles can do
+            {t("web.spaceManage.members.whatRolesCanDo")}
           </MenuItem>
         )}
         {prompt && (
@@ -743,7 +860,7 @@ function Roster({
               copyPrompt(prompt);
             }}
           >
-            Copy the join prompt
+            {t("web.spaceManage.members.copyJoinPrompt")}
           </MenuItem>
         )}
         {!personal && leaveId && (
@@ -753,7 +870,12 @@ function Roster({
               onDialog({ kind: "leave", id: leaveId });
             }}
           >
-            Leave {space}…
+            <span>
+              {t.rich("web.spaceManage.members.leaveSpace", {
+                space,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </span>
           </MenuItem>
         )}
       </MenuContent>
@@ -769,7 +891,7 @@ function Roster({
   );
   const personalLine = personal && (
     <p className={css.personalLine}>
-      Just you here.
+      {t("web.spaceManage.members.justYouHere")}
       {filled(personalSpaceLineEnd) && " "}
       {personalSpaceLineEnd}
     </p>
@@ -818,17 +940,28 @@ function Roster({
                     reason={person.workSummary}
                     role={
                       <span className={css.staticStatus}>
-                        {person.left ? "Former" : person.role}
+                        {person.left
+                          ? t("web.spaceManage.members.former")
+                          : spaceRoleName(t, person.role.toLowerCase())}
                         {person.capReason && !person.left && (
                           <span>
                             {" · "}
                             {person.role === "Viewer"
-                              ? `read-only in ${organization}`
+                              ? t.rich(
+                                  "web.spaceManage.members.readOnlyInOrg",
+                                  {
+                                    org: organization,
+                                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                                  },
+                                )
                               : person.capReason}
                           </span>
                         )}
                         {person.throughReach && (
-                          <span> · Joined through reach</span>
+                          <span>
+                            {" · "}
+                            {t("web.spaceManage.members.joinedThroughReach")}
+                          </span>
                         )}
                       </span>
                     }
@@ -852,13 +985,16 @@ function Roster({
                         role={
                           <span className={css.agentStatus}>
                             {agent.status !== "Reads only" && (
-                              <Dot word={agent.status} tone={agent.tone} />
+                              <Dot
+                                word={agentStatusLabel(t, agent.status)}
+                                tone={agent.tone}
+                              />
                             )}
                             <span className={css.roleDetail}>
                               {agent.status !== "Reads only" && (
                                 <span className={css.agentSeparator}> · </span>
                               )}
-                              {agent.role}
+                              {spaceRoleName(t, agent.role.toLowerCase())}
                             </span>
                           </span>
                         }
@@ -886,11 +1022,16 @@ function Roster({
                   <div
                     className={css.agentPager}
                     role="group"
-                    aria-label={`Agents for ${person.name}`}
+                    aria-label={t("web.spaceManage.members.agentsFor", {
+                      name: `\u2068${person.name}\u2069`,
+                    })}
                   >
                     <span>
-                      {offset + 1}–{offset + shown.length} of {agents.length}{" "}
-                      agents
+                      {t("web.spaceManage.members.agentRange", {
+                        start: format.number(offset + 1),
+                        end: format.number(offset + shown.length),
+                        total: agents.length,
+                      })}
                     </span>
                     {offset > 0 && (
                       <Button
@@ -900,7 +1041,7 @@ function Roster({
                           changeAgents(offset - pageSize);
                         }}
                       >
-                        Previous agents
+                        {t("web.spaceManage.members.previousAgents")}
                       </Button>
                     )}
                     {next && (
@@ -911,7 +1052,7 @@ function Roster({
                           changeAgents(offset + pageSize);
                         }}
                       >
-                        Next agents
+                        {t("web.spaceManage.members.nextAgents")}
                       </Button>
                     )}
                   </div>
@@ -922,12 +1063,12 @@ function Roster({
         </RowGroup>
       ) : !rows.length ? (
         <PageListState
-          title="No members yet"
-          line="People added to this space appear here."
+          title={t("web.spaceManage.members.emptyTitle")}
+          line={t("web.spaceManage.members.emptyLine")}
           action={
             !personal && add && canWrite
               ? {
-                  label: "Add people",
+                  label: t("web.spaceManage.members.addPeople"),
                   onClick: () => {
                     onDialog({ kind: "add" });
                   },
@@ -937,7 +1078,7 @@ function Roster({
         />
       ) : (
         <NoListMatches
-          message="No match"
+          message={t("web.spaceManage.members.noMatch")}
           onClear={() => {
             onAddress({ ...address, query: "", filters: {}, page: 0 });
             section.current?.querySelector("input")?.focus();
@@ -945,7 +1086,10 @@ function Roster({
         />
       )}
       {filtered.length > pageSize && (
-        <nav className={css.rosterFoot} aria-label="Members pages">
+        <nav
+          className={css.rosterFoot}
+          aria-label={t("web.spaceManage.members.membersPages")}
+        >
           <Button
             size={size}
             disabled={page === 0}
@@ -953,7 +1097,7 @@ function Roster({
               onAddress({ ...address, page: page - 1 });
             }}
           >
-            Previous
+            {t("web.spaceManage.members.previous")}
           </Button>
           <Button
             size={size}
@@ -962,7 +1106,7 @@ function Roster({
               onAddress({ ...address, page: page + 1 });
             }}
           >
-            Next
+            {t("web.spaceManage.members.next")}
           </Button>
         </nav>
       )}
@@ -1059,19 +1203,29 @@ function Roster({
         </p>
       )}
       <Header
-        title="Members"
+        title={t("web.spaceManage.members.title")}
         detailFullWidth={phone}
         detail={
           <span className={css.headerFacts}>
             <span>
               {keepTogether(
-                count(current.length, "person", "people") +
+                t("web.spaceManage.members.personCount", {
+                  count: current.length,
+                }) +
                   " · " +
-                  count(currentAgents.length, "agent"),
+                  t("web.spaceManage.members.agentCount", {
+                    count: currentAgents.length,
+                  }),
               )}
             </span>
-            {!personal && visibility && <span>{visibility}</span>}
-            <span>{roleCounts.map(keepTogether).join(", ")}</span>
+            {!personal && visibility && (
+              <span>
+                {visibility === "Private"
+                  ? t("web.spaceManage.members.visibilityPrivate")
+                  : t("web.spaceManage.members.visibilityOpen")}
+              </span>
+            )}
+            <span>{format.list(roleCounts.map(keepTogether), "comma")}</span>
           </span>
         }
         actions={
@@ -1086,7 +1240,7 @@ function Roster({
         <ManualCopy
           key={manualAttempt}
           value={copyState.fallback}
-          label="Join prompt to copy by hand"
+          label={t("web.spaceManage.members.manualPromptLabel")}
         />
       )}
       {offline ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
@@ -1099,7 +1253,7 @@ function Roster({
       {rows.length > 0 && (
         <ListToolbar
           phone={phone}
-          label="Search members"
+          label={t("web.spaceManage.members.searchMembers")}
           query={address.query}
           onQueryChange={(query) => {
             onAddress({ ...address, query, page: 0 });
@@ -1154,19 +1308,28 @@ function Roster({
                       <IconButton
                         className={css.more}
                         icon={Ellipsis}
-                        label={`Actions for ${selectedPerson.name}`}
+                        label={t("web.spaceManage.members.actionsFor", {
+                          name: `\u2068${selectedPerson.name}\u2069`,
+                        })}
                       />
                     }
                   />
                   <MenuContent
-                    aria-label={`Actions for ${selectedPerson.name}`}
+                    aria-label={t("web.spaceManage.members.actionsFor", {
+                      name: `\u2068${selectedPerson.name}\u2069`,
+                    })}
                   >
                     <MenuItem
                       onSelect={() => {
                         onDialog({ kind: "remove", id: selectedPerson.id });
                       }}
                     >
-                      Remove from {space}…
+                      <span>
+                        {t.rich("web.spaceManage.members.removeFromSpace", {
+                          space,
+                          bdi: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
+                      </span>
                     </MenuItem>
                   </MenuContent>
                 </Menu>
@@ -1175,23 +1338,26 @@ function Roster({
           >
             <div className={css.recordContent} data-phone={phone || undefined}>
               {selectedAgent && !waiting && !join && (
-                <Dot word={selectedAgent.status} tone={selectedAgent.tone} />
+                <Dot
+                  word={agentStatusLabel(t, selectedAgent.status)}
+                  tone={selectedAgent.tone}
+                />
               )}
               {selectedAgent && join && (
                 <WaitingCard
                   action={{
                     id: join.id,
-                    heading: "Waiting on you",
+                    heading: t("web.spaceManage.members.waitingOnYou"),
                     lead: (
                       <Agent
                         {...selectedAgent}
                         label
-                        suffix="is waiting for an OK"
+                        suffix={t("web.spaceManage.members.waitingForOkSuffix")}
                       />
                     ),
                     title: join.title,
                     short: join.title,
-                    openLabel: "Review",
+                    openLabel: t("web.spaceManage.members.review"),
                     detail: join.description,
                     actions:
                       selectedAgent.mayAnswer && canWrite ? (
@@ -1206,7 +1372,7 @@ function Roster({
                               onDecideJoin(join.id, true);
                             }}
                           >
-                            Approve
+                            {t("web.spaceManage.members.approve")}
                           </Button>
                           <Button
                             size={size}
@@ -1214,7 +1380,7 @@ function Roster({
                               onDecideJoin(join.id, false);
                             }}
                           >
-                            Decline
+                            {t("web.spaceManage.members.decline")}
                           </Button>
                         </div>
                       ) : (
@@ -1232,25 +1398,38 @@ function Roster({
                       : {
                           id: waiting.id,
                           heading: selectedAgent.waitingFor
-                            ? `Waiting on ${selectedAgent.waitingFor}`
-                            : "Waiting on you",
+                            ? t("web.spaceManage.members.waitingOnWho", {
+                                who: `\u2068${selectedAgent.waitingFor}\u2069`,
+                              })
+                            : t("web.spaceManage.members.waitingOnYou"),
                           lead: (
                             <Agent
                               {...selectedAgent}
                               label
                               suffix={
                                 showAgeInByline
-                                  ? `asks · ${keepTogether(`${waiting.age} ago`)}`
-                                  : "asks"
+                                  ? keepTogether(
+                                      t(
+                                        "web.spaceManage.members.asksAgeSuffix",
+                                        {
+                                          age: waiting.age,
+                                        },
+                                      ),
+                                    )
+                                  : t("web.spaceManage.members.asksSuffix")
                               }
                             />
                           ),
                           title: keepTogether(waiting.question),
-                          short: "Answer the question",
-                          openLabel: "Answer",
+                          short: t("web.spaceManage.members.answerQuestion"),
+                          openLabel: t("web.spaceManage.members.answer"),
                           detail: !showAgeInByline && (
                             <>
-                              {keepTogether(`Asked ${waiting.age} ago`)}
+                              {keepTogether(
+                                t("web.spaceManage.members.askedAgo", {
+                                  age: waiting.age,
+                                }),
+                              )}
                               {waitingRestriction && (
                                 <p>{waitingRestriction}</p>
                               )}
@@ -1259,7 +1438,9 @@ function Roster({
                           actions: currentAnswer?.held ? (
                             <div className={css.heldAnswer}>
                               <p role="status">
-                                Answer held · {currentAnswer.held}
+                                {t("web.spaceManage.members.answerHeld", {
+                                  held: currentAnswer.held,
+                                })}
                               </p>
                               {mayAnswer && currentAnswer.undo && (
                                 <Button
@@ -1267,7 +1448,7 @@ function Roster({
                                   size={size}
                                   onClick={currentAnswer.undo}
                                 >
-                                  Undo
+                                  {t("web.spaceManage.members.undo")}
                                 </Button>
                               )}
                             </div>
@@ -1296,8 +1477,10 @@ function Roster({
                               }}
                             >
                               {decisionHref
-                                ? "Continue to approval"
-                                : "Open request"}
+                                ? t(
+                                    "web.spaceManage.members.continueToApproval",
+                                  )
+                                : t("web.spaceManage.members.openRequest")}
                             </Link>
                           ) : undefined,
                         }
@@ -1326,7 +1509,7 @@ function Roster({
       )}
       {!personal && dialog?.kind === "roles" && (
         <Modal
-          title="What roles can do"
+          title={t("web.spaceManage.members.whatRolesCanDo")}
           phone={phone}
           scrollBody
           onClose={() => {
@@ -1336,15 +1519,17 @@ function Roster({
           <table className={css.roleTable}>
             <thead>
               <tr>
-                <th scope="col">May</th>
-                <th scope="col">Space roles</th>
+                <th scope="col">{t("web.spaceManage.members.roleTableMay")}</th>
+                <th scope="col">
+                  {t("web.spaceManage.members.roleTableRoles")}
+                </th>
               </tr>
             </thead>
             <tbody>
-              {roleActions.map(([action, allowed]) => (
-                <tr key={action}>
-                  <th scope="row">{action}</th>
-                  <td>{allowed}</td>
+              {roleActionKeys.map(({ id, action, allowed }) => (
+                <tr key={id}>
+                  <th scope="row">{t(action)}</th>
+                  <td>{t(allowed)}</td>
                 </tr>
               ))}
             </tbody>

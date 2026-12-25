@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import type { Person } from "../../api/people";
@@ -179,7 +179,7 @@ async function SpaceMembersPage({
     okHrefs,
   } = result.value;
 
-  const locale = await getLocale();
+  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   const rows = rosterRows(current, former, {
     locale,
     reader: namespace.person_id,
@@ -188,6 +188,7 @@ async function SpaceMembersPage({
     timeZone,
     clock,
     okHrefs,
+    t,
   });
   const ctx = slotContext(
     discovery,
@@ -233,7 +234,7 @@ async function SpaceMembersPage({
                 defaultRole: viewRole(
                   space.settings?.joining_role ?? "contributor",
                 ),
-                searchLabel: "Name or username",
+                searchLabel: t("web.spaceManage.membersPage.searchLabel"),
               }
             : undefined
         }
@@ -246,4 +247,7 @@ async function SpaceMembersPage({
   );
 }
 
-export default withAreas(["agents", "requests", "spaces"], SpaceMembersPage);
+export default withAreas(
+  ["agents", "requests", "spaceManage", "spaces"],
+  SpaceMembersPage,
+);
