@@ -107,6 +107,13 @@
   color: var(--color-on-surface-muted);
 }
 
+.navPrefix {
+  margin: 0;
+  font: var(--type-mono-xs);
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
 .navList {
   display: grid;
   gap: var(--space-3xs);
@@ -117,7 +124,7 @@
 
 .navLink {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-xs);
   padding: var(--space-2xs) var(--space-xs);
   border-radius: var(--radius-md);
@@ -139,10 +146,12 @@
 
 .navPath {
   min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font: var(--type-mono-xs);
+}
+
+.pathSegment {
+  white-space: nowrap;
 }
 
 .navMethod {

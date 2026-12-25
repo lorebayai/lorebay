@@ -247,6 +247,90 @@ export const sampleApiReference: ApiReferenceDocument = projectOpenApiDocument(
   sampleOpenApiDocument,
 );
 
+const longPathsOpenApiDocument: OpenApiDocument = {
+  openapi: "3.1.0",
+  info: {
+    title: "lorebay-server",
+    version: "1.0.0",
+    description: "Namespace agent routes sharing a long path prefix.",
+  },
+  paths: {
+    "/v1/namespaces/{namespace}/agents": {
+      get: {
+        operationId: "list_agents",
+        summary: "List agents in a namespace.",
+        responses: { "200": { description: "A page of agents" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}": {
+      get: {
+        operationId: "get_agent",
+        summary: "Read one agent.",
+        responses: { "200": { description: "Agent details" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/arrivals": {
+      get: {
+        operationId: "list_agent_arrivals",
+        summary: "Read an agent's arrivals.",
+        responses: { "200": { description: "Agent arrivals" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/decline": {
+      post: {
+        operationId: "decline_agent",
+        summary: "Decline a pending agent request.",
+        responses: { "200": { description: "Request declined" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/disconnect": {
+      post: {
+        operationId: "disconnect_agent",
+        summary: "Disconnect an agent from the namespace.",
+        responses: { "200": { description: "Agent disconnected" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/ok": {
+      post: {
+        operationId: "approve_agent",
+        summary: "Approve a pending agent request.",
+        responses: { "200": { description: "Request approved" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/prompt": {
+      get: {
+        operationId: "get_agent_prompt",
+        summary: "Read an agent's connection prompt.",
+        responses: { "200": { description: "Connection prompt" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/runs": {
+      post: {
+        operationId: "add_agent_run",
+        summary: "Record an agent run.",
+        responses: { "201": { description: "Run created" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/session-start": {
+      get: {
+        operationId: "get_agent_session_start",
+        summary: "Read an agent's session start payload.",
+        responses: { "200": { description: "Session start payload" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}": {
+      delete: {
+        operationId: "remove_space_agent",
+        summary: "Remove an agent from a space.",
+        responses: { "204": { description: "Agent removed" } },
+      },
+    },
+  },
+};
+
+export const longPathsApiReference: ApiReferenceDocument =
+  projectOpenApiDocument(longPathsOpenApiDocument);
+
 export const emptyApiReference: ApiReferenceDocument = {
   title: "lorebay-server",
   version: "1.0.0",

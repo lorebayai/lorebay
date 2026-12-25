@@ -23,20 +23,21 @@ import {
   TableRow,
 } from "@lorebay/ui/table";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { AddressStateView } from "../not-found/address-state-view";
 import { followRouteLink } from "../route-navigation";
-import type {
-  ApiAuth,
-  ApiReferenceField,
-  ApiReferenceGroup,
-  ApiReferenceMedia,
-  ApiReferenceOperation,
-  ApiReferenceParameter,
-  ApiReferenceType,
-  ApiReferenceTypeRef,
-  ApiReferenceVariant,
-  ApiReferenceViewProps,
+import {
+  sharedPathPrefix,
+  type ApiAuth,
+  type ApiReferenceField,
+  type ApiReferenceGroup,
+  type ApiReferenceMedia,
+  type ApiReferenceOperation,
+  type ApiReferenceParameter,
+  type ApiReferenceType,
+  type ApiReferenceTypeRef,
+  type ApiReferenceVariant,
+  type ApiReferenceViewProps,
 } from "./api-reference-model";
 import styles from "./api-reference-view.module.css";
 
@@ -95,6 +96,21 @@ function renderTypeSummary(
       >
         {ref.name}
       </a>
+    );
+  });
+}
+
+function renderWrappablePath(path: string) {
+  const parts = path.split("/");
+  return parts.map((part, index) => {
+    if (index === 0 && part === "") return null;
+    return (
+      <Fragment key={index}>
+        {index > 0 && parts[index - 1] !== "" && <wbr />}
+        <span className={styles.pathSegment}>
+          {index > 0 ? `/${part}` : part}
+        </span>
+      </Fragment>
     );
   });
 }
@@ -678,31 +694,49 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                   className={styles.nav}
                   aria-label={t("web.shell.apiReference.routesLabel")}
                 >
-                  {groups.map((group) => (
-                    <div key={group.id} className={styles.navGroup}>
-                      <h2 className={styles.navHeading} lang="en" dir="ltr">
-                        {group.label}
-                      </h2>
-                      <ul className={styles.navList}>
-                        {group.operations.map((operation) => (
-                          <li key={operation.id}>
-                            <a
-                              className={styles.navLink}
-                              href={`#${operation.id}`}
-                              title={`${operation.method} ${operation.path}`}
-                            >
-                              <span className={styles.navMethod} dir="ltr">
-                                {operation.method}
-                              </span>
-                              <span className={styles.navPath} dir="ltr">
-                                {operation.path}
-                              </span>
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
+                  {groups.map((group) => {
+                    const prefix = sharedPathPrefix(
+                      group.operations.map((operation) => operation.path),
+                    );
+                    return (
+                      <div key={group.id} className={styles.navGroup}>
+                        <h2 className={styles.navHeading} lang="en" dir="ltr">
+                          {group.label}
+                        </h2>
+                        {prefix && (
+                          <p className={styles.navPrefix} dir="ltr">
+                            {renderWrappablePath(prefix)}
+                          </p>
+                        )}
+                        <ul className={styles.navList}>
+                          {group.operations.map((operation) => {
+                            const shownPath = prefix
+                              ? operation.path.slice(prefix.length)
+                              : operation.path;
+                            return (
+                              <li key={operation.id}>
+                                <a
+                                  className={styles.navLink}
+                                  href={`#${operation.id}`}
+                                  title={`${operation.method} ${operation.path}`}
+                                >
+                                  <span className={styles.navMethod} dir="ltr">
+                                    {operation.method}
+                                  </span>
+                                  <span className={styles.navPath} dir="ltr">
+                                    {prefix && (
+                                      <VisuallyHidden>{prefix}</VisuallyHidden>
+                                    )}
+                                    {renderWrappablePath(shownPath)}
+                                  </span>
+                                </a>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    );
+                  })}
                   {types.length > 0 && (
                     <div className={styles.navGroup}>
                       <h2 className={styles.navHeading}>

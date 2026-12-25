@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import {
   emptyApiReference,
+  longPathsApiReference,
   sampleApiBase,
   sampleApiReference,
 } from "../../sample/api-reference";
@@ -89,5 +90,53 @@ export const EmptyDocument: Story = {
   args: {
     state: "ready",
     document: emptyApiReference,
+  },
+};
+
+export const LongPaths: Story = {
+  name: "Long paths",
+  args: {
+    state: "ready",
+    document: longPathsApiReference,
+  },
+  play: async ({ canvas }) => {
+    const nav = canvas.getByRole("navigation", { name: "Public routes" });
+    await expect(
+      within(nav).getByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "/v1/namespaces/{namespace}",
+      ),
+    ).toBeVisible();
+    const links = within(nav).getAllByRole("link");
+    await expect(links).toHaveLength(10);
+    const seen = new Set<string>();
+    for (const link of links) {
+      const text = link.textContent;
+      await expect(text).toContain("/v1/namespaces/{namespace}/");
+      await expect(seen.has(text)).toBe(false);
+      seen.add(text);
+      await expect(link.scrollWidth <= link.clientWidth).toBe(true);
+    }
+  },
+};
+
+export const LongPathsPhone: Story = {
+  name: "Long paths on a phone",
+  args: {
+    state: "ready",
+    document: longPathsApiReference,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas }) => {
+    const main = within(canvas.getByRole("main"));
+    await expect(
+      main.getByText("/v1/namespaces/{namespace}/agents/{agent}/session-start"),
+    ).toBeVisible();
+    await expect(
+      main.getByText(
+        "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",
+      ),
+    ).toBeVisible();
   },
 };
