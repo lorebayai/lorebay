@@ -717,8 +717,19 @@ export function SpaceSettingsClient({
           });
         }
       } catch (error) {
-        if (isRedirectError(error)) deleted = true;
-        throw error;
+        if (isRedirectError(error)) {
+          deleted = true;
+          throw error;
+        }
+        if (confirm) {
+          setConfirmation((current) =>
+            current?.kind === "delete"
+              ? { ...current, error: unavailableMessage }
+              : current,
+          );
+        } else {
+          setRefusal(unavailableMessage);
+        }
       } finally {
         if (!deleted) {
           inFlightRef.current = false;

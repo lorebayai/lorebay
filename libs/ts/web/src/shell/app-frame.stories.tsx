@@ -1081,13 +1081,21 @@ export const SearchNoMatchLongNamePhone: Story = {
   globals: phone,
 };
 
+const [deletedSpace] = world.archivedSpaces;
+if (!deletedSpace)
+  throw new Error("An archived space is missing from the Rowanfield cast.");
+
 export const AfterDeletion: Story = {
   name: "After a deletion",
   args: {
-    ...inbox,
+    ...sharedFrame,
+    area: "spaces",
+    spaceId: undefined,
+    section: undefined,
+    breadcrumb: undefined,
     children: (
       <>
-        <DeletedBanner name={world.org.name} />
+        <DeletedBanner name={deletedSpace.name} />
         <PageHeader title="All spaces" />
       </>
     ),
@@ -1097,7 +1105,7 @@ export const AfterDeletion: Story = {
       '[data-deleted-notice] [role="status"]',
     );
     await expect(notice).toBeVisible();
-    await expect(notice).toHaveTextContent(`${world.org.name} is deleted.`);
+    await expect(notice).toHaveTextContent(`${deletedSpace.name} is deleted.`);
   },
 };
 

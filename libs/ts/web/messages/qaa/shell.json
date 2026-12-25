@@ -37,9 +37,9 @@
     "away": "[qaa] {brand} is away for a moment.",
     "signOutFailed": "[qaa] Sign out didn’t finish. You’re still signed in.",
     "tryAgain": "[qaa] Try again",
-    "dismiss": "[qaa] Dismiss"
+    "dismiss": "[qaa] Dismiss",
+    "deleted": "[qaa] <v>{name}</v> is deleted."
   },
-  "deleted": "[qaa] <v>{name}</v> is deleted.",
   "apiReference": {
     "title": "[qaa] API reference",
     "back": "[qaa] Back",

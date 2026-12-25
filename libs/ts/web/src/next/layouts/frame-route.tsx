@@ -1127,7 +1127,7 @@ export default function FrameRoute({
     if (!deleted || !clearDeleted || clearedDeletedId.current === deleted.id)
       return;
     clearedDeletedId.current = deleted.id;
-    void clearDeleted(deleted.id);
+    void clearDeleted(deleted.id).catch(() => undefined);
   }, [deleted, clearDeleted]);
   const pageBanner = (
     <>

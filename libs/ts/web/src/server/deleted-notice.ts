@@ -4,18 +4,16 @@ import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 import { z } from "zod";
 
+import { getConfig } from "./config";
 import { getViewer } from "./session";
 import { cookieChange } from "./session-cookie";
 
 /** The cookie that carries one finished deletion notice to the next page its actor opens. */
 export const deletedCookie = "__Host-lorebay-deleted";
 
-const lifetime = 60;
-const maxNameLength = 200;
-
 const payloadSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1).max(maxNameLength),
+  name: z.string().min(1),
   reader: z.string().min(1),
 });
 
@@ -46,12 +44,17 @@ export async function announceDeleted(name: string): Promise<void> {
   const viewer = await getViewer();
   const trimmed = name.trim();
   if (!viewer || !trimmed) return;
-  const bounded = Array.from(trimmed).slice(0, maxNameLength).join("");
   const encoded = Buffer.from(
-    JSON.stringify({ id: randomUUID(), name: bounded, reader: viewer.userId }),
+    JSON.stringify({ id: randomUUID(), name: trimmed, reader: viewer.userId }),
     "utf8",
   ).toString("base64url");
-  (await cookies()).set(cookieChange(deletedCookie, encoded, lifetime));
+  (await cookies()).set(
+    cookieChange(
+      deletedCookie,
+      encoded,
+      getConfig().deletedNotice.lifetimeSeconds,
+    ),
+  );
 }
 
 /** Reads the pending deletion notice when it belongs to `reader`. */

@@ -50,7 +50,7 @@ export function DeletedBanner({ name }: { name: string }) {
     <Banner
       tone="neutral"
       titleElement="span"
-      title={t.rich("web.shell.deleted", {
+      title={t.rich("web.shell.stateView.deleted", {
         name,
         v: (value) => <bdi>{value}</bdi>,
       })}
