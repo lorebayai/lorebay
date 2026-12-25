@@ -89,4 +89,4 @@ async function SpaceLayout({
   );
 }
 
-export default withAreas(["files", "spaces", "tasks"], SpaceLayout);
+export default withAreas(["ui.files", "spaces", "tasks"], SpaceLayout);

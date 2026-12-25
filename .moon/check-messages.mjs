@@ -24,7 +24,9 @@ const owners = [
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],
   [/^views\/(home|agents|people|account)\//],
+  [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
+  [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
@@ -37,6 +39,7 @@ const owners = [
   [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [byName("member|people"), "people"],
+  [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
