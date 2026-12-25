@@ -107,6 +107,35 @@ async fn propose_knowledge_gives_no_sentence_or_address_to_shared_channel() {
 }
 
 #[tokio::test]
+async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &alice, REDIRECT_URI, Some(true)).await;
+    let done = json!({"state":"done","result":{"headline":"Done"}});
+    let mut reviewed = done.clone();
+    reviewed["reviewer"] = json!("bob");
+    let later = (done, Some(("review", json!({"reviewer":"bob"}))));
+    for (finish, ask_later) in [(reviewed, None), later] {
+        let task = create_task(&server, &bot.tokens, "team", "Ship guide").await;
+        let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+        let mut asked = (format!("{path}/finish"), finish);
+        if let Some((action, input)) = ask_later {
+            let response = request(&server, &bot.tokens, Method::POST, &asked.0, asked.1).await;
+            body(response, StatusCode::OK).await;
+            asked = (format!("{path}/{action}"), input);
+        }
+        let response = request(&server, &bot.tokens, Method::POST, &asked.0, asked.1).await;
+        let answer = body(response, StatusCode::OK).await;
+        let worded = !answer["say"].is_null() || !answer["address"].is_null();
+        assert!(!worded, "{answer}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ask_approval_gives_link_again_when_ask_is_repeated() {
     let server = Server::start().await;
     let alice = server.tokens().await;

@@ -13,7 +13,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::people::{people_names, person_by_username};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{PersonRequest, person_request_result};
-use super::request_ask::{next_identifiers, waiting_words};
+use super::request_ask::{answers_shared_channel, next_identifiers, waiting_words};
 use super::request_routing::next_leads_excluding;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::spaces::space_identity;
@@ -331,10 +331,17 @@ pub(super) async fn ask_task_review(
         &caller.tenant_id,
         (refs, metadata),
     );
-    let (say, address) = waiting_words(write, caller, &row, RequestWordClass::Look)
+    let shared = answers_shared_channel(write, caller)
         .await
-        .map_err(anyhow::Error::from)?
-        .unzip();
+        .map_err(anyhow::Error::from)?;
+    let (say, address) = if shared {
+        (None, None)
+    } else {
+        waiting_words(write, caller, &row, RequestWordClass::Look)
+            .await
+            .map_err(anyhow::Error::from)?
+            .unzip()
+    };
     Ok(ReviewAskOutcome::Opened {
         request: Box::new(row),
         say,
