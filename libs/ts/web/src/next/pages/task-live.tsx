@@ -240,8 +240,7 @@ async function TaskLivePage({
 export default withAreas(
   [
     "agents",
-    "catchUp",
-    "files",
+    "ui.files",
     "goals",
     "knowledge",
     "outlines",
