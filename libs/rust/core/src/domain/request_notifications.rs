@@ -18,7 +18,9 @@ use crate::entity::{
     space as sspace, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
 };
-use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::repository::{
+    GoalRepository, PersonRequestRepository, WaitingRequestRepository, WaitingSelection,
+};
 
 const READ_BATCH: usize = 500;
 
@@ -178,6 +180,32 @@ pub async fn request_notifications_in(
         }
     }
     Ok(out)
+}
+
+/// Returns each agent's sponsor among `agent_ids` that still has a visible request waiting on `person_id`.
+pub async fn waiting_agent_sponsors_in(
+    c: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    person_id: Uuid,
+    agent_ids: &[Uuid],
+) -> Result<HashMap<Uuid, Uuid>, DbErr> {
+    let now = super::live_database_now(c).await?;
+    let tenant = tenant_id.to_string();
+    let person = person_id.to_string();
+    let repo = WaitingRequestRepository::builder()
+        .now(now)
+        .connection(c)
+        .tenant(tenant.as_str())
+        .person(person.as_str())
+        .build();
+    let wanted: HashSet<_> = agent_ids.iter().copied().collect();
+    Ok(repo
+        .agent_counts_in(&WaitingSelection::default())
+        .await?
+        .into_keys()
+        .filter(|(_, agent)| wanted.contains(agent))
+        .map(|(sponsor, agent)| (agent, sponsor))
+        .collect())
 }
 
 async fn load_open_context<'a>(
