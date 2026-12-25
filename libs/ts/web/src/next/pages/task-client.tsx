@@ -5,7 +5,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   TaskDetail,
@@ -142,18 +142,9 @@ export function TaskClient({
   const [answered, setAnswered] = useState<TaskDetail>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
-  const initialStanding = standingVerdict(
-    first.verdicts,
-    first.result_version,
-    first.review,
-  );
-  const notMeOnlyInHistory = Boolean(
-    verdictNotMe && initialStanding?.id !== verdictNotMe.decisionId,
-  );
-  const [tab, setTab] = useState<TaskPageViewProps["tab"]>(
-    notMeOnlyInHistory ? "details" : "result",
-  );
-  const [detailsOpen, setDetailsOpen] = useState(notMeOnlyInHistory);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const pinnedForNotMeRef = useRef<string | undefined>(undefined);
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [resultFile, setResultFile] = useState<string>();
   const [chapter, setChapter] = useState<number>();
@@ -456,6 +447,37 @@ export function TaskClient({
     verdictNotMe && verdictNotMe.decisionId !== takenBackDecision
       ? verdictNotMe
       : undefined;
+  const notMeTarget = activeVerdictNotMe
+    ? (task.verdicts.find(({ id }) => id === activeVerdictNotMe.decisionId) ??
+      historyRows
+        .flatMap((row) => row.verdicts)
+        .find(({ id }) => id === activeVerdictNotMe.decisionId))
+    : undefined;
+  const notMeVersionRow = notMeTarget
+    ? historyRows.find(({ version: v }) => v === notMeTarget.version)
+    : undefined;
+  const notMeStanding = notMeTarget
+    ? standingVerdict(
+        notMeTarget.version === task.result_version
+          ? task.verdicts
+          : (notMeVersionRow?.verdicts ?? []),
+        notMeTarget.version,
+        notMeTarget.version === task.result_version
+          ? task.review
+          : (notMeVersionRow?.review ?? null),
+      )
+    : undefined;
+  const openDetailsForNotMe = Boolean(
+    notMeTarget && notMeStanding && notMeStanding.id !== notMeTarget.id,
+  );
+  useEffect(() => {
+    if (!activeVerdictNotMe || !notMeTarget) return;
+    if (pinnedForNotMeRef.current === activeVerdictNotMe.decisionId) return;
+    pinnedForNotMeRef.current = activeVerdictNotMe.decisionId;
+    if (version !== notMeTarget.version) {
+      pinVersion(notMeTarget.version);
+    }
+  }, [activeVerdictNotMe, notMeTarget, version, pinVersion]);
 
   async function requestVerdictPreview() {
     if (!activeVerdictNotMe || notMePending) return;
@@ -501,11 +523,14 @@ export function TaskClient({
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        setNotMeDialogOutcome({
-          kind: "failed",
-          message: result.detail ?? notMeMessages.unavailable,
-        });
-        if (refreshErrorCodes.has(result.code)) refresh();
+        const message = result.detail ?? notMeMessages.unavailable;
+        if (refreshErrorCodes.has(result.code)) {
+          setNotMePreview(undefined);
+          setNotMeError(message);
+          refresh();
+          return;
+        }
+        setNotMeDialogOutcome({ kind: "failed", message });
         return;
       }
       if (result.value.kind === "preview-changed") {
@@ -606,6 +631,7 @@ export function TaskClient({
         }}
         tab={tab}
         onTabChange={setTab}
+        initialDetails={openDetailsForNotMe}
         onDetailsOpenChange={setDetailsOpen}
         chapter={chapter}
         onChapterChange={setChapter}

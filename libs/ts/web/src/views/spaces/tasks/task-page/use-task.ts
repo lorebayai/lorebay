@@ -468,6 +468,13 @@ export function useTask(
   const [detailsOpen, setDetailsShown] = useState(
     props.initialDetails ?? false,
   );
+  const [seenInitialDetails, setSeenInitialDetails] = useState(
+    Boolean(props.initialDetails),
+  );
+  if (props.initialDetails && !seenInitialDetails) {
+    setSeenInitialDetails(true);
+    setDetailsShown(true);
+  }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);
   const [pickedMode, setPickedMode] = useState<{

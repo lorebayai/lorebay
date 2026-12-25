@@ -274,7 +274,7 @@ const baseVariants = {
     verdictRelayBy: "Elena Ortiz",
     verdictRelayQuote: "Link the plan sheet from answer 9 first.",
     verdictRelayAttribution: "relayed by Lark, which made T-47",
-    ask: review,
+    ask: undefined,
   },
   suggest: scenes.working,
   canceled: {
@@ -1275,12 +1275,14 @@ function baseTaskSample(
         : state === "relayed-verdict"
           ? [
               {
-                ...secondReturn,
+                ...firstReturn,
                 id: "verdict-relayed-voided",
                 sequence: 2,
+                who: secondReturn.who,
                 at: "2026-11-20T13:02:00+01:00",
+                when: "Nov 20",
                 review: "changes_requested" as const,
-                words: `returned v${String(secondReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
+                words: `returned v${String(firstReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
                 channel: "in chat, relayed by Lark (ChatGPT)",
                 relayBy: secondReturn.who,
                 relayQuote: "Hold off until answer 9 links the sheet.",

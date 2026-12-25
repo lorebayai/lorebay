@@ -545,19 +545,13 @@ export function History({
     ),
   ];
   const shownVoided = voidedEntries.filter((entry) => {
-    if (entry.at) {
-      const verdictTime = Date.parse(entry.at);
-      if (Number.isFinite(verdictTime)) {
-        const nextChapter = chapters.find(
-          ({ dateTime }) => Date.parse(dateTime) > verdictTime,
-        );
-        return nextChapter !== undefined && chapter === nextChapter;
-      }
-    }
-    const versioned = chapters.findLast(
-      ({ version }) => version === entry.version,
+    if (!entry.at) return false;
+    const verdictTime = Date.parse(entry.at);
+    if (!Number.isFinite(verdictTime)) return false;
+    const nextChapter = chapters.find(
+      ({ dateTime }) => Date.parse(dateTime) > verdictTime,
     );
-    return versioned !== undefined && chapter === versioned;
+    return nextChapter !== undefined && chapter === nextChapter;
   });
   function close() {
     const surrounding = region.current?.closest(
