@@ -812,6 +812,7 @@ export function InboxStory({
           ? [
               {
                 ...requestActivity(request),
+                waiting: undefined,
                 state: `Waiting on ${recipientOf(request)}`,
               },
             ]

@@ -78,6 +78,7 @@ knowledge-removed-line-secret =
         [one] { $count } secret removed from Personal context on line { $line }. Rotate it.
        *[other] { $count } secrets removed from Personal context on line { $line }. Rotate them.
     }
+knowledge-removed-more = And { $count } more.
 knowledge-removed-summary-hidden =
     { $count ->
         [one] { $count } hidden character removed from the summary.

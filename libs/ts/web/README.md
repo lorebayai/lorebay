@@ -61,6 +61,7 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 | `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
+| `WEB__DELETED_NOTICE__LIFETIME_SECONDS` | How long a one-time deletion notice cookie stays valid before it expires. Defaults to `60`. |
 
 ## Invariants
 

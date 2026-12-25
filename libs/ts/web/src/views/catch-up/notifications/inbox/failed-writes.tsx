@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffectEvent, useId, useLayoutEffect, useRef } from "react";
@@ -19,6 +20,7 @@ export function FailedWrites({
   /** Takes the focus the last answered row held. */
   returnFocus: () => void;
 }) {
+  const t = useTranslations();
   const rowId = useId();
   const rows = useRef<HTMLUListElement>(null);
   const pressed = useRef<{ key: string; index: number }>(undefined);
@@ -66,7 +68,10 @@ export function FailedWrites({
       className={css.failedWrites}
     >
       {second &&
-        `Lorebay couldn’t get the results of ${String(retries.length)} changes.`}
+        t("web.catchUp.inbox.failedWritesMultiple", {
+          brand: t("brand"),
+          count: retries.length,
+        })}
       <ul
         ref={rows}
         className={css.failedRows}
@@ -100,7 +105,7 @@ export function FailedWrites({
                     run();
                   }}
                 >
-                  Try again
+                  {t("web.catchUp.inbox.tryAgain")}
                 </Button>
               </li>
             );

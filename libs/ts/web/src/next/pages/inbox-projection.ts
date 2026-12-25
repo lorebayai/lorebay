@@ -17,6 +17,7 @@ import {
 } from "../../tables/request-name";
 import { hasReview } from "../../tables/review-decision";
 import type { NotificationGroup } from "../../slots";
+import { refusalText } from "../../shell/action-result";
 import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   type Activity,
@@ -314,7 +315,7 @@ export function requestView(
       focus?.review && "value" in focus.review ? focus.review.value : undefined,
     reviewError:
       focus?.review && "detail" in focus.review
-        ? focus.review.detail
+        ? refusalText(t, focus.review)
         : undefined,
     goalAction:
       "proposals" in words && section === "goals"
@@ -333,9 +334,9 @@ export function requestView(
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
     stepUpHref: requiresStepUp ? focus.handoff : undefined,
     note: row.fold
-      ? `${String(row.fold.count)} requests`
+      ? t("web.catchUp.inbox.foldCount", { count: row.fold.count })
       : row.agent_open_count
-        ? `${String(row.agent_open_count)} open`
+        ? t("web.catchUp.inbox.agentOpenCount", { count: row.agent_open_count })
         : undefined,
     person: askingPerson,
     due: row.due ? (Date.parse(row.due) - now) / minute : undefined,
@@ -434,17 +435,22 @@ export function requestRowActivity(
   now: number,
   canReverse: boolean,
   outcome: Outcome | undefined,
+  t: Translate,
 ): Activity {
   const item = requestActivity(request, outcome);
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;
   const taken =
     target?.state === "voided"
-      ? `Taken back by ${target.voided_by.name}`
+      ? t("web.catchUp.inbox.takenBackBy", {
+          name: `\u2068${target.voided_by.name}\u2069`,
+        })
       : undefined;
   return {
     ...item,
     actor: row.resolution.by?.name,
+    actorIsYou: undefined,
+    noteKind: undefined,
     note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
@@ -472,7 +478,8 @@ export function updateActivity(
   update: InboxUpdate,
   now: number,
   base: string,
-  detail?: Extract<InboxDetail, { kind: "update" }>,
+  detail: Extract<InboxDetail, { kind: "update" }> | undefined,
+  t: Translate,
 ): Activity {
   const show = detail?.update;
   const nav = detail?.navigation;
@@ -487,7 +494,12 @@ export function updateActivity(
   const target = show?.not_me;
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
-    text: target.state === "voided" ? `by ${target.voided_by.name}` : "",
+    text:
+      target.state === "voided"
+        ? t("web.catchUp.inbox.takenBackByShort", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          })
+        : "",
     channel: "",
     ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
   };
@@ -524,20 +536,13 @@ export function activityTime(
   timeZone: string,
 ) {
   const date = new Date(anchor - minutes * minute);
-  const day = new Intl.DateTimeFormat([locale, "en"], {
-    month: "long",
-    day: "numeric",
-    timeZone,
-  });
-  const clock = new Intl.DateTimeFormat([locale, "en"], {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone,
-  });
+  const fmt = formats(locale, timeZone);
+  const day = fmt.dateTime(date, { month: "long", day: "numeric" });
+  const clock = fmt.time(date);
   return {
-    day: day.format(date),
-    label: `${day.format(date)} · ${clock.format(date)}`,
-    clock: clock.format(date),
+    day,
+    label: `${day} · ${clock}`,
+    clock,
     dateTime: date.toISOString(),
   };
 }
@@ -552,23 +557,24 @@ export function filterSelections(value: InboxFilters): FilterSelections {
 }
 
 const updateChoices = [
-  ["requests", "Requests"],
-  ["results_and_tasks", "Results and tasks"],
-  ["goals", "Goals"],
-  ["people_and_spaces", "People and spaces"],
-  ["security", "Security"],
-];
+  ["requests", "web.catchUp.inbox.choiceRequests"],
+  ["results_and_tasks", "web.catchUp.inbox.choiceResultsAndTasks"],
+  ["goals", "web.catchUp.inbox.choiceGoals"],
+  ["people_and_spaces", "web.catchUp.inbox.choicePeopleAndSpaces"],
+  ["security", "web.catchUp.inbox.choiceSecurity"],
+] as const;
 const requestChoices = [
-  ["question", "Questions"],
-  ["approval", "Approvals"],
-  ["result", "Results"],
-  ["proposal", "Proposals"],
-  ["achievement", "Achievements"],
-  ["ownership", "Ownership"],
-  ["blocked", "Blocked"],
-];
+  ["question", "web.catchUp.inbox.choiceQuestions"],
+  ["approval", "web.catchUp.inbox.choiceApprovals"],
+  ["result", "web.catchUp.inbox.choiceResults"],
+  ["proposal", "web.catchUp.inbox.choiceProposals"],
+  ["achievement", "web.catchUp.inbox.choiceAchievements"],
+  ["ownership", "web.catchUp.inbox.choiceOwnership"],
+  ["blocked", "web.catchUp.inbox.choiceBlocked"],
+] as const;
 
 export function inboxFilterChoices(
+  t: Translate,
   tab: InboxFilters["tab"],
   spaces: readonly { slug: string; name: string }[],
   agents: ReadonlyMap<string, string>,
@@ -578,38 +584,35 @@ export function inboxFilterChoices(
   return [
     {
       id: "space",
-      label: "Space",
+      label: t("web.catchUp.inbox.filterSpace"),
       options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
     },
     {
       id: "kind",
-      label: "Kind",
-      options: (tab === "all" ? updateChoices : requestChoices).flatMap(
-        ([value, label]) =>
-          value && label
-            ? [
-                {
-                  value,
-                  label:
-                    tab === "all" && value === group?.choice && groupLabel
-                      ? groupLabel
-                      : label,
-                },
-              ]
-            : [],
+      label: t("web.catchUp.inbox.filterKind"),
+      options: (tab === "all" ? updateChoices : requestChoices).map(
+        ([value, labelKey]) => ({
+          value,
+          label:
+            tab === "all" && value === group?.choice && groupLabel
+              ? groupLabel
+              : t(labelKey),
+        }),
       ),
     },
     {
       id: "agent",
-      label: "Agent",
+      label: t("web.catchUp.inbox.filterAgent"),
       options: [...agents].map(([value, label]) => ({ value, label })),
     },
     ...(tab === "all"
       ? [
           {
             id: "unread",
-            label: "Read status",
-            options: [{ value: "yes", label: "Unread only" }],
+            label: t("web.catchUp.inbox.filterReadStatus"),
+            options: [
+              { value: "yes", label: t("web.catchUp.inbox.filterUnreadOnly") },
+            ],
           },
         ]
       : []),
@@ -620,27 +623,4 @@ export function readFocus(item: InboxItem): InboxFocus {
   return "row" in item
     ? { request: asRequestAddress(item.row) }
     : { update: item.update.id };
-}
-
-export function endOfDay(day: string, timeZone: string) {
-  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
-  const format = new Intl.DateTimeFormat("sv-SE", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  let midnight = next.getTime();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const local = Date.parse(
-      format.format(new Date(midnight)).replace(" ", "T") + "Z",
-    );
-    if (local === next.getTime()) break;
-    midnight += next.getTime() - local;
-  }
-  return new Date(midnight - 1).toISOString();
 }

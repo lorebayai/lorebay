@@ -57,6 +57,7 @@ const Page = withAuthPageRetry(async function SignInPage() {
       action={signInAction.bind(null, next, fresh)}
       entry={{ returnTo: next }}
       forExport={exportAsking(url.searchParams, next)}
+      fresh={fresh}
       methods={methods}
       emailOnly={emailSignInOnly(discovery)}
       providers={providers}
