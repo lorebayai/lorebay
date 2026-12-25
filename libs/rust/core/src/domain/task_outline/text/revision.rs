@@ -39,22 +39,14 @@ pub(super) struct RebuiltChanges {
     pub dropped_children: BTreeSet<Uuid>,
     pub dropped_files: BTreeSet<Uuid>,
     pub dropped_file_versions: BTreeSet<(Uuid, u64)>,
-    pub dropped_results: BTreeSet<i64>,
     pub dropped_verdicts: BTreeSet<String>,
     pub dropped_outcome_counts: HashMap<(i64, String), usize>,
     pub reopened_requests: HashMap<Uuid, Option<Uuid>>,
     pub restored_state: Option<TaskState>,
-    pub live_scope_changed: bool,
-    pub has_existing_child_change: bool,
-}
-
-impl RebuiltChanges {
-    pub fn check_live_scope(&self, active_scope: bool) -> Result<(), TaskError> {
-        if active_scope && (self.live_scope_changed || self.has_existing_child_change) {
-            return Err(reset_revision());
-        }
-        Ok(())
-    }
+    /// The state, title, holder or draft of the task or of an existing child changed.
+    pub task_changed: bool,
+    /// An existing child recorded other work, which the live chapter's line for it shows.
+    pub child_worked: bool,
 }
 
 pub(super) fn reset_revision() -> TaskError {
@@ -165,65 +157,90 @@ async fn analyze_events(
     let mut batch = BatchCheck::default();
     let mut other = BTreeSet::new();
     let mut planned = BTreeSet::new();
-    let mut changed_child_titles = BTreeSet::new();
+    let mut changed = BTreeSet::new();
+    let mut checkpoints = Vec::new();
     for event in &events {
         let Some(record) = &event.refs.record else {
             continue;
         };
         let req_id = request_id(event);
-        match event_task(event, req_id, &req_map) {
-            Some(id) if id == read.task.id => {
-                let kind_id = if record.kind == "task" {
-                    ("task", record.id)
-                } else {
-                    req_id.map_or((record.kind.as_str(), record.id), |id| ("request", id))
-                };
-                apply_task_event(&mut rebuilt, &mut batch, event, kind_id)?;
+        let Some(task_id) = event_task(event, req_id, &req_map) else {
+            continue;
+        };
+        if record.kind == "checkpoint" {
+            checkpoints.push(record.id);
+        }
+        if changes_task(event) && !(task_id == read.task.id && is_wait_flip(event)) {
+            changed.insert(task_id);
+        }
+        if task_id == read.task.id {
+            let kind_id = if record.kind == "task" {
+                ("task", record.id)
+            } else {
+                req_id.map_or((record.kind.as_str(), record.id), |id| ("request", id))
+            };
+            apply_task_event(&mut rebuilt, &mut batch, event, kind_id)?;
+        } else {
+            other.insert(task_id);
+            if event.kind == TASK_PLANNED.name {
+                planned.insert(task_id);
             }
-            Some(task_id) => {
-                other.insert(task_id);
-                if event.kind == TASK_PLANNED.name {
-                    planned.insert(task_id);
-                } else if event.kind == TASK_CHANGED.name && event.operation == "ChangeTask" {
-                    changed_child_titles.insert(task_id);
-                }
-            }
-            None => {}
         }
     }
-    apply_child_and_snapshot_checks(read, &mut rebuilt, (other, planned, changed_child_titles))
+    apply_child_and_draft_checks(read, &mut rebuilt, (other, planned, changed, checkpoints))
         .await?;
     finalize_batch_checks(read, &batch).await?;
     Ok(rebuilt)
 }
 
-async fn apply_child_and_snapshot_checks(
+async fn apply_child_and_draft_checks(
     read: &OutlineRead<'_>,
     rebuilt: &mut RebuiltChanges,
-    (other, planned, changed_child_titles): (BTreeSet<Uuid>, BTreeSet<Uuid>, BTreeSet<Uuid>),
+    (other, planned, mut changed, checkpoints): (
+        BTreeSet<Uuid>,
+        BTreeSet<Uuid>,
+        BTreeSet<Uuid>,
+        Vec<Uuid>,
+    ),
 ) -> Result<(), TaskError> {
+    // A draft saved with a checkpoint changes its task without a task event.
+    let drafts = TaskResultRepository::builder()
+        .connection(read.handle.transaction())
+        .build()
+        .for_checkpoints(&checkpoints)
+        .await?;
+    changed.extend(drafts.into_iter().map(|draft| draft.task_id));
+    rebuilt.task_changed = changed.contains(&read.task.id);
     for id in changed_children(read, other, &planned).await? {
         if planned.contains(&id) {
             rebuilt.dropped_children.insert(id);
-        } else if changed_child_titles.contains(&id) {
-            return Err(reset_revision());
+        } else if changed.contains(&id) {
+            rebuilt.task_changed = true;
         } else {
-            rebuilt.has_existing_child_change = true;
-        }
-    }
-    if !rebuilt.dropped_checkpoints.is_empty() {
-        let dropped_ids: Vec<Uuid> = rebuilt.dropped_checkpoints.iter().copied().collect();
-        if !TaskResultRepository::builder()
-            .connection(read.handle.transaction())
-            .build()
-            .for_checkpoints(&dropped_ids)
-            .await?
-            .is_empty()
-        {
-            rebuilt.live_scope_changed = true;
+            rebuilt.child_worked = true;
         }
     }
     Ok(())
+}
+
+/// Whether the event changes a task's state, title, holder or draft.
+fn changes_task(event: &Event) -> bool {
+    [
+        TASK_CANCELED,
+        TASK_CHANGED,
+        TASK_CLAIMED,
+        TASK_FINISHED,
+        TASK_RETURNED,
+        TASK_STARTED,
+        TASK_UNCLAIMED,
+    ]
+    .iter()
+    .any(|kind| kind.name == event.kind)
+}
+
+// A request's wait is rebuilt for the task itself, so asking and answering keep its revision.
+fn is_wait_flip(event: &Event) -> bool {
+    event.kind == TASK_CHANGED.name && event.operation != "ChangeTask"
 }
 
 #[derive(Default)]
@@ -317,13 +334,8 @@ fn apply_request_event(
 
 fn apply_task_record_event(rebuilt: &mut RebuiltChanges, event: &Event) {
     let kind = event.kind.as_str();
-    if kind == TASK_FINISHED.name {
-        rebuilt.live_scope_changed = true;
-        rebuilt.dropped_results.extend(event.refs.version);
-    } else if kind == TASK_CHANGED.name {
-        if event.operation == "ChangeTask" {
-            rebuilt.live_scope_changed = true;
-        } else if rebuilt.restored_state.is_none()
+    if is_wait_flip(event) {
+        if rebuilt.restored_state.is_none()
             && let Some(before) = event
                 .states
                 .as_ref()
@@ -332,19 +344,7 @@ fn apply_task_record_event(rebuilt: &mut RebuiltChanges, event: &Event) {
         {
             rebuilt.restored_state = TaskState::try_from(before).ok();
         }
-    } else if [
-        TASK_CANCELED.name,
-        TASK_STARTED.name,
-        TASK_CLAIMED.name,
-        TASK_UNCLAIMED.name,
-    ]
-    .contains(&kind)
-    {
-        rebuilt.live_scope_changed = true;
-    } else if [TASK_ACCEPTED.name, TASK_DECLINED.name, TASK_RETURNED.name].contains(&kind) {
-        if kind == TASK_RETURNED.name {
-            rebuilt.live_scope_changed = true;
-        }
+    } else if [TASK_ACCEPTED.name, TASK_DECLINED.name].contains(&kind) {
         if let Some(d) = uuid_meta(event, "decision") {
             rebuilt.dropped_verdicts.insert(d.to_string());
         }

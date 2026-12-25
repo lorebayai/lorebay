@@ -447,7 +447,7 @@ fn get_task_history() -> (ToolName, Tool) {
 fn get_task_outline() -> (ToolName, Tool) {
     tool(
         ToolName::GetTaskOutline,
-        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order.",
+        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers \"Read the outline again.\" after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.",
         json!({
             "task_id": {"type":"string"},
             "chapter": {"type":"integer", "minimum":1, "maximum":i64::MAX},

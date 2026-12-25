@@ -5,15 +5,14 @@ use lorebay_core::{
     NewKnowledgeEntry, NewSpace, NewTask, OpenNoteInput, PageArgument, PersonRequestContent,
     PersonRequestSource, PersonRequestTarget, REQUEST_CREATED, REQUEST_WITHDRAWN, RecordRef, Refs,
     RequestAnswer, ReturnTaskInput, ReviewTaskInput, ReviewerRef, TASK_ACCEPTED, TASK_CHANGED,
-    TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_FINISHED, TASK_PLANNED, TASK_RETURNED,
-    TASK_REVIEW_ASKED, TaskChanges, TaskEnding, TaskError, TaskFinishInput,
-    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
-    accept_task, add_checkpoint, agent_join_code, answer_request, approve_person_request,
-    ask_question, change_task, claim_task, create_space_as_owner, decode_task_id, finish_task,
-    plan_task, read_person_request_by_proposal_id, read_task_outline_text,
-    rename_agent_memberships, resolve_space, return_task, review_task, submit_person_request,
-    withdraw_person_request,
+    TASK_CHECKPOINT_ADDED, TASK_FINISHED, TASK_PLANNED, TASK_RETURNED, TASK_REVIEW_ASKED,
+    TaskChanges, TaskEnding, TaskError, TaskFinishInput, TaskOutlineChapterState, TaskOutlineText,
+    TaskOutlineTextInput, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskTarget,
+    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, accept_task, add_checkpoint,
+    agent_join_code, answer_request, approve_person_request, ask_question, change_task, claim_task,
+    create_space_as_owner, decode_task_id, finish_task, plan_task,
+    read_person_request_by_proposal_id, read_task_outline_text, rename_agent_memberships,
+    resolve_space, return_task, review_task, submit_person_request, withdraw_person_request,
 };
 use std::time::Duration;
 use tokio::time::timeout;
@@ -25,6 +24,7 @@ use uuid::Uuid;
 use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
 
 mod parity;
+mod revision;
 
 fn key_target(task: &CreatedTask) -> TaskTarget<'_> {
     TaskTarget {
@@ -984,14 +984,14 @@ async fn assert_whole_omission_near_cap(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn read_task_outline_text_drops_returned_verdict_on_closed_chapter_rebuild() {
-    with_postgres(async |fixture| assert_returned_verdict_dropped_on_reclose(fixture).await).await;
-    with_sqlite(async |fixture, _| assert_returned_verdict_dropped_on_reclose(fixture).await).await;
+async fn read_task_outline_text_refuses_closed_chapter_after_task_is_finished_again() {
+    with_postgres(async |fixture| assert_closed_chapter_after_second_finish(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_closed_chapter_after_second_finish(fixture).await).await;
 }
 
-async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
+async fn assert_closed_chapter_after_second_finish(fixture: &Fixture) {
     fixture.space().await;
-    let task = fixture.task("Returned verdict rebuild").await;
+    let task = fixture.task("Finished twice").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Work step", None).await;
     finish_with_headline(fixture, &task, "v1").await;
     wait_kind(fixture, 1, TASK_FINISHED.name).await;
@@ -1026,9 +1026,8 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
             .revision(PageArgument::Text(before.revision))
             .build(),
     )
-    .await
-    .unwrap();
-    assert!(!ch2.text.contains("Verdict on v1"), "{}", ch2.text);
+    .await;
+    assert_revision_reset(ch2.unwrap_err());
 }
 
 async fn finish_with_headline(fixture: &Fixture, task: &CreatedTask, headline: &str) {
@@ -1158,11 +1157,9 @@ async fn assert_multiple_results_stable(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn read_task_outline_text_keeps_closed_chapter_parts_across_title_changes() {
-    with_postgres(async |fixture| assert_closed_chapter_parts_across_title_changes(fixture).await)
-        .await;
-    with_sqlite(async |fixture, _| assert_closed_chapter_parts_across_title_changes(fixture).await)
-        .await;
+async fn read_task_outline_text_refuses_closed_chapter_after_title_change() {
+    with_postgres(async |fixture| assert_closed_chapter_after_title_change(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_closed_chapter_after_title_change(fixture).await).await;
 }
 
 async fn rename_task(fixture: &Fixture, task: &CreatedTask, title: &str) {
@@ -1176,93 +1173,35 @@ async fn rename_task(fixture: &Fixture, task: &CreatedTask, title: &str) {
         .unwrap();
 }
 
-async fn setup_closed_two_item_chapter(
-    fixture: &Fixture,
-    title: &str,
-    cp_len: usize,
-    q_len: usize,
-) -> CreatedTask {
-    let task = create_claimed_task(fixture, &fixture.agent, title).await;
+async fn assert_closed_chapter_after_title_change(fixture: &Fixture) {
+    fixture.space().await;
+    let task = create_claimed_task(fixture, &fixture.agent, "Old title").await;
     save_checkpoint(
         fixture,
         &fixture.agent,
         &task,
         "Near cap",
-        Some(&"x".repeat(cp_len)),
+        Some(&"x".repeat(3_800)),
     )
     .await;
-    let q_id = ask_on_task(fixture, &task, &"q".repeat(q_len), true).await;
-    let answer = RequestAnswer::builder().text(Some("Ok".to_owned())).build();
-    fixture
-        .state
-        .run_write(async |w| answer_request(w, &fixture.person, SPACE, &q_id, answer).await)
-        .await
-        .unwrap();
+    ask_on_task(fixture, &task, &"q".repeat(3_800), false).await;
     save_checkpoint(fixture, &fixture.agent, &task, "Closed ch2", None).await;
-    task
-}
-
-async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
-    fixture.space().await;
-    let long_holder = fixture.agent_named(&fixture.person, &"h".repeat(80)).await;
-    let two_part = setup_closed_two_item_chapter(fixture, &"A".repeat(160), 3_800, 3_800).await;
     wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
-    let initial = read_parts_as(fixture, &fixture.agent, &two_part, (Some(2), None)).await;
-    assert_eq!(initial.len(), 2, "{}", initial[0].text.chars().count());
+    let saved = read_parts_as(fixture, &fixture.agent, &task, (Some(2), None)).await;
+    assert_eq!(saved.len(), 2, "{}", saved[0].text.chars().count());
 
-    rename_task(fixture, &two_part, "Short").await;
-    wait_kind(fixture, 3, TASK_CHANGED.name).await;
-    let p2 = read_text(
-        fixture,
-        &fixture.agent,
-        &two_part,
-        TaskOutlineTextInput::builder()
-            .chapter(PageArgument::Text("2".to_owned()))
-            .part(PageArgument::Text("2".to_owned()))
-            .revision(PageArgument::Text(initial[0].revision.clone()))
-            .build(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(p2.parts, 2);
-    assert_eq!(p2.text, initial[1].text);
+    rename_task(fixture, &task, "New title").await;
+    wait_kind(fixture, 1, TASK_CHANGED.name).await;
 
-    let one_part = setup_closed_two_item_chapter(fixture, "Short", 3_550, 3_550).await;
-    wait_kind(fixture, 4, TASK_CHECKPOINT_ADDED.name).await;
-    let one_init = read_parts_as(fixture, &fixture.agent, &one_part, (Some(2), None)).await;
-    assert_eq!(one_init.len(), 1);
-    rename_task(fixture, &one_part, &"B".repeat(200)).await;
-    finish_with_headline(fixture, &one_part, "Ended").await;
-    let ret_in = ReturnTaskInput::builder()
-        .version(1)
-        .tag(TaskReturnTag::Incomplete)
-        .reason(TaskReason::try_from("Reassign".to_owned()).unwrap())
-        .build();
-    fixture
-        .state
-        .run_write(async |w| return_task(w, &fixture.person, key_target(&one_part), ret_in).await)
-        .await
-        .unwrap();
-    fixture
-        .state
-        .run_write(async |w| claim_task(w, &long_holder, key_target(&one_part)).await)
-        .await
-        .unwrap();
-    wait_kind(fixture, 1, TASK_CLAIMED.name).await;
-    let one_after = read_text(
-        fixture,
-        &long_holder,
-        &one_part,
-        TaskOutlineTextInput::builder()
+    for part in ["1", "2"] {
+        let input = TaskOutlineTextInput::builder()
             .chapter(PageArgument::Text("2".to_owned()))
-            .part(PageArgument::Text("1".to_owned()))
-            .revision(PageArgument::Text(one_init[0].revision.clone()))
-            .build(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(one_after.parts, 1);
-    assert!(one_after.text.chars().count() <= 8_000);
+            .part(PageArgument::Text(part.to_owned()))
+            .revision(PageArgument::Text(saved[0].revision.clone()))
+            .build();
+        let again = read_text(fixture, &fixture.agent, &task, input).await;
+        assert_revision_reset(again.unwrap_err());
+    }
 }
 
 #[tokio::test]

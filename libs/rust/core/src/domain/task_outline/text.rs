@@ -9,7 +9,7 @@ use uuid::Uuid;
 use self::fit::{OutlineMeta, fit_single_chapter, fit_whole_outline};
 use self::marked::Marked;
 use self::render::{AgentForms, format_end_line, format_task_line, render_chapters};
-use self::revision::{RebuiltChanges, issue_revision, open_and_read_changes};
+use self::revision::{RebuiltChanges, issue_revision, open_and_read_changes, reset_revision};
 use super::super::agent_names::stored_agent_names;
 use super::super::people::people_names;
 use super::super::spaces::{space_identity, space_namespace};
@@ -308,12 +308,11 @@ async fn apply_rebuilt(
     query: &TextQuery,
     loaded: &mut LoadedOutline,
 ) -> Result<TaskState, TaskError> {
-    let was_live_now = query.chapter.is_some_and(|num| {
-        loaded
-            .chapters
-            .iter()
-            .any(|ch| ch.heading.number == num && ch.heading.state == TaskOutlineChapterState::Live)
-    });
+    // A chapter and part 1 show the task and its children as they stand; later parts list waiting records alone.
+    let shows_task = query.chapter.is_some() || query.part == 1;
+    if shows_task && changes.task_changed {
+        return Err(reset_revision());
+    }
     let task_state = changes
         .restored_state
         .unwrap_or(loaded.header.summary.state);
@@ -329,13 +328,15 @@ async fn apply_rebuilt(
         matches!(task_state, TaskState::Working | TaskState::Waiting),
         read.task.ended_at.map(wire_time),
     );
-    let active_scope = query.chapter.map_or(query.part == 1, |num| {
-        was_live_now
-            || loaded.chapters.iter().any(|ch| {
-                ch.heading.number == num && ch.heading.state == TaskOutlineChapterState::Live
-            })
+    let shows_live = query.chapter.map_or(query.part == 1, |num| {
+        loaded
+            .chapters
+            .iter()
+            .any(|ch| ch.heading.number == num && ch.heading.state == TaskOutlineChapterState::Live)
     });
-    changes.check_live_scope(active_scope)?;
+    if shows_live && changes.child_worked {
+        return Err(reset_revision());
+    }
     if let Some(num) = query.chapter
         && !loaded.chapters.iter().any(|ch| ch.heading.number == num)
     {
@@ -417,12 +418,13 @@ fn keep_record(changes: &RebuiltChanges, id: Uuid, content: &Content) -> bool {
                         .is_none_or(|ver| !changes.dropped_file_versions.contains(&(fid, ver)))
             })
         }
-        Content::Result(res) => !changes.dropped_results.contains(&res.version),
-        Content::Decision(ver, _) | Content::OpenNote(ver, _) | Content::Verification(ver, _) => {
-            !changes.dropped_results.contains(ver)
-        }
         Content::Verdict(verdict) => !changes.dropped_verdicts.contains(&verdict.id),
-        Content::VerificationOutcome(_, _, _) | Content::Checkpoint(_) => true,
+        Content::Checkpoint(_)
+        | Content::Decision(_, _)
+        | Content::OpenNote(_, _)
+        | Content::Result(_)
+        | Content::Verification(_, _)
+        | Content::VerificationOutcome(_, _, _) => true,
     }
 }
 
