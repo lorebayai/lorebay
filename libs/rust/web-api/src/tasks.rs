@@ -7,25 +7,26 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
-    Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
-    CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep, CreatedTask,
-    DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput, JoinPromptRequest,
-    KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, NewTask,
-    NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind, PageArgument,
-    PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence, ResultDeliverable,
-    ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput, ReviewTaskResult,
-    ReviewerRef, SpaceIdentity, TargetKind, TaskCancelCode, TaskCancelReason, TaskCancellation,
-    TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding, TaskFailure, TaskFailureInput,
-    TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag, TaskGoal, TaskGroup, TaskGroupPage,
-    TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude, TaskIncludeRequest, TaskKeyword,
-    TaskKnowledgeLink, TaskLink, TaskListPrompt, TaskListPromptAgent, TaskNote, TaskOutlineInput,
-    TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion,
-    TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle,
-    TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite, TombstoneDeliverableRole,
-    VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState,
-    VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
+    AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
+    CheckpointResult, CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, ConnectStep,
+    CreatedTask, DecisionInput, DecisionItem, DeclineTaskInput, HistoryPageInput,
+    JoinPromptRequest, KnowledgeProposalVendor, LatestCheckpoint, NamespaceTaskSummary,
+    NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay, ResultConfidence,
+    ResultDeliverable, ResultDeliverableTombstone, ResultSection, ReturnTaskInput, ReviewTaskInput,
+    ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
+    TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
+    TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
+    TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskListPromptAgent, TaskNote, TaskOutlineInput, TaskRead, TaskReason, TaskResult,
+    TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState,
+    TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome,
+    TaskVerdictPerson, TaskWrite, TombstoneDeliverableRole, VerifiedActorKind,
+    VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState, VerifiedOutcome,
+    VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task, change_task,
+    claim_task, create_task, decline_task, decode_task_id, encode_task_id, finish_task,
+    get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_verdict, read_verified_item, record_task_opening_if_needed,
     resolve_result_passages, return_task as core_return_task, review_task, verify_task,
@@ -1009,10 +1010,10 @@ pub(crate) struct TaskListPromptAgentResponse {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TaskListPromptResponse {
     Connect {
-        /// The message to paste into a tool when `connect_step` is returned, or null.
+        /// The message to paste into a live Claude Code, Codex, or Antigravity tool, or null.
         #[schema(required = true)]
         connect_message: Option<String>,
-        /// The connect step when the tool isn't already live, or null.
+        /// Always null until a person's last-named tool is stored.
         #[schema(required = true)]
         connect_step: Option<String>,
         /// The reader's most recently used live tool, or null.
@@ -2586,7 +2587,14 @@ async fn fill_connect_prompt<S: WebApiState>(
     space: &str,
     prompt: &mut Option<TaskListPrompt>,
 ) -> Result<(), ApiProblem> {
-    let Some(slot @ TaskListPrompt::Connect { .. }) = prompt else {
+    let Some(TaskListPrompt::Connect {
+        connect_message,
+        connect_step,
+        connected_tool,
+        join_prompt,
+        ..
+    }) = prompt
+    else {
         return Ok(());
     };
     let tools = state
@@ -2597,7 +2605,7 @@ async fn fill_connect_prompt<S: WebApiState>(
     if tools.is_empty() {
         return Ok(());
     }
-    let join = get_space_join_prompt_for_tool(
+    match get_space_join_prompt_for_tool(
         state.library(),
         caller,
         space,
@@ -2607,15 +2615,26 @@ async fn fill_connect_prompt<S: WebApiState>(
             .build(),
         &tools,
     )
-    .await?;
-    *slot = TaskListPrompt::Connect {
-        connect_message: join.connect_message,
-        connect_step: join.connect_step,
-        connected_tool: join.connected_tool,
-        join_prompt: Some(join.prompt),
-        label: "Connect your tool".into(),
-    };
-    Ok(())
+    .await
+    {
+        Ok(join) => {
+            *connect_message = join.connect_message;
+            *connect_step = join.connect_step;
+            *connected_tool = join.connected_tool;
+            *join_prompt = Some(join.prompt);
+            Ok(())
+        }
+        Err(
+            error @ (AgentMembershipError::Database(_)
+            | AgentMembershipError::Internal(_)
+            | AgentMembershipError::Space(
+                SpaceAccessError::Database(_)
+                | SpaceAccessError::Internal(_)
+                | SpaceAccessError::StalePlan,
+            )),
+        ) => Err(error.into()),
+        Err(_) => Ok(()),
+    }
 }
 
 #[utoipa::path(
