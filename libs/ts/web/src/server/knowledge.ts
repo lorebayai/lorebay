@@ -12,8 +12,8 @@ import {
   type KnowledgeProvenance,
   type KnowledgeVersionItem,
 } from "../api/knowledge";
-import { noticeDate } from "../tables/notice-change";
 import type { ProvenanceFact } from "@lorebay/ui/byline";
+import { formats } from "@lorebay/ui/format";
 import type { Draft } from "../views/spaces/knowledge/editor/entry-draft";
 import type { EntryVersion } from "../views/spaces/knowledge/editor/entry-workflow";
 import {
@@ -272,7 +272,7 @@ function entryCredit(
   timeZone: string,
 ): Pick<Entry, "approver" | "removed" | "writtenBy"> {
   if (!provenance) return {};
-  const date = noticeDate(locale, provenance.at, timeZone);
+  const date = formats(locale, timeZone).date(provenance.at, Date.now());
   if (kind === "deletion")
     return { removed: { name: actedBy(provenance), date } };
   const { written_by, approved_by } = provenance;
@@ -383,7 +383,7 @@ function mapHistoryVersion(
   const applied = {
     n: item.version,
     person: actedBy(item.provenance),
-    date: noticeDate(locale, at, timeZone),
+    date: formats(locale, timeZone).date(at, Date.now()),
   };
   if (fetched?.status === "erased") return { ...applied, kind: "erased" };
   const isDeletion = item.kind === "deletion";
