@@ -1,6 +1,5 @@
 "use client";
 
-import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -67,7 +66,6 @@ import {
 import type { DeletedNotice } from "../../server/deleted-notice";
 import type { FrameData } from "../../server/frame";
 import {
-  isDroppedConnection,
   isUnansweredStatus,
   type ActionResult,
 } from "../../shell/action-result";
@@ -377,7 +375,6 @@ export default function FrameRoute({
   );
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
-  const ownSignOutRedirected = useRef(false);
   const signInHref = base + routePath("sign_in");
   const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
@@ -471,13 +468,6 @@ export default function FrameRoute({
       return false;
     },
   });
-  // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
-  useEffect(
-    () => () => {
-      if (ownSignOutRedirected.current) window.location.replace(signInHref);
-    },
-    [signInHref],
-  );
   const [pageNotices, setPageNotices] = useState(0);
   const countNotice = useCallback(() => {
     setPageNotices((count) => count + 1);
@@ -1026,21 +1016,21 @@ export default function FrameRoute({
     liveOutline.session?.stop();
     setRegisteredView(undefined);
     setEndingSession(true);
-    startTransition(async () => {
-      await pendingPost.current;
-      try {
-        await signOut();
-      } catch (error) {
-        if (isRedirectError(error)) {
-          ownSignOutRedirected.current = true;
-          announceSignOut(basePath);
-          throw error;
-        }
-        signingOut.current = false;
-        setEndingSession(false);
-        setSignOutFailed(true);
-        setOffline(isDroppedConnection(error) ? "offline" : "away");
+    void pendingPost.current.then(async () => {
+      const response = await fetch(base + "/web/sign-out", {
+        method: "POST",
+        headers: { "X-Lorebay-Request": "1" },
+      }).catch(() => undefined);
+      // Only the handler answers 204; a gateway's page can answer 200 with the cookies kept.
+      if (response?.status === 204) {
+        announceSignOut(basePath);
+        window.location.replace(signInHref);
+        return;
       }
+      signingOut.current = false;
+      setEndingSession(false);
+      setSignOutFailed(true);
+      setOffline(response ? "away" : "offline");
     });
   };
   const frameProps: Omit<AppFrameProps, "children"> = {
