@@ -280,6 +280,7 @@ pub struct ClockSettings {
 impl Default for PasswordSettings {
     fn default() -> Self {
         let cores = available_parallelism().map_or(1, NonZeroUsize::get);
+        let memory = 19 << 20;
         Self {
             min_length: 12,
             max_length: 128,
@@ -292,9 +293,9 @@ impl Default for PasswordSettings {
                 longest_wait_per_name: minutes(1),
             },
             hash: PasswordHashSettings {
-                memory: 19 << 20,
+                memory,
                 rounds: 2,
-                checks_at_once: cores.min(MOST_CHECKS),
+                checks_at_once: cores.min(checks_that_fit(memory)),
             },
         }
     }
@@ -595,9 +596,7 @@ impl PasswordHashConfig {
         hash.rounds = group
             .count("rounds", self.rounds, hash.rounds, 2..=10)
             .value;
-        let fit = usize::try_from(HASH_MEMORY_TOTAL / memory.value)
-            .unwrap_or(usize::MAX)
-            .max(1);
+        let fit = checks_that_fit(memory.value);
         let checks = group.count(
             "checks_at_once",
             self.checks_at_once,
@@ -875,6 +874,13 @@ impl ClockConfig {
             *value = checked.value;
         }
     }
+}
+
+/// The most password checks of `memory` bytes each that fit in the total, at least 1.
+fn checks_that_fit(memory: u64) -> usize {
+    usize::try_from(HASH_MEMORY_TOTAL / memory)
+        .unwrap_or(usize::MAX)
+        .max(1)
 }
 
 const fn seconds(count: u64) -> Duration {
