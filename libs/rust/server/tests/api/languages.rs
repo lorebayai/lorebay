@@ -8,7 +8,7 @@ use axum::routing::get;
 use lorebay_config::Checks;
 use lorebay_core::HostRequestKind;
 use lorebay_http::ProblemResponse;
-use lorebay_messages::{HostCatalogs, message};
+use lorebay_messages::{HostCatalogs, Locale, message, message_id};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, Server, ServerError, ServerListeners, catalogs};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
 use crate::agent_creates::{JoinPolicy, planner};
-use crate::auth_boundary::mounted_body;
+use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::TestHostJoinKind;
@@ -182,6 +182,29 @@ async fn inbox_words_follow_request() {
 }
 
 #[tokio::test]
+async fn decline_field_error_follows_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let path = "/v1/namespaces/team/spaces/team/knowledge/proposals/any/decline";
+    let headers = "Content-Type: application/json\r\nAccept-Language: qaa\r\n";
+    let input = json!({"hash": "any", "reason": "duplicate"}).to_string();
+    let target = ("POST", path, Some(alice.as_str()), headers, input.as_str());
+
+    let response = mounted_request(internal, target).await;
+
+    let refused = mounted_body(&response, 422);
+    let detail = &refused["errors"][0]["detail"];
+    assert_eq!(detail, "[qaa] Name the duplicate entry.", "{response}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn readiness_refusal_names_its_language() {
     let fixture = Fixture::new().await;
     let listeners = ServerListeners::builder()
@@ -285,6 +308,29 @@ async fn startup_reports_language_settings_together() {
 #[test]
 fn catalogs_are_complete() {
     assert_eq!(catalogs(None).check(), Vec::<String>::new());
+}
+
+#[test]
+fn request_and_join_codes_have_titles() {
+    let catalogs = catalogs(None);
+    for (code, title) in [
+        ("agent.not_waiting", "Agent not waiting"),
+        ("knowledge.proposal_changed", "Proposal changed"),
+        ("knowledge.proposal_out_of_date", "Proposal out of date"),
+        ("knowledge.proposal_stale", "Proposal stale"),
+        ("request.already_decided", "Already decided"),
+        ("request.already_stale", "Request already stale"),
+        ("request.already_withdrawn", "Already withdrawn"),
+        ("request.not_decider", "Request waits on someone else"),
+        ("request.preview_changed", "Preview changed"),
+        ("request.relay_not_allowed", "Relay not allowed"),
+        ("request.version_changed", "Request version changed"),
+        ("space.join_code_invalid", "Invalid join code"),
+        ("space.sponsor_not_member", "Sponsor not a member"),
+    ] {
+        let found = catalogs.title(&message_id(code), &Locale::ENGLISH);
+        assert_eq!(found.as_deref(), Some(title), "{code}");
+    }
 }
 
 /// Signs alice in from a second browser, which raises the new sign-in notice.
