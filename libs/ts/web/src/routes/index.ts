@@ -367,7 +367,7 @@ const sharedRoutes = {
   settings_appearance: {
     path: "/settings/appearance",
     surface: "appearance",
-    built: false,
+    built: true,
     audience: "signed_in",
     frame: "shell",
     nav: "settings",

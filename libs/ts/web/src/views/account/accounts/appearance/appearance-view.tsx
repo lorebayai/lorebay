@@ -40,6 +40,8 @@ export type AppearanceViewProps = AccountPageProps & {
   preferences: AppearancePreferences;
   previews: { light: string; dark: string };
   saveState?: "saved" | "refused";
+  refusalMessage?: string;
+  canRetrySave?: boolean;
   onChange: (choices: AppearancePreferences) => void;
   onRetrySave: () => void;
   onUndo: () => void;
@@ -53,6 +55,8 @@ export function AppearanceView({
   preferences,
   previews,
   saveState,
+  refusalMessage,
+  canRetrySave = true,
   onChange,
   onRetrySave,
   onUndo,
@@ -93,15 +97,17 @@ export function AppearanceView({
             {saveState === "refused" && (
               <div className={styles.feedback}>
                 <Notice tone="warning" role="status">
-                  {t("web.account.appearance.saveRefused")}
+                  {refusalMessage ?? t("web.account.appearance.saveRefused")}
                 </Notice>
-                <Button
-                  variant="ghost"
-                  size="page-action"
-                  onClick={guardChange(onRetrySave)}
-                >
-                  {t("web.account.appearance.tryAgain")}
-                </Button>
+                {canRetrySave && (
+                  <Button
+                    variant="ghost"
+                    size="page-action"
+                    onClick={guardChange(onRetrySave)}
+                  >
+                    {t("web.account.appearance.tryAgain")}
+                  </Button>
+                )}
               </div>
             )}
             <section className={styles.theme} aria-labelledby={titleId}>
@@ -224,6 +230,14 @@ export function AppearanceView({
                 />
               )}
             </SettingsTray>
+            {isReleased("single_key_shortcuts", page.frame.released) &&
+              page.frame.singleKeyShortcutsRefused && (
+                <div className={styles.feedback}>
+                  <Notice tone="warning" role="status">
+                    {t("web.account.appearance.singleKeyShortcutsRefused")}
+                  </Notice>
+                </div>
+              )}
             {saveState === "saved" && (
               <div className={styles.feedback}>
                 <Notice tone="success" role="status">
