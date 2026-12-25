@@ -7,16 +7,17 @@ use lorebay_core::{
     NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
-    add_pin, add_space_member, answer_request, answer_request_in_namespace, delete_knowledge_entry,
-    list_knowledge_proposals, not_me_knowledge, not_me_request, read_events, read_not_me_states,
-    read_person_request, reject_person_request, submit_person_request, withdraw_person_request,
+    add_pin, add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
+    delete_knowledge_entry, list_knowledge_proposals, not_me_knowledge, not_me_request,
+    read_events, read_not_me_states, read_person_request, reject_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, wait_for_database_lock_waiters,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, target as task_target,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::{questions, writes};
 
@@ -1266,13 +1267,49 @@ async fn not_me_request_without_decision_takes_back_latest_relay() {
 
 async fn latest_relay_taken_back(fixture: &Fixture) {
     let (state, agent) = setup(fixture).await;
-    let id = answered_question_id(fixture, &state, &agent).await;
-    let reopened = not_me_latest(&state, &fixture.person, &id).await.unwrap();
-    assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
-    let err = not_me_latest(&state, &fixture.person, &id)
+    let relayer = Caller {
+        agent_sign_in_id: agent.agent_sign_in_id.clone(),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent_named(&fixture.person, "relayer").await
+    };
+    let task = fixture.task("Batch task").await;
+    let contents = ["First", "Second"]
+        .map(|n| writes::create(n).unwrap())
+        .into();
+    let req = state
+        .run_write(async |w| {
+            let src = PersonRequestSource::Task(task_target(&task));
+            submit_person_requests(w, &agent, src, contents).await
+        })
         .await
-        .unwrap_err();
-    assert_eq!(err.code(), "person_request.not_found");
+        .unwrap()
+        .swap_remove(0)
+        .person_request;
+    let (id, p0, p1) = (
+        &req.details.id,
+        &req.details.proposals[0],
+        &req.details.proposals[1],
+    );
+    let mut rej = PersonRequestRejection::new(p0.hash.clone(), None, None, None).unwrap();
+    rej.quote = Some(WORDS.into());
+    state
+        .run_write(async |w| reject_person_request(w, &relayer, SPACE, &p0.id, rej).await)
+        .await
+        .unwrap();
+    let words = (p1.hash.clone(), Some("Looks good.".into()));
+    state
+        .run_write(async |w| approve_person_request(w, &relayer, SPACE, &p1.id, words).await)
+        .await
+        .unwrap();
+    let reopened = not_me_latest(&state, &fixture.person, id).await.unwrap();
+    assert_eq!(
+        reopened.details.proposals[0].status,
+        PersonRequestStatus::Pending
+    );
+    assert_eq!(
+        reopened.details.proposals[1].status,
+        PersonRequestStatus::Approved
+    );
 }
 
 #[tokio::test]

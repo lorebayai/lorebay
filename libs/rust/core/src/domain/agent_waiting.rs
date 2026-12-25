@@ -333,11 +333,11 @@ pub(super) fn worded_request(
         let blocking = if item.blocking { " · blocking" } else { "" };
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(
-                "{} · {} · asked by {asker}{blocking} · {address} · {key} (request_id: {})",
+                "{} · {} · asked by {asker}{blocking} · request_id: {} · {address} · {key}",
                 space.name, item.verb, item.id
             ),
             _ => format!(
-                "{} · asked by {asker}{blocking} · {address} (request_id: {})",
+                "{} · asked by {asker}{blocking} · request_id: {} · {address}",
                 item.verb, item.id
             ),
         }

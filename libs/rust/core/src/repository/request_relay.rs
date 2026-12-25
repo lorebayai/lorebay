@@ -39,6 +39,7 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         Entity::find()
             .filter(Column::RequestId.eq(request))
             .filter(Column::PersonId.eq(person))
+            .filter(Column::Operation.ne("approve_knowledge"))
             .filter(Column::VoidedAt.is_null())
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
