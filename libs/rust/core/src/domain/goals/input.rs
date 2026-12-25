@@ -79,42 +79,7 @@ pub(super) fn optional(text: &mut Option<String>, field: &'static str) -> Result
 pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
     let kind = check.kind.unwrap_or(GoalCheckKind::PassFail);
     if kind == GoalCheckKind::Target {
-        let target = check.target.as_mut().ok_or_else(|| {
-            invalid(
-                "checks.target",
-                message!(messages, "core-validation-failed-goal-target-required"),
-            )
-        })?;
-        clean(&mut target.name, "checks.target.name", TITLE_MAX_CHARACTERS)?;
-        clean(&mut target.unit, "checks.target.unit", UNIT_LIMIT)?;
-        if !target.baseline.is_finite() || !target.target.is_finite() {
-            return Err(invalid(
-                "checks.target",
-                message!(messages, "core-validation-failed-goal-target-finite"),
-            ));
-        }
-        if let Some(unit) = &target.baseline_unit
-            && unit != &target.unit
-        {
-            return Err(GoalError::UnitMismatch {
-                check: number,
-                given: unit.clone(),
-                expected: target.unit.clone(),
-            });
-        }
-        check.wording.get_or_insert_with(|| {
-            format!(
-                "{} {} {} {}",
-                target.name,
-                if target.direction == super::GoalDirection::AtMost {
-                    "at most"
-                } else {
-                    "at least"
-                },
-                target.target,
-                target.unit
-            )
-        });
+        validate_target(check, number)?;
     } else if check.target.is_some() {
         return Err(invalid(
             "checks.target",
@@ -141,6 +106,46 @@ pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<
         TEXT_LIMIT,
     )?;
     optional(&mut check.evidence_needed, "checks.evidence_needed")
+}
+
+fn validate_target(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
+    let target = check.target.as_mut().ok_or_else(|| {
+        invalid(
+            "checks.target",
+            message!(messages, "core-validation-failed-goal-target-required"),
+        )
+    })?;
+    clean(&mut target.name, "checks.target.name", TITLE_MAX_CHARACTERS)?;
+    clean(&mut target.unit, "checks.target.unit", UNIT_LIMIT)?;
+    if !target.baseline.is_finite() || !target.target.is_finite() {
+        return Err(invalid(
+            "checks.target",
+            message!(messages, "core-validation-failed-goal-target-finite"),
+        ));
+    }
+    if let Some(unit) = &target.baseline_unit
+        && unit != &target.unit
+    {
+        return Err(GoalError::UnitMismatch {
+            check: number,
+            given: unit.clone(),
+            expected: target.unit.clone(),
+        });
+    }
+    check.wording.get_or_insert_with(|| {
+        format!(
+            "{} {} {} {}",
+            target.name,
+            if target.direction == super::GoalDirection::AtMost {
+                "at most"
+            } else {
+                "at least"
+            },
+            target.target,
+            target.unit
+        )
+    });
+    Ok(())
 }
 
 pub(super) async fn deciding_person(

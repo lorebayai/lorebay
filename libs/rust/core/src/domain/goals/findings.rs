@@ -605,6 +605,14 @@ fn judge(
             )),
         };
     }
+    judge_reading(number, check, reading)
+}
+
+fn judge_reading(
+    number: i64,
+    check: &space_goal_term_check::Model,
+    reading: Option<NewGoalReading>,
+) -> Result<Judged, GoalError> {
     let (Some(expected), Some(target), Some(direction)) = (
         &check.target_unit,
         check.target_value,
