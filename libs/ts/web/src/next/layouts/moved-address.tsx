@@ -21,8 +21,11 @@ function holdsText(field: EventTarget) {
   return field.isContentEditable && field.textContent !== "";
 }
 
-/** True while a navigation is on its way, since a reload would cancel it. */
+/** True while an address move is held, such as during navigation or an unsaved draft. */
 export const MoveHeld = createContext(false);
+
+/** Acquires a hold on address-move reloads until the returned function runs. */
+export const HoldMove = createContext<() => () => void>(() => () => {});
 
 /** Starts a navigation that holds the move until React has drawn or dropped it. */
 export const StartMove = createContext(startTransition);
