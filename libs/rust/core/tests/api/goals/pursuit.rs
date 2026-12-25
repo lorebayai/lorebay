@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use lorebay_core::{
     AgentDeparture, AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop,
-    LibraryState, NewSpace, NewTask, PursuitTarget, RemovalConfirmation, SpaceMemberError,
-    SpaceRoleCapError, SpaceVisibility, WriteOperation, change_agent_member_role, change_goal,
-    create_space_as_owner, create_task, drop_goal, end_agent_work, list_arrivals,
+    LibraryState, NewSpace, NewTask, PursuedGoal, PursuitTarget, RemovalConfirmation,
+    SpaceMemberError, SpaceRoleCapError, SpaceVisibility, WriteOperation, change_agent_member_role,
+    change_goal, create_space_as_owner, create_task, drop_goal, end_agent_work, list_arrivals,
     preview_person_departure, pursue_goal, release_goal, remove_agent, remove_person_as,
     reopen_goal,
 };
@@ -39,6 +39,16 @@ pub(super) async fn pursue(
     caller: &Caller,
     key: &str,
 ) -> Result<Goal, GoalError> {
+    pursue_full(state, caller, key)
+        .await
+        .map(|pursued| pursued.goal)
+}
+
+pub(super) async fn pursue_full(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+) -> Result<PursuedGoal, GoalError> {
     state
         .run_write(async |write| pursue_goal(write, caller, at(key)).await)
         .await

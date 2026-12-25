@@ -20,7 +20,7 @@ export default function FilePanelError({
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
-      title={t("web.files.filePanelError.title")}
+      title={t("web.spaces.filePanelError.title")}
       onRetry={retry ?? reset ?? refresh}
     />
   );
@@ -34,7 +34,7 @@ export function FilePanelFailure({ detail }: { detail?: string }) {
       state="error"
       headingLevel={2}
       phone={useSidePanelPhone()}
-      title={t("web.files.filePanelError.title")}
+      title={t("web.spaces.filePanelError.title")}
       detail={detail}
       onRetry={refresh}
     />

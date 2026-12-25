@@ -998,6 +998,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(row)
     }
 
+    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<Vec<Model>, DbErr> {
+        let rows = Entity::insert_many(models)
+            .exec_with_returning(self.connection)
+            .await?;
+        SearchNameRepository(self.connection)
+            .insert_many(&rows)
+            .await?;
+        Ok(rows)
+    }
+
     pub async fn end_departed_tasks(
         &self,
         reasons: &BTreeMap<&str, Vec<Uuid>>,
@@ -1058,6 +1068,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .tenant_id(tenant_id)
             .build()
             .delete_for_task(id)
+            .await?;
+        super::GoalPlanRepository::builder()
+            .connection(self.connection)
+            .build()
+            .delete_task_references(id)
             .await?;
         let rows = Entity::delete_many()
             .filter(Column::Id.eq(id))

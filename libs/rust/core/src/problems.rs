@@ -761,6 +761,7 @@ impl crate::GoalError {
             Self::RequestWithdrawn(_) => ("request.already_withdrawn", 409, "Already withdrawn"),
             Self::NotPursuer(_) => ("goal.not_pursuer", 409, "Not the pursuer"),
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
+            Self::PlanChanged { .. } => ("goal.plan_changed", 409, "Plan changed"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
             Self::RelayNotAllowed(_) => ("request.relay_not_allowed", 403, "Relay not allowed"),
             Self::RoleHeld(_) => ("goal.role_held", 409, "Role held"),

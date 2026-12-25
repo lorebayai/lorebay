@@ -12,15 +12,17 @@ use uuid::Uuid;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_goal,
-    space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_hold, space_request_relay, space_task, space_task_verdict,
+    space_goal_plan, space_goal_pursuit, space_knowledge_proposal, space_person_request,
+    space_request_assignment, space_request_hold, space_request_relay, space_task,
+    space_task_verdict,
 };
 use crate::operation::{ArrivalRoute, OperationHandle};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, GoalCheckRepository,
-    GoalFindingRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
-    MemberRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
-    RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskVerdictRepository,
+    GoalFindingRepository, GoalPlanRepository, GoalPursuitRepository, GoalRepository,
+    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository,
+    RequestAssignmentRepository, RequestHoldRepository, RequestRelayRepository,
+    SpaceSlugRepository, TaskRepository, TaskResultRepository, TaskVerdictRepository,
     WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
@@ -28,7 +30,7 @@ use crate::{
     ServerWordsInput, Write,
 };
 
-use super::agent_names::agent_names;
+use super::agent_names::{agent_names, agent_names_for_caller};
 use super::agent_only;
 use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
@@ -40,8 +42,9 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_handoff, format_pursuit_released, format_readable_request,
-    format_sent_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
+    format_goal_not_yet, format_handoff, format_not_in_plan, format_plan_result,
+    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
+    format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -324,6 +327,51 @@ impl NewArrival {
         )
     }
 
+    /// Tells a goal's pursuing agent that a planned task ended Done.
+    pub(super) fn plan_result(
+        (space_id, agent_id): (Uuid, Uuid),
+        task_id: Uuid,
+        actor_person_id: Uuid,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "plan_result",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: None,
+            actor_person_id: Some(actor_person_id),
+            captured_target: None,
+            version: None,
+            created_at,
+        }
+    }
+
+    /// Tells a task's agent that a plan revision left out its working or waiting task.
+    pub(super) fn not_in_plan(
+        (space_id, agent_id): (Uuid, Uuid),
+        (task_id, plan_id): (Uuid, Uuid),
+        actor_person_id: Uuid,
+        target_session: Option<(Uuid, String)>,
+        created_at: DateTimeWithTimeZone,
+    ) -> Self {
+        Self {
+            space_id: Some(space_id),
+            agent_id: Some(agent_id),
+            person_id: None,
+            kind: "not_in_plan",
+            request_id: None,
+            task_id: Some(task_id),
+            source_id: Some(plan_id),
+            actor_person_id: Some(actor_person_id),
+            captured_target: target_session,
+            version: None,
+            created_at,
+        }
+    }
+
     fn withdrawal(
         (space_id, agent_id): (Option<Uuid>, Uuid),
         request_id: Uuid,
@@ -524,6 +572,7 @@ struct LoadedLookups {
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
     goals: HashMap<Uuid, space_goal::Model>,
+    plans: HashMap<Uuid, space_goal_plan::Model>,
     pursuits: HashMap<Uuid, space_goal_pursuit::Model>,
     flips: HashMap<Uuid, FlippedCheck>,
     requests: HashMap<Uuid, space_person_request::Model>,
@@ -532,11 +581,13 @@ struct LoadedLookups {
     duplicates: HashMap<Uuid, String>,
     relays: HashMap<Uuid, space_request_relay::Model>,
     verdicts: HashMap<Uuid, space_task_verdict::Model>,
+    result_headlines: HashMap<Uuid, String>,
     agents: HashMap<Uuid, String>,
+    plan_agents: HashMap<Uuid, String>,
     expired_picks: HashSet<Uuid>,
     pending_approvals: HashSet<Uuid>,
     projected_requests: HashMap<Uuid, PersonRequestListItem>,
-    /// The blocked tasks and blockers of `upstream_canceled` rows that the reader can read.
+    /// The tasks that rows name and the reader can read.
     readable_links: HashSet<Uuid>,
 }
 
@@ -738,7 +789,17 @@ async fn readable_links(
 ) -> Result<HashSet<Uuid>, PersonRequestError> {
     let linked: Vec<_> = rows
         .iter()
-        .filter(|row| row.kind == "upstream_canceled")
+        .filter(|row| {
+            matches!(
+                row.kind.as_str(),
+                "acceptance"
+                    | "cancellation"
+                    | "not_in_plan"
+                    | "plan_result"
+                    | "return"
+                    | "upstream_canceled"
+            )
+        })
         .flat_map(|row| [row.task_id, row.source_id])
         .flatten()
         .filter_map(|id| tasks.get(&id).cloned())
@@ -840,6 +901,26 @@ async fn load_agent_arrival_spaces(
     Ok(spaces)
 }
 
+async fn load_requests(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, space_person_request::Model>, PersonRequestError> {
+    let request_ids: Vec<Uuid> = rows
+        .iter()
+        .filter_map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&request_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
+}
+
 async fn load_lookups(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -848,33 +929,23 @@ async fn load_lookups(
     rows: &[agent_arrival::Model],
 ) -> Result<LoadedLookups, PersonRequestError> {
     let tx = handle.transaction();
-    let request_ids: Vec<Uuid> = rows
-        .iter()
-        .filter_map(|row| row.request_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let mut requests: HashMap<Uuid, space_person_request::Model> =
-        PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
-            .by_ids(&request_ids)
-            .await?
-            .into_iter()
-            .map(|row| (row.id, row))
-            .collect();
+    let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
     let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
+    let result_headlines = load_plan_result_headlines(tx, rows).await?;
     let pursuits = load_pursuits(tx, rows).await?;
+    let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
-    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips)).await?;
+    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips, &plans)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
-    let agents = agent_names(tx, &relay_spaces).await?;
+    let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
+    let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
+    let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
@@ -889,6 +960,7 @@ async fn load_lookups(
         space_slugs,
         tasks,
         goals,
+        plans,
         pursuits,
         flips,
         requests,
@@ -897,7 +969,9 @@ async fn load_lookups(
         duplicates,
         relays,
         verdicts,
+        result_headlines,
         agents,
+        plan_agents,
         expired_picks,
         pending_approvals,
         projected_requests: HashMap::new(),
@@ -923,6 +997,25 @@ async fn load_duplicate_entries(
             .map(|entry| (entry.id, entry.path))
             .collect(),
     )
+}
+
+async fn load_plans(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, space_goal_plan::Model>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "not_in_plan")
+        .filter_map(|row| row.source_id)
+        .collect();
+    Ok(GoalPlanRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect())
 }
 
 async fn load_pursuits(
@@ -1010,7 +1103,7 @@ fn is_goal_notice(kind: &str) -> bool {
 fn notice_goal_id(
     row: &agent_arrival::Model,
     tasks: &HashMap<Uuid, space_task::Model>,
-    (pursuits, flips): GoalSources<'_>,
+    (pursuits, flips, _): GoalSources<'_>,
 ) -> Option<Uuid> {
     match row.task_id {
         Some(task) => tasks.get(&task)?.goal_id,
@@ -1023,12 +1116,13 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
-    sources: GoalSources<'_>,
+    (pursuits, flips, plans): GoalSources<'_>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| is_goal_notice(&row.kind))
-        .filter_map(|row| notice_goal_id(row, tasks, sources))
+        .filter_map(|row| notice_goal_id(row, tasks, (pursuits, flips, plans)))
+        .chain(plans.values().map(|plan| plan.goal_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1345,6 +1439,7 @@ async fn load_space_slugs(
 type GoalSources<'a> = (
     &'a HashMap<Uuid, space_goal_pursuit::Model>,
     &'a HashMap<Uuid, FlippedCheck>,
+    &'a HashMap<Uuid, space_goal_plan::Model>,
 );
 type PeopleSources<'a> = (
     &'a HashMap<Uuid, space_person_request::Model>,
@@ -1421,28 +1516,74 @@ fn row_reaches_caller(
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
         "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
-        "cancellation" | "acceptance" => row
-            .task_id
-            .is_some_and(|id| lookups.tasks.contains_key(&id)),
-        "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
-        kind if is_goal_notice(kind) => {
-            notice_goal_id(row, &lookups.tasks, (&lookups.pursuits, &lookups.flips))
-                .is_some_and(|id| lookups.goals.contains_key(&id))
+        "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
+        "plan_result" => reads_task(lookups, row.task_id),
+        "not_in_plan" => {
+            reads_task(lookups, row.task_id)
+                && row
+                    .source_id
+                    .and_then(|id| lookups.plans.get(&id))
+                    .is_some_and(|plan| lookups.goals.contains_key(&plan.goal_id))
         }
-        "return" | "decline" => row
-            .source_id
-            .is_some_and(|id| lookups.verdicts.contains_key(&id)),
+        "upstream_canceled" => upstream_canceled_reaches_caller(lookups, row),
+        kind if is_goal_notice(kind) => notice_goal_id(
+            row,
+            &lookups.tasks,
+            (&lookups.pursuits, &lookups.flips, &lookups.plans),
+        )
+        .is_some_and(|id| lookups.goals.contains_key(&id)),
+        "return" => stands(lookups, row) && task_reaches_agent(lookups, row),
+        "decline" => stands(lookups, row),
         _ => false,
     }
 }
 
+fn stands(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    row.source_id
+        .is_some_and(|id| lookups.verdicts.contains_key(&id))
+}
+
+fn reads_task(lookups: &LoadedLookups, id: Option<Uuid>) -> bool {
+    id.is_some_and(|id| lookups.readable_links.contains(&id))
+}
+
+/// The task's own agent is told of it; another, such as a goal's pursuer, only if it can read it.
+fn task_reaches_agent(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+    let own = row
+        .task_id
+        .and_then(|id| lookups.tasks.get(&id))
+        .is_some_and(|task| task.agent_id == row.agent_id);
+    own || reads_task(lookups, row.task_id)
+}
+
+async fn load_plan_result_headlines(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    let task_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "plan_result")
+        .filter_map(|row| row.task_id)
+        .collect();
+    if task_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(TaskResultRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for_tasks(&unique_uuids(&task_ids))
+        .await?
+        .into_iter()
+        .filter_map(|(id, row)| row.headline.map(|h| (id, h)))
+        .collect())
+}
+
 fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
-    let readable = |id: Option<Uuid>| id.is_some_and(|id| lookups.readable_links.contains(&id));
     let open = row
         .source_id
         .and_then(|id| lookups.tasks.get(&id))
         .is_some_and(|task| matches!(task.state.as_str(), "planned" | "working" | "waiting"));
-    readable(row.task_id) && readable(row.source_id) && open
+    reads_task(lookups, row.task_id) && reads_task(lookups, row.source_id) && open
 }
 
 fn space_reaches_non_request(
@@ -1534,6 +1675,7 @@ fn assemble_items(
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
         goals: &lookups.goals,
+        plans: &lookups.plans,
         pursuits: &lookups.pursuits,
         flips: &lookups.flips,
         requests: &lookups.requests,
@@ -1542,7 +1684,9 @@ fn assemble_items(
         duplicates: &lookups.duplicates,
         relays: &lookups.relays,
         verdicts: &lookups.verdicts,
+        result_headlines: &lookups.result_headlines,
         agents: &lookups.agents,
+        plan_agents: &lookups.plan_agents,
         words_input: &context.words_input,
         audience: context.audience,
     };
@@ -1614,6 +1758,8 @@ fn render_agent_row(
         "withdrawal" => Ok(format_withdrawal(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
+        "plan_result" => Ok(format_plan_result(row, lookups)),
+        "not_in_plan" => Ok(format_not_in_plan(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
         CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
         "goal_achieved" => Ok(format_goal_achieved(row, lookups)),
