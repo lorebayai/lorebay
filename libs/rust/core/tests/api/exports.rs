@@ -222,7 +222,6 @@ async fn retain_exports_frees_scope_of_abandoned_build() {
         let tenant_id = uid(&store.fixture.person.tenant_id);
         let space_id = space_uuid(&state, &store.fixture.person, SPACE).await;
         let stuck = start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
-        insert_export_contents(store, tenant_id, vec![(stuck.id, "record", Uuid::now_v7())]).await;
         update_export(
             &store.fixture.database,
             stuck.id,
@@ -332,6 +331,9 @@ async fn space_and_tenant_purge_remove_export_bytes() {
         )
         .await;
         wait_until(|| async { listing(store, "").await == vec![ns_zip.clone()] }).await;
+        let space_export = space_export.id.to_string();
+        let gone = get_export(&state, &admin, ExportRead::Id(&space_export)).await;
+        assert!(matches!(gone, Err(ExportError::NotFound)));
         let ns = get_export(&state, &admin, ExportRead::Id(&ns_export.id.to_string()))
             .await
             .unwrap();
@@ -339,6 +341,9 @@ async fn space_and_tenant_purge_remove_export_bytes() {
 
         erase_scope(store, (ScopeKind::Tenant, tenant_id), tenant_id, None).await;
         wait_until(|| async { listing(store, "").await.is_empty() }).await;
+        let ns_export = ns_export.id.to_string();
+        let gone = get_export(&state, &admin, ExportRead::Id(&ns_export)).await;
+        assert!(matches!(gone, Err(ExportError::NotFound)));
         purge.stop().await;
     })
     .await;
@@ -693,6 +698,57 @@ async fn read_export_content_gives_nothing_about_expired_export_to_another_membe
         let id = export.id.to_string();
         let refused = read_export_content(&state, &store.streams, &member, &id, None).await;
         assert!(matches!(refused, Err(ExportError::NotFound)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retain_exports_removes_record_only_when_kept_period_is_over() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let kept = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let old = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        for (export, days) in [(&kept, 9), (&old, 39)] {
+            let past = Expr::val((Utc::now() - TimeDelta::days(days)).fixed_offset());
+            for column in ["expires_at", "retain_until"] {
+                update_export(&store.fixture.database, export.id, column, past.clone()).await;
+            }
+        }
+        let (kept, old) = (kept.id.to_string(), old.id.to_string());
+
+        let retention = run_jobs(store, &state, vec![core_job("core.retain_exports")]).await;
+        wait_until(|| async {
+            let read = read_export_content(&state, &store.streams, person, &old, None).await;
+            matches!(read, Err(ExportError::NotFound))
+        })
+        .await;
+
+        let refused = read_export_content(&state, &store.streams, person, &kept, None).await;
+        let problem = refused.err().and_then(|error| error.problem()).unwrap();
+        assert_eq!(problem.code.code, "export.expired");
+        retention.stop().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn get_export_by_scope_returns_failed_export_over_earlier_ready_one() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let later = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        // What the sweep leaves of an export that was never built.
+        let_time_out(store, later.id, "retain_until").await;
+        let freed = Expr::val(None::<String>);
+        update_export(&store.fixture.database, later.id, "running_scope", freed).await;
+
+        let scope = ExportRead::Scope(ExportScope::Space(SPACE));
+        let read = get_export(&state, person, scope).await.unwrap();
+        assert_eq!(read.id, later.id);
     })
     .await;
 }

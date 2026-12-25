@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::extract::FromRequestParts;
@@ -20,19 +20,23 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
-    EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace,
-    OperationWriteRecord, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
-    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
-    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
-    get_goal, get_personal_context, list_space_members, person_by_id, read_space, resolve_tenant,
-    set_goal, set_personal_context, tenants_by_id,
+    EntitlementsCapabilities, ExportError, ExportScope, FreedBytes, Limit, LimitSubject, NewGoal,
+    NewGoalCheck, NewSpace, OperationWriteRecord, OrgRole, PageOptions, Preview, RecordRef, Refs,
+    Refusal, RefusalKind, RoleChange, SetPersonalContextInput, SpaceAccessError, SpaceRole,
+    StoreAsk, TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject,
+    add_space_member, create_export_in, create_space_as_owner, get_goal, get_personal_context,
+    list_space_members, person_by_id, read_space, resolve_tenant, set_goal, set_personal_context,
+    tenants_by_id,
 };
-use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_http::{
+    IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
+    TargetNamespace,
+};
 use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemMembers;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseExecutor, DatabaseTransaction, DbBackend,
     TransactionTrait,
@@ -46,10 +50,11 @@ use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
     assert_commits, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
-    create_browser_session, default_bases, delete_account_record, delete_tenant_record,
-    future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in, probe_nowait,
-    register_and_authorize, remove_person_record, resolve_agent, response_json, token, token_sid,
-    until, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    count_where, create_browser_session, default_bases, delete_account_record,
+    delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
+    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
+    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
+    with_database,
 };
 use super::tokens::refresh_oauth_response;
 
@@ -1233,6 +1238,85 @@ async fn delete_account_journals_erasure_before_saving_progress() -> Result<()> 
             &[vec![], vec![], vec![delete_account_record(alice)], vec![]],
         );
         assert_s3_journal_entries(&harness, alice_p, alice).await
+    })
+    .await
+}
+
+async fn org_a_admin(state: &AuthState, session: &Value) -> Result<Caller> {
+    Ok(Caller {
+        org_role: Some(OrgRole::Admin),
+        ..org_person_caller(state, token(session)?, "org-a").await?
+    })
+}
+
+/// Starts Alice's export of all of org A, signing in again as it asks, and returns her account.
+async fn export_whole_org(state: &AuthState) -> Result<Uuid> {
+    let admin = org_a_admin(state, &create_browser_session(state, "alice").await?).await?;
+    let account = Uuid::parse_str(admin.account_id.as_deref().context("account")?)?;
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/namespaces/{namespace}/exports")
+        .tenant_id(Some(Uuid::parse_str(&admin.tenant_id)?))
+        .build();
+    let keyed = KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(account))
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("key")?)
+        .digest(RequestDigest::route_only(&call)?)
+        .call(call)
+        .received_at(SystemTime::now())
+        .build();
+    let begin = async |caller: Caller| {
+        state
+            .library
+            .run_write(async |write| {
+                create_export_in(write, &caller, ExportScope::Namespace, Some(&keyed)).await
+            })
+            .await
+    };
+    let Err(ExportError::Caller(CallerError::FreshSignInRequired { challenge })) =
+        begin(admin).await
+    else {
+        anyhow::bail!("expected to be asked to sign in again");
+    };
+    let proof = json!({"method": "password", "login": "alice", "password": "test-password", "fresh_challenge": challenge});
+    let response = auth_request(state, Method::POST, "/me/sessions", proof, None).await?;
+    let fresh = response_json(response, StatusCode::CREATED).await?;
+    begin(org_a_admin(state, &fresh).await?).await?;
+    Ok(account)
+}
+
+#[tokio::test]
+async fn delete_account_removes_export_records_in_org_left_earlier() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (state, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let account = export_whole_org(&state).await?;
+        harness.apply_users(org, "org-a", &["bob"]).await?;
+        let connection = db.database.connection();
+
+        delete_account(&state, account).await?;
+        let deletion = harness.start_job(db).await?;
+        until(LONG_WAIT, || async {
+            let own = Cond::all().add(Expr::col(Alias::new("id")).eq(account));
+            Ok((count_where(connection, "account", own).await? == 0).then_some(()))
+        })
+        .await?;
+        deletion.stop().await;
+
+        let retention = lorebay_core::jobs()
+            .into_iter()
+            .filter(|job| job.key() == "core.retain_exports")
+            .collect();
+        let settings = db.runner_settings(harness.parts.clone());
+        let retention = lorebay_jobs::JobRunner::start(settings, retention).await?;
+        until(LONG_WAIT, || async {
+            Ok((count_where(connection, "export", Cond::all()).await? == 0).then_some(()))
+        })
+        .await?;
+        retention.stop().await;
+        Ok(())
     })
     .await
 }

@@ -3,9 +3,7 @@ use lorebay_storage::{
     ReadGuard, ScopeKind, StoredTombstone, TombstoneCols, matching_tombstone_exists,
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{
-    Expr, ExprTrait, LockBehavior, LockType, NullOrdering, OnConflict, Order, Query,
-};
+use sea_orm::sea_query::{Expr, ExprTrait, Func, LockBehavior, LockType, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, Select, Set,
@@ -82,13 +80,43 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
                 Some(space) => Column::SpaceId.eq(space),
                 None => Column::SpaceId.is_null(),
             })
-            // The one holding the scope is the newest; the rest rank by when they finished.
-            .order_by_asc(Column::RunningScope.is_null())
-            .order_by_with_nulls(Column::ReadyAt, Order::Desc, NullOrdering::Last)
-            .order_by_desc(Column::StartedAt)
+            // A scope's next export starts after the last lets go, so finish, else start, orders them.
+            .order_by_desc(Func::coalesce([
+                export_col(Column::ReadyAt),
+                export_col(Column::StartedAt),
+            ]))
             .order_by_desc(Column::Id)
             .one(self.connection)
             .await
+    }
+
+    pub async fn lock_started_by(
+        &self,
+        tenants: &[Uuid],
+        people: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.is_in(tenants.iter().copied()))
+            .filter(Column::StartedBy.is_in(people.iter().copied()));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
+    /// Leaves the rows to the retention sweep, which takes them as long past keeping.
+    pub async fn end(&self, ids: impl IntoIterator<Item = Uuid>) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::RunningScope, Expr::val(None::<String>))
+            .col_expr(Column::StorageKey, Expr::val(None::<String>))
+            .col_expr(
+                Column::RetainUntil,
+                Expr::val(DateTime::UNIX_EPOCH.fixed_offset()),
+            )
+            .filter(Column::Id.is_in(ids))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub async fn is_voided(&self, row: &Model) -> Result<bool, DbErr> {

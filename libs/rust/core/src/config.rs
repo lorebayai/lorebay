@@ -20,6 +20,9 @@ pub struct Config {
     /// The finding entries a goal check shows, a run of failures counting as one; positive, 20 by default.
     #[builder(default = None)]
     pub check_findings_shown: Option<u32>,
+    /// How long an export's record outlasts its file and contents index, `1s` to `3650d`; `30d` by default.
+    #[builder(default = None)]
+    pub export_record_kept: Option<DurationText>,
     /// Exports one process builds side by side, each of a different namespace: 1 to 16, 2 by default.
     #[builder(default = None)]
     pub exports_at_once: Option<usize>,
@@ -49,6 +52,7 @@ pub struct Config {
 pub struct Settings {
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
+    pub export_record_kept: Duration,
     pub exports_at_once: NonZeroUsize,
     pub file_purge_step_rows: NonZeroU32,
     pub kept_slugs_max: NonZeroU32,
@@ -94,12 +98,7 @@ impl Config {
             defaults.check_findings_shown.get(),
             1..,
         );
-        let exports = group.count(
-            "exports_at_once",
-            self.exports_at_once,
-            defaults.exports_at_once.get(),
-            1..=EXPORTS_AT_ONCE_MAX,
-        );
+        let (exports_at_once, export_record_kept) = self.check_exports(group, &defaults);
         let slugs = group.count(
             "kept_slugs_max",
             self.kept_slugs_max,
@@ -129,7 +128,8 @@ impl Config {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
                 .unwrap_or(defaults.check_findings_shown),
-            exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
+            export_record_kept,
+            exports_at_once,
             file_purge_step_rows,
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
             purge_batch_rows,
@@ -139,6 +139,29 @@ impl Config {
                 .unwrap_or(defaults.other_agent_tasks_named),
             ..defaults
         }
+    }
+
+    fn check_exports(
+        &self,
+        group: &mut Group<'_>,
+        defaults: &Settings,
+    ) -> (NonZeroUsize, Duration) {
+        let at_once = group.count(
+            "exports_at_once",
+            self.exports_at_once,
+            defaults.exports_at_once.get(),
+            1..=EXPORTS_AT_ONCE_MAX,
+        );
+        let kept = group.duration(
+            "export_record_kept",
+            self.export_record_kept.as_ref(),
+            defaults.export_record_kept,
+            TIMER_RANGE,
+        );
+        (
+            NonZeroUsize::new(at_once.value).unwrap_or(defaults.exports_at_once),
+            kept.value,
+        )
     }
 
     fn check_purge_limits(
@@ -177,6 +200,7 @@ impl Default for Settings {
         Self {
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
+            export_record_kept: DEFAULT_EXPORT_RECORD_KEPT,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
             file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
@@ -227,6 +251,7 @@ const TIMER_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
+const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
 const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;

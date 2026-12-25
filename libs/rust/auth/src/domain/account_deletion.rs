@@ -4,8 +4,8 @@ use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, SpaceAccessError, TenantError, WriteOperation,
-    check_person_goal_departure, delete_personal_namespace, lock_tenant_for_deletion,
-    lock_tenant_for_person_change,
+    check_person_goal_departure, delete_personal_namespace, end_exports_started_by,
+    lock_tenant_for_deletion, lock_tenant_for_person_change,
 };
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
@@ -550,7 +550,7 @@ async fn delete_account_rows(
     transaction: &DatabaseTransaction,
     accounts: &AccountRepository<'_, DatabaseTransaction>,
     account_id: Uuid,
-) -> Result<(), DbErr> {
+) -> Result<()> {
     let sessions = SessionRepository::builder().connection(transaction).build();
     let session_ids = sessions.ids_by_account(account_id).await?;
     let person_sign_ins = PersonSignInRepository::builder()
@@ -570,11 +570,7 @@ async fn delete_account_rows(
         .build()
         .delete_by_account(account_id)
         .await?;
-    AccountPersonRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_account(account_id)
-        .await?;
+    end_account_exports(transaction, account_id).await?;
     AccountPreviousEmailRepository::builder()
         .connection(transaction)
         .build()
@@ -585,7 +581,21 @@ async fn delete_account_rows(
     }
     .delete_by_account(account_id)
     .await?;
-    accounts.delete(account_id).await
+    accounts.delete(account_id).await?;
+    Ok(())
+}
+
+// Reads the account's people in every org, left ones too, before dropping the links that name them.
+async fn end_account_exports(transaction: &DatabaseTransaction, account_id: Uuid) -> Result<()> {
+    let links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build();
+    let people = links.by_account(account_id).await?;
+    let tenants = people.iter().map(|link| link.tenant_id).collect::<Vec<_>>();
+    let persons = people.iter().map(|link| link.person_id).collect::<Vec<_>>();
+    end_exports_started_by(transaction, &tenants, &persons).await?;
+    links.delete_by_account(account_id).await?;
+    Ok(())
 }
 
 async fn finish_deleted_account_store(

@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_stores::{content_bytes, object_location};
-use super::request_decide::database_now;
+use super::request_decide::{database_now, live_database_now};
 use super::space_access::{READ_ROLES, check_active_person, check_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::export::{ActiveModel, Model};
@@ -232,7 +232,8 @@ async fn insert_export(
     let tenant = require_stored_id(&caller.tenant_id)?;
     let space = access.space_id();
     let running_scope = space.map_or_else(|| "namespace".to_owned(), |id| id.to_string());
-    let now = database_now(write.transaction()).await?;
+    // Start times order a scope's exports against finish times, so both need subseconds.
+    let now = live_database_now(write.transaction()).await?;
     // Tombstones ahead of the durable cursor can still be in flight when an export starts.
     let position = super::export_revocation::load_position(write.transaction(), None).await?;
     let row = Model {
