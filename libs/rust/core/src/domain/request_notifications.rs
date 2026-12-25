@@ -1,7 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -10,7 +9,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::notification_reads::{TOMBSTONE_BATCH, namespace_slugs_in};
+use super::notification_reads::namespace_slugs_in;
 use super::person_request_list::join_approval_action;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::spaces::space_address;
@@ -19,7 +18,9 @@ use crate::entity::{
     space as sspace, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
 };
-use crate::repository::{GoalRepository, PersonRequestRepository, WaitingRequestRepository};
+use crate::repository::{
+    GoalRepository, PersonRequestRepository, WaitingRequestRepository, WaitingSelection,
+};
 
 const READ_BATCH: usize = 500;
 
@@ -188,10 +189,6 @@ pub async fn waiting_agent_sponsors_in(
     person_id: Uuid,
     agent_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
-    let ids = unique_ids(agent_ids);
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
     let now = super::live_database_now(c).await?;
     let tenant = tenant_id.to_string();
     let person = person_id.to_string();
@@ -201,64 +198,14 @@ pub async fn waiting_agent_sponsors_in(
         .tenant(tenant.as_str())
         .person(person.as_str())
         .build();
-    let mut rows = Vec::new();
-    for chunk in ids.chunks(READ_BATCH) {
-        rows.extend(repo.waiting_for_agents(chunk).await?);
-    }
-    if rows.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let (deleted_records, erased_spaces) = summary_tombstones(c, &rows).await?;
-    let mut sponsors = HashMap::new();
-    for (id, space_id, agent_id, sponsor) in rows {
-        if deleted_records.contains(&id)
-            || space_id.is_some_and(|space| erased_spaces.contains(&space))
-        {
-            continue;
-        }
-        sponsors.entry(agent_id).or_insert(sponsor);
-    }
-    Ok(sponsors)
-}
-
-async fn summary_tombstones(
-    c: &impl ConnectionTrait,
-    rows: &[(Uuid, Option<Uuid>, Uuid, Uuid)],
-) -> Result<(HashSet<Uuid>, HashSet<Uuid>), DbErr> {
-    let mut seen: HashSet<(ScopeKind, Uuid)> = rows
-        .iter()
-        .map(|(id, _, _, _)| (ScopeKind::Record, *id))
-        .collect();
-    seen.extend(
-        rows.iter()
-            .filter_map(|(_, space_id, _, _)| space_id.map(|id| (ScopeKind::Space, id))),
-    );
-    let scopes: Vec<_> = seen
-        .into_iter()
-        .map(|(kind, id)| Scope::builder().kind(kind).id(id).build())
-        .collect();
-    let mut deleted_records = HashSet::new();
-    let mut erased_spaces = HashSet::new();
-    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
-        let found = covering_tombstones(c, chunk)
-            .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?;
-        for row in found {
-            match (row.scope.kind, row.cause) {
-                (ScopeKind::Record, ErasureCause::Deletion) => {
-                    deleted_records.insert(row.scope.id);
-                }
-                (
-                    ScopeKind::Space,
-                    ErasureCause::Deletion | ErasureCause::Erasure | ErasureCause::Removal,
-                ) => {
-                    erased_spaces.insert(row.scope.id);
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok((deleted_records, erased_spaces))
+    let wanted: HashSet<_> = agent_ids.iter().copied().collect();
+    Ok(repo
+        .agent_counts_in(&WaitingSelection::default())
+        .await?
+        .into_keys()
+        .filter(|(_, agent)| wanted.contains(agent))
+        .map(|(sponsor, agent)| (agent, sponsor))
+        .collect())
 }
 
 async fn load_open_context<'a>(

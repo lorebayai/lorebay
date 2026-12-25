@@ -334,37 +334,6 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         self.count_agents(query).await
     }
 
-    /// Open requests from these agents that still wait on and are visible to the person.
-    pub async fn waiting_for_agents(
-        &self,
-        agents: &[Uuid],
-    ) -> Result<Vec<(Uuid, Option<Uuid>, Uuid, Uuid)>, DbErr> {
-        if agents.is_empty() {
-            return Ok(Vec::new());
-        }
-        let query = self
-            .selected(&WaitingSelection::default())
-            .filter(Column::RequesterAgentId.is_in(agents.iter().copied()));
-        Ok(self
-            .effectively_waiting(query)
-            .await?
-            .select_only()
-            .columns([
-                Column::Id,
-                Column::SpaceId,
-                Column::RequesterAgentId,
-                Column::RequestedBy,
-            ])
-            .into_tuple::<(Uuid, Option<Uuid>, Option<Uuid>, Uuid)>()
-            .all(self.connection)
-            .await?
-            .into_iter()
-            .filter_map(|(id, space_id, agent_id, requested_by)| {
-                Some((id, space_id, agent_id?, requested_by))
-            })
-            .collect())
-    }
-
     async fn count_agents(
         &self,
         query: Select<Entity>,
