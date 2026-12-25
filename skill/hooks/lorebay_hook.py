@@ -104,6 +104,16 @@ STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
 STATUS_CMD_RE = re.compile(r"^\s*[/$]lorebay:status(?:\s+(.*?))?\s*$", re.IGNORECASE)
+# Any line, or after an editor's note of its open file: a prompt this misses reaches the model with its code.
+UNATTENDED_RUN_CMD_RE = re.compile(
+    r"(?:^|</ide_\w+>)\s*[/$]lorebay:unattended-run(?![\w-])(.*)", re.IGNORECASE | re.DOTALL | re.MULTILINE
+)
+RUN_CODE_GRANT = "urn:lorebay:params:oauth:grant-type:run-code"
+RUN_NOT_SENT_LINE = "Lorebay could not be reached, so the code is still unused. Try again."
+RUN_NO_ANSWER_LINE = (
+    "No answer came back from Lorebay, so the code may be used up. "
+    "If it is, disconnect that unattended run and add another."
+)
 CHOICE_FIELDS = (
     "agent_id",
     "agent_name",
@@ -188,6 +198,11 @@ class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
                 if key.lower() == "authorization":
                     del next_req.headers[key]
         return next_req
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def _normalize_url(url: str | None) -> str | None:
@@ -425,7 +440,13 @@ def _entry_matches_server(entry: dict[str, Any], mcp_url: str) -> bool:
     return False
 
 
-def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, names: list[str]) -> str | None:
+def _find_in_store(
+    data: dict[str, Any],
+    harness: str,
+    mcp_url: str,
+    names: list[str],
+    extract: Callable[[dict[str, Any]], str | None],
+) -> str | None:
     if harness == "claude":
         oauth = data.get("mcpOAuth")
         if not isinstance(oauth, dict):
@@ -436,9 +457,9 @@ def _find_token_in_store(data: dict[str, Any], harness: str, mcp_url: str, names
     name_field = "serverName" if harness == "claude" else "server_name"
     for entry in entries:
         if isinstance(entry, dict) and entry.get(name_field) in names and _entry_matches_server(entry, mcp_url):
-            token = _extract_token_from_entry(entry)
-            if token:
-                return token
+            value = extract(entry)
+            if value:
+                return value
     return None
 
 
@@ -510,9 +531,21 @@ def _read_antigravity_token(mcp_url: str) -> str | None:
     return None
 
 
+def _extract_client_id(entry: dict[str, Any]) -> str | None:
+    # Claude Code saves a registration before its sign-in finishes; only a signed-in entry counts.
+    if not _extract_token_from_entry(entry):
+        return None
+    return _nonempty_str(entry.get("clientId") or entry.get("client_id"))
+
+
 def read_access_token(harness: str, mcp_url: str) -> str | None:
     if harness == "antigravity":
         return _read_antigravity_token(mcp_url)
+    return _read_sign_in(harness, mcp_url, _extract_token_from_entry)
+
+
+def _read_sign_in(harness: str, mcp_url: str, extract: Callable[[dict[str, Any]], str | None]) -> str | None:
+    """One value of the sign-in Claude Code or Codex holds for its connection."""
     # Only the one organization's sign-in: a second one stops running shells too.
     connection = read_connection(harness)
     if not connection or connection[0] != mcp_url:
@@ -520,9 +553,9 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
     names = connection[1]
     cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
     if cred_path.is_file():
-        token = _find_token_in_store(read_json(cred_path), harness, mcp_url, names)
-        if token:
-            return token
+        value = _find_in_store(read_json(cred_path), harness, mcp_url, names, extract)
+        if value:
+            return value
     if sys.platform != "darwin":
         return None
     if harness == "claude":
@@ -538,7 +571,7 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
             return None
         service = "Codex MCP Credentials"
     store = _read_mac_keychain_json(service)
-    return _find_token_in_store(store, harness, mcp_url, names) if store else None
+    return _find_in_store(store, harness, mcp_url, names, extract) if store else None
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -547,6 +580,14 @@ def build_ssl_context() -> ssl.SSLContext:
         if cafile and Path(cafile).is_file():
             return ssl.create_default_context(cafile=cafile)
     return ssl.create_default_context()
+
+
+def _json_object(raw: bytes) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _http_json(
@@ -567,19 +608,31 @@ def _http_json(
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener.open(request, timeout=max(0.1, timeout)) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(body)
-            except ValueError:
-                parsed = None
-            return response.status, parsed if isinstance(parsed, dict) else None
+            return response.status, _json_object(response.read())
     except urllib.error.HTTPError as err:
-        body = err.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(body)
-        except ValueError:
-            parsed = None
-        return err.code, parsed if isinstance(parsed, dict) else None
+        return err.code, _json_object(err.read())
+
+
+def _post_form(
+    url: str,
+    form: dict[str, str],
+    timeout: float,
+    ssl_ctx: ssl.SSLContext,
+) -> tuple[int, dict[str, Any] | None]:
+    """Posts a form that holds a secret, so no redirect carries it on."""
+    handlers = [_NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl_ctx)]
+    # Plain HTTP is allowed to this machine alone, and a proxy would carry the form off it.
+    if urllib.parse.urlsplit(url).scheme == "http":
+        handlers.append(urllib.request.ProxyHandler({}))
+    data = urllib.parse.urlencode(form).encode("ascii")
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        response = urllib.request.build_opener(*handlers).open(request, timeout=max(0.1, timeout))
+    except urllib.error.HTTPError as err:
+        response = err
+    with response:
+        return response.status, _json_object(response.read())
 
 
 def http_get_json(
@@ -2341,9 +2394,78 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     return _emit_command_result("status", line)
 
 
+def _token_endpoint(api_base: str, timeout: float, ssl_ctx: ssl.SSLContext) -> str | None:
+    """The token address the server's OAuth metadata gives, only where it is on the API base."""
+    parts = urllib.parse.urlsplit(api_base)
+    path = parts.path.rstrip("/")
+    url = f"{parts.scheme}://{parts.netloc}/.well-known/oauth-authorization-server{path}"
+    status, body = http_get_json(url, timeout, {"Accept": "application/json"}, ssl_ctx)
+    endpoint = _nonempty_str(body.get("token_endpoint")) if status == 200 and body else None
+    return endpoint if endpoint and endpoint.startswith(f"{api_base}/") else None
+
+
+def _exchange_run_code(harness: str, code: str) -> str:
+    """What the person is told after their run's one-time code is exchanged, or isn't."""
+    deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
+    sent = False
+    try:
+        with _alarm_budget(deadline - time.monotonic()):
+            mcp_url = read_mcp_url(harness)
+            if not mcp_url or not is_allowed_url(mcp_url):
+                return f"{_no_server_line(harness)} The code is still unused."
+            client_id = _read_sign_in(harness, mcp_url, _extract_client_id)
+            if not client_id:
+                return "The plugin can't read this tool's Lorebay sign-in, so the code is still unused."
+            ssl_ctx = build_ssl_context()
+            api_base, _ = discover_api_base(mcp_url, state_paths(harness)["discovery"], deadline, ssl_ctx)
+            endpoint = _token_endpoint(api_base, deadline - time.monotonic(), ssl_ctx) if api_base else None
+            if not endpoint:
+                return RUN_NOT_SENT_LINE
+            sent = True
+            form = {"grant_type": RUN_CODE_GRANT, "client_id": client_id, "code": code}
+            status, body = _post_form(endpoint, form, deadline - time.monotonic(), ssl_ctx)
+    # Anything that escaped would end the hook with no answer, and the prompt would reach the model.
+    except Exception:
+        return RUN_NO_ANSWER_LINE if sent else RUN_NOT_SENT_LINE
+
+    credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
+    if not credential:
+        refusal = _nonempty_str(body.get("error_description")) if body else None
+        return _clean_line(refusal) if refusal else _problem_detail(status, body)
+    lines = [
+        f"LOREBAY_RUN_CREDENTIAL={client_id}.{credential}",
+        f"LOREBAY_SERVER={api_base}",
+        "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
+    ]
+    if harness == "claude":
+        lines.append("Claude Code keeps this message in its session transcript on this computer.")
+    return "\n".join(lines)
+
+
+def _handle_unattended_run(harness: str, raw_args: str) -> int:
+    code = raw_args.strip()
+    if len(code.split()) == 1:
+        answer = _exchange_run_code(harness, code)
+    else:
+        answer = f"Usage: {'$' if harness == 'codex' else '/'}lorebay:unattended-run <code>"
+    # A blocked prompt and its reason stay out of the model's context.
+    output: dict[str, Any] = {"decision": "block", "reason": answer}
+    # Claude Code quotes the blocked prompt unless told not to. Codex rejects an answer with a
+    # field it doesn't know, and lets the prompt through.
+    if harness == "claude":
+        output["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
+    sys.stdout.write(json.dumps(output, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
     if isinstance(prompt, str):
+        run_match = UNATTENDED_RUN_CMD_RE.search(prompt)
+        if run_match and not _is_antigravity_hook():
+            # An unknown tool gets Codex's answer, which Claude Code takes too.
+            return _handle_unattended_run(detect_harness() or "codex", run_match.group(1))
         if payload.get("no_folder") is True:
             for command, pattern in (
                 ("stop-reminder", STOP_REMINDER_CMD_RE),

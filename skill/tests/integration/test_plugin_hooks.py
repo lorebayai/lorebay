@@ -24,6 +24,9 @@ SKILL_DIR = REPO_ROOT / "skill"
 RUN_SH = SKILL_DIR / "hooks" / "run.sh"
 CHECK_SCRIPT = REPO_ROOT / ".moon" / "check-skill-plugin.sh"
 UNSHOWN_SERVER_TEXT = "the server's own words"
+RUN_CLIENT_ID = "https://tool.example.test/oauth/client.json"
+RUN_CODE = "run-code-secret-4f2a"
+RUN_CREDENTIAL = "run-credential-secret-9c1e"
 NO_ANSWER_LINE = "Lorebay could not be reached or refused the request"
 PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
 CLAUDE_CONNECTION = "lorebay-acme"
@@ -42,6 +45,10 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/v1/discovery":
             self._send_json(200, {"bases": {"api": state["api_base"]}})
+            return
+        if parsed.path == "/.well-known/oauth-authorization-server/api":
+            endpoint = state.get("token_endpoint") or f"{state['api_base']}/oauth/token"
+            self._send_json(200, {"token_endpoint": endpoint})
             return
         if parsed.path.endswith("/arrivals"):
             record = {
@@ -94,10 +101,16 @@ class _FakeLorebayHandler(BaseHTTPRequestHandler):
         except ValueError:
             body = {}
         state = self.server.state
-        if parsed.path == "/oauth/token":
+        if parsed.path.endswith("/oauth/token"):
+            content_type = self.headers.get("Content-Type", "")
+            record = {"path": parsed.path, "auth": auth, "content_type": content_type, "body": raw_body}
             with state["lock"]:
-                state["oauth_token_requests"].append({"path": parsed.path, "auth": auth, "body": raw_body})
-            self._send_json(400, {"error": "invalid_request"})
+                state["oauth_token_requests"].append(record)
+            responder = state.get("token_responder")
+            if responder:
+                responder(self)
+            else:
+                self._send_json(400, {"error": "invalid_request"})
             return
         if parsed.path.endswith("/renewal-token"):
             record = {"path": parsed.path, "auth": auth, "body": body, "headers": dict(self.headers)}
@@ -294,7 +307,7 @@ def _write_claude_connections(folder: Path, connections: dict[str, str]) -> None
 
 
 def _write_claude_sign_in(folder: Path, name: str, mcp_url: str, token: str) -> None:
-    entry = {"serverName": name, "serverUrl": mcp_url, "accessToken": token}
+    entry = {"serverName": name, "serverUrl": mcp_url, "clientId": RUN_CLIENT_ID, "accessToken": token}
     (folder / ".credentials.json").write_text(json.dumps({"mcpOAuth": {f"{name}|abc": entry}}), encoding="utf-8")
 
 
@@ -331,6 +344,7 @@ def _setup_codex_env(root: Path, mcp_url: str, token: str | None = "tok-codex-se
                 "lorebay|abc": {
                     "server_name": "lorebay",
                     "server_url": mcp_url,
+                    "client_id": RUN_CLIENT_ID,
                     "token_response": {"access_token": token},
                 }
             }),
@@ -5481,6 +5495,149 @@ class PluginHooksIntegrationTest(unittest.TestCase):
 
             self.assertEqual((server.state["user_agents"], list(data_dir.iterdir())), ([], []))
             self.assertFalse((root / ".lorebay").exists())
+
+
+def _issue_run_credential(handler):
+    handler._send_json(200, {"access_token": "run-access-secret", "refresh_token": RUN_CREDENTIAL})
+
+
+class UnattendedRunCommandTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    @contextmanager
+    def _tool(self, harness, token_responder=_issue_run_credential):
+        setup = _setup_claude_env if harness == "claude" else _setup_codex_env
+        with _hook_tmpdir() as tmp, _fake_server_ctx(lambda *_: (404, {})) as server:
+            root = Path(tmp)
+            env, _ = setup(root, f"http://127.0.0.1:{server.server_port}/mcp/acme")
+            server.state["token_responder"] = token_responder
+            yield server, env, root
+
+    def _type(self, harness, env, root, prompt=None):
+        sigil = "$" if harness == "codex" else "/"
+        payload = {"session_id": "s1", "cwd": str(root), "prompt": prompt or f"{sigil}lorebay:unattended-run {RUN_CODE}"}
+        proc = _run_hook("user-prompt-submit", payload, env)
+        answer = json.loads(proc.stdout or "{}")
+        fields = {"decision": "block", "reason": answer.get("reason")}
+        # Claude Code would quote the prompt; Codex lets it through on a field it doesn't know.
+        if harness == "claude":
+            fields["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
+        self.assertEqual(answer, fields)
+        return proc, answer["reason"]
+
+    def _assert_kept_private(self, proc, root):
+        """The code is in no output, and neither secret is in the error output or any file the hook can write."""
+        files = [path.read_text(errors="replace") for path in root.rglob("*") if path.is_file()]
+        self.assertNotIn(RUN_CODE, proc.stdout)
+        for secret in (RUN_CODE, RUN_CREDENTIAL, "run-access-secret"):
+            self.assertNotIn(secret, "".join([proc.stderr, *files]))
+
+    def test_unattended_run_gives_credential_and_server_to_person_alone(self):
+        for harness, note in (
+            ("claude", ["Claude Code keeps this message in its session transcript on this computer."]),
+            ("codex", []),
+        ):
+            with self.subTest(harness), self._tool(harness) as (server, env, root):
+                proc, reason = self._type(harness, env, root)
+
+                self.assertEqual(
+                    reason.splitlines(),
+                    [
+                        f"LOREBAY_RUN_CREDENTIAL={RUN_CLIENT_ID}.{RUN_CREDENTIAL}",
+                        f"LOREBAY_SERVER={server.state['api_base']}",
+                        "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
+                        *note,
+                    ],
+                )
+                [request] = server.state["oauth_token_requests"]
+                self.assertEqual(request["content_type"], "application/x-www-form-urlencoded")
+                form = {"grant_type": "urn:lorebay:params:oauth:grant-type:run-code", "client_id": RUN_CLIENT_ID, "code": RUN_CODE}
+                self.assertEqual(dict(urllib.parse.parse_qsl(request["body"])), form)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_tells_person_why_server_refused_code(self):
+        sentence = "This code connects a Claude run to Harbor; it can't be used from Codex."
+        refusal = {"error": "invalid_grant", "error_description": sentence}
+
+        for harness in ("claude", "codex"):
+            with self.subTest(harness), self._tool(harness, lambda h: h._send_json(400, refusal)) as (_, env, root):
+                proc, reason = self._type(harness, env, root)
+
+                self.assertEqual(reason, sentence)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_stays_blocked_when_no_answer_comes(self):
+        release = threading.Event()
+
+        def answer_late(handler):
+            release.wait(5)
+            _issue_run_credential(handler)
+
+        with self._tool("claude", answer_late) as (_, env, root):
+            try:
+                proc, reason = self._type("claude", env, root)
+            finally:
+                release.set()
+
+            self.assertIn("the code may be used up", reason)
+            self._assert_kept_private(proc, root)
+
+    def test_unattended_run_follows_no_redirect(self):
+        with _fake_server_ctx(lambda *_: (404, {})) as elsewhere:
+            def redirect(handler):
+                handler.send_response(302)
+                handler.send_header("Location", f"{elsewhere.state['api_base']}/oauth/token")
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+
+            with self._tool("codex", redirect) as (_, env, root):
+                proc, reason = self._type("codex", env, root)
+
+                self.assertEqual(reason, "Lorebay returned HTTP 302.")
+                self.assertEqual(elsewhere.state["user_agents"], [])
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_blocks_code_behind_editor_note(self):
+        note = "<ide_opened_file>The user opened run.yml in the IDE.</ide_opened_file>"
+        for case, between in (("its own line", "\n"), ("the same line", "")):
+            with self.subTest(case), self._tool("claude") as (server, env, root):
+                prompt = f"{note}{between}/lorebay:unattended-run {RUN_CODE}"
+                proc, reason = self._type("claude", env, root, prompt)
+
+                self.assertIn(RUN_CREDENTIAL, reason)
+                self._assert_kept_private(proc, root)
+
+    def test_unattended_run_blocks_prompt_and_keeps_code_unsent(self):
+        def no_client_id(server, env):
+            store = Path(env["CODEX_HOME"]) / ".credentials.json"
+            data = json.loads(store.read_text(encoding="utf-8"))
+            next(iter(data.values())).pop("client_id")
+            store.write_text(json.dumps(data), encoding="utf-8")
+
+        def second_organization(server, env):
+            url = f"http://127.0.0.1:{server.server_port}/mcp/"
+            connections = {CLAUDE_CONNECTION: f"{url}acme", "lorebay-globex": f"{url}globex"}
+            _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), connections)
+
+        def address_off_api(server, env):
+            server.state["token_endpoint"] = f"http://127.0.0.1:{server.server_port}/elsewhere/oauth/token"
+
+        command = "lorebay:unattended-run"
+        for case, harness, prompt, arrange, said in (
+            ("second line", "claude", f"/{command} {RUN_CODE}\nnow", None, "Usage: /lorebay:unattended-run <code>"),
+            ("no client ID", "codex", None, no_client_id, "can't read this tool's Lorebay sign-in"),
+            ("two organizations", "claude", None, second_organization, f"{PAUSED_LINE} The code is still unused."),
+            ("address off the API", "codex", None, address_off_api, "the code is still unused"),
+        ):
+            with self.subTest(case), self._tool(harness) as (server, env, root):
+                if arrange:
+                    arrange(server, env)
+                proc, reason = self._type(harness, env, root, prompt)
+
+                self.assertIn(said, reason)
+                self.assertEqual(server.state["oauth_token_requests"], [])
+                self._assert_kept_private(proc, root)
 
 
 if __name__ == "__main__":
