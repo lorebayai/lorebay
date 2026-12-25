@@ -24,7 +24,7 @@ if str(TESTS_SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_SKILL_DIR))
 
 from checks import Checks
-from configuration import ConfigurationError, load_scenarios
+from configuration import ConfigurationError, load_scenarios, validate_configuration
 from harness import Harness, _CodexAppSession, sanitize
 from leases import HomeInUse, HomeLock
 
@@ -305,6 +305,24 @@ def _setup_circuit_home(
         "harness": harness_name, "person": "owner", "agent": agent_name, "lock": "l",
         "skill": str(skill_path), "command": [str(fake_cmd)], "environment": env,
     }, circuit_path
+
+
+class TwoOrganizationsTest(unittest.TestCase):
+    def test_two_organization_scenario_is_refused_without_another_second_slug(self):
+        config = json.loads((REPO_ROOT / "tests" / "skill" / "example.json").read_text(encoding="utf-8"))
+        config["scenarios"] = [26]
+        for second in (None, config["namespace"]):
+            with self.subTest(second=second), self.assertRaisesRegex(ConfigurationError, "needs second"):
+                validate_configuration({**config, "second": second})
+
+    def test_connection_of_the_suite_organization_is_picked_among_two(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            other = "http://127.0.0.1:2/mcp/other/00000000-0000-7000-8000-0000000000b2"
+            own = f"http://127.0.0.1:2{ACME_MCP}"
+            servers = {"lorebay-other": {"url": other}, "lorebay-acme": {"url": own}}
+            (Path(tmp) / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+            home = {"harness": "claude", "environment": {"HOME": tmp, "CLAUDE_CONFIG_DIR": tmp}}
+            self.assertEqual(_run._configured_mcp_url(home, f"http://127.0.0.1:1{ACME_MCP}"), own)
 
 
 class SkillHarnessIntegrationTest(unittest.TestCase):

@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import tomllib
 import unittest
 import urllib.parse
@@ -29,7 +30,6 @@ RUN_CLIENT_ID = "https://tool.example.test/oauth/client.json"
 RUN_CODE = "run-code-secret-4f2a"
 RUN_CREDENTIAL = "run-credential-secret-9c1e"
 NO_ANSWER_LINE = "Lorebay could not be reached or refused the request"
-PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
 CLAUDE_CONNECTION = "lorebay-acme"
 ACME_ID = "00000000-0000-7000-8000-0000000000a1"
 BETA_ID = "00000000-0000-7000-8000-0000000000b2"
@@ -1166,167 +1166,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 for idx in range(8):
                     self.assertIn(f"conc-{idx}", final_sessions)
                     self.assertIn(str((root / f"concurrent-{idx}").resolve()), final_choices["folders"])
-        finally:
-            server.shutdown()
-            server.server_close()
-
-    def test_changing_server_clears_server_scoped_fields(self):
-        def responder(query, _auth, _count):
-            if "agent_id" not in query:
-                return 200, {"connection": "c1", "next_step": "join"}
-            return 200, {"agent": {"id": query["agent_id"], "name": "Harbor"}, "text": "ok"}
-
-        server = _start_fake_server(responder)
-        try:
-            port = server.server_address[1]
-            mcp_url = f"http://127.0.0.1:{port}{ACME_MCP}"
-            with _hook_tmpdir() as tmp:
-                root = Path(tmp)
-                repo = root / "repo"
-                repo.mkdir()
-                subprocess.run(["git", "init"], cwd=repo, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                subfolder = repo / "packages" / "app"
-                subfolder.mkdir(parents=True)
-                outside = root / "outside"
-                outside.mkdir()
-                env, data_dir = _setup_claude_env(root / "home", mcp_url)
-                choices_path = data_dir / "choices.json"
-                choices_path.write_text(
-                    json.dumps({
-                        "version": 1,
-                        "repositories": {
-                            str(repo.resolve()): {
-                                "agent_id": "old-repo-agent",
-                                "agent_name": "OldRepoAgent",
-                                "space_id": "old-repo-space-id",
-                                "space_slug": "old-repo-space-slug",
-                                "tenant": "old-tenant",
-                                "namespace": "old-tenant",
-                                "server": f"https://old.lorebay.example.com{OLD_TENANT_MCP}",
-                                "confirmed": True,
-                                "stop_reminder": False,
-                            }
-                        },
-                        "folders": {
-                            str(subfolder.resolve()): {
-                                "agent_id": "old-sub-agent",
-                                "agent_name": "OldSubAgent",
-                                "space_id": "old-sub-space-id",
-                                "space_slug": "old-sub-space-slug",
-                                "tenant": "old-tenant",
-                                "namespace": "old-tenant",
-                                "server": f"https://old.lorebay.example.com{OLD_TENANT_MCP}",
-                                "confirmed": True,
-                                "stop_reminder": False,
-                            },
-                            str(outside.resolve()): {
-                                "agent_id": "old-folder-agent",
-                                "agent_name": "OldFolderAgent",
-                                "space_id": "old-folder-space-id",
-                                "space_slug": "old-folder-space-slug",
-                                "tenant": "old-tenant",
-                                "namespace": "old-tenant",
-                                "server": f"https://old.lorebay.example.com{OLD_TENANT_MCP}",
-                                "confirmed": True,
-                                "stop_reminder": False,
-                            },
-                        },
-                    }),
-                    encoding="utf-8",
-                )
-
-                for label, workdir in (("repo", repo), ("folder", outside)):
-                    _run_hook(
-                        "session-start",
-                        {"session_id": f"sess-{label}-1", "cwd": str(workdir), "source": "startup"},
-                        env,
-                    )
-                    post = _run_hook(
-                        "post-tool-use",
-                        {
-                            "session_id": f"sess-{label}-1",
-                            "cwd": str(workdir),
-                            "tool_name": "mcp__lorebay__get_session_start",
-                            "tool_input": {},
-                            "tool_response": {"agent": {"id": f"new-{label}-agent"}},
-                        },
-                        env,
-                    )
-                    self.assertEqual(post.returncode, 0)
-
-                saved = json.loads(choices_path.read_text(encoding="utf-8"))
-                repo_entry = saved["repositories"][str(repo.resolve())]
-                folder_entry = saved["folders"][str(outside.resolve())]
-                for label, entry in (("repo", repo_entry), ("folder", folder_entry)):
-                    self.assertEqual(entry["server"], mcp_url)
-                    self.assertEqual(entry["tenant"], "acme")
-                    self.assertEqual(entry["agent_id"], f"new-{label}-agent")
-                    self.assertFalse(entry["confirmed"])
-                    self.assertFalse(entry["stop_reminder"])
-                    for stale_key in ("agent_name", "space_id", "space_slug", "namespace"):
-                        self.assertNotIn(stale_key, entry)
-
-                for label, workdir in (("repo", repo), ("folder", outside)):
-                    _run_hook(
-                        "session-start",
-                        {"session_id": f"sess-{label}-2", "cwd": str(workdir), "source": "startup"},
-                        env,
-                    )
-                    query = server.state["requests"][-1]["query"]
-                    self.assertEqual(query.get("agent_id"), f"new-{label}-agent")
-                    self.assertNotIn("space", query)
-
-                # Git subfolder with an override for the old server must update that override on the new server
-                # without overwriting repositories[repo], and subsequent SessionStart in the subfolder must use it.
-                _run_hook(
-                    "session-start",
-                    {"session_id": "sess-sub-1", "cwd": str(subfolder), "source": "startup"},
-                    env,
-                )
-                first_sub_query = server.state["requests"][-1]["query"]
-                self.assertNotIn("agent_id", first_sub_query)
-                self.assertNotIn("space", first_sub_query)
-
-                sub_post = _run_hook(
-                    "post-tool-use",
-                    {
-                        "session_id": "sess-sub-1",
-                        "cwd": str(subfolder),
-                        "tool_name": "mcp__lorebay__get_session_start",
-                        "tool_input": {},
-                        "tool_response": {
-                            "agent": {"id": "new-sub-agent", "name": "NewSubAgent"},
-                            "space": {"id": "new-sub-space-id", "slug": "new-sub-slug"},
-                        },
-                    },
-                    env,
-                )
-                self.assertEqual(sub_post.returncode, 0)
-
-                saved_after_sub = json.loads(choices_path.read_text(encoding="utf-8"))
-                sub_entry = saved_after_sub["folders"][str(subfolder.resolve())]
-                self.assertEqual(sub_entry["server"], mcp_url)
-                self.assertEqual(sub_entry["tenant"], "acme")
-                self.assertEqual(sub_entry["agent_id"], "new-sub-agent")
-                self.assertEqual(sub_entry["agent_name"], "NewSubAgent")
-                self.assertEqual(sub_entry["space_id"], "new-sub-space-id")
-                self.assertEqual(sub_entry["space_slug"], "new-sub-slug")
-                self.assertFalse(sub_entry["confirmed"])
-                self.assertFalse(sub_entry["stop_reminder"])
-                self.assertNotIn("namespace", sub_entry)
-
-                repo_after_sub = saved_after_sub["repositories"][str(repo.resolve())]
-                self.assertEqual(repo_after_sub["agent_id"], "new-repo-agent")
-                self.assertNotIn("space_id", repo_after_sub)
-
-                _run_hook(
-                    "session-start",
-                    {"session_id": "sess-sub-2", "cwd": str(subfolder), "source": "startup"},
-                    env,
-                )
-                next_sub_query = server.state["requests"][-1]["query"]
-                self.assertNotIn("agent_id", next_sub_query)
-                self.assertEqual(next_sub_query.get("space"), "new-sub-space-id")
         finally:
             server.shutdown()
             server.server_close()
@@ -2547,10 +2386,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     renewal_token_responder=renewal_token_responder,
                     claim_renewals_responder=claim_renewals_responder,
                 )
-                server2 = _start_fake_server(lambda _q, _a, _n: (200, {}))
                 try:
                     mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
-                    mcp_url2 = f"http://127.0.0.1:{server2.server_address[1]}{ACME_MCP}"
                     with _hook_tmpdir() as tmp:
                         root = Path(tmp)
                         workdir = root / "work"
@@ -2794,49 +2631,9 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         ]
                         self.assertEqual(retry_tids, ["t-3", "t-4"])
 
-                        # Switching servers clears tasks, last_renewed_at, renewal_in_flight_until, and renewal_cursor.
-                        doc = _read_settled_state(sessions_path)
-                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = time.time() + 10.0
-                        doc["sessions"]["sess-a"]["renewal_cursor"] = "t-3"
-                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
-                        env2, _ = setup_fn(root / "home", mcp_url2)
-                        _run_hook(
-                            "post-tool-use",
-                            {
-                                "session_id": "sess-a",
-                                "cwd": str(workdir),
-                                "tool_name": "mcp__lorebay__get_session_start",
-                                "tool_input": {},
-                                "tool_response": {"agent": {"id": "agent-other", "name": "Other"}},
-                            },
-                            env2,
-                        )
-                        switched = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                        self.assertEqual(switched["server"], mcp_url2)
-                        for cleared in ("tasks", "last_renewed_at", "renewal_in_flight_until", "renewal_cursor"):
-                            self.assertNotIn(cleared, switched)
-
-                        # A stale renew-session worker for the old server must leave the new server's lock untouched.
-                        stale_guard = time.time() + 10.0
-                        doc = _read_settled_state(sessions_path)
-                        doc["sessions"]["sess-a"]["renewal_in_flight_until"] = stale_guard
-                        sessions_path.write_text(json.dumps(doc), encoding="utf-8")
-                        res_stale = subprocess.run(
-                            [str(RUN_SH), "renew-session", harness_name, "sess-a", mcp_url],
-                            capture_output=True,
-                            text=True,
-                            env=env2,
-                            timeout=5.0,
-                            check=False,
-                        )
-                        self.assertEqual(res_stale.returncode, 0)
-                        after_stale = json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-a"]
-                        self.assertEqual(after_stale.get("renewal_in_flight_until"), stale_guard)
                 finally:
                     server.shutdown()
                     server.server_close()
-                    server2.shutdown()
-                    server2.server_close()
 
     def test_renewal_timeout_returns_immediately_trips_60s_skip_and_retries_after(self):
         for harness_name, setup_fn, local_tool in (
@@ -3526,15 +3323,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             self.assertEqual((req["path"], req["query"]), (f"/api/v1/namespaces/{ACME_ID}/agents/agent-2/arrivals", {"session_id": "sess-1", "news": "true"}))
             self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["sess-1"]["last_seen_arrival_id"], "arr-b1")
 
-            env_other, data_other = _setup_claude_env(root / "home-other", f"http://127.0.0.1:2/{root.name}{OTHER_MCP}")
-            other_sessions = _seed_session("claude", data_other, "sess-1", mcp_url, agent_id="agent-2", last_seen_arrival_id="arr-b1")
-            res_srv = _run_hook(
-                "post-tool-use",
-                {"session_id": "sess-1", "cwd": str(workdir), "tool_name": "mcp__lorebay__start_task", "tool_input": {}, "tool_response": {"task_id": "t-9"}},
-                env_other,
-            )
-            self.assertEqual(res_srv.returncode, 0)
-            self.assertNotIn("last_seen_arrival_id", json.loads(other_sessions.read_text(encoding="utf-8"))["sessions"]["sess-1"])
 
     def test_stop_holds_once_respects_30m_cooldown_across_session_writes(self):
         arr = lambda _p, _q, _a, _c: (200, {"items": [{"id": "arr-1", "kind": "answer", "words": "Ok", "at": "2026-12-18T10:00:00Z"}]})
@@ -4435,17 +4223,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 self.assertIn("pass --agent <name>", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
                 self.assertEqual(choices_path.read_bytes(), before)
 
-    def test_mark_mcp_awaiting_replaces_old_server_start_cwd(self):
-        for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
-            with self.subTest(harness=harness), tempfile.TemporaryDirectory() as tmp:
-                mcp_url = f"https://lorebay.example.com{ACME_MCP}"
-                new_repo = _init_git_repo(Path(tmp) / "new-repo")
-                env, state_dir = setup_fn(Path(tmp) / "home", mcp_url, token=None)
-                _write_circuit(harness, state_dir, mcp_url, time.time() + 60.0)
-                sessions_path = _seed_session(harness, state_dir, "s1", f"https://old.lorebay.example.com{ACME_MCP}", start_cwd="/old/repo")
-                _run_hook("post-tool-use", _post_tool("s1", new_repo, "mcp__lorebay__get_session_start", {}, {"agents": [{"id": "a1", "name": "Harbor"}, {"id": "a2", "name": "Tern"}]}), env)
-                self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s1"]["start_cwd"], str(new_repo))
-
     def test_status_prints_session_agent_space_org_server_saved_scope_and_last_reached(self):
         ss_body = {"agent": {"id": "a1", "name": "Harbor"}, "space": {"id": "sp1", "slug": "annual-plans", "name": "Annual plans"}, "text": "ok"}
         for harness, setup_fn, prefix in (("claude", _setup_claude_env, "/"), ("codex", _setup_codex_env, "$")):
@@ -4986,10 +4763,17 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 "lorebay|no-url": {"serverName": CLAUDE_CONNECTION, "accessToken": "tok-no-url"},
                 "lorebay|other": {"serverName": CLAUDE_CONNECTION, "serverUrl": f"https://other.example.com{ACME_MCP}", "accessToken": "tok-other"},
             }}), encoding="utf-8")
-            _seed_session("claude", data_dir, "s1", f"https://other.example.com{ACME_MCP}", agent_id="ag-other", space_slug="sp-other")
-            res = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s1"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
-            self.assertEqual(res.stderr, "")
-            self.assertEqual(json.loads(res.stdout), {"access_token": None, "agent_id": None, "session": "s1", "space": None})
+            _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), {CLAUDE_CONNECTION: mcp_url, "lorebay-beta": f"https://lorebay.example.com{BETA_MCP}"})
+            _write_claude_sign_in(Path(env["CLAUDE_CONFIG_DIR"]), CLAUDE_CONNECTION, mcp_url, "tok-acme")
+            for label, record in (
+                ("another organization", {"agent_id": "ag-other", "space_slug": "sp-other", "server": f"https://lorebay.example.com{BETA_MCP}"}),
+                ("none", {"server": ""}),
+            ):
+                with self.subTest(label):
+                    _seed_session("claude", data_dir, "s1", record.pop("server"), **record)
+                    res = subprocess.run([str(RUN_SH), "agent-sign-in", "claude", mcp_url, "s1"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
+                    self.assertEqual(res.stderr, "")
+                    self.assertEqual(json.loads(res.stdout), {"access_token": None, "agent_id": None, "session": "s1", "space": None})
 
     def test_cached_agent_used_once_on_session_start_and_restored_on_success(self):
         nf = lambda q, _a, _n: (404, {"code": "not_found.generic", "detail": "It doesn't exist or you don't have access."}) if q.get("agent_id") == ["agent-old"] else (200, {"connection": "c-new", "next_step": "Join a space."})
@@ -5277,32 +5061,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             _write_claude_connections(default, {"lorebay-beta": f"http://127.0.0.1:1{BETA_MCP}"})
             self._assert_one_connection_works(env, tmp, server)
 
-    def test_two_organizations_pause_hooks_and_each_chat_hears_it_once(self):
-        with _fake_server_ctx(lambda _q, _a, _n: (200, _named_session_start_payload())) as server, _hook_tmpdir() as tmp:
-            url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
-            env, _ = _setup_claude_env(Path(tmp), url)
-            both = {CLAUDE_CONNECTION: url, "lorebay-beta": url.replace("acme", "beta")}
-            _write_claude_connections(Path(env["CLAUDE_CONFIG_DIR"]), both)
-            env_file = Path(tmp) / "shell.env"
-            env["CLAUDE_ENV_FILE"] = str(env_file)
-
-            def answer(mode: str, session_id: str, **fields) -> str:
-                return _run_hook(mode, {"session_id": session_id, "cwd": tmp, **fields}, env).stdout
-
-            self.assertIn(PAUSED_LINE, answer("session-start", "s1", source="startup"))
-            self.assertIn('"server":""', env_file.read_text(encoding="utf-8"))
-            self.assertEqual(answer("session-start", "s1", source="resume"), "")
-            self.assertEqual(answer("user-prompt-submit", "s1", prompt="hi"), "")
-            self.assertIn(PAUSED_LINE, answer("user-prompt-submit", "already-open", prompt="hi"))
-            self.assertEqual(answer("user-prompt-submit", "already-open", prompt="hi"), "")
-            for name in both:
-                call = {"tool_name": f"mcp__{name}__claim_task", "tool_input": {}}
-                self.assertEqual(answer("pre-tool-use", "s1", **call), "")
-                self.assertEqual(answer("post-tool-use", "s1", **call, tool_response={"task_id": "t-1"}), "")
-            self.assertEqual(answer("stop", "s1"), "")
-            self.assertIn(PAUSED_LINE, answer("user-prompt-submit", "s1", prompt="/lorebay:stop-reminder off"))
-            self.assertEqual(server.state["requests"], [])
-
     def test_session_start_without_a_connection_gives_the_shell_an_empty_server(self):
         session_id = str(uuid.uuid4())
         for harness, setup_fn in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
@@ -5335,7 +5093,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             _state_file("claude", state_dir, "renewal").write_text(json.dumps(kept), encoding="utf-8")
             cfg_dir = Path(env["CLAUDE_CONFIG_DIR"])
             for label, connections, signed_in, sent in (
-                ("two organizations", {CLAUDE_CONNECTION: url, "lorebay-beta": beta}, CLAUDE_CONNECTION, 0),
                 ("another address", {CLAUDE_CONNECTION: beta}, CLAUDE_CONNECTION, 0),
                 ("no sign-in under its name", {CLAUDE_CONNECTION: url}, "plugin:lorebay:lorebay", 0),
                 ("its own address", {CLAUDE_CONNECTION: url}, CLAUDE_CONNECTION, 1),
@@ -5885,6 +5642,17 @@ class UnattendedRunCommandTest(unittest.TestCase):
                 self.assertEqual(dict(urllib.parse.parse_qsl(request["body"])), form)
                 self._assert_kept_private(proc, root)
 
+    def test_unattended_run_uses_the_chats_organization_when_two_are_connected(self):
+        with self._tool("claude") as (server, env, root):
+            url = f"http://127.0.0.1:{server.server_port}{ACME_MCP}"
+            _seed_session("claude", Path(env["CLAUDE_PLUGIN_DATA"]), "s1", url)
+            _connect(env, {CLAUDE_CONNECTION: url, "lorebay-beta": f"http://127.0.0.1:1{BETA_MCP}"})
+
+            _, reason = self._type("claude", env, root)
+
+            self.assertIn("LOREBAY_RUN_CREDENTIAL=", reason)
+            self.assertEqual(len(server.state["oauth_token_requests"]), 1)
+
     def test_unattended_run_tells_person_why_server_refused_code(self):
         sentence = "This code connects a Claude run to Harbor; it can't be used from Codex."
         refusal = {"error": "invalid_grant", "error_description": sentence}
@@ -5974,7 +5742,7 @@ class UnattendedRunCommandTest(unittest.TestCase):
             ("second line", "claude", f"/{command} {RUN_CODE}\nnow", None, "Usage: /lorebay:unattended-run <code>"),
             ("no space", "codex", f"${command}{RUN_CODE}", None, "Usage: $lorebay:unattended-run <code>"),
             ("no client ID", "codex", None, no_client_id, "can't read this tool's Lorebay sign-in"),
-            ("two organizations", "claude", None, second_organization, f"{PAUSED_LINE} The code is still unused."),
+            ("two organizations", "claude", None, second_organization, "Start a new chat to work in Lorebay. The code is still unused."),
             ("address off the API", "codex", None, token_address("/elsewhere/oauth/token"), "still unused"),
             ("address stepping off the API", "codex", None, token_address("/api/%2e%2e/oauth/token"), "still unused"),
         ):
@@ -6021,6 +5789,415 @@ class UnattendedRunCommandTest(unittest.TestCase):
                 if unsent:
                     self.assertEqual(server.state["oauth_token_requests"], [])
                 self._assert_kept_private(proc, root)
+
+
+def _briefing(org: str):
+    def respond(_query, _auth, _count):
+        payload = _named_session_start_payload()
+        payload["instruction"] = f"Briefing of {org}."
+        return 200, payload
+
+    return respond
+
+
+def _news(org: str):
+    item = {"id": f"arr-{org}", "kind": "answer", "words": f"News of {org}.", "at": "2026-12-18T10:00:00Z"}
+    return lambda _path, _query, _auth, _count: (200, {"items": [item]})
+
+
+def _lorebay_server(org: str):
+    renewed = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
+    minted = lambda _a, _b, _c: (200, {"renewal_token": f"lbr_{org}", "sign_in_id": f"sign-in-{org}", "generation": 1})
+    return _fake_server_ctx(
+        _briefing(org),
+        arrivals_responder=_news(org),
+        renewal_token_responder=minted,
+        claim_renewals_responder=renewed,
+    )
+
+
+def _connect(env: dict[str, str], connections: dict[str, str]) -> None:
+    """The user's `lorebay-…` connections, each signed in, written where Claude Code writes them."""
+    cfg = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env["HOME"]) / ".claude")
+    cfg.mkdir(exist_ok=True)
+    _write_claude_connections(cfg if "CLAUDE_CONFIG_DIR" in env else Path(env["HOME"]), connections)
+    entries = {
+        f"{name}|abc": {"serverName": name, "serverUrl": url, "clientId": RUN_CLIENT_ID, "accessToken": f"tok-{name}"}
+        for name, url in connections.items()
+    }
+    (cfg / ".credentials.json").write_text(json.dumps({"mcpOAuth": entries}), encoding="utf-8")
+
+
+@contextmanager
+def _two_organizations():
+    """Claude Code with a stand-in server for each of two organizations, acme alone connected so far."""
+    with _lorebay_server("acme") as acme, _lorebay_server("beta") as beta, _hook_tmpdir() as tmp:
+        urls = {
+            "lorebay-acme": f"http://127.0.0.1:{acme.server_address[1]}{ACME_MCP}",
+            "lorebay-beta": f"http://127.0.0.1:{beta.server_address[1]}{BETA_MCP}",
+        }
+        _test_server_urls.update(urls.values())
+        env, data_dir = _setup_claude_env(Path(tmp), urls["lorebay-acme"])
+        yield SimpleNamespace(tmp=tmp, env=env, data_dir=data_dir, acme=acme, beta=beta, urls=urls)
+
+
+def _work(env: dict[str, str], session_id: str, cwd: str, sessions: Path, tool: str, task: str) -> None:
+    """The chat claims a task, then works with its renewal due."""
+    held = {"task_id": task, "key": f"K-{task}", "state": "working"}
+    _hook(env, "post-tool-use", session_id, cwd, tool_name=tool, tool_input={"task_id": task}, tool_response=held)
+    doc = _read_settled_state(sessions)
+    doc["sessions"][session_id]["last_renewed_at"] = time.time() - 301.0
+    sessions.write_text(json.dumps(doc), encoding="utf-8")
+    _hook(env, "post-tool-use", session_id, cwd, tool_name="Read", tool_input={})
+
+
+def _hook(env: dict[str, str], mode: str, session_id: str, cwd: str, **fields) -> str:
+    result = _run_hook(mode, {"session_id": session_id, "cwd": cwd, **fields}, env)
+    if result.returncode != 0:
+        raise AssertionError(f"{mode} exited {result.returncode}: {result.stderr}")
+    return result.stdout
+
+
+def _context(stdout: str) -> str:
+    return json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout else ""
+
+
+def _refusal(stdout: str) -> str:
+    output = json.loads(stdout)["hookSpecificOutput"] if stdout else {}
+    return output["permissionDecisionReason"] if output.get("permissionDecision") == "deny" else ""
+
+
+def _start(env: dict[str, str], session_id: str, cwd: str, source: str = "startup") -> str:
+    return _context(_hook(env, "session-start", session_id, cwd, source=source))
+
+
+def _call(env: dict[str, str], session_id: str, cwd: str, tool_name: str, **fields) -> str:
+    return _refusal(_hook(env, "pre-tool-use", session_id, cwd, tool_name=tool_name, tool_input={}, **fields))
+
+
+def _switch_line(chat: str, other: str) -> str:
+    return f"This chat works in {chat}. For {other}, your person says 'use {other} next time' and starts a new chat."
+
+
+NEW_CHAT_LINE = "Start a new chat to work in Lorebay."
+
+
+class ChatOrganizationTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    def test_two_chats_in_two_organizations_each_get_their_own_briefing_news_renewal_and_stop(self):
+        with _two_organizations() as t:
+            self.assertIn("Briefing of acme.", _start(t.env, "a", t.tmp))
+            _connect(t.env, t.urls)
+            self.assertIn("Briefing of beta.", _start(t.env, "b", t.tmp))
+            for chat, org, server in (("a", "acme", t.acme), ("b", "beta", t.beta)):
+                with self.subTest(org):
+                    self.assertIn(f"News of {org}.", _context(_hook(t.env, "user-prompt-submit", chat, t.tmp, prompt="hi")))
+                    _work(t.env, chat, t.tmp, t.data_dir / "sessions.json", f"mcp__lorebay-{org}__claim_task", f"t-{org}")
+                    self.assertTrue(_wait_until(lambda: server.state["claim_renewals_requests"]))
+                    self.assertEqual({r["body"]["task_id"] for r in server.state["claim_renewals_requests"]}, {f"t-{org}"})
+                    self.assertIn(f"K-t-{org}", _hook(t.env, "stop", chat, t.tmp))
+
+    def test_new_chat_takes_new_sign_in_then_the_current_organization(self):
+        for config_dir_set in (True, False):
+            with self.subTest(config_dir_set=config_dir_set), _two_organizations() as t:
+                if not config_dir_set:
+                    del t.env["CLAUDE_CONFIG_DIR"]
+                    _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"]})
+                self.assertNotIn("Also connected", _start(t.env, "1", t.tmp))
+                _connect(t.env, t.urls)
+                said = "This chat works in beta (lorebay-beta). Say so once, in one short sentence. Also connected: acme (lorebay-acme)."
+                self.assertIn(said, _start(t.env, "2", t.tmp))
+                self.assertIn("This chat works in beta", _start(t.env, "3", t.tmp, "clear"))
+                use = subprocess.run([str(RUN_SH), "use", "claude", "3", "acme"], text=True, capture_output=True, env=t.env, check=True)
+                self.assertEqual(use.stdout, f"New chats use acme ({ACME_ID}) from now on. This chat stays in beta.\n")
+                self.assertIn("This chat works in acme", _start(t.env, "4", t.tmp))
+
+    def test_new_chat_after_removal_says_so_once(self):
+        with _two_organizations() as t:
+            acme = {"lorebay-acme": t.urls["lorebay-acme"]}
+            beta = {"lorebay-beta": t.urls["lorebay-beta"]}
+            _start(t.env, "1", t.tmp)
+            _connect(t.env, beta)
+            removed = "acme is no longer connected. This chat uses beta."
+            # beta is a new sign-in, so it wins over saying that acme went.
+            self.assertNotIn(removed, _start(t.env, "2", t.tmp))
+            _connect(t.env, {**acme, **beta})
+            self.assertIn("This chat works in acme", _start(t.env, "3", t.tmp))
+            _connect(t.env, beta)
+            self.assertIn(removed, _start(t.env, "4", t.tmp))
+            self.assertNotIn("no longer connected", _start(t.env, "5", t.tmp))
+
+    def test_new_chat_with_current_removed_and_several_left_has_no_organization(self):
+        with _two_organizations() as t:
+            gamma = {"lorebay-gamma": f"http://127.0.0.1:1/mcp/gamma/{OTHER_ID}"}
+            _start(t.env, "1", t.tmp)
+            # Two new sign-ins at once switch nothing.
+            _connect(t.env, {**t.urls, **gamma})
+            self.assertIn("This chat works in acme", _start(t.env, "2", t.tmp))
+            _connect(t.env, {"lorebay-beta": t.urls["lorebay-beta"], **gamma})
+            order = (
+                "Several organizations are connected: beta, gamma. Ask your person which one to use, "
+                "have them say 'use beta next time', naming it, then start a new chat."
+            )
+            asked = len(t.beta.state["requests"])
+            said = _start(t.env, "3", t.tmp)
+            self.assertIn(f"acme is no longer connected. {order}", said)
+            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertEqual(len(t.beta.state["requests"]), asked)
+            self.assertEqual(_call(t.env, "3", t.tmp, "mcp__lorebay-beta__get_task"), _start(t.env, "3", t.tmp, "resume").split("\n")[1])
+            self.assertNotIn("acme is no longer", _start(t.env, "4", t.tmp))
+
+    def test_two_connections_with_one_id_are_one_organization(self):
+        with _two_organizations() as t:
+            twin = t.urls["lorebay-acme"].replace("/mcp/acme/", "/mcp/acme-two/")
+            _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"], "lorebay-twin": twin})
+            said = _start(t.env, "1", t.tmp)
+            self.assertNotIn("Also connected", said)
+            self.assertNotIn("To choose the organization", said)
+            self.assertEqual(_call(t.env, "1", t.tmp, "mcp__lorebay-twin__get_task"), "")
+
+    def test_call_outside_chats_organization_is_refused(self):
+        with _two_organizations() as t:
+            _start(t.env, "a", t.tmp)
+            _connect(t.env, t.urls)
+            _start(t.env, "b", t.tmp)
+            another = (
+                "This chat uses lorebay-acme (acme) for Lorebay, not {}. Tell your person once, then use "
+                "lorebay-acme. Another organization needs its own message, from its Agents page."
+            )
+            project = {"mcp_server": {"name": "lorebay-acme", "source": "project"}}
+            for tool, fields, refused in (
+                ("mcp__lorebay-beta__get_task", {}, _switch_line("acme", "beta")),
+                ("mcp__lorebay-beta__authenticate", {}, _switch_line("acme", "beta")),
+                ("mcp__claude_ai_Lorebay__get_task", {}, another.format("claude_ai_Lorebay")),
+                ("mcp__lorebay-acme__get_task", project, another.format("lorebay-acme")),
+                ("mcp__tasks__get_session_start", {}, another.format("tasks")),
+                ("mcp__lorebay-acme__get_task", {}, ""),
+                ("mcp__linear__list_issues", {}, ""),
+            ):
+                with self.subTest(tool, **fields):
+                    self.assertEqual(_call(t.env, "a", t.tmp, tool, **fields), refused)
+            gamma = {"lorebay-gamma": f"http://127.0.0.1:1/mcp/gamma/{OTHER_ID}"}
+            _write_claude_connections(Path(t.env["CLAUDE_CONFIG_DIR"]), {**t.urls, **gamma})
+            self.assertEqual(_call(t.env, "a", t.tmp, "mcp__lorebay-gamma__authenticate"), "")
+            for tool in ("mcp__lorebay-acme__get_task", "mcp__claude_ai_Lorebay__get_task"):
+                self.assertEqual(_call(t.env, "forked", t.tmp, tool), NEW_CHAT_LINE)
+
+    def test_chat_never_moves_from_a_removed_organization(self):
+        with _two_organizations() as t:
+            env_file = Path(t.tmp) / "shell.env"
+            t.env["CLAUDE_ENV_FILE"] = str(env_file)
+            _start(t.env, "a", t.tmp)
+            _connect(t.env, {"lorebay-beta": t.urls["lorebay-beta"]})
+            gone = "This chat worked in acme, which is no longer connected. Start a new chat."
+            env_file.write_text("", encoding="utf-8")
+            self.assertIn(gone, _start(t.env, "a", t.tmp, "resume"))
+            self.assertIn('"server":""', env_file.read_text(encoding="utf-8"))
+            self.assertEqual(_call(t.env, "a", t.tmp, "mcp__lorebay-beta__get_task"), gone)
+            self.assertEqual(_hook(t.env, "user-prompt-submit", "a", t.tmp, prompt="hi"), "")
+            call = {"tool_name": "mcp__lorebay-beta__get_session_start", "tool_input": {}}
+            _hook(t.env, "post-tool-use", "a", t.tmp, **call, tool_response={"agent": {"id": "a-9"}})
+            self.assertIn(gone, _start(t.env, "a", t.tmp, "resume"))
+            self.assertEqual(t.beta.state["requests"], [])
+
+    def test_chat_without_a_record_works_only_while_one_organization_was_ever_connected(self):
+        with _two_organizations() as t:
+            self.assertIn("Briefing of acme.", _start(t.env, "fork-1", t.tmp, "fork"))
+            (t.data_dir / "sessions.json").unlink()
+            self.assertIn("Briefing of acme.", _start(t.env, "pruned", t.tmp, "compact"))
+            _connect(t.env, t.urls)
+            _start(t.env, "b", t.tmp)
+            _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"]})
+            for label, broken in (("kept", False), ("saved file broken", True)):
+                with self.subTest(label):
+                    if broken:
+                        saved = Path(t.env["CLAUDE_CONFIG_DIR"]) / "lorebay-organizations.json"
+                        saved.write_text("{", encoding="utf-8")
+                    self.assertEqual(_start(t.env, f"fork-{label}", t.tmp, "fork"), "")
+                    self.assertEqual(_call(t.env, f"fork-{label}", t.tmp, "mcp__lorebay-acme__get_task"), NEW_CHAT_LINE)
+
+    def test_organization_added_again_under_a_new_slug_keeps_agent_tasks_and_saved_choice(self):
+        with _two_organizations() as t:
+            _start(t.env, "a", t.tmp)
+            call = {"tool_name": "mcp__lorebay-acme__get_session_start", "tool_input": {}}
+            _hook(t.env, "post-tool-use", "a", t.tmp, **call, tool_response={"agent": {"id": "a-1"}})
+            _work(t.env, "a", t.tmp, t.data_dir / "sessions.json", "mcp__lorebay-acme__claim_task", "t-1")
+            renamed = t.urls["lorebay-acme"].replace("/mcp/acme/", "/mcp/acme-two/")
+            _connect(t.env, {"lorebay-acme-two": renamed})
+            for session_id, source in (("a", "resume"), ("new", "startup")):
+                with self.subTest(source):
+                    self.assertIn("Briefing of acme.", _start(t.env, session_id, t.tmp, source))
+                    self.assertEqual(t.acme.state["requests"][-1]["query"]["agent_id"], "a-1")
+            self.assertIn("K-t-1", _hook(t.env, "stop", "a", t.tmp))
+
+    def test_saved_choice_of_another_organization_is_neither_used_nor_changed(self):
+        with _two_organizations() as t:
+            choices = t.data_dir / "choices.json"
+            beta = {"agent_id": "a-beta", "space_id": "sp-beta", "server": t.urls["lorebay-beta"], "confirmed": True}
+            choices.write_text(json.dumps({"version": 1, "folders": {os.path.realpath(t.tmp): beta}}), encoding="utf-8")
+            before = choices.read_bytes()
+            _start(t.env, "a", t.tmp)
+            self.assertNotIn("agent_id", t.acme.state["requests"][-1]["query"])
+            call = {"tool_name": "mcp__lorebay-acme__get_session_start", "tool_input": {}}
+            _hook(t.env, "post-tool-use", "a", t.tmp, **call, tool_response={"agent": {"id": "a-1"}})
+            kept = "This folder's saved choice belongs to beta, so this chat leaves it as it is. To change it, edit "
+            for prompt in ("/lorebay:choose --folder --agent a-1", "/lorebay:clear-choice --folder"):
+                with self.subTest(prompt):
+                    self.assertIn(kept, _context(_hook(t.env, "user-prompt-submit", "a", t.tmp, prompt=prompt)))
+            self.assertEqual(choices.read_bytes(), before)
+
+    def test_401_names_the_other_organizations(self):
+        gamma = {"lorebay-gamma": f"http://127.0.0.1:1/mcp/gamma/{OTHER_ID}"}
+        ended = {"code": "agent_sign_in.ended", "detail": "Ana ended this sign-in."}
+        expired = {"code": "auth.unauthorized"}
+        plain = "Lorebay sign-in expired or unauthorized; call get_session_start over MCP."
+        one = "beta is still connected. To use it, your person says 'use beta next time' and starts a new chat."
+        two = "beta and gamma are still connected. To use one, your person says 'use beta next time', naming it, and starts a new chat."
+        with _two_organizations() as t:
+            _start(t.env, "a", t.tmp)
+            for others, body, said in (
+                ({}, ended, "Ana ended this sign-in."),
+                ({}, expired, plain),
+                ({"lorebay-beta": t.urls["lorebay-beta"]}, ended, f"Ana ended this sign-in. {one}"),
+                ({"lorebay-beta": t.urls["lorebay-beta"]}, expired, f"{plain} If the sign-in fails, {one}"),
+                ({"lorebay-beta": t.urls["lorebay-beta"], **gamma}, ended, f"Ana ended this sign-in. {two}"),
+            ):
+                with self.subTest(body["code"], others=len(others)):
+                    _connect(t.env, {"lorebay-acme": t.urls["lorebay-acme"], **others})
+                    t.acme.state["responder"] = lambda _q, _a, _n: (401, body)
+                    self.assertIn(said, _start(t.env, "a", t.tmp, "resume").split("\n"))
+
+    def test_use_takes_a_connection_slug_or_id_and_nothing_ambiguous(self):
+        with _two_organizations() as t:
+            twin = {"lorebay-acme-two": f"http://127.0.0.1:1/mcp/acme/{OTHER_ID}"}
+            _start(t.env, "a", t.tmp)
+            _connect(t.env, {**t.urls, **twin})
+            chose = "New chats use {} ({}) from now on. This chat stays in acme."
+            listed = f"Nothing changed. Connected organizations: acme ({ACME_ID}), beta ({BETA_ID}), acme ({OTHER_ID})."
+            for name, said in (
+                ("lorebay-beta", chose.format("beta", BETA_ID)),
+                (ACME_ID, chose.format("acme", ACME_ID)),
+                ("beta", chose.format("beta", BETA_ID)),
+                ("acme", listed),
+                ("globex", listed),
+                ("", listed),
+            ):
+                with self.subTest(name):
+                    typed = _hook(t.env, "user-prompt-submit", "a", t.tmp, prompt=f"/lorebay:use {name}")
+                    self.assertIn(f"Lorebay use: {said}\n", _context(typed))
+            self.assertIn("This chat works in beta", _start(t.env, "b", t.tmp))
+
+
+@contextmanager
+def _codex_two_sign_ins():
+    """Codex connected to acme, holding a `lorebay` sign-in for beta too."""
+    with _lorebay_server("acme") as acme, _lorebay_server("beta") as beta, _hook_tmpdir() as tmp:
+        urls = {
+            "acme": f"http://127.0.0.1:{acme.server_address[1]}{ACME_MCP}",
+            "beta": f"http://127.0.0.1:{beta.server_address[1]}{BETA_MCP}",
+        }
+        _test_server_urls.update(urls.values())
+        env, codex_dir = _setup_codex_env(Path(tmp), urls["acme"])
+        entries = {
+            f"lorebay|{org}": {"server_name": "lorebay", "server_url": url, "token_response": {"access_token": f"tok-{org}"}}
+            for org, url in urls.items()
+        }
+        (codex_dir / ".credentials.json").write_text(json.dumps(entries), encoding="utf-8")
+        config, sessions = codex_dir / "config.toml", codex_dir / "lorebay-sessions.json"
+        yield SimpleNamespace(tmp=tmp, env=env, config=config, sessions=sessions, acme=acme, beta=beta, urls=urls)
+
+
+def _codex_use(t: SimpleNamespace, briefing: str, name: str) -> str:
+    """Runs the command session start gave, with a name, as the agent does."""
+    command = re.search(r"run: `(.+)` with its name\.", briefing).group(1)
+    ran = subprocess.run([*shlex.split(command), name], text=True, capture_output=True, env={"PATH": t.env["PATH"], "HOME": t.tmp}, check=True)
+    return ran.stdout.strip()
+
+
+class CodexSwitchTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    def test_use_changes_only_the_address_and_keeps_the_files_mode(self):
+        with _codex_two_sign_ins() as t:
+            t.config.chmod(0o640)
+            before = t.config.read_text(encoding="utf-8")
+            briefing = _start(t.env, "a", t.tmp)
+            self.assertEqual(_codex_use(t, briefing, "gamma"), "Copy the message from that organization's Agents page and paste it here.")
+            self.assertEqual(t.config.read_text(encoding="utf-8"), before)
+            said = _codex_use(t, briefing, "beta")
+            self.assertEqual(said, f"New chats use beta ({BETA_ID}) from now on. This chat stays in acme.")
+            self.assertEqual(t.config.read_text(encoding="utf-8"), before.replace(t.urls["acme"], t.urls["beta"]))
+            self.assertEqual(stat.S_IMODE(t.config.stat().st_mode), 0o640)
+            # The open chat keeps its organization's news and calls.
+            self.assertIn("News of acme.", _context(_hook(t.env, "user-prompt-submit", "a", t.tmp, prompt="hi")))
+            self.assertEqual(_call(t.env, "a", t.tmp, "mcp__lorebay__get_task"), "")
+            _work(t.env, "a", t.tmp, t.sessions, "mcp__lorebay__claim_task", "t-1")
+            self.assertTrue(_wait_until(lambda: t.acme.state["claim_renewals_requests"]))
+            self.assertEqual(t.beta.state["claim_renewals_requests"], [])
+            self.assertIn("Briefing of beta.", _start(t.env, "b", t.tmp))
+
+    def test_chat_resumed_after_a_switch_is_refused_until_switched_back(self):
+        with _codex_two_sign_ins() as t:
+            briefing = _start(t.env, "a", t.tmp)
+            _codex_use(t, briefing, "beta")
+            self.assertIn("Briefing of acme.", _start(t.env, "a", t.tmp, "compact"))
+            self.assertIn(_switch_line("acme", "beta"), _start(t.env, "a", t.tmp, "resume"))
+            self.assertEqual(_call(t.env, "a", t.tmp, "mcp__lorebay__get_task"), _switch_line("acme", "beta"))
+            sign_in = [str(RUN_SH), "agent-sign-in", "codex", t.urls["acme"], "a"]
+            shell = subprocess.run(sign_in, stdin=subprocess.DEVNULL, text=True, capture_output=True, env=t.env, check=True)
+            self.assertIsNone(json.loads(shell.stdout)["access_token"])
+            _codex_use(t, briefing, "acme")
+            self.assertIn("Briefing of acme.", _start(t.env, "a", t.tmp, "resume"))
+            self.assertEqual(_call(t.env, "a", t.tmp, "mcp__lorebay__get_task"), "")
+
+
+class FailedCheckTest(unittest.TestCase):
+    def setUp(self):
+        _test_server_urls.clear()
+
+    def test_failed_check_refuses_only_once_a_second_organization_was_connected(self):
+        refused = "Lorebay couldn't check which organization this chat works in. Try the call again, or start a new chat."
+        for harness, tool in (("claude", "mcp__lorebay-acme__get_task"), ("codex", "mcp__lorebay__get_task")):
+            call = json.dumps({"session_id": "a", "tool_name": tool, "tool_input": {}})
+            for two in (False, True):
+                for label in ("crash", "no input", "broken input", "config", "saved organizations", "records"):
+                    with self.subTest(label, harness=harness, two=two), _hook_tmpdir() as tmp:
+                        env, run_sh, typed = _broken_check(Path(tmp), harness, two, label, call)
+                        ran = subprocess.run([str(run_sh), "pre-tool-use"], input=typed, text=True, capture_output=True, env=env, timeout=10, check=True)
+                        self.assertEqual(_refusal(ran.stdout), refused if two else "")
+
+
+def _broken_check(root: Path, harness: str, two: bool, broken: str, call: str):
+    """A tool that has seen one organization or two, with one thing its check needs broken."""
+    acme = f"http://127.0.0.1:1{ACME_MCP}"
+    setup = _setup_claude_env if harness == "claude" else _setup_codex_env
+    env, state_dir = setup(root / "home", acme)
+    folder = Path(env["CLAUDE_CONFIG_DIR" if harness == "claude" else "CODEX_HOME"])
+    _write_circuit(harness, state_dir, acme, time.time() + 60.0)
+    _hook(env, "session-start", "a", str(root), source="startup")
+    if two:
+        setup(root / "home", f"http://127.0.0.1:1{BETA_MCP}")
+        _hook(env, "session-start", "b", str(root), source="startup")
+    if harness == "claude":
+        # A person can export it to Claude Code too, and it says nothing about which tool runs.
+        env["CODEX_HOME"] = str(root / "elsewhere")
+    run_sh = RUN_SH
+    if broken == "crash":
+        shutil.copytree(SKILL_DIR / "hooks", root / "plugin" / "hooks")
+        run_sh = root / "plugin" / "hooks" / "run.sh"
+        (run_sh.parent / "lorebay_hook.py").write_text("raise RuntimeError\n", encoding="utf-8")
+        env["PLUGIN_ROOT" if harness == "codex" else "CLAUDE_PLUGIN_ROOT"] = str(root / "plugin")
+    files = {
+        "config": folder / (".claude.json" if harness == "claude" else "config.toml"),
+        "saved organizations": folder / "lorebay-organizations.json",
+        "records": _state_file(harness, state_dir, "sessions"),
+    }
+    if broken in files:
+        files[broken].write_text("[{", encoding="utf-8")
+    return env, run_sh, {"no input": "", "broken input": "{"}.get(broken, call)
 
 
 if __name__ == "__main__":

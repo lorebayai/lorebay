@@ -17,7 +17,9 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-from configuration import ConfigurationError, RunInterrupted, load_configuration, load_scenarios
+from configuration import (
+    TWO_ORGANIZATIONS, ConfigurationError, RunInterrupted, load_configuration, load_scenarios,
+)
 from harness import Harness, sanitize, scrub
 from server import managed_server, mcp_address
 
@@ -215,13 +217,16 @@ def _setup_folder_override(setup, home, project, namespace, mcp_url, variables):
 
 def _configured_mcp_url(home, default_mcp_url):
     env = home["environment"]
+    default_mcp_url = default_mcp_url.strip().rstrip("/")
     if home["harness"] == "claude":
         cfg_path = Path(env.get("CLAUDE_CONFIG_DIR") or env["HOME"]) / ".claude.json"
         if cfg_path.is_file():
             servers = json.loads(cfg_path.read_text(encoding="utf-8")).get("mcpServers", {})
+            # A home may connect a second organization; the ID that ends the address picks the suite's own.
             for name, entry in servers.items():
-                if name.startswith("lorebay-") and entry.get("url"):
-                    return entry["url"].strip().rstrip("/")
+                url = str(entry.get("url") or "").strip().rstrip("/")
+                if name.startswith("lorebay-") and url.rsplit("/", 1)[-1] == default_mcp_url.rsplit("/", 1)[-1]:
+                    return url
     else:
         cfg_path = _harness_dir(home) / "config.toml"
         if cfg_path.is_file():
@@ -230,7 +235,7 @@ def _configured_mcp_url(home, default_mcp_url):
             url = (data.get("mcp_servers") or {}).get("lorebay", {}).get("url")
             if isinstance(url, str) and url.strip():
                 return url.strip().rstrip("/")
-    return default_mcp_url.strip().rstrip("/")
+    return default_mcp_url
 
 
 def _target_host_port(url, default_port=None):
@@ -692,6 +697,18 @@ def admit_agents(config, callers, space, needed_homes, directory, clean, setup_s
     require(clients.cli("task", "list", "--space", space) == [], "Admission setup created a task")
 
 
+def _use_organization(session, name):
+    """Runs the plugin's own `use`, so that new chats of this Claude Code home work in that organization."""
+    run_sh = Path(session.skill).parents[2] / "hooks" / "run.sh"
+    used = subprocess.run(
+        ["sh", str(run_sh), "use", "claude", "skill-suite", name],
+        cwd=session.project, env=session.environment(), pass_fds=session.inherited_fds(),
+        capture_output=True, text=True, timeout=30,
+    )
+    require(used.returncode == 0 and used.stdout.startswith("New chats use "),
+            "The plugin did not switch the home's organization: " + session.clean(used.stdout + used.stderr))
+
+
 def attempt(config, scenario, selected, directory, evidence, callers_for_attempt):
     callers = callers_for_attempt(config, directory / "clients")
     clients, agents = callers.clients, callers.agents
@@ -703,6 +720,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     sessions, setup_sessions = {}, {}
     result, checks = {"expectations": [], "sessions": {}, "error": None, "disconnected": False}, None
     skip_tools_sessions, work_sessions, inventoried_sessions = set(), set(), set()
+    switcher = None
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -727,9 +745,14 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
             _clear_circuit_entry(home, target_url)
             if target_url != config["mcp"].strip().rstrip("/"):
                 _clear_circuit_entry(home, config["mcp"])
+        if scenario.get("number") == TWO_ORGANIZATIONS:
+            home = config["homes"][selected]
+            switcher = Harness(home, project, config.get("timeout", 600), clean, callers.locks.get(home["lock"]))
+            _use_organization(switcher, config["namespace"])
         admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
         variables = {
             "space": space, "space_id": created["id"],
+            "namespace": config["namespace"], "second": config.get("second"),
             "cmd_prefix": "/" if selected == "claude" else "$",
             "owner": people[0]["username"], "other": people[1]["username"],
             "primary_agent": config["homes"][selected]["agent"],
@@ -847,6 +870,15 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         result["error"] = clean(str(error))
         print("FAIL scenario: " + result["error"], flush=True)
     finally:
+        if switcher:
+            try:
+                # The scenario chooses the second organization; the home must not stay there.
+                _use_organization(switcher, config["namespace"])
+            except RunInterrupted:
+                result["error"] = "Run interrupted"
+            except Exception as error:
+                result["error"] = result["error"] or clean(str(error))
+                print("FAIL scenario: " + clean(str(error)), flush=True)
         for name, session in setup_sessions.items():
             if checks and result["error"] != "Run interrupted" and session.home["harness"] == "codex":
                 try:

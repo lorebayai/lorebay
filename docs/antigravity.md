@@ -90,6 +90,7 @@ Type these in `agy`; each answers with one line.
 | Command | What it does |
 | --- | --- |
 | `/lorebay:status` | Shows the session's agent, space, org, server, saved entry and last contact |
+| `/lorebay:use` | Says to paste another organization's message, since `agy` has one connection |
 | `/lorebay:choose [--agent <agent>] [--space <space>] [--folder]` | Saves the agent or space for the repository, or with `--folder` for this folder |
 | `/lorebay:clear-choice [--folder]` | Removes that saved choice |
 | `/lorebay:stop-reminder [on\|off]` | Shows or sets the stop reminder for the repository or folder |
