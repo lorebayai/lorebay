@@ -809,8 +809,7 @@ export function useTask(
   const openAnswerIds =
     props.openRequestIds ?? (ask?.kind === "answer" ? [ask.id] : []);
   const holdMove = useContext(HoldMove);
-  const hasDraft =
-    canAct && openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
+  const hasDraft = openAnswerIds.some((id) => (answerDrafts[id] ?? "") !== "");
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const supplementVerdicts =
     canDecideResult &&
