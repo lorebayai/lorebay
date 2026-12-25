@@ -81,6 +81,7 @@ import {
   stopPrompt,
   namespaceTarget,
   pluginRequest,
+  codexPluginRequest,
   tern,
 } from "./people";
 
@@ -140,6 +141,7 @@ const historyItem = (record: AgentRecord): History => ({
 const pluginStates: Readonly<Record<string, string>> = {
   "plugin-join": "join-prompt",
   "plugin-connected": "connected",
+  "plugin-codex-join": "join-prompt",
   "plugin-row": "list",
 };
 
@@ -440,6 +442,7 @@ export function PeopleAgentsStory({
 }: StoryProps) {
   const mode = pluginStates[named] ?? named;
   const suggestsPlugin = mode !== named;
+  const codexPlugin = named.startsWith("plugin-codex-");
   const [pluginDismissed, setPluginDismissed] = useState(false);
   const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
@@ -454,8 +457,14 @@ export function PeopleAgentsStory({
   const phone = useStoryPhone(forcePhone);
   const initial = rosterSample(mode).map((sample) => {
     const record =
-      suggestsPlugin && sample.id === moss.id
-        ? { ...sample, pluginRequest }
+      suggestsPlugin && sample.id === (codexPlugin ? cedar.id : moss.id)
+        ? {
+            ...sample,
+            pluginRequest: codexPlugin ? codexPluginRequest : pluginRequest,
+            pluginTool: codexPlugin
+              ? ("codex" as const)
+              : ("claude-code" as const),
+          }
         : sample;
     const refusal = refusals?.[record.id];
     return refusal ? { ...record, refusal } : record;
@@ -577,11 +586,13 @@ export function PeopleAgentsStory({
     ].includes(mode),
   );
   const [connectedToolId, setConnectedToolId] = useState(
-    ["connected", "join-prompt", "message-shown"].includes(mode)
-      ? "claude-code"
-      : mode === "antigravity-message-shown"
-        ? "antigravity"
-        : "claude-app",
+    codexPlugin
+      ? "codex"
+      : ["connected", "join-prompt", "message-shown"].includes(mode)
+        ? "claude-code"
+        : mode === "antigravity-message-shown"
+          ? "antigravity"
+          : "claude-app",
   );
   const viewer =
     mode === "viewer" ||
@@ -1149,9 +1160,14 @@ export function PeopleAgentsStory({
               plugin:
                 suggestsPlugin &&
                 !pluginDismissed &&
-                connectedToolId === "claude-code"
+                (connectedToolId === "claude-code" ||
+                  connectedToolId === "codex")
                   ? {
-                      request: pluginRequest,
+                      request:
+                        connectedToolId === "codex"
+                          ? codexPluginRequest
+                          : pluginRequest,
+                      tool: connectedToolId,
                       onDismiss: () => {
                         setPluginDismissed(true);
                       },
