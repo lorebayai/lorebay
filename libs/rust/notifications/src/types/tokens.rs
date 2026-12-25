@@ -58,18 +58,11 @@ impl TypeHandler for Stopped {
         fields.uuid(TOKEN_ID)?;
         let space = context.space_name(fields.optional_uuid(SPACE_ID)?);
         let org = context.org_name(Some(fields.uuid(TENANT_ID)?));
-        let left = |name| message!(messages, "notifications-token-reason-left", name = name);
         let reason = match fields.text(moments::REASON) {
-            Some(moments::LEFT_ORG) => Some(left(org)),
-            Some(moments::LEFT_SPACE) => Some(left(space)),
-            Some(moments::SPACE_DELETED) => Some(message!(
-                messages,
-                "notifications-token-reason-space-deleted",
-                space = space,
-            )),
-            Some(moments::SERVER_RULE) => {
-                Some(message!(messages, "notifications-token-reason-server-rule",))
-            }
+            Some(moments::LEFT_ORG) => Some(Stop::Left(org)),
+            Some(moments::LEFT_SPACE) => Some(Stop::Left(space)),
+            Some(moments::SPACE_DELETED) => Some(Stop::SpaceDeleted(space)),
+            Some(moments::SERVER_RULE) => Some(Stop::ServerRule),
             _ => None,
         };
         let words = stopped(context.name_value(fields.uuid(TOKEN_ID)), reason);
@@ -84,20 +77,46 @@ impl TypeHandler for Stopped {
     }
 }
 
-fn stopped(token: Option<MessageValue>, reason: Option<Message>) -> Message {
-    match (token, reason.map(MessageValue::Message)) {
-        (Some(token), Some(reason)) => message!(
+/// Why a token stopped, with the organization or space the reason names.
+enum Stop {
+    Left(MessageValue),
+    ServerRule,
+    SpaceDeleted(MessageValue),
+}
+
+fn stopped(token: Option<MessageValue>, reason: Option<Stop>) -> Message {
+    match (token, reason) {
+        (Some(token), Some(Stop::Left(name))) => message!(
             messages,
-            "notifications-token-stopped-because",
+            "notifications-token-stopped-left",
             token = token,
-            reason = reason,
+            name = name,
+        ),
+        (Some(token), Some(Stop::SpaceDeleted(space))) => message!(
+            messages,
+            "notifications-token-stopped-space-deleted",
+            token = token,
+            space = space,
+        ),
+        (Some(token), Some(Stop::ServerRule)) => message!(
+            messages,
+            "notifications-token-stopped-server-rule",
+            token = token,
         ),
         (Some(token), None) => message!(messages, "notifications-token-stopped", token = token),
-        (None, Some(reason)) => message!(
+        (None, Some(Stop::Left(name))) => message!(
             messages,
-            "notifications-token-stopped-unnamed-because",
-            reason = reason,
+            "notifications-token-stopped-unnamed-left",
+            name = name,
         ),
+        (None, Some(Stop::SpaceDeleted(space))) => message!(
+            messages,
+            "notifications-token-stopped-unnamed-space-deleted",
+            space = space,
+        ),
+        (None, Some(Stop::ServerRule)) => {
+            message!(messages, "notifications-token-stopped-unnamed-server-rule")
+        }
         (None, None) => message!(messages, "notifications-token-stopped-unnamed"),
     }
 }

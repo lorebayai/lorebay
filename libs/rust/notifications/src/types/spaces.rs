@@ -123,20 +123,12 @@ impl TypeHandler for SpaceNotice {
                 Some(RenderedText::sentence(words, Some(action)))
             }
             Self::Removed => {
-                let words = match actor_id {
-                    Some(actor_id) => {
-                        let missing = message!(messages, "notifications-someone");
-                        let actor = context.name_or(Some(actor_id), missing);
-                        message!(
-                            messages,
-                            "notifications-space-removed-by",
-                            space = space,
-                            actor = actor,
-                        )
-                    }
-                    None => message!(messages, "notifications-space-removed", space = space),
-                };
-                let words = with_canceled_note(words, &canceled_keys(fields), &context.task_names);
+                let actor = actor_id.map(|actor_id| {
+                    let missing = message!(messages, "notifications-someone");
+                    context.name_or(Some(actor_id), missing)
+                });
+                let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
+                let words = removed(space, actor, canceled);
                 Some(RenderedText::sentence(
                     words,
                     Action::button(context.home_link()),
@@ -237,28 +229,74 @@ pub(crate) fn added_to(spaces: Vec<MessageValue>, actor: Option<MessageValue>) -
     }
 }
 
-/// The removal's sentence, saying also which of the reader's agents' tasks it canceled.
-pub(super) fn with_canceled_note(sentence: Message, keys: &[&str], names: &TaskNames) -> Message {
-    if keys.is_empty() {
-        return sentence;
+/// The reader's agents' tasks a removal canceled, as its notice can tell them.
+pub(super) enum Canceled {
+    Keys {
+        count: MessageValue,
+        tasks: MessageValue,
+    },
+    Nothing,
+    /// The reader can no longer open them, so a digest has no title to give.
+    Untitled {
+        count: MessageValue,
+    },
+}
+
+impl Canceled {
+    pub(super) fn of(keys: &[&str], names: &TaskNames) -> Self {
+        if keys.is_empty() {
+            return Self::Nothing;
+        }
+        let count = count_of(keys);
+        match names {
+            TaskNames::Keys => Self::Keys {
+                count,
+                tasks: text_list(keys),
+            },
+            TaskNames::Titles(_) => Self::Untitled { count },
+        }
     }
-    let count = count_of(keys);
-    let sentence = MessageValue::Message(sentence);
-    match names {
-        TaskNames::Keys => message!(
+}
+
+fn removed(space: MessageValue, actor: Option<MessageValue>, canceled: Canceled) -> Message {
+    match (actor, canceled) {
+        (Some(actor), Canceled::Keys { count, tasks }) => message!(
             messages,
-            "notifications-canceled-tasks",
+            "notifications-space-removed-by-canceled",
             count = count,
-            sentence = sentence,
-            tasks = text_list(keys),
+            tasks = tasks,
+            space = space,
+            actor = actor,
         ),
-        // The reader can no longer open them, so a digest has no title to give.
-        TaskNames::Titles(_) => message!(
+        (Some(actor), Canceled::Untitled { count }) => message!(
             messages,
-            "notifications-canceled-untitled-tasks",
+            "notifications-space-removed-by-canceled-untitled",
             count = count,
-            sentence = sentence,
+            space = space,
+            actor = actor,
         ),
+        (Some(actor), Canceled::Nothing) => message!(
+            messages,
+            "notifications-space-removed-by",
+            space = space,
+            actor = actor,
+        ),
+        (None, Canceled::Keys { count, tasks }) => message!(
+            messages,
+            "notifications-space-removed-canceled",
+            count = count,
+            tasks = tasks,
+            space = space,
+        ),
+        (None, Canceled::Untitled { count }) => message!(
+            messages,
+            "notifications-space-removed-canceled-untitled",
+            count = count,
+            space = space,
+        ),
+        (None, Canceled::Nothing) => {
+            message!(messages, "notifications-space-removed", space = space)
+        }
     }
 }
 

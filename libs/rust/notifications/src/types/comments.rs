@@ -64,25 +64,14 @@ impl TypeHandler for Mentioned {
         let facts = context.comment.as_ref()?;
         let key = fields.text("record_key")?;
         let named = MessageValue::Text(key.into());
-        let record = mentioned_record(fields, context, key)?;
+        let record = commented_on(fields, context, key)?;
         let missing = message!(messages, "notifications-former-member");
         let actor = context.name_or(fields.uuid("actor_person_id"), missing);
         let space = context.name_value(fields.uuid("space_id"))?;
         let sentence = if facts.erased {
-            message!(
-                messages,
-                "notifications-comment-erased",
-                record = record,
-                space = space,
-            )
+            erased(record, space)
         } else {
-            message!(
-                messages,
-                "notifications-comment-mentioned",
-                actor = actor,
-                record = record,
-                space = space,
-            )
+            mentioned(record, actor, space)
         };
         let action = facts.link.clone().map(|url| {
             let label = open_label(named.clone());
@@ -100,27 +89,80 @@ impl TypeHandler for Mentioned {
     }
 }
 
-/// What the sentence calls the record the comment is on.
-fn mentioned_record(fields: &Fields, context: &RenderContext, key: &str) -> Option<MessageValue> {
+/// The record the comment is on, as the sentence names it.
+enum CommentedOn {
+    Change {
+        entry: MessageValue,
+        request: MessageValue,
+    },
+    /// An entry or a file, by its key.
+    Keyed(MessageValue),
+    /// The result of a task.
+    Result(MessageValue),
+}
+
+fn commented_on(fields: &Fields, context: &RenderContext, key: &str) -> Option<CommentedOn> {
     let text = |words: &str| MessageValue::Text(words.into());
     Some(match fields.text("record_kind")? {
-        "result" => {
-            let task = text(context.task_names.name(key)?);
-            MessageValue::Message(message!(
-                messages,
-                "notifications-comment-result",
-                task = task,
-            ))
-        }
-        "proposal" => MessageValue::Message(message!(
-            messages,
-            "notifications-comment-change",
-            entry = text(key),
-            request = text(fields.text("proposal_request_key")?),
-        )),
-        "entry" | "file" => text(key),
+        "result" => CommentedOn::Result(text(context.task_names.name(key)?)),
+        "proposal" => CommentedOn::Change {
+            entry: text(key),
+            request: text(fields.text("proposal_request_key")?),
+        },
+        "entry" | "file" => CommentedOn::Keyed(text(key)),
         _ => return None,
     })
+}
+
+fn mentioned(on: CommentedOn, actor: MessageValue, space: MessageValue) -> Message {
+    match on {
+        CommentedOn::Keyed(record) => message!(
+            messages,
+            "notifications-comment-mentioned",
+            actor = actor,
+            record = record,
+            space = space,
+        ),
+        CommentedOn::Result(task) => message!(
+            messages,
+            "notifications-comment-mentioned-result",
+            actor = actor,
+            task = task,
+            space = space,
+        ),
+        CommentedOn::Change { entry, request } => message!(
+            messages,
+            "notifications-comment-mentioned-change",
+            actor = actor,
+            entry = entry,
+            request = request,
+            space = space,
+        ),
+    }
+}
+
+fn erased(on: CommentedOn, space: MessageValue) -> Message {
+    match on {
+        CommentedOn::Keyed(record) => message!(
+            messages,
+            "notifications-comment-erased",
+            record = record,
+            space = space,
+        ),
+        CommentedOn::Result(task) => message!(
+            messages,
+            "notifications-comment-erased-result",
+            task = task,
+            space = space,
+        ),
+        CommentedOn::Change { entry, request } => message!(
+            messages,
+            "notifications-comment-erased-change",
+            entry = entry,
+            request = request,
+            space = space,
+        ),
+    }
 }
 
 fn removal_line(removal: &CommentNoticeRemoval, zone: &TimeZone) -> Message {

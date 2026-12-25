@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::Event;
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::spaces::{canceled_keys, count_of, text_list, with_canceled_note};
+use super::spaces::{Canceled, canceled_keys, count_of, text_list};
 use super::{
     Action, EmailPace, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType,
     RenderContext, RenderedText, RowPlace, TypeHandler, UpdateKind, activity_policy, open_label,
@@ -102,10 +102,8 @@ impl TypeHandler for TenancyNotice {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let tenant_id = fields.uuid(TENANT_ID)?;
-        let mut line = self.headline(tenant_id, fields, context);
-        if *self == Self::Removed {
-            line = with_canceled_note(line, &canceled_keys(fields), &context.task_names);
-        }
+        let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
+        let line = self.headline(tenant_id, fields, context, canceled);
         let link = match self {
             Self::Added => {
                 let label = open_label(context.org_name(Some(tenant_id)));
@@ -131,7 +129,7 @@ impl TypeHandler for TenancyNotice {
         });
         // No button: the account it goes to may not be able to sign in.
         Some(RenderedText {
-            subject: self.headline(fields.uuid(TENANT_ID)?, fields, context),
+            subject: self.headline(fields.uuid(TENANT_ID)?, fields, context, Canceled::Nothing),
             preheader: None,
             lines: lines.into_iter().collect(),
             action: None,
@@ -140,8 +138,14 @@ impl TypeHandler for TenancyNotice {
 }
 
 impl TenancyNotice {
-    /// What happened to the reader, without what it canceled.
-    fn headline(self, tenant_id: Uuid, fields: &Fields, context: &RenderContext) -> Message {
+    /// What happened to the reader; only a removal tells what it canceled.
+    fn headline(
+        self,
+        tenant_id: Uuid,
+        fields: &Fields,
+        context: &RenderContext,
+        canceled: Canceled,
+    ) -> Message {
         let org = context.org_name(Some(tenant_id));
         let actor_id = fields.uuid(ACTOR_PERSON_ID);
         let remover = || context.name_or(actor_id, message!(messages, "notifications-someone"));
@@ -161,16 +165,54 @@ impl TenancyNotice {
                 org = org,
                 actor = remover(),
             ),
-            Self::Removed if has_left(fields) => {
-                message!(messages, "notifications-org-left", org = org)
-            }
-            Self::Removed => message!(
-                messages,
-                "notifications-org-removed",
-                org = org,
-                actor = remover(),
-            ),
+            Self::Removed if has_left(fields) => left(org, canceled),
+            Self::Removed => removed(org, remover(), canceled),
         }
+    }
+}
+
+fn left(org: MessageValue, canceled: Canceled) -> Message {
+    match canceled {
+        Canceled::Keys { count, tasks } => message!(
+            messages,
+            "notifications-org-left-canceled",
+            count = count,
+            tasks = tasks,
+            org = org,
+        ),
+        Canceled::Untitled { count } => message!(
+            messages,
+            "notifications-org-left-canceled-untitled",
+            count = count,
+            org = org,
+        ),
+        Canceled::Nothing => message!(messages, "notifications-org-left", org = org),
+    }
+}
+
+fn removed(org: MessageValue, actor: MessageValue, canceled: Canceled) -> Message {
+    match canceled {
+        Canceled::Keys { count, tasks } => message!(
+            messages,
+            "notifications-org-removed-canceled",
+            count = count,
+            tasks = tasks,
+            org = org,
+            actor = actor,
+        ),
+        Canceled::Untitled { count } => message!(
+            messages,
+            "notifications-org-removed-canceled-untitled",
+            count = count,
+            org = org,
+            actor = actor,
+        ),
+        Canceled::Nothing => message!(
+            messages,
+            "notifications-org-removed",
+            org = org,
+            actor = actor,
+        ),
     }
 }
 

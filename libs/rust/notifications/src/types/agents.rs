@@ -432,51 +432,77 @@ fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<R
         None => MessageValue::Text("Lorebay".into()),
     };
     let namespace = namespace_name(context, fields.uuid(TENANT_ID));
-    let words = match context.name_value(Some(fields.uuid(AGENT_ID)?)) {
-        Some(name) => message!(
-            messages,
-            "notifications-disconnected-named",
-            actor = actor,
-            agent = name,
-            namespace = namespace,
-        ),
-        None => message!(
-            messages,
-            "notifications-disconnected",
-            actor = actor,
-            namespace = namespace,
-        ),
+    let name = context.name_value(Some(fields.uuid(AGENT_ID)?));
+    let reason = match fields.text(moments::REASON) {
+        Some(moments::SPACE_ARCHIVED) => Some(Disconnect::SpaceArchived(
+            context.space_name(fields.optional_uuid(SPACE_ID)?),
+        )),
+        Some(moments::SERVER_LIMIT) => Some(Disconnect::ServerLimit),
+        _ => None,
     };
-    let words = with_disconnect_reason(words, fields, context)?;
+    let words = disconnected(actor, name, namespace, reason);
     let link = fields
         .uuid(TENANT_ID)
         .and_then(|tenant| agent_link(context, tenant, fields.uuid(AGENT_ID), open_label(agent)));
     Some(RenderedText::sentence(words, Action::button(link)))
 }
 
-fn with_disconnect_reason(
-    words: Message,
-    fields: &Fields,
-    context: &RenderContext,
-) -> Option<Message> {
-    let sentence = MessageValue::Message(words.clone());
-    Some(match fields.text(moments::REASON) {
-        Some(moments::SPACE_ARCHIVED) => {
-            let space = context.space_name(fields.optional_uuid(SPACE_ID)?);
-            message!(
-                messages,
-                "notifications-disconnected-space-archived",
-                sentence = sentence,
-                space = space,
-            )
-        }
-        Some(moments::SERVER_LIMIT) => message!(
+/// Why a person's agent was disconnected, where the notice says it.
+enum Disconnect {
+    ServerLimit,
+    SpaceArchived(MessageValue),
+}
+
+/// `agent` is its name, where it can be read.
+fn disconnected(
+    actor: MessageValue,
+    agent: Option<MessageValue>,
+    namespace: MessageValue,
+    reason: Option<Disconnect>,
+) -> Message {
+    match (agent, reason) {
+        (Some(agent), Some(Disconnect::SpaceArchived(space))) => message!(
+            messages,
+            "notifications-disconnected-named-space-archived",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+            space = space,
+        ),
+        (Some(agent), Some(Disconnect::ServerLimit)) => message!(
+            messages,
+            "notifications-disconnected-named-server-limit",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+        ),
+        (Some(agent), None) => message!(
+            messages,
+            "notifications-disconnected-named",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+        ),
+        (None, Some(Disconnect::SpaceArchived(space))) => message!(
+            messages,
+            "notifications-disconnected-space-archived",
+            actor = actor,
+            namespace = namespace,
+            space = space,
+        ),
+        (None, Some(Disconnect::ServerLimit)) => message!(
             messages,
             "notifications-disconnected-server-limit",
-            sentence = sentence,
+            actor = actor,
+            namespace = namespace,
         ),
-        _ => words,
-    })
+        (None, None) => message!(
+            messages,
+            "notifications-disconnected",
+            actor = actor,
+            namespace = namespace,
+        ),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

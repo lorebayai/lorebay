@@ -108,9 +108,10 @@ notifications-cut-off-sentence = If you still use { $tool }, reconnect it.
 notifications-review-sign-ins = Review sign-ins
 notifications-disconnected = { $actor } disconnected your agent from { $namespace }
 notifications-disconnected-named = { $actor } disconnected your agent { $agent } from { $namespace }
-# $sentence is one of the two above.
-notifications-disconnected-space-archived = { $sentence } · { $space } was archived
-notifications-disconnected-server-limit = { $sentence } · a server limit refuses it
+notifications-disconnected-space-archived = { $actor } disconnected your agent from { $namespace } · { $space } was archived
+notifications-disconnected-named-space-archived = { $actor } disconnected your agent { $agent } from { $namespace } · { $space } was archived
+notifications-disconnected-server-limit = { $actor } disconnected your agent from { $namespace } · a server limit refuses it
+notifications-disconnected-named-server-limit = { $actor } disconnected your agent { $agent } from { $namespace } · a server limit refuses it
 notifications-agent-declined = { $actor } declined { $agent } in { $space }, so { $agent } can't work there.
 notifications-agent-removed = { $actor } removed { $agent } from { $space }, so { $agent } can't work there.
 notifications-agent-ok-given = { $actor } gave { $agent }'s OK, so { $agent } can work in { $space }.
@@ -125,15 +126,22 @@ notifications-space-viewer-by = You were made a Viewer of { $space } by { $actor
 notifications-space-joined-by-reach = { $actor } joined { $space } as an Owner through reach into every space
 notifications-goal-passed-left = { $person } left { $space }: { $goal } passed to you
 notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { $goal } passed to you
-# A removal that canceled tasks; $sentence says what the reader was removed from, or left.
-notifications-canceled-tasks = { $count ->
-        [one] { $sentence } · your agent's { $tasks } canceled
-       *[other] { $sentence } · your agents' { $tasks } canceled
+# A removal that canceled tasks names them, or counts them where the reader can't open them.
+notifications-space-removed-canceled = { $count ->
+        [one] You were removed from { $space } · your agent's { $tasks } canceled
+       *[other] You were removed from { $space } · your agents' { $tasks } canceled
     }
-# The same where the reader can no longer open the tasks.
-notifications-canceled-untitled-tasks = { $count ->
-        [one] { $sentence } · your agent's task canceled
-       *[other] { $sentence } · { $count } of your agents' tasks canceled
+notifications-space-removed-canceled-untitled = { $count ->
+        [one] You were removed from { $space } · your agent's task canceled
+       *[other] You were removed from { $space } · { $count } of your agents' tasks canceled
+    }
+notifications-space-removed-by-canceled = { $count ->
+        [one] You were removed from { $space } by { $actor } · your agent's { $tasks } canceled
+       *[other] You were removed from { $space } by { $actor } · your agents' { $tasks } canceled
+    }
+notifications-space-removed-by-canceled-untitled = { $count ->
+        [one] You were removed from { $space } by { $actor } · your agent's task canceled
+       *[other] You were removed from { $space } by { $actor } · { $count } of your agents' tasks canceled
     }
 
 # Organization notices.
@@ -142,6 +150,23 @@ notifications-org-added-by = You were added to { $org } by { $actor }
 notifications-org-deleted = { $org } was deleted by { $actor }
 notifications-org-left = You left { $org }
 notifications-org-removed = You were removed from { $org } by { $actor }
+# A removal that canceled tasks names them, or counts them where the reader can't open them.
+notifications-org-left-canceled = { $count ->
+        [one] You left { $org } · your agent's { $tasks } canceled
+       *[other] You left { $org } · your agents' { $tasks } canceled
+    }
+notifications-org-left-canceled-untitled = { $count ->
+        [one] You left { $org } · your agent's task canceled
+       *[other] You left { $org } · { $count } of your agents' tasks canceled
+    }
+notifications-org-removed-canceled = { $count ->
+        [one] You were removed from { $org } by { $actor } · your agent's { $tasks } canceled
+       *[other] You were removed from { $org } by { $actor } · your agents' { $tasks } canceled
+    }
+notifications-org-removed-canceled-untitled = { $count ->
+        [one] You were removed from { $org } by { $actor } · your agent's task canceled
+       *[other] You were removed from { $org } by { $actor } · { $count } of your agents' tasks canceled
+    }
 
 # Task notices. $task is its key, or its title in a digest.
 notifications-task-delivered = { $agent } delivered a result on { $task } · { $space }
@@ -164,26 +189,28 @@ notifications-proposal-outdated = Your proposal on { $title } needs redoing: ano
 notifications-proposal-outdated-agent = { $agent }'s proposal on { $title } needs redoing: another version landed first · { $space }
 notifications-proposal-outdated-unnamed-agent = Your agent's proposal on { $title } needs redoing: another version landed first · { $space }
 
-# Token notices.
+# Token notices. $name, in a token's stop, is an organization or a space.
 notifications-token-stopped = Your token { $token } stopped.
 notifications-token-stopped-unnamed = Your token stopped.
-notifications-token-stopped-because = Your token { $token } stopped: { $reason }
-notifications-token-stopped-unnamed-because = Your token stopped: { $reason }
-# Why a token stopped; $name is an organization or a space.
-notifications-token-reason-left = you left { $name }
-notifications-token-reason-space-deleted = { $space } was deleted
-notifications-token-reason-server-rule = a server rule stopped it
+notifications-token-stopped-left = Your token { $token } stopped: you left { $name }
+notifications-token-stopped-unnamed-left = Your token stopped: you left { $name }
+notifications-token-stopped-space-deleted = Your token { $token } stopped: { $space } was deleted
+notifications-token-stopped-unnamed-space-deleted = Your token stopped: { $space } was deleted
+notifications-token-stopped-server-rule = Your token { $token } stopped: a server rule stopped it
+notifications-token-stopped-unnamed-server-rule = Your token stopped: a server rule stopped it
 
 # Export notices.
 notifications-export-ready = Your export of { $name } is ready
 notifications-export-kept = Lorebay keeps it until { $until }.
 notifications-export-download = Download the export
 
-# Comment mentions. $record is a key or one of the first two phrases.
-notifications-comment-result = { $task }'s result
-notifications-comment-change = a change to { $entry } ({ $request })
+# Comment mentions. $record is an entry's or a file's key.
 notifications-comment-mentioned = { $actor } mentioned you in a comment on { $record } · { $space }
+notifications-comment-mentioned-result = { $actor } mentioned you in a comment on { $task }'s result · { $space }
+notifications-comment-mentioned-change = { $actor } mentioned you in a comment on a change to { $entry } ({ $request }) · { $space }
 notifications-comment-erased = A comment that mentioned you on { $record } was erased · { $space }
+notifications-comment-erased-result = A comment that mentioned you on { $task }'s result was erased · { $space }
+notifications-comment-erased-change = A comment that mentioned you on a change to { $entry } ({ $request }) was erased · { $space }
 notifications-comment-removed = Removed
 notifications-comment-removed-on = Removed · { $date }
 notifications-comment-removed-by = Removed by { $name } · { $date }
