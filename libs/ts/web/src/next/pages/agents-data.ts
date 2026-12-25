@@ -511,6 +511,7 @@ export function registryPageChoices({
   peopleById,
   spaces,
   query,
+  compare,
 }: {
   counts?: AgentCounts;
   items: readonly ListedAgent[];
@@ -519,6 +520,7 @@ export function registryPageChoices({
   peopleById: ReadonlyMap<string, Pick<Person, "id" | "name">>;
   spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[];
   query: RegistryQuery;
+  compare: (a: string, b: string) => number;
 }): RegistryChoices {
   const sponsorMap = new Map<string, string>();
   const addSponsor = (id: string, fallbackName?: string) => {
@@ -557,14 +559,14 @@ export function registryPageChoices({
     sponsor: Array.from(sponsorMap, ([value, label]) => ({
       value,
       label,
-    })).sort((a, b) => a.label.localeCompare(b.label)),
+    })).sort((a, b) => compare(a.label, b.label)),
     vendor: Array.from(vendorMap, ([value, label]) => ({
       value,
       label,
-    })).sort((a, b) => a.label.localeCompare(b.label)),
+    })).sort((a, b) => compare(a.label, b.label)),
     space: [...spaces]
       .map(({ slug, name }) => ({ value: slug, label: name }))
-      .sort((a, b) => a.label.localeCompare(b.label)),
+      .sort((a, b) => compare(a.label, b.label)),
     status: registryStatusOrder
       .filter(
         (state) => (counts?.status[state] ?? 0) > 0 || query.status === state,

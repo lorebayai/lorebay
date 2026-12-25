@@ -2,9 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
+use sea_orm::ActiveEnum;
 use uuid::Uuid;
 
 use crate::delivery::{
@@ -13,11 +15,12 @@ use crate::delivery::{
 };
 use crate::entity::notification_delivery::Model;
 use crate::preferences::preferences_for_accounts;
+use crate::types::REMOVED_FROM_ORG;
 use crate::zone::require_time_zone;
 use crate::{
-    AccountEmailRead, AccountEmailState, Category, Choice, CurrentNotification, DeliverySettings,
-    EmailLookup, NotificationCandidate, NotificationFacts, NotificationPreferences,
-    NotificationReadKind, NotificationReader, NotificationSource,
+    AccountEmailRead, AccountEmailState, AccountStop, Category, Choice, CurrentNotification,
+    DeliverySettings, EmailClass, EmailLookup, NotificationCandidate, NotificationFacts,
+    NotificationPreferences, NotificationReadKind, NotificationReader, NotificationSource,
 };
 
 use super::claim::{Reason, Resolution};
@@ -35,6 +38,7 @@ pub(super) struct BatchReads {
     preferences: AccountRead<NotificationPreferences>,
     statuses: AccountRead<AccountEmailState>,
     addresses: AccountRead<AccountEmailState>,
+    stops: AccountRead<AccountStop>,
     zones: AccountRead<String>,
     slugs: Cached<Option<BTreeMap<Uuid, String>>>,
     scoped: Vec<ScopedRead>,
@@ -62,6 +66,14 @@ impl BatchReads {
                 .ok()
         });
         let directory = settings.directory.clone();
+        let stop_accounts = distinct_accounts(accounts.iter().copied());
+        let stops = cached(async move {
+            if stop_accounts.is_empty() {
+                return Some(HashMap::new());
+            }
+            directory.account_stops(&stop_accounts).await.ok()
+        });
+        let directory = settings.directory.clone();
         let zone_accounts = distinct_accounts(accounts.iter().copied());
         let zones = cached(async move {
             if zone_accounts.is_empty() {
@@ -86,10 +98,40 @@ impl BatchReads {
             preferences,
             statuses: email_accounts(settings, &accounts, EmailLookup::Status),
             addresses: email_accounts(settings, &accounts, EmailLookup::VerifiedAddress),
+            stops,
             zones,
             slugs,
             scoped: scoped_reads(settings, &accounts),
         }
+    }
+
+    /// Skips the mail a stop holds back, and answers when a restarted account last started.
+    pub(super) async fn stop(&self, row: &Model) -> Result<Option<DateTime<Utc>>, Resolution> {
+        if row.recipient_kind != ACCOUNT_RECIPIENT {
+            return Ok(None);
+        }
+        let stops = self.stops.clone().await;
+        let stops = stops
+            .as_ref()
+            .as_ref()
+            .ok_or_else(Resolution::unavailable)?;
+        let Some(stop) = stops.get(&row.recipient_id) else {
+            return Ok(None);
+        };
+        // A security notice with no tenant is about the account itself, not one of its orgs.
+        let always_sent = row.type_key == REMOVED_FROM_ORG
+            || (row.class == EmailClass::Security.to_value() && row.tenant_id.is_none());
+        let due = row.due_at.to_utc();
+        let (restarted, held) = match *stop {
+            AccountStop::Stopped => (None, true),
+            // A digest due at the restart would cover no time at all.
+            AccountStop::Restarted { at } if row.purpose == DIGEST_PURPOSE => (Some(at), due <= at),
+            AccountStop::Restarted { at } => (Some(at), due < at),
+        };
+        if held && !always_sent {
+            return Err(Resolution::Skipped(Reason::AccountStopped));
+        }
+        Ok(restarted)
     }
 
     pub(super) async fn category(

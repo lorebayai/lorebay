@@ -83,12 +83,14 @@ export async function createSpaceAction(
       code: result.code,
       detail: fieldError.detail,
       field: fieldError.field,
+      ...(result.suggestion !== undefined && { suggestion: result.suggestion }),
     };
   return {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
     messageKey: result.messageKey,
+    ...(result.suggestion !== undefined && { suggestion: result.suggestion }),
   };
 }
 

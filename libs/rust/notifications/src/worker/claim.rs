@@ -28,6 +28,7 @@ pub(crate) enum Resolution {
 #[derive(Clone, Copy)]
 pub(crate) enum Reason {
     Accepted,
+    AccountStopped,
     CategoryOff,
     ClaimExpired,
     CoreUnavailable,
@@ -47,6 +48,7 @@ impl Reason {
     pub(crate) const fn key(self) -> &'static str {
         match self {
             Self::Accepted => "accepted",
+            Self::AccountStopped => "account_stopped",
             Self::CategoryOff => "category_off",
             Self::ClaimExpired => "claim_expired",
             Self::CoreUnavailable => "core_unavailable",

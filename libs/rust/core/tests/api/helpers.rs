@@ -34,7 +34,7 @@ use lorebay_core::{
     get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
     prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
     record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store,
+    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
@@ -1463,6 +1463,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             purge_functions(),
             comment_purge_functions(),
             pin_purge_functions(),
+            view_choice_purge_functions(),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::space_rows_purge_functions(),
         ]
@@ -1472,13 +1473,11 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
     .unwrap();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
-    let state = state(
-        database.clone(),
-        Gates {
-            personal_context_erasure: Some(personal_context_erasure.clone()),
-            ..Gates::default()
-        },
-    );
+    let gates = Gates {
+        personal_context_erasure: Some(personal_context_erasure.clone()),
+        ..Gates::default()
+    };
+    let state = state(database.clone(), gates);
     Fixture {
         runtime,
         database,

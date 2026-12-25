@@ -235,6 +235,22 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
+    /// Unlocked, for a caller that locks these goals with others in one pass.
+    pub async fn owned_ids_in_spaces(
+        &self,
+        spaces: &[Uuid],
+        people: &[Uuid],
+    ) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::OwnerPersonId.is_in(people.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn count_active_in_space(&self, space: Uuid) -> Result<u64, DbErr> {
         Entity::find()
             .filter(Column::SpaceId.eq(space))

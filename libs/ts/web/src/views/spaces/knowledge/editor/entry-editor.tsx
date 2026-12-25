@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
+import { foldLetters, useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -396,8 +396,7 @@ export function EntryEditor({
     first: (chunks) => <bdi>{chunks}</bdi>,
     second: (chunks) => <bdi>{chunks}</bdi>,
   });
-  const words = `${draft.name} ${draft.summary}`
-    .toLowerCase()
+  const words = foldLetters(`${draft.name} ${draft.summary}`)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word.length >= 4);
   const similar = creating
@@ -406,7 +405,7 @@ export function EntryEditor({
         .map((entry) => ({
           entry,
           matches: words.filter((word) =>
-            `${entry.name} ${entry.summary}`.toLowerCase().includes(word),
+            foldLetters(`${entry.name} ${entry.summary}`).includes(word),
           ).length,
         }))
         .filter(({ matches }) => matches > 0)

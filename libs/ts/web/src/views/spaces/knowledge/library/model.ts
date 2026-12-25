@@ -4,7 +4,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
-import { formats } from "@lorebay/ui/format";
+import { foldLetters, formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
 
@@ -198,7 +198,7 @@ export interface KnowledgeFolderOption {
 
 export function knowledgeFolderOptions(
   root: Folder,
-  compare: (a: string, b: string) => number,
+  compare: (first: string, second: string) => number,
 ): KnowledgeFolderOption[] {
   function options(
     folder: Folder,
@@ -274,7 +274,7 @@ export function countsFor(
 export function compareNames(
   a: { name: string },
   b: { name: string },
-  compare: (a: string, b: string) => number,
+  compare: (first: string, second: string) => number,
 ) {
   return compare(a.name, b.name);
 }
@@ -294,7 +294,7 @@ export function folderNumbers(folder: Folder) {
 
 export function mostRead(
   entries: readonly Entry[],
-  compare: (a: string, b: string) => number,
+  compare: (first: string, second: string) => number,
 ) {
   return entries
     .filter(({ removed, proposed }) => !removed && !proposed)
@@ -307,10 +307,18 @@ export function mostRead(
 }
 
 function matchingSnippet(text: string, term: string) {
-  const start = text.toLowerCase().indexOf(term);
+  const folded = foldLetters(text);
+  const start = folded.indexOf(term);
   if (start < 0) return undefined;
-  const left = Math.max(0, start - 45);
-  const right = Math.min(text.length, start + Math.max(100, term.length));
+  let rawStart = 0;
+  let seen = 0;
+  for (const ch of text) {
+    if (seen >= start) break;
+    seen += foldLetters(ch).length;
+    rawStart += ch.length;
+  }
+  const left = Math.max(0, rawStart - 45);
+  const right = Math.min(text.length, rawStart + Math.max(100, term.length));
   return `${left ? "…" : ""}${text.slice(left, right).trim()}${right < text.length ? "…" : ""}`;
 }
 
@@ -319,9 +327,11 @@ export function searchKnowledge(
   levels: readonly Folder[],
   query: string,
   canSeeProposed: boolean,
-  compare: (a: string, b: string) => number,
+  compare: (first: string, second: string) => number,
 ) {
-  const term = query.trim().toLowerCase();
+  if (!query.trim()) return [];
+  const term = foldLetters(query).trim();
+  if (!term) return [];
   const path = levels.slice(1).map(({ name }) => name);
   function search(
     at: Folder,
@@ -330,9 +340,9 @@ export function searchKnowledge(
     const place = names.join(" › ");
     const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
       if (entry.canonicalPath && folder !== at) return [];
-      const pathMatch = `${place} ${entry.name} ${entry.slug ?? entry.id}`
-        .toLowerCase()
-        .includes(term);
+      const pathMatch = foldLetters(
+        `${place} ${entry.name} ${entry.slug ?? entry.id}`,
+      ).includes(term);
       const summary = matchingSnippet(entry.summary, term);
       const body = matchingSnippet(entry.body, term);
       if (!pathMatch && !summary && !body) return [];

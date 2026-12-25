@@ -362,6 +362,6 @@ async function KnowledgePage({
 }
 
 export default withAreas(
-  ["agents", "comments", "knowledge", "library", "requests", "spaces"],
+  ["agents", "comments", "knowledge", "web.library", "requests", "spaces"],
   KnowledgePage,
 );

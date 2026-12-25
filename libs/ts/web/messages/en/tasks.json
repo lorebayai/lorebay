@@ -29,5 +29,11 @@
   "tasksShown": "Tasks shown",
   "claimLapsedLabel": "Agent",
   "claimLapsed": "Not at work on it",
-  "claimLapsedSince": "Not at work on it since {when}"
+  "claimLapsedSince": "Not at work on it since {when}",
+  "liveViewPin": {
+    "unavailable": "This isn’t available on this server.",
+    "updateFailed": "Couldn’t update this pin. Try again.",
+    "pinned": "Pinned {key} to {space}",
+    "unpinned": "Unpinned {key} from {space}"
+  }
 }
