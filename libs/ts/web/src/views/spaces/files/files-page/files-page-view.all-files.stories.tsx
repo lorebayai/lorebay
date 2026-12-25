@@ -103,7 +103,7 @@ export const LibraryEvidence: Story = {
     await userEvent.click(page.getByRole("button", { name: "Filters · 1" }));
     await expect(
       await page.findByRole("button", {
-        name: "Remove Evidence: Backs a check",
+        name: "Remove Evidence: \u2068Backs a check\u2069",
       }),
     ).toBeVisible();
   },

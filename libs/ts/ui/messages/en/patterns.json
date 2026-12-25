@@ -118,5 +118,191 @@
     "offTrack": "{period} off track",
     "notSet": "{period} not set yet",
     "todayBy": "today by {time}"
+  },
+  "banner": {
+    "dismiss": "Dismiss",
+    "dismissed": "Banner dismissed"
+  },
+  "breadcrumb": {
+    "label": "Breadcrumb",
+    "overflow": "Show more folders"
+  },
+  "bulkActionBar": {
+    "selected": "{count, plural, one {<value></value> selected} other {<value></value> selected}}",
+    "cleared": "Selection cleared",
+    "cancel": "Cancel",
+    "selectItems": "Select items",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "actions": "Selection actions"
+  },
+  "confirmDialog": {
+    "close": "Close"
+  },
+  "copyField": {
+    "copyFailed": "Select and copy",
+    "copyItem": "Copy the {label}",
+    "copied": "{label} copied"
+  },
+  "dangerZone": {
+    "error": "The change couldn't be made. Try again.",
+    "matches": "Matches",
+    "typeToContinue": "Type <v>{text}</v> to continue",
+    "useLowercase": "Use lowercase: <v>{text}</v>",
+    "matchCapitalization": "Match capitalization: <v>{text}</v>",
+    "typeToConfirm": "Type <code><v>{text}</v></code> to confirm"
+  },
+  "detailPage": {
+    "loading": "Loading the entry",
+    "moreActions": "More actions"
+  },
+  "diffView": {
+    "changed": "{count, plural, one {{formatted} changed} other {{formatted} changed}}",
+    "added": "{count, plural, one {{formatted} added} other {{formatted} added}}",
+    "removed": "{count, plural, one {{formatted} removed} other {{formatted} removed}}",
+    "becomes": "<before></before> <arrow>→</arrow><sr> becomes </sr> <after></after>",
+    "body": "Body",
+    "unchanged": "Unchanged",
+    "summary": "Summary",
+    "fieldChanged": "{label} changed",
+    "noChanges": "No changes",
+    "versionStep": "{before} to {after}",
+    "changeStep": "Change {position} of {total}",
+    "addedLabel": "Added",
+    "removedLabel": "Removed",
+    "versions": "Versions",
+    "earlierChange": "Earlier change",
+    "laterChange": "Later change",
+    "addedPrefix": "added:",
+    "removedPrefix": "removed:",
+    "codeBlock": "Code block",
+    "tableSource": "Table source",
+    "unchangedLinesShown": "{count, plural, one {{formatted} unchanged line shown} other {{formatted} unchanged lines shown}}",
+    "unchangedLines": "{count, plural, one {{formatted} unchanged line} other {{formatted} unchanged lines}}",
+    "beforeAndAfter": "Before and after",
+    "before": "Before",
+    "after": "After",
+    "notInEarlier": "Not in the earlier version",
+    "removedInThis": "Removed in this version",
+    "blankLine": "blank line"
+  },
+  "filterBar": {
+    "filters": "Filters",
+    "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
+    "shown": "{results} shown",
+    "changed": "Filters changed",
+    "cleared": "Filters cleared",
+    "clearAll": "Clear all",
+    "removeField": "Remove {field} filter",
+    "removeSelection": "Remove {caption}",
+    "selected": "Selected",
+    "show": "Show {results}",
+    "apply": "Apply filters",
+    "noMatches": "No results match",
+    "labelValue": "{label}: <v>{value}</v>",
+    "labelValueMore": "{label}: <v>{value}</v> +{count}",
+    "labelValueText": "{label}: {value}",
+    "tryAgain": "Try again"
+  },
+  "groupedList": {
+    "more": "{count, plural, one {+ {formatted} more, oldest first} other {+ {formatted} more, oldest first}}",
+    "moreShown": "{count, plural, one {{formatted} more shown, oldest first} other {{formatted} more shown, oldest first}}",
+    "showAll": "Show all",
+    "showFewer": "Show fewer"
+  },
+  "linePicker": {
+    "chooseFirst": "Choose the first line.",
+    "lineSelected": "Line {line} selected. Choose the last line to add more.",
+    "rangeSelected": "Lines {first} to {last} selected.",
+    "blankLine": "Blank line"
+  },
+  "listPage": {
+    "range": "{from}–{to}"
+  },
+  "loadMore": {
+    "end": "End of list.",
+    "tryAgain": "Try again"
+  },
+  "markdownEditor": {
+    "body": "Body",
+    "hint": "Markdown works here",
+    "mode": "Mode",
+    "write": "Write",
+    "preview": "Preview",
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "boldTitle": "Bold (⌘B)",
+    "bold": "Bold",
+    "list": "List",
+    "linkEntry": "Link to an entry",
+    "linked": "Linked {name}",
+    "emptyPreview": "Nothing to preview yet.",
+    "boldPlaceholder": "bold text",
+    "findEntry": "Find an entry",
+    "noEntryNamed": "No entry named “<v>{query}</v>”",
+    "noEntries": "No entries to link.",
+    "entries": "Entries"
+  },
+  "markdownView": {
+    "linkBroken": "link broken",
+    "opensInNewTab": "(opens in a new tab)",
+    "tableScroll": "Table, scrolls sideways",
+    "codeBlock": "Code block",
+    "showLess": "Show less",
+    "showAll": "Show all"
+  },
+  "newItemsPill": {
+    "new": "{count, plural, one {{formatted} new} other {{formatted} new}}"
+  },
+  "outcomeLine": {
+    "refused": "The change was refused.",
+    "failed": "Couldn't load this.",
+    "unknown": "No answer came back. Reload to see if it saved.",
+    "tryAgain": "Try again"
+  },
+  "pageHeader": {
+    "loading": "Loading the page header"
+  },
+  "reasonField": {
+    "optional": "(optional)"
+  },
+  "settingsOrganizationIndex": {
+    "requestsWaiting": "Requests waiting on you"
+  },
+  "settingsRow": {
+    "saved": "Saved",
+    "saving": "Saving"
+  },
+  "sidePanel": {
+    "expand": "Expand",
+    "close": "Close the panel",
+    "back": "Back"
+  },
+  "sortControl": {
+    "label": "Sort",
+    "triggerLabel": "Sort: {option}"
+  },
+  "sortableList": {
+    "instructions": "Press Space to pick up, arrow keys to move, Space to drop, Escape to cancel.",
+    "reorder": "Reorder {item}",
+    "position": "{position} of {count}",
+    "positionIn": "{position} of {count} in {zone}",
+    "pickedUp": "Picked up {item}. Position {position}.",
+    "moved": "Moved to position {position}.",
+    "dropped": "Dropped {item} in position {position}.",
+    "putBack": "Put {item} back in position {position}.",
+    "move": "Move {item}",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveToTop": "Move to top",
+    "alreadyFirst": "Already first",
+    "alreadyLast": "Already last",
+    "movedUp": "Moved {item} up. Position {position} of {count}.",
+    "movedDown": "Moved {item} down. Position {position} of {count}.",
+    "movedToTop": "Moved {item} to the top.",
+    "saved": "Layout saved"
+  },
+  "steps": {
+    "done": "Done"
   }
 }

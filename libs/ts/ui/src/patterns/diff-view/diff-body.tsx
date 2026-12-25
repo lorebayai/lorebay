@@ -6,6 +6,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -44,12 +46,16 @@ export function DiffMark({
   kind: "addition" | "removal";
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const Mark = kind === "addition" ? "ins" : "del";
   return (
     <Mark className={styles[kind]} data-variant={variant}>
-      {/* The English label must not set the direction of a dir="auto" parent. */}
-      <VisuallyHidden dir="ltr">
-        {kind === "addition" ? " added: " : " removed: "}
+      {/* The label must not set the direction of a dir="auto" parent. */}
+      <VisuallyHidden dir="auto">
+        {" "}
+        {kind === "addition"
+          ? t("ui.patterns.diffView.addedPrefix")
+          : t("ui.patterns.diffView.removedPrefix")}{" "}
       </VisuallyHidden>
       {children}
     </Mark>
@@ -96,6 +102,7 @@ function RedlineBlock({
   top: number;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const mark = { className: styles.redline, "data-change": kind };
   switch (block.kind) {
     case "heading": {
@@ -137,7 +144,11 @@ function RedlineBlock({
         <div {...mark}>
           <pre
             role="region"
-            aria-label={block.kind === "code" ? "Code block" : "Table source"}
+            aria-label={
+              block.kind === "code"
+                ? t("ui.patterns.diffView.codeBlock")
+                : t("ui.patterns.diffView.tableSource")
+            }
             tabIndex={0}
             dir="ltr"
           >
@@ -211,8 +222,6 @@ function Redline({
   );
 }
 
-const lineNumber = new Intl.NumberFormat("en-US");
-
 function Fold({
   blocks,
   entries,
@@ -226,11 +235,12 @@ function Fold({
   top: number;
   onReveal: BodyProps["onReveal"];
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const [expanded, setExpanded] = useState(false);
   const opened = useRef<HTMLDivElement>(null);
-  const lines = lineNumber.format(
-    blocks.reduce((sum, block) => sum + block.lines, 0),
-  );
+  const lineCount = blocks.reduce((sum, block) => sum + block.lines, 0);
+  const lines = number(lineCount);
 
   useLayoutEffect(() => {
     if (expanded) opened.current?.focus({ preventScroll: true });
@@ -259,12 +269,20 @@ function Fold({
           aria-expanded={false}
           onClick={() => {
             setExpanded(true);
-            onReveal(`${lines} unchanged lines shown`);
+            onReveal(
+              t("ui.patterns.diffView.unchangedLinesShown", {
+                count: lineCount,
+                formatted: lines,
+              }),
+            );
           }}
         >
           <span className={styles.foldLabel}>
             <Icon icon={ChevronRight} className={styles.foldIcon} />
-            {lines} unchanged lines
+            {t("ui.patterns.diffView.unchangedLines", {
+              count: lineCount,
+              formatted: lines,
+            })}
           </span>
         </Button>
       )}
@@ -349,6 +367,7 @@ export function ComparedDiff({
   entries,
   headingLevel,
 }: Omit<BodyProps, "context" | "onReveal">) {
+  const t = useTranslations();
   const top = topDepth(
     rows.flatMap((row) =>
       row.kind === "changed"
@@ -362,11 +381,11 @@ export function ComparedDiff({
     <div
       className={styles.comparison}
       role="table"
-      aria-label="Before and after"
+      aria-label={t("ui.patterns.diffView.beforeAndAfter")}
     >
       <div className={styles.comparisonHead} role="row">
-        <span role="columnheader">Before</span>
-        <span role="columnheader">After</span>
+        <span role="columnheader">{t("ui.patterns.diffView.before")}</span>
+        <span role="columnheader">{t("ui.patterns.diffView.after")}</span>
       </div>
       {rows.map((row, index) => (
         <div className={styles.comparisonRow} role="row" key={index}>
@@ -390,8 +409,8 @@ export function ComparedDiff({
                 {gap ? (
                   <VisuallyHidden>
                     {side === "before"
-                      ? "Not in the earlier version"
-                      : "Removed in this version"}
+                      ? t("ui.patterns.diffView.notInEarlier")
+                      : t("ui.patterns.diffView.removedInThis")}
                   </VisuallyHidden>
                 ) : row.kind === "unchanged" ? (
                   <MarkdownBody
