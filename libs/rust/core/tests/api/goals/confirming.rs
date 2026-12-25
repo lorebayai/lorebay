@@ -652,14 +652,13 @@ struct RelayTeam {
 }
 
 fn sign_in(resolver: &TestCallerResolver, agent: Caller, posts: bool) -> Caller {
-    sign_in_with(resolver, agent, posts, false)
+    sign_in_with(resolver, agent, (posts, false))
 }
 
 fn sign_in_with(
     resolver: &TestCallerResolver,
     agent: Caller,
-    posts: bool,
-    unattended: bool,
+    (posts, unattended): (bool, bool),
 ) -> Caller {
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
@@ -1348,7 +1347,11 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
 async fn unattended_run_cannot_confirm_or_defer_goal() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let run = sign_in_with(&r.resolver, f.agent_named(&r.sam, "Nightly").await, false, true);
+        let run = sign_in_with(
+            &r.resolver,
+            f.agent_named(&r.sam, "Nightly").await,
+            (false, true),
+        );
         let res = r
             .state
             .run_write(async |w| confirm_goal(w, &run, at("G-1"), GoalConfirm::default()).await)
@@ -1416,52 +1419,54 @@ async fn already_answered_checks_agent_quote_and_asking_agent() {
                 .await;
             assert_refused(res, "validation.failed", "G-1 isn't answered yet. A relay needs");
         }
-        let asker = sign_in(&r.resolver, f.agent_named(&r.sam, "Verifier").await, false);
-        r.state
-            .run_write(async |w| lorebay_core::join_goal(w, &asker, at("G-1")).await)
-            .await
-            .unwrap();
-        r.state
-            .run_write(async |w| lorebay_core::add_finding(w, &asker, at("G-1"), "C-1", pass()).await)
-            .await
-            .unwrap();
-        r.state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
-            })
-            .await
-            .unwrap();
-        let g2 = read(&r.state, &r.sam, "G-1").await;
-        let req2 = g2.waiting[0].request.key.clone();
-        let confirm = GoalConfirm {
-            request: Some(req2),
-            quote: Some("Confirm G-1.".into()),
-            ..confirming(g2.revision)
-        };
-        r.state
-            .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await)
-            .await
-            .unwrap();
-        let no_quote = GoalConfirm {
-            quote: None,
-            ..confirm.clone()
-        };
-        let res = r
-            .state
-            .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), no_quote).await)
-            .await;
-        assert_refused(res, "validation.failed", "G-1 isn't confirmed yet. A relay needs");
-        let res = r
-            .state
-            .run_write(async |w| confirm_goal(w, &asker, at("G-1"), confirm).await)
-            .await;
-        assert_refused(
-            res,
-            "request.relay_not_allowed",
-            "G-1 isn't confirmed yet. Verifier raised it",
-        );
+        assert_already_answered_confirm_checks(f, &r).await;
     })
     .await;
+}
+
+async fn assert_already_answered_confirm_checks(f: &Fixture, r: &RelayTeam) {
+    let asker = sign_in(&r.resolver, f.agent_named(&r.sam, "Verifier").await, false);
+    r.state
+        .run_write(async |w| lorebay_core::join_goal(w, &asker, at("G-1")).await)
+        .await
+        .unwrap();
+    r.state
+        .run_write(async |w| lorebay_core::add_finding(w, &asker, at("G-1"), "C-1", pass()).await)
+        .await
+        .unwrap();
+    r.state
+        .run_write(async |w| lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await)
+        .await
+        .unwrap();
+    let g2 = read(&r.state, &r.sam, "G-1").await;
+    let req2 = g2.waiting[0].request.key.clone();
+    let confirm = GoalConfirm {
+        request: Some(req2),
+        quote: Some("Confirm G-1.".into()),
+        ..confirming(g2.revision)
+    };
+    r.state
+        .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await)
+        .await
+        .unwrap();
+    let no_quote = GoalConfirm {
+        quote: None,
+        ..confirm.clone()
+    };
+    let res = r
+        .state
+        .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), no_quote).await)
+        .await;
+    assert_refused(res, "validation.failed", "G-1 isn't confirmed yet. A relay needs");
+    let res = r
+        .state
+        .run_write(async |w| confirm_goal(w, &asker, at("G-1"), confirm).await)
+        .await;
+    assert_refused(
+        res,
+        "request.relay_not_allowed",
+        "G-1 isn't confirmed yet. Verifier raised it",
+    );
 }
 
 #[tokio::test]
@@ -1489,7 +1494,7 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
         .await
         .unwrap();
         let posted = sign_in(&r.resolver, r.juno.clone(), true);
-        let unattended = sign_in_with(&r.resolver, r.juno.clone(), false, true);
+        let unattended = sign_in_with(&r.resolver, r.juno.clone(), (false, true));
         for blocked in [&posted, &unattended] {
             let err = write_once(&r.state, ny_call(blocked), async |_| {
                 Err::<(Goal, RecordedOutcome), _>(anyhow::anyhow!("repeat should not run"))
