@@ -153,7 +153,7 @@ export function fileFixtures(state: string): FileViewRecord[] {
           doc.pages.length === 1
             ? "1 page"
             : `${String(doc.pages.length)} pages`,
-        role: index < 3 ? "Requested" : "Supporting",
+        role: index < 3 ? undefined : "Supporting",
         document: doc,
         task,
         goal,

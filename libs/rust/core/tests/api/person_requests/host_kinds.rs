@@ -23,6 +23,7 @@ use lorebay_core::{
     read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
     withdraw_host_request, withdraw_person_request,
 };
+use lorebay_messages::message;
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
@@ -31,8 +32,8 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     Fixture, Gate, Gates, PERSON_ID, Pause, RefuseRead, SPACE, TENANT_ID, browser,
-    change_space_member_role, filters, next_pid, rm_person, space_uuid, target, wait_for_events,
-    with_postgres, with_sqlite,
+    change_space_member_role, filters, messages, next_pid, rm_person, space_uuid, target,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
@@ -101,16 +102,25 @@ impl HostRequestKind for HostKind {
     fn decisions(&self) -> Vec<KindDecision> {
         let operations = match self.form {
             RequestForm::Approval => vec![
-                (KindOperation::Approve, "Allow vendor"),
-                (KindOperation::Decline, "Refuse vendor"),
+                (
+                    KindOperation::Approve,
+                    message!(messages, "test-allow-vendor"),
+                ),
+                (
+                    KindOperation::Decline,
+                    message!(messages, "test-refuse-vendor"),
+                ),
             ],
-            RequestForm::Question => vec![(KindOperation::Answer, "Choose vendor")],
+            RequestForm::Question => vec![(
+                KindOperation::Answer,
+                message!(messages, "test-choose-vendor"),
+            )],
         };
         operations
             .into_iter()
             .map(|(operation, label)| KindDecision {
                 operation,
-                label: label.into(),
+                label,
                 required_parts: if operation == KindOperation::Decline {
                     vec![DecisionRequiredParts::OneOf {
                         one_of: vec!["reason".into()],
@@ -694,13 +704,9 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
             ..
         }))
     ));
-    assert_eq!(
-        read_person_request(&state, &fixture.person, SPACE, id)
-            .await?
-            .details
-            .status,
-        PersonRequestStatus::Pending
-    );
+    let asked = read_person_request(&state, &fixture.person, SPACE, id).await?;
+    assert_eq!(asked.details.status, PersonRequestStatus::Pending);
+    assert_eq!(asked.details.decisions[0].label, "Allow vendor");
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
     assert_eq!(

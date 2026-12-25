@@ -100,6 +100,14 @@ const sharedRoutes = {
     frame: "standalone",
     hints: [],
   },
+  sign_in_download: {
+    path: "/sign-in/download",
+    surface: "sign_in",
+    built: true,
+    audience: "any",
+    frame: "standalone",
+    hints: [],
+  },
   cli_code: {
     path: "/sign-in/code",
     surface: "cli_sign_in",

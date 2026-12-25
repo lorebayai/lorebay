@@ -16,6 +16,7 @@ import styles from "./disconnect-dialog.module.css";
 
 type Work = {
   goals?: readonly string[];
+  goalsCount?: number;
   working?: readonly string[];
   workingCount?: number;
   planned?: readonly string[];
@@ -99,6 +100,8 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
   const planned = work?.planned ?? [];
   const plannedCount = work?.plannedCount ?? planned.length;
   const goals = work?.goals ?? [];
+  const goalsCount = work?.goalsCount ?? goals.length;
+  const hiddenGoals = goalsCount - goals.length;
   const requests = work?.requests ?? 0;
   const groups = [
     ...(workingCount
@@ -139,15 +142,22 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
         ]
       : []),
   ];
-  if (!goals.length && !groups.length) return [];
+  if (!goalsCount && !groups.length) return [];
   return [
     {
       heading: "What stops",
       content: (
         <>
-          {goals.map((goal) => (
-            <p key={goal}>{goal} loses its agent.</p>
+          {goals.map((goal, index) => (
+            <p key={`${String(index)}:${goal}`}>{goal} loses its agent.</p>
           ))}
+          {hiddenGoals > 0 && (
+            <p>
+              {hiddenGoals === 1
+                ? "1 goal in a private space loses its agent."
+                : `${String(hiddenGoals)} goals in private spaces lose their agent.`}
+            </p>
+          )}
           {groups.map((group) => (
             <div key={group.key} className={styles.stopGroup}>
               <p className={styles.stopLabel}>{group.label}</p>

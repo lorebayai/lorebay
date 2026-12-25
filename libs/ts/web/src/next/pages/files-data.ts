@@ -325,11 +325,9 @@ export function spaceFileRoleLabel(
           ? t("web.files.filesData.roleUsed")
           : linkFallback;
   }
-  return file.role === "requested"
-    ? t("web.files.filesData.roleRequested")
-    : file.role === "supporting"
-      ? t("web.files.filesData.roleSupporting")
-      : undefined;
+  return file.role === "supporting"
+    ? t("web.files.filesData.roleSupporting")
+    : undefined;
 }
 
 export function isSameSpacePanelHref(

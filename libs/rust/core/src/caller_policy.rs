@@ -256,6 +256,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DisconnectSignIn
             | WriteOperation::JoinSpace
             | WriteOperation::JoinSpaceAsOwner
+            | WriteOperation::LeaveSpace
             | WriteOperation::MarkUnusedAgentSignIn
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent

@@ -487,12 +487,20 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
+              { label: "1 goal loses its agent" },
               { label: "2 tasks will be canceled" },
               { label: "1 planned task will be free for others to take" },
               { label: "1 request will be withdrawn" },
             ],
           })),
-          goals: [],
+          goals: world.goals
+            .filter((goal) => goal.space === "crew")
+            .slice(0, 2)
+            .map((goal) => ({
+              id: goal.key,
+              label: `${goal.key} ${goal.name}`,
+              defaultName: "Elena Vance",
+            })),
           requests: {
             id: "requests",
             label: "3 open requests passing on",

@@ -583,7 +583,7 @@ export function memberRemoval(
     ];
     const effects = [
       {
-        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal will lose its agent" : "goals will lose their agent"}`,
+        label: `${String(pursuits.length)} ${pursuits.length === 1 ? "goal loses its agent" : "goals lose their agent"}`,
         records: pursuits.map(({ key, name }) => work(key, name)),
       },
       {
