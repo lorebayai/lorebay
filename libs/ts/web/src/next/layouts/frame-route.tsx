@@ -38,7 +38,7 @@ import {
 import { routeIsVisible } from "../../shell/route-navigation";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
 import { useRecordSearch } from "./record-search";
-import { MoveHeld, StartMove } from "./moved-address";
+import { HoldMove, MoveHeld, StartMove } from "./moved-address";
 import { DropMovedNotice } from "./space-moved";
 import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
@@ -390,6 +390,16 @@ export default function FrameRoute({
   const pendingNavigation = useRef<() => void>(undefined);
   const [following, setFollowing] = useState(0);
   const [moving, startMove] = useTransition();
+  const [heldMoves, setHeldMoves] = useState(0);
+  const holdMove = useCallback(() => {
+    setHeldMoves((count) => count + 1);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      setHeldMoves((count) => count - 1);
+    };
+  }, []);
   // The stream outlives a navigation, so the new page can have been read before a hint arrives.
   const drawn = useRef(latestNavigation());
   type Shows = (page: typeof entry, at: typeof match) => boolean;
@@ -1051,10 +1061,16 @@ export default function FrameRoute({
       <AppNavigateScope.Provider value={navigate}>
         <AppRefreshScope.Provider value={refresh}>
           <StartMove value={startMove}>
-            <MoveHeld value={offline !== false || following > 0 || moving}>
-              <DropMovedNotice />
-              <ServerAway value={offline === "away"}>{shell}</ServerAway>
-            </MoveHeld>
+            <HoldMove value={holdMove}>
+              <MoveHeld
+                value={
+                  offline !== false || following > 0 || moving || heldMoves > 0
+                }
+              >
+                <DropMovedNotice />
+                <ServerAway value={offline === "away"}>{shell}</ServerAway>
+              </MoveHeld>
+            </HoldMove>
           </StartMove>
         </AppRefreshScope.Provider>
       </AppNavigateScope.Provider>
