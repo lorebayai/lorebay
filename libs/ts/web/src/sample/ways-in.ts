@@ -158,6 +158,23 @@ export function waysInNamespaces(cast: WaysInFixture): readonly OrgOption[] {
   ];
 }
 
+export function waysInCliNamespaces(cast: WaysInFixture) {
+  const host = new URL(sampleBases.web).host;
+  const worst = cast === waysInFixture.worst;
+  const slugs = {
+    org: worst ? world.worstCase.org.slug : world.org.slug,
+    pinecrest: worst
+      ? "mueller-luedenscheidt-verwaltungsgesellschaft-mbh"
+      : "pinecrest",
+    personal: worst ? "aleksandra-wisniewska-kowalczyk" : world.me.personal,
+  };
+  return waysInNamespaces(cast).map(({ id, name }) => ({
+    id,
+    name,
+    address: `${host}${routePath("namespace", { namespace: slugs[id as keyof typeof slugs] })}`,
+  }));
+}
+
 export const waysInPassword = "walnut-harbor-9";
 export const waysInCliCode = "KQ7-4M2";
 

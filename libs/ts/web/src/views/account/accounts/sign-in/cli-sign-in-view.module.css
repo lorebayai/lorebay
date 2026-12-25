@@ -35,3 +35,7 @@
   margin-block-end: var(--space-xs);
   font: var(--type-label-md);
 }
+
+.address {
+  overflow-wrap: anywhere;
+}
