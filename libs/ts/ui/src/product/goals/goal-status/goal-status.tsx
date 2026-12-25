@@ -6,6 +6,8 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Clock } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import { Icon } from "../../../icon";
 import { StackedBar } from "../../../patterns/stacked-bar";
 import { Tag } from "../../../primitives/tag";
@@ -52,25 +54,53 @@ function ratio(part: number, total: number) {
   return total > 0 ? Math.min(1, Math.max(0, part / total)) : 0;
 }
 
-function pace(fraction: number, today: number) {
-  if (Math.abs(fraction - today) <= 0.1) return "level with today";
-  return fraction > today ? "ahead of today" : "behind today";
+function pace(fraction: number, today: number): "level" | "ahead" | "behind" {
+  if (Math.abs(fraction - today) <= 0.1) return "level";
+  return fraction > today ? "ahead" : "behind";
 }
 
-function checksName({
-  passed,
-  says = 0,
-  failed,
-  total,
-  kind,
-}: GoalStatusChecks) {
+function checksName(
+  t: Translate,
+  formats: Formats,
+  { passed, says = 0, failed, total, kind }: GoalStatusChecks,
+  sentence = false,
+) {
   if (kind === "proposed")
-    return `${String(total)} checks proposed, none run yet`;
+    return t(
+      sentence
+        ? "ui.goals.goalStatus.checksProposedBand"
+        : "ui.goals.goalStatus.checksProposed",
+      {
+        number: total,
+        count: formats.number(total),
+      },
+    );
   if (kind === "recurring")
-    return `Held ${String(passed)} of ${String(total)} weeks`;
-  const claimed = says > 0 ? `, ${String(says)} more the agent says pass` : "";
-  const failures = failed > 0 ? `, ${String(failed)} failed` : "";
-  return `Checks ${String(passed)} of ${String(total)}${claimed}${failures}`;
+    return t(
+      sentence
+        ? "ui.goals.goalStatus.checksRecurringBand"
+        : "ui.goals.goalStatus.checksRecurring",
+      {
+        number: total,
+        passed: formats.number(passed),
+        total: formats.number(total),
+      },
+    );
+  return t(
+    sentence
+      ? "ui.goals.goalStatus.checksProgressBand"
+      : "ui.goals.goalStatus.checksProgress",
+    {
+      passed: formats.number(passed),
+      total: formats.number(total),
+      hasSays: says > 0 ? "yes" : "no",
+      saysNumber: says,
+      says: formats.number(says),
+      hasFailed: failed > 0 ? "yes" : "no",
+      failedNumber: failed,
+      failed: formats.number(failed),
+    },
+  );
 }
 
 function checkStates(
@@ -111,16 +141,28 @@ export function GoalStatusProgress({
   checks,
   frozen = false,
 }: GoalStatusProgressProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   return (
-    <div className={styles.progress} role="img" aria-label={checksName(checks)}>
+    <div
+      className={styles.progress}
+      role="img"
+      aria-label={checksName(t, formats, checks)}
+    >
       <CheckPipsTrack
         className={styles.pips}
         states={checkStates(checks, frozen)}
       />
       <span className={styles.fraction} aria-hidden="true" dir="auto">
         {checks.kind === "proposed"
-          ? `${String(checks.total)} checks`
-          : `${String(checks.passed)} of ${String(checks.total)}`}
+          ? t("ui.goals.goalStatus.proposedCount", {
+              number: checks.total,
+              count: formats.number(checks.total),
+            })
+          : t("ui.goals.goalStatus.tally", {
+              passed: formats.number(checks.passed),
+              total: formats.number(checks.total),
+            })}
       </span>
     </div>
   );
@@ -151,15 +193,28 @@ function Metadata({
   goal: GoalStatusData;
   showLate?: boolean;
 }) {
+  const t = useTranslations();
   return (
     <>
-      {goal.space && `${goal.space} · `}
+      {goal.space && (
+        <>
+          <bdi>{goal.space}</bdi>
+          {" · "}
+        </>
+      )}
       {showLate && goal.late ? (
         <strong className={styles.late}>{goal.late}</strong>
       ) : (
-        <span className={styles.due}>due {goal.due}</span>
+        <span className={styles.due}>
+          {t("ui.goals.goalStatus.due", { due: goal.due })}
+        </span>
       )}
-      {goal.waitingOnYou && " · Waiting on you"}
+      {goal.waitingOnYou && (
+        <>
+          {" · "}
+          {t("ui.goals.goalStatus.waitingOnYou")}
+        </>
+      )}
     </>
   );
 }
@@ -179,6 +234,7 @@ export function GoalStatus({
   render,
   ...props
 }: GoalStatusProps) {
+  const t = useTranslations();
   return renderElement(
     "div",
     mergeProps(
@@ -192,7 +248,12 @@ export function GoalStatus({
               <InlineOverflow as="div" className={styles.rowHeading}>
                 <span className={styles.rowName}>{goal.name}</span>
                 <small>
-                  {goal.copy && "Demo copy · "}
+                  {goal.copy && (
+                    <>
+                      {t("ui.goals.goalStatus.demoCopy")}
+                      {" · "}
+                    </>
+                  )}
                   <Metadata goal={goal} showLate />
                 </small>
                 {goal.reason && (
@@ -230,12 +291,10 @@ export type GoalStatusBandProps = Omit<PartProps<"div">, "children"> & {
   today?: { fraction: number; date: string };
 };
 
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
+const currencyOptions = {
   maximumFractionDigits: 2,
   minimumFractionDigits: 0,
-});
+} as const;
 
 function Metric({
   name,
@@ -285,25 +344,42 @@ function SpendMetric({
   scale: number;
   today?: number;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const over = used !== null && used > cap;
-  const limit = dollars.format(cap);
-  const amount = used === null ? null : dollars.format(used);
-  const excess = over ? dollars.format(used - cap) : "";
+  const limit = formats.money(cap, currencyOptions);
+  const amount = used === null ? null : formats.money(used, currencyOptions);
+  const excess = over ? formats.money(used - cap, currencyOptions) : "";
   const value =
     amount === null
-      ? `nothing reported · ${limit} budget`
-      : `${amount} of ${limit}${over ? ` · ${excess} over` : ""}`;
+      ? t("ui.goals.goalStatus.spendNothingReported", { limit })
+      : t("ui.goals.goalStatus.spendValue", {
+          over: over ? "yes" : "no",
+          amount,
+          limit,
+          excess,
+        });
+  const spendState = over
+    ? "over"
+    : today === undefined
+      ? "plain"
+      : pace(ratio(used ?? 0, cap), today);
   const name =
     amount === null
-      ? `Spend nothing reported of ${limit}.`
-      : `Spend ${amount} of ${limit}${over ? `, ${excess} over budget` : today === undefined ? "" : `, ${pace(ratio(used ?? 0, cap), today)}`}.`;
+      ? t("ui.goals.goalStatus.spendNothingReportedName", { limit })
+      : t("ui.goals.goalStatus.spendName", {
+          amount,
+          limit,
+          excess,
+          state: spendState,
+        });
 
   return (
     <Metric
       name={name}
-      label="Spend"
+      label={t("ui.goals.goalStatus.spendLabel")}
       value={value}
-      start="$0"
+      start={formats.money(0, { maximumFractionDigits: 0 })}
       end={limit}
       scale={scale}
     >
@@ -341,6 +417,8 @@ export function GoalStatusBand({
   render,
   ...props
 }: GoalStatusBandProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const { budget, checks, due } = goal;
   const tick = spendToday(checks, today?.fraction);
   const over = budget?.used != null && budget.used > budget.cap;
@@ -354,14 +432,20 @@ export function GoalStatusBand({
   const detail = goal.reason ?? goal.note;
   const checksValue =
     checks.kind === "proposed"
-      ? `${String(checks.total)} proposed`
-      : `${String(checks.passed)} of ${String(checks.total)}`;
+      ? t("ui.goals.goalStatus.proposedShort", {
+          number: checks.total,
+          count: formats.number(checks.total),
+        })
+      : t("ui.goals.goalStatus.tally", {
+          passed: formats.number(checks.passed),
+          total: formats.number(checks.total),
+        });
 
   const own = {
     className: partClassName(styles.band, className),
     "data-variant": "band",
     role: "group",
-    "aria-label": `${goal.name} status`,
+    "aria-label": t("ui.goals.goalStatus.bandLabel", { name: goal.name }),
     children: (
       <>
         <div className={styles.bandHeading}>
@@ -372,7 +456,7 @@ export function GoalStatusBand({
           <InlineOverflow as="span" className={styles.bandMeta}>
             <Metadata goal={goal} />
           </InlineOverflow>
-          {goal.copy && <Tag>Demo copy</Tag>}
+          {goal.copy && <Tag>{t("ui.goals.goalStatus.demoCopy")}</Tag>}
         </div>
         <div className={styles.bandState}>
           <GoalState state={goal.state} />
@@ -385,8 +469,8 @@ export function GoalStatusBand({
         )}
         <div className={styles.metrics}>
           <Metric
-            name={`${checksName(checks)}.`}
-            label="Checks"
+            name={checksName(t, formats, checks, true)}
+            label={t("ui.goals.goalStatus.checksLabel")}
             value={checksValue}
             scale={1}
           >
@@ -404,15 +488,18 @@ export function GoalStatusBand({
             />
           ) : (
             <p className={styles.noBudget}>
-              No budget set. Spend is not tracked for this goal.
+              {t("ui.goals.goalStatus.noBudget")}
             </p>
           )}
         </div>
         {budget && today && tick !== undefined && (
           <p className={styles.tickLegend}>
             <span aria-hidden="true" />
-            Today, {today.date}: {Math.round(tick * 100)}% of the time to {due}{" "}
-            is gone
+            {t("ui.goals.goalStatus.tickLegend", {
+              date: today.date,
+              percent: formats.percent(tick),
+              due,
+            })}
           </p>
         )}
       </>
@@ -427,19 +514,43 @@ export type GoalStatusWordsProps = Omit<PartProps<"div">, "children"> & {
 };
 
 function PlainDetail({ goal }: { goal: GoalStatusData }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const { checks } = goal;
-  const count = (
+  const passed = formats.number(checks.passed);
+  const total = formats.number(checks.total);
+  const count = (chunks: ReactNode) => (
     <span className={styles.wordCount}>
-      <bdi>
-        {checks.passed} of {checks.total}
-      </bdi>
+      <bdi>{chunks}</bdi>
     </span>
   );
-  if (checks.kind === "recurring") return <>held {count} weeks</>;
-  if (goal.state === "dropped") return <>{count} checked when it stopped</>;
+  if (checks.kind === "recurring")
+    return (
+      <>
+        {t.rich("ui.goals.goalStatus.plainRecurring", {
+          passed,
+          total,
+          totalNumber: checks.total,
+          count,
+        })}
+      </>
+    );
+  if (goal.state === "dropped")
+    return (
+      <>
+        {t.rich("ui.goals.goalStatus.plainDropped", { passed, total, count })}
+      </>
+    );
   return (
     <>
-      {goal.late ?? `due ${goal.due}`} · {count} checked
+      {t.rich("ui.goals.goalStatus.plainDefault", {
+        hasLate: goal.late ? "yes" : "no",
+        late: goal.late ?? "",
+        due: goal.due,
+        passed,
+        total,
+        count,
+      })}
     </>
   );
 }
@@ -462,10 +573,20 @@ export function GoalStatusWords({
         <span className={styles.wordsLine}>
           <strong>{state?.label}</strong> ·{" "}
           {detail ?? <PlainDetail goal={goal} />}
-          {goal.reason && ` · ${goal.reason}`}
+          {goal.reason && (
+            <>
+              {" · "}
+              <bdi>{goal.reason}</bdi>
+            </>
+          )}
         </span>
         {goal.copy && goal.space && (
-          <span className={styles.wordsLine}>Demo copy · {goal.space}</span>
+          <span className={styles.wordsLine}>
+            {t.rich("ui.goals.goalStatus.demoCopySpace", {
+              space: goal.space,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
         )}
       </>
     ),
@@ -474,12 +595,41 @@ export function GoalStatusWords({
 }
 
 const rollupStates = [
-  { id: "off", label: "off track", tone: "danger" },
-  { id: "risk", label: "at risk", tone: "warning" },
-  { id: "on", label: "on track", tone: "success" },
+  { id: "off", tone: "danger" },
+  { id: "risk", tone: "warning" },
+  { id: "on", tone: "success" },
 ] as const;
 
 type RollupState = (typeof rollupStates)[number]["id"];
+
+function rollupWords(
+  t: Translate,
+  id: RollupState,
+  number: number,
+  countText: string,
+) {
+  const b = (chunks: ReactNode) => <b className={styles.wordCount}>{chunks}</b>;
+  switch (id) {
+    case "off":
+      return t.rich("ui.goals.goalStatus.rollupOff", {
+        number,
+        count: countText,
+        b,
+      });
+    case "risk":
+      return t.rich("ui.goals.goalStatus.rollupRisk", {
+        number,
+        count: countText,
+        b,
+      });
+    case "on":
+      return t.rich("ui.goals.goalStatus.rollupOn", {
+        number,
+        count: countText,
+        b,
+      });
+  }
+}
 
 export type GoalStatusRollupItem = {
   name: string;
@@ -497,6 +647,13 @@ export function GoalStatusRollup({
   render,
   ...props
 }: GoalStatusRollupProps) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const labels: Record<RollupState, string> = {
+    off: t("ui.goals.goalStatus.rollupOffLabel"),
+    risk: t("ui.goals.goalStatus.rollupRiskLabel"),
+    on: t("ui.goals.goalStatus.rollupOnLabel"),
+  };
   const own = {
     className: partClassName(styles.rollup, className),
     "data-variant": "rollup",
@@ -504,6 +661,7 @@ export function GoalStatusRollup({
       const parts = rollupStates
         .map((state) => ({
           ...state,
+          label: labels[state.id],
           count: counts[state.id] ?? 0,
         }))
         .filter(({ count }) => count > 0);
@@ -517,7 +675,7 @@ export function GoalStatusRollup({
           {parts.length > 0 ? (
             <StackedBar
               className={styles.rollupBar}
-              name={`${name} goals by status`}
+              name={t("ui.goals.goalStatus.rollupBarName", { name })}
               parts={parts}
               size="thin"
               variant="state"
@@ -529,13 +687,13 @@ export function GoalStatusRollup({
           )}
           <span className={styles.wordsLine} dir="auto">
             {parts.length > 0
-              ? parts.map(({ id, label, count }, index) => (
+              ? parts.map(({ id, count }, index) => (
                   <Fragment key={id}>
                     {index > 0 && " · "}
-                    <b className={styles.wordCount}>{count}</b> {label}
+                    {rollupWords(t, id, count, formats.number(count))}
                   </Fragment>
                 ))
-              : "No goals yet"}
+              : t("ui.goals.goalStatus.rollupEmpty")}
           </span>
         </div>
       );

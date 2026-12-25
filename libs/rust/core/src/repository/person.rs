@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Condition, Expr, ExprTrait, Func, JoinType, LikeExpr, LockType, OnConflict,
+    CaseStatement, Condition, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LockType, OnConflict,
     Order, Query, SelectStatement, SimpleExpr,
 };
 use sea_orm::{
@@ -12,12 +12,11 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::person_name_search_key;
 use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
 use crate::{OrgRole, PeopleSort};
 
-use super::knowledge::collated;
+use super::knowledge::{collated, folded_condition};
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,6 +25,7 @@ pub(crate) struct PersonListRow {
     pub tenant_id: Uuid,
     pub username: String,
     pub name: String,
+    pub name_folded: String,
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
     pub left: bool,
@@ -302,13 +302,8 @@ fn base_people_query(backend: DbBackend, request: &PeopleQuery<'_>) -> SelectSta
         condition = condition.add(Expr::col((Entity, Column::RemovedAt)).is_null());
     }
     if let Some(find) = request.find {
-        let escaped = person_name_search_key(find)
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
-        condition =
-            condition.add(collated(backend, Expr::col((Entity, Column::NameFolded))).like(pattern));
+        let column = (Entity, Column::NameFolded).into_column_ref();
+        condition = condition.add(folded_condition(backend, find, [column]));
     }
     if let Some(role) = request.role {
         condition = condition.add(Expr::col((Roles::Table, Roles::Role)).eq(role.as_str()));
@@ -331,6 +326,7 @@ fn build_page_query(
         .column((Entity, Column::TenantId))
         .column((Entity, Column::Username))
         .column((Entity, Column::Name))
+        .column((Entity, Column::NameFolded))
         .column((Entity, Column::CreatedAt))
         .column((Entity, Column::RemovedAt))
         .column((Entity, Column::Left))
@@ -347,7 +343,7 @@ fn build_page_query(
     if let Some(after) = request.after {
         query.cond_where(after_condition(backend, after, has_roles));
     }
-    let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
+    let name_expr = collated(backend, Expr::col((Entity, Column::NameFolded)));
     if request.sort == PeopleSort::Role {
         query.order_by_expr(role_rank_expr(has_roles), Order::Asc);
     }
@@ -370,7 +366,7 @@ fn role_rank_expr(has_roles: bool) -> SimpleExpr {
 }
 
 fn after_condition(backend: DbBackend, after: PeopleAfter, has_roles: bool) -> Condition {
-    let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
+    let name_expr = collated(backend, Expr::col((Entity, Column::NameFolded)));
     let id_expr = Expr::col((Entity, Column::Id));
     match after {
         PeopleAfter::Name { name, id } => name_after_condition(name_expr, id_expr, name, id),

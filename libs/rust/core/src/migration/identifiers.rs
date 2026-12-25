@@ -233,6 +233,7 @@ pub(super) enum SpaceKnowledge {
     DisplayName,
     Id,
     LatestVersion,
+    NameFolded,
     Number,
     Path,
     PathKey,
@@ -240,6 +241,7 @@ pub(super) enum SpaceKnowledge {
     SpaceId,
     Table,
     TenantId,
+    TextFolded,
     UpdatedAt,
 }
 
@@ -453,6 +455,7 @@ pub(super) enum Space {
     JoiningRole,
     LinkToken,
     Name,
+    NameFolded,
     NextAgentFileNumber,
     NextGoalNumber,
     NextKnowledgeNumber,
@@ -697,6 +700,7 @@ pub(super) enum Member {
     AgentAdmission,
     AgentId,
     AgentName,
+    AgentNameFolded,
     ContextRevision,
     CreatedAt,
     Id,
