@@ -34,7 +34,7 @@ pub use export_build::BuildExportsJob;
 mod export_revocation;
 pub(crate) use agent_files::file_display_name;
 pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
-pub use export_storage::{export_location_owners, export_purge_functions};
+pub use export_storage::{end_exports_started_by, export_location_owners, export_purge_functions};
 pub use exports::*;
 pub use id::{decode_task_id, encode_task_id, random_secret_hex};
 pub use inbox_requests::*;

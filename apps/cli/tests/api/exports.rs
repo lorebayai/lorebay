@@ -2,9 +2,12 @@ use std::fs;
 use std::process::Output;
 
 use reqwest::Method;
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, Database};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::helpers::{PASSWORD, Server, WAIT, assert_success, create};
 
@@ -44,6 +47,37 @@ async fn export_saves_ready_export_without_new_one() {
     assert!(first.contains(" · ready until "));
     assert_eq!(second, first.replacen("reports.zip", "copy.zip", 1));
     assert_eq!(export_by_scope(&server, &space).await, ready);
+}
+
+#[tokio::test]
+async fn export_starts_new_one_when_newest_was_voided() {
+    let server = Server::signed_in_with(
+        json!({"identity": {"fresh_sign_in_for": "15m", "device_poll_interval_seconds": 1}}),
+    )
+    .await;
+    let space = create(&server, "Export reports").await;
+    let first = timeout(WAIT, export_with_confirmation(&server, &space))
+        .await
+        .unwrap();
+    assert_success(&first);
+    let voided = export_by_scope(&server, &space).await;
+    let file = server.directory.path().join("data/lorebay.sqlite3");
+    let database = Database::connect(format!("sqlite:{}", file.display()))
+        .await
+        .unwrap();
+    let revoke = Query::update()
+        .table(Alias::new("export"))
+        .value(Alias::new("revoked_at"), Expr::current_timestamp())
+        .value(Alias::new("revoked_by_tombstone_id"), Uuid::now_v7())
+        .to_owned();
+    database.execute(&revoke).await.unwrap();
+    fs::remove_file(server.directory.path().join("reports.zip")).unwrap();
+
+    let next = timeout(WAIT, export_with_confirmation(&server, &space))
+        .await
+        .unwrap();
+    assert_success(&next);
+    assert_ne!(export_by_scope(&server, &space).await["id"], voided["id"]);
 }
 
 #[expect(

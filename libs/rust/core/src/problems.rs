@@ -29,6 +29,7 @@ impl crate::ExportError {
                         .build(),
                 ]));
             }
+            Self::Expired => lorebay_problem::EXPORT_EXPIRED,
             Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
             Self::Voided { .. } => lorebay_problem::EXPORT_VOIDED,
             Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
