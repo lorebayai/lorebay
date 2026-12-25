@@ -29,6 +29,7 @@ import css from "../decision-shell/decision-shell.module.css";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
 import layout from "./goal-setup.module.css";
 
+export const defaultGoalFinding = "a link or a note";
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const noOffer = "";
 
@@ -158,7 +159,7 @@ export function goalGateWords(
   { action, approver }: GoalGateDraft,
 ) {
   return t("web.goals.setup.gateWords", {
-    action: action.trim(),
+    action: isolate(action.trim()),
     approver: isolate(approver),
   });
 }
@@ -390,16 +391,16 @@ export function GoalSetupView({
           id: "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
-          finding: check.proof.trim() || t("web.goals.setup.defaultFinding"),
-          summary: t("web.goals.setup.notCheckedYet"),
+          finding: check.proof.trim() || defaultGoalFinding,
+          summary: "Not checked yet",
           decider: check.kind === "judgment" ? check.decider : undefined,
           targetTerms:
             check.kind === "target"
               ? t("web.goals.setup.targetTerms", {
                   direction: t(directionKeys[check.direction]),
-                  target: check.target.trim(),
-                  baseline: check.baseline.trim(),
-                  unit: check.unit.trim(),
+                  target: isolate(check.target.trim()),
+                  baseline: isolate(check.baseline.trim()),
+                  unit: isolate(check.unit.trim()),
                 })
               : undefined,
           target:

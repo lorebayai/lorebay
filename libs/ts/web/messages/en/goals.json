@@ -88,8 +88,6 @@
     "checkWordingError": "Enter the check wording.",
     "checkMissingError": "Add at least one check.",
     "budgetError": "Enter a budget of $0 or more.",
-    "defaultFinding": "a link or a note",
-    "notCheckedYet": "Not checked yet",
     "targetTerms": "{direction} {target}\u00a0{unit} · baseline {baseline}\u00a0{unit}",
     "editTitle": "Edit goal",
     "newTitle": "New goal in {space}",
