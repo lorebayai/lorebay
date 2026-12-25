@@ -563,7 +563,8 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
 #[tokio::test]
 async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Result<()> {
     let mut goals = AchievementDigest::open().await?;
-    goals.fixture.config.release.remove("achievement_requests");
+    let release = &mut goals.fixture.config.release;
+    release.insert("achievement_requests".into(), false);
     let mail = goals.send().await?;
     ensure!(
         mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
@@ -586,10 +587,6 @@ impl AchievementDigest {
         configure(&mut fixture.config);
         configure_security_email(&mut fixture.config, &stub)?;
         configure_digest_email(&mut fixture.config);
-        fixture
-            .config
-            .release
-            .insert("achievement_requests".into(), true);
         let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
         fixture.config.users_file = Some(users);
         let (serving, (public, internal, _)) =

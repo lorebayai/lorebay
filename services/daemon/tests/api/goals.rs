@@ -11,6 +11,10 @@ use crate::tasks::helpers::{setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
+async fn without_achievement_requests() -> Server {
+    Server::configured(|config| config["release"]["achievement_requests"] = json!(false)).await
+}
+
 fn input() -> Value {
     json!({"title":"Launch plan", "outcome":"The team can use the release", "checks":[{"wording":"The release is usable"}], "due":"2099-12-31"})
 }
@@ -399,8 +403,22 @@ async fn reopen_and_read(server: &Server, person: &Value, agent: &Value, path: &
 }
 
 #[tokio::test]
-async fn passed_checks_open_no_achievement_request_by_default() {
+async fn passed_checks_open_achievement_request_by_default() {
     let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let requests = "/v1/namespaces/team/requests";
+    let waiting = list_page(&server, &person, requests, &[("view", "waiting")]).await;
+    assert_eq!(waiting["items"][0]["kind"], "achievement", "{waiting}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn passed_checks_open_no_achievement_request_when_turned_off() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
     request(&server, &person, Method::POST, &findings, pass)
         .await
@@ -418,9 +436,7 @@ async fn passed_checks_open_no_achievement_request_by_default() {
 
 #[tokio::test]
 async fn owner_confirms_goal_over_web_api() {
-    let released =
-        Server::configured(|config| config["release"]["achievement_requests"] = json!(true));
-    let (server, person, agent) = setup_on(released.await).await;
+    let (server, person, agent) = setup().await;
     let (findings, pass) = claim_pass(&server, &person, &agent).await;
     let path = format!("{GOALS}/G-1/confirm");
     let claimed = Uuid::now_v7().to_string();
@@ -471,7 +487,7 @@ async fn owner_confirms_goal_over_web_api() {
 
 #[tokio::test]
 async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
-    let off = setup().await;
+    let off = setup_on(without_achievement_requests().await).await;
     let denied = call_error(
         &off.0,
         &off.2,
@@ -482,11 +498,8 @@ async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
     assert_eq!(denied["code"], "server.feature_unsupported");
     off.0.stop().await;
 
-    let server = Server::configured_with_users(
-        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| config["release"]["achievement_requests"] = json!(true),
-    )
-    .await;
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::configured_with_users(&users, |_| {}).await;
     let (server, person, quill) = setup_on(server).await;
     let juno = authorize_for(&server, &person, "Juno").await;
     let bob = login(&server, "bob").await;
