@@ -55,7 +55,7 @@ async function readSettings(
     readDiscovery(),
     readFrameTimeZone(),
     page.space.role === "owner"
-      ? readInitialSpaceExport(address, page.namespace.slug, page.space.id)
+      ? readInitialSpaceExport(address, page.namespace.id, page.space.id)
       : null,
   ]);
   return {

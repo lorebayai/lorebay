@@ -32,7 +32,11 @@ import {
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
-import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  connectionMissingKey,
+  newIdempotencyKey,
+  refusalText,
+} from "../../shell/action-result";
 import { filled } from "../../slots";
 import { joinTool } from "./join-tools";
 import { TextLines } from "../../views/agents/join-prompt/connect-steps";
@@ -61,6 +65,7 @@ import {
 } from "../../views/spaces/spaces/space-settings/space-settings-view";
 import {
   readSpaceExportAction,
+  readSpaceExportByScopeAction,
   startSpaceExportAction,
 } from "../actions/space-exports";
 import {
@@ -215,16 +220,125 @@ function settingsAddress(
 function exportDownloadHref(
   webBase: string,
   exportId: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
 ): string {
   const url = new URL(
     webBase.replace(/\/+$/u, "") +
       `/web/exports/${encodeURIComponent(exportId)}`,
   );
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   url.searchParams.set("space", spaceId);
   return `${url.pathname}${url.search}`;
+}
+
+const freshResumePrefix = "lorebay:fresh-resume:";
+const freshResumeMaxAgeMs = 10 * 60 * 1000;
+
+type FreshResumeEntry = {
+  readonly action: "startSpaceExport";
+  readonly args: { readonly namespace: string; readonly space: string };
+  readonly key: string;
+  readonly personId: string;
+  readonly made: number;
+};
+
+function pruneFreshResumes(nowMs: number) {
+  try {
+    const expired: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const storageKey = window.sessionStorage.key(i);
+      if (!storageKey?.startsWith(freshResumePrefix)) continue;
+      const raw = window.sessionStorage.getItem(storageKey);
+      const parsed = raw
+        ? (JSON.parse(raw) as Partial<FreshResumeEntry>)
+        : null;
+      if (
+        !parsed ||
+        typeof parsed.made !== "number" ||
+        nowMs - parsed.made >= freshResumeMaxAgeMs
+      ) {
+        expired.push(storageKey);
+      }
+    }
+    for (const key of expired) window.sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function saveFreshResume(entry: FreshResumeEntry): boolean {
+  try {
+    window.sessionStorage.setItem(
+      freshResumePrefix + entry.key,
+      JSON.stringify(entry),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readFreshResume(
+  resumeKey: string,
+  namespaceId: string,
+  spaceId: string,
+  nowMs: number,
+): FreshResumeEntry | null {
+  try {
+    const raw = window.sessionStorage.getItem(freshResumePrefix + resumeKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FreshResumeEntry>;
+    if (
+      parsed.action !== "startSpaceExport" ||
+      parsed.key !== resumeKey ||
+      parsed.args?.namespace !== namespaceId ||
+      parsed.args.space !== spaceId ||
+      typeof parsed.personId !== "string" ||
+      typeof parsed.made !== "number" ||
+      nowMs - parsed.made >= freshResumeMaxAgeMs
+    ) {
+      window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
+      return null;
+    }
+    return parsed as FreshResumeEntry;
+  } catch {
+    try {
+      window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
+    } catch {
+      // Ignore storage failures.
+    }
+    return null;
+  }
+}
+
+function dropFreshResume(resumeKey: string) {
+  try {
+    window.sessionStorage.removeItem(freshResumePrefix + resumeKey);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function stripResumeParam() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("resume")) return;
+  url.searchParams.delete("resume");
+  window.history.replaceState(
+    null,
+    "",
+    `${url.pathname}${url.search}${url.hash}`,
+  );
+}
+
+function freshSignInUrl(webBase: string, key: string): string {
+  const returnUrl = new URL(window.location.href);
+  returnUrl.searchParams.set("resume", key);
+  const signIn = new URL(webBase.replace(/\/+$/u, "") + routePath("sign_in"));
+  signIn.searchParams.set("fresh", "1");
+  signIn.searchParams.set("for", "export");
+  signIn.searchParams.set("next", `${returnUrl.pathname}${returnUrl.search}`);
+  return signIn.href;
 }
 
 function joinPromptEndpoint(
@@ -340,17 +454,21 @@ export function SpaceSettingsClient({
   const [spaceExport, setSpaceExport] = useState<ExportRecord | null>(
     initialExport,
   );
+  const [exportConflict, setExportConflict] = useState<string | undefined>();
+  const [exportError, setExportError] = useState<string | undefined>();
   const [prevInitialExport, setPrevInitialExport] = useState(initialExport);
   if (initialExport !== prevInitialExport) {
     setPrevInitialExport(initialExport);
     setSpaceExport(initialExport);
+    setExportConflict(undefined);
+    setExportError(undefined);
   }
-  const [exportConflict, setExportConflict] = useState<string | undefined>();
   const [exportPollError, setExportPollError] = useState(false);
   const [exportPollTick, setExportPollTick] = useState(0);
   const [now, setNow] = useState(readAt);
 
   const inFlightRef = useRef(false);
+  const resumedRef = useRef(false);
   const deleteConfirmationRef = useRef({ id: 0, open: false });
   const deleteButton = useRef<HTMLButtonElement>(null);
   const idempotencyKeysRef = useRef(
@@ -714,7 +832,7 @@ export function SpaceSettingsClient({
       () => {
         void networkResult(() =>
           readSpaceExportAction({
-            namespace: namespace.slug,
+            namespace: namespace.id,
             exportId: runningExportId,
           }),
         ).then((result) => {
@@ -734,6 +852,7 @@ export function SpaceSettingsClient({
             setSpaceExport(null);
           } else {
             setExportPollError(true);
+            setExportPollTick((tick) => tick + 1);
           }
         });
       },
@@ -743,53 +862,148 @@ export function SpaceSettingsClient({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [runningExportId, namespace.slug, exportPollTick, exportPollError]);
+  }, [runningExportId, namespace.id, exportPollTick, exportPollError]);
 
-  async function startExport() {
+  async function startExport(resume?: FreshResumeEntry) {
     if (!isOwner || inFlightRef.current) return;
     inFlightRef.current = true;
     const slot = "export";
-    const key = keyForWrite(slot, {
-      namespace: namespace.slug,
+    const signaturePayload = {
+      namespace: namespace.id,
       space: space.id,
-    });
+    };
+    const key = resume ? resume.key : keyForWrite(slot, signaturePayload);
+    if (resume) {
+      idempotencyKeysRef.current.set(slot, {
+        signature: JSON.stringify(signaturePayload),
+        key: resume.key,
+      });
+    }
     setPending({ kind: "export" });
+    setExportError(undefined);
     setConfirmation((current) =>
       current?.kind === "export" ? { ...current, error: undefined } : current,
     );
+    let navigating = false;
     try {
       const result = await networkResult(() =>
         startSpaceExportAction({
-          namespace: namespace.slug,
+          namespace: namespace.id,
           space: space.id,
           idempotencyKey: key,
+          ...(resume && { expectedPersonId: resume.personId }),
         }),
       );
+      if (resume) {
+        if (!result.ok && result.messageKey === connectionMissingKey) {
+          setExportError(
+            refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable"),
+          );
+          return;
+        }
+        dropFreshResume(resume.key);
+        stripResumeParam();
+      } else if (result.ok || result.messageKey !== connectionMissingKey) {
+        dropFreshResume(key);
+        stripResumeParam();
+      }
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
       if (!result.ok) {
+        if (
+          !resume &&
+          result.code === "session.fresh_sign_in_required" &&
+          "key" in result &&
+          result.key &&
+          "personId" in result &&
+          result.personId
+        ) {
+          const saved = saveFreshResume({
+            action: "startSpaceExport",
+            args: { namespace: namespace.id, space: space.id },
+            key: result.key,
+            personId: result.personId,
+            made: Date.now(),
+          });
+          if (saved) {
+            navigating = true;
+            window.location.assign(freshSignInUrl(webBase, result.key));
+            return;
+          }
+        }
         if (result.code === "export.running") {
+          const own = await networkResult(() =>
+            readSpaceExportByScopeAction({
+              namespace: namespace.id,
+              space: space.id,
+            }),
+          );
+          if (
+            own.ok &&
+            (own.value.state === "running" || own.value.state === "ready")
+          ) {
+            setNow(Date.now());
+            setExportConflict(undefined);
+            setExportError(undefined);
+            setExportPollError(false);
+            setSpaceExport(own.value);
+            setConfirmation(undefined);
+            return;
+          }
           setExportConflict(
-            result.detail ?? t("web.spaces.spaceExport.conflictFallback"),
+            refusalText(t, result) ??
+              t("web.spaces.spaceExport.conflictFallback"),
           );
           setConfirmation(undefined);
           return;
         }
-        const detail = result.detail ?? t("web.spaces.spaceExport.unavailable");
-        setConfirmation((current) =>
-          current?.kind === "export" ? { ...current, error: detail } : current,
-        );
+        const detail =
+          refusalText(t, result) ?? t("web.spaces.spaceExport.unavailable");
+        if (resume) {
+          setExportError(detail);
+          setConfirmation(undefined);
+        } else {
+          setConfirmation((current) =>
+            current?.kind === "export"
+              ? { ...current, error: detail }
+              : current,
+          );
+        }
         return;
       }
       setNow(Date.now());
       setExportConflict(undefined);
+      setExportError(undefined);
       setExportPollError(false);
       setSpaceExport(result.value);
       setConfirmation(undefined);
     } finally {
-      inFlightRef.current = false;
-      setPending(null);
+      if (!navigating) {
+        inFlightRef.current = false;
+        setPending(null);
+      }
     }
   }
+
+  const startExportRef = useRef(startExport);
+  useEffect(() => {
+    startExportRef.current = startExport;
+  });
+
+  useEffect(() => {
+    if (resumedRef.current) return;
+    resumedRef.current = true;
+    const nowMs = Date.now();
+    pruneFreshResumes(nowMs);
+    const resumeKey = new URLSearchParams(window.location.search).get("resume");
+    if (!resumeKey) return;
+    const entry = readFreshResume(resumeKey, namespace.id, space.id, nowMs);
+    if (!entry || !isOwner) {
+      dropFreshResume(resumeKey);
+      stripResumeParam();
+      return;
+    }
+    void startExportRef.current(entry);
+  }, [isOwner, namespace.id, space.id]);
 
   async function requestDeletion(confirmed?: { id: number; name: string }) {
     if (!mayDelete || inFlightRef.current) return;
@@ -1332,7 +1546,14 @@ export function SpaceSettingsClient({
       spaceExport?.state === "ready" &&
       spaceExport.expires_at !== null &&
       Date.parse(spaceExport.expires_at) <= now;
-    if (exportConflict) {
+    if (exportError) {
+      exportRow = {
+        id: "export",
+        label: t("web.spaces.spaceExport.label"),
+        value: <bdi>{exportError}</bdi>,
+        action: startAction,
+      };
+    } else if (exportConflict) {
       exportRow = {
         id: "export",
         label: t("web.spaces.spaceExport.label"),
@@ -1363,18 +1584,6 @@ export function SpaceSettingsClient({
         hint: exportPollError
           ? t("web.spaces.spaceExport.refreshError")
           : t("web.spaces.spaceExport.runningHint"),
-        action: exportPollError ? (
-          <Button
-            variant="ghost"
-            size="page-action"
-            onClick={() => {
-              setExportPollError(false);
-              setExportPollTick((tick) => tick + 1);
-            }}
-          >
-            {t("web.spaces.spaceExport.checkAgain")}
-          </Button>
-        ) : undefined,
       };
     } else if (spaceExport?.state === "ready" && !expired) {
       const fmt = formats(locale, timeZone);
@@ -1407,7 +1616,7 @@ export function SpaceSettingsClient({
                 href={exportDownloadHref(
                   webBase,
                   spaceExport.id,
-                  namespace.slug,
+                  namespace.id,
                   space.id,
                 )}
               />

@@ -41,8 +41,7 @@
     "runningProgress": "Preparing the export… {done} of {total}",
     "runningHint": "You can leave this page and come back when it’s ready.",
     "progressLabel": "Export progress",
-    "refreshError": "Couldn’t refresh progress. Check back in a moment.",
-    "checkAgain": "Check again",
+    "refreshError": "Couldn’t refresh progress. Trying again…",
     "ready": "Ready",
     "readyWithSize": "Ready · {size}",
     "readyUntil": "Ready · Until {expires}",
@@ -56,6 +55,8 @@
     "voidedHint": "Start a new one for a fresh copy.",
     "conflictFallback": "Another export of this space is already running.",
     "conflictHint": "Try again once it finishes.",
+    "differentAccount": "You signed in as a different account. Start the export again from this account.",
+    "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
     "unavailable": "Lorebay couldn’t get the result of this export. Try again.",
     "settingsUnavailable": "This space’s settings are unavailable."
   }
