@@ -28,11 +28,22 @@ pub(crate) struct InboxActionResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct InboxAgentResponse {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// The agent's person; null once that person was erased.
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub(crate) sponsor: Option<InboxNamedResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct InboxListItemResponse {
     pub(crate) account: bool,
     #[schema(required = true)]
     #[builder(default = None)]
-    pub(crate) agent: Option<InboxNamedResponse>,
+    pub(crate) agent: Option<InboxAgentResponse>,
     pub(crate) id: String,
     pub(crate) kind: String,
     pub(crate) label: String,
@@ -122,7 +133,7 @@ pub(crate) struct InboxUpdateResponse {
     pub(crate) action: Option<InboxActionResponse>,
     #[schema(required = true)]
     #[builder(default = None)]
-    pub(crate) agent: Option<InboxNamedResponse>,
+    pub(crate) agent: Option<InboxAgentResponse>,
     pub(crate) id: String,
     pub(crate) kind: String,
     pub(crate) label: String,
@@ -153,6 +164,7 @@ pub(crate) struct InboxUpdateResponse {
 }
 
 pub(crate) struct RenderCandidate<'a> {
+    pub(crate) agent_person: Option<String>,
     pub(crate) comment: Option<Box<CommentNoticeFacts>>,
     pub(crate) current: BTreeMap<Uuid, String>,
     pub(crate) fields: &'a Fields,
@@ -161,6 +173,7 @@ pub(crate) struct RenderCandidate<'a> {
 }
 
 pub(crate) struct RenderedUpdate<'a> {
+    pub(crate) agent_sponsor: Option<&'a (Uuid, String)>,
     pub(crate) fields: &'a Fields,
     pub(crate) kind: &'a UpdateKind,
     pub(crate) names: &'a BTreeMap<Uuid, String>,
@@ -232,6 +245,7 @@ pub(crate) fn render_text(
     let ctx = RenderContext {
         names: names.clone(),
         comment: candidate.comment,
+        agent_person: candidate.agent_person,
         ..base.clone()
     };
     Some((
@@ -348,7 +362,7 @@ pub(crate) fn record_response(fact: InboxRecordFact) -> InboxRecordResponse {
 
 struct Actors {
     account: bool,
-    agent: Option<InboxNamedResponse>,
+    agent: Option<InboxAgentResponse>,
     org: Option<InboxNamedResponse>,
     space: Option<InboxSpaceResponse>,
 }
@@ -378,9 +392,13 @@ fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
             slug: s.slug.clone(),
         });
     let agent = row.agent_id.and_then(|id| {
-        item.names.get(&id).map(|n| InboxNamedResponse {
+        item.names.get(&id).map(|n| InboxAgentResponse {
             id: id.to_string(),
             name: n.clone(),
+            sponsor: item.agent_sponsor.map(|(id, name)| InboxNamedResponse {
+                id: id.to_string(),
+                name: name.clone(),
+            }),
         })
     });
     Actors {

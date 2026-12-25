@@ -8,10 +8,10 @@ use lorebay_core::{Event, LogHandler};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Action, Channel, CurrentNotification, DeliveryIntent, DeliveryState, EmailClass, EmailRule,
-    Link, NotificationClass, NotificationConsumer, NotificationFacts, NotifierCapabilities,
-    RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob, RelayDecision, RenderedEmail, RenderedText,
-    TypeRegistry, list_deliveries,
+    AccountStop, Action, Channel, CurrentNotification, DeliveryIntent, DeliveryState, EmailClass,
+    EmailRule, Link, NotificationClass, NotificationConsumer, NotificationFacts,
+    NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob, RelayDecision,
+    RenderedEmail, RenderedText, TypeRegistry, list_deliveries,
 };
 use url::Url;
 use uuid::Uuid;
@@ -475,6 +475,75 @@ async fn relay_copy_gathers_decisions_into_one_email() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn relay_copy_leaves_out_decisions_from_before_restart() -> Result<()> {
+    with_database(async |db| {
+        let at = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let relay = restarted_relay(db, at).await?;
+        relay.tick(db, at, MARKER, 1).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(relay.directory, relay.clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(Vec::new())?, settings).await?;
+        let settled = async {
+            delivery_when(db, ACCOUNT, |row| row.state == DeliveryState::Sent).await?;
+            delivery_when(db, MARKER, |row| row.state != DeliveryState::Pending).await
+        }
+        .await;
+        jobs.stop().await;
+
+        let old_only = settled?;
+        assert_eq!(
+            (old_only.state, old_only.reason.as_deref()),
+            (DeliveryState::Skipped, Some("account_stopped"))
+        );
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("expected one copy")
+        };
+        assert!(
+            email.text.contains("Answered budget review"),
+            "{}",
+            email.text
+        );
+        assert!(
+            !email.text.contains("Approved annual plans"),
+            "{}",
+            email.text
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Both accounts restart at `at`: one has a decision on each side of it, one only an older one.
+async fn restarted_relay(db: &TestDatabase, at: DateTime<Utc>) -> Result<RelayScenario> {
+    let mut relay = RelayScenario::new(at, "UTC")?;
+    let decisions = [
+        (ACCOUNT, 2, "Approved annual plans"),
+        (ACCOUNT, 0, "Answered budget review"),
+        (MARKER, 1, "Approved travel plans"),
+    ];
+    let mut events = Vec::new();
+    for (account, seconds, decision) in decisions {
+        let event = relay.event(PROMPT, at - TimeDelta::seconds(seconds), account);
+        let facts = relay_facts("Orion", decision)?;
+        relay.directory.current.insert((account, event.id), facts);
+        relay
+            .directory
+            .addresses
+            .insert(account, TEST_ADDRESS.into());
+        relay
+            .directory
+            .stops
+            .write()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .insert(account, AccountStop::Restarted { at });
+        events.push(event);
+    }
+    relay.apply(db, &events).await?;
+    Ok(relay)
 }
 
 fn assert_relay_copies(grouped: &RenderedEmail, single: &RenderedEmail) {

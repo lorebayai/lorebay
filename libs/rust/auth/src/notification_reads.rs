@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 
+use chrono::{DateTime, Utc};
 use lorebay_core::{OrgRole, PersonIdentities, TenantError, require_live_tenant};
 use lorebay_messages::{AccountLanguage, Locale};
 use lorebay_types::Secret;
@@ -71,6 +72,16 @@ impl PartialEq for AccountEmailState {
 }
 
 impl Eq for AccountEmailState {}
+
+/// What a server's stops mean for an account that was ever stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccountStop {
+    /// The account works again, since it last started at `at`.
+    Restarted {
+        at: DateTime<Utc>,
+    },
+    Stopped,
+}
 
 /// Current live status and time zone of a single account for settings reads and writes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -250,6 +261,26 @@ pub async fn account_time_zones_in(
     Ok(zones)
 }
 
+/// Reads the stop of each account a server ever stopped; the others are left out.
+pub async fn account_stops_in(
+    connection: &impl ConnectionTrait,
+    account_ids: &[Uuid],
+) -> Result<HashMap<Uuid, AccountStop>, DbErr> {
+    let accounts = AccountRepository::builder().connection(connection).build();
+    let mut stops = HashMap::new();
+    for batch in unique_ids(account_ids).chunks(READ_BATCH) {
+        for (account_id, stopped_at, restarted_at) in accounts.stops_by_ids(batch).await? {
+            let stop = match (stopped_at, restarted_at) {
+                (Some(_), _) => AccountStop::Stopped,
+                (None, Some(at)) => AccountStop::Restarted { at: at.to_utc() },
+                (None, None) => continue,
+            };
+            stops.insert(account_id, stop);
+        }
+    }
+    Ok(stops)
+}
+
 /// Reads each existing account's chosen and detected language.
 pub async fn account_languages_in(
     connection: &impl ConnectionTrait,
@@ -374,6 +405,20 @@ pub async fn agent_names_in(
         names.extend(agents.names_by_ids(batch).await?);
     }
     Ok(names)
+}
+
+/// Reads each agent's person ID by agent ID, across all tenants.
+pub async fn agent_sponsors_in(
+    connection: &impl ConnectionTrait,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Uuid>, DbErr> {
+    let ids = unique_ids(ids);
+    let agents = AgentRepository::builder().connection(connection).build();
+    let mut sponsors = HashMap::new();
+    for batch in ids.chunks(READ_BATCH) {
+        sponsors.extend(agents.sponsors_by_ids(batch).await?);
+    }
+    Ok(sponsors)
 }
 
 /// Reads sign-in display names (agent tool names and person sign-in device names) by ID.

@@ -8,6 +8,7 @@ use crate::helpers::{
     done_result, join_agent_in_space, list_page, login, namespace_space_path, request, two_people,
 };
 use crate::idempotency;
+use crate::requests::inbox::wait_for_inbox_update;
 use crate::requests::person_requests::helpers::{body, read as read_request, requests_path};
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 
@@ -160,6 +161,37 @@ async fn assert_accept_projection(
     assert_eq!(resolved["resolution"]["relay"], verdicts[0]["relay"]);
     assert_eq!(resolved["resolution"]["not_me"]["state"], "available");
     assert_eq!(resolved["resolution"]["not_me"]["mode"], "preview");
+}
+
+#[tokio::test]
+async fn relayed_verdict_names_other_persons_agent_with_its_person() {
+    let (server, alice, harbor, _moss) = relay_setup().await;
+    let bob = login(&server, "bob").await;
+    let bobs_harbor = authorize_claude_agent(&server, &bob, "Harbor").await;
+    let done = finish_for_verdict(&server, &harbor, "Two Harbors", true, None).await;
+    let key = done["key"].as_str().unwrap();
+
+    let args = json!({"task_id":done["task_id"],"version":1,"quote":ACCEPT_WORDS});
+    done_result(call(&server, &bobs_harbor, "accept_task", args).await);
+
+    let decided = format!("bob accepted alice's Harbor's result v1 on {key} · Team");
+    assert_update_of_harbor(&server, &bob, &decided).await;
+    let own = format!("bob accepted Harbor's result v1 on {key} · Team");
+    assert_update_of_harbor(&server, &alice, &own).await;
+    server.stop().await;
+}
+
+/// The reader's Inbox holds `line`, about Alice's agent Harbor.
+async fn assert_update_of_harbor(server: &Server, reader: &Value, line: &str) {
+    let bearer = reader["access_token"].as_str().unwrap();
+    let inbox = "/v1/namespaces/team/inbox";
+    let page = wait_for_inbox_update(server, bearer, inbox, |item| item["text"] == line)
+        .await
+        .unwrap();
+    let items = page["items"].as_array().unwrap();
+    let update = items.iter().find(|item| item["text"] == line).unwrap();
+    assert_eq!(update["agent"]["name"], "Harbor");
+    assert_eq!(update["agent"]["sponsor"]["name"], "alice");
 }
 
 #[tokio::test]

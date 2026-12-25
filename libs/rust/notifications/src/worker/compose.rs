@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
 use sea_orm::ActiveEnum;
@@ -56,6 +57,7 @@ impl DeliveryWorker {
         row: &Model,
         reads: &BatchReads,
     ) -> Result<RenderedEmail, Resolution> {
+        let restarted = reads.stop(row).await?;
         let policy = self.policy(row)?;
         let class = EmailClass::from(policy.class());
         if class.to_value() != row.class {
@@ -81,11 +83,17 @@ impl DeliveryWorker {
         } else {
             BTreeMap::new()
         };
-        let context = self.render_context(zone, base, facts, slugs);
+        let context = RenderContext {
+            agent_person: facts.agent_person(row.person_id),
+            ..self.render_context(zone, base, facts, slugs)
+        };
         let mut content = match &policy {
             Policy::Declared(notice, _) => self.notice(row, notice, &context).await?,
-            Policy::Digest => self.compose_digest(database, row, &context).await?,
-            Policy::Relay => self.compose_relay(database, row).await?,
+            Policy::Digest => {
+                self.compose_digest(database, row, &context, restarted)
+                    .await?
+            }
+            Policy::Relay => self.compose_relay(database, row, restarted).await?,
         };
         if row.purpose == REQUEST_PURPOSE && identical > 1 {
             content.text.lines.push(format!(
@@ -177,6 +185,7 @@ impl DeliveryWorker {
             request: facts.request,
             comment: facts.comment,
             task_names: TaskNames::Keys,
+            agent_person: None,
         }
     }
 
@@ -249,7 +258,12 @@ impl DeliveryWorker {
         Ok(content)
     }
 
-    async fn compose_relay(&self, database: &Database, row: &Model) -> Result<Content, Resolution> {
+    async fn compose_relay(
+        &self,
+        database: &Database,
+        row: &Model,
+        restarted: Option<DateTime<Utc>>,
+    ) -> Result<Content, Resolution> {
         let (Some(tenant), Some(person)) = (row.tenant_id, row.person_id) else {
             return Err(unrenderable());
         };
@@ -258,12 +272,16 @@ impl DeliveryWorker {
             tenant,
             person,
         };
-        let items = RelayItemRows::new(database.connection())
+        let mut items = RelayItemRows::new(database.connection())
             .assigned(row.id, partition)
             .await
             .map_err(|_| Resolution::unavailable())?;
         if items.is_empty() {
             return Err(unrenderable());
+        }
+        items.retain(|item| restarted.is_none_or(|at| item.decided_at.to_utc() >= at));
+        if items.is_empty() {
+            return Err(Resolution::Skipped(Reason::AccountStopped));
         }
         let candidates = items
             .into_iter()
