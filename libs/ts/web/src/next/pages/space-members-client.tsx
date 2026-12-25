@@ -223,9 +223,10 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      const data = buildLeaveData(answer.value, person, rows, (count) =>
-        t("web.spaces.leave.requestsPassingOn", { count }),
-      );
+      const data = buildLeaveData(answer.value, person, rows, {
+        label: (count) => t("web.spaces.leave.requestsPassingOn", { count }),
+        fallback: t("web.spaces.leave.requestsFallback"),
+      });
       leaveDefaultsRef.current = Object.fromEntries(
         (data.requestGroups ?? []).map((group) => [
           group.id,
@@ -508,9 +509,9 @@ export function SpaceMembersClient({
         if (key.startsWith("goal:") && value) {
           goals[key.slice("goal:".length)] = value;
         } else if (
-          key.startsWith("requests:") &&
+          key === "requests" &&
           value &&
-          value !== leaveDefaultsRef.current[key]
+          value !== leaveDefaultsRef.current.requests
         ) {
           requests = value;
         }

@@ -25,7 +25,8 @@
     "loadError": "Lorebay couldn’t load the leave details.",
     "confirmError": "Lorebay couldn’t leave this space.",
     "unavailable": "Lorebay couldn’t get the result of this change. Try again.",
-    "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}"
+    "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
+    "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
   "role": {
     "owner": "Owner",

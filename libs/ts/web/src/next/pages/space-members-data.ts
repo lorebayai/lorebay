@@ -497,7 +497,10 @@ export function buildLeaveData(
   preview: RemovalPreview,
   person: RosterPerson,
   rows: readonly RosterPerson[],
-  requestsLabel: (count: number) => string,
+  requestsCopy: {
+    label: (count: number) => string;
+    fallback: string;
+  },
 ): RemovalData {
   const recipients = rows
     .filter(
@@ -526,15 +529,35 @@ export function buildLeaveData(
     recipients,
   }));
 
-  const requestGroups = preview.requests
-    .filter((group) => group.count > 0)
-    .map((group) => ({
-      id: `requests:${group.recipient.id}`,
-      label: requestsLabel(group.count),
-      defaultId: group.recipient.id,
-      defaultName: group.recipient.name,
-      recipients,
-    }));
+  const positiveRequests = preview.requests.filter((group) => group.count > 0);
+  const totalRequests = positiveRequests.reduce(
+    (sum, group) => sum + group.count,
+    0,
+  );
+  const ownerIds = new Set(
+    rows
+      .filter(
+        (entry) =>
+          !entry.left && entry.id !== person.id && entry.role === "Owner",
+      )
+      .map((entry) => entry.id),
+  );
+  const defaultRecipient =
+    positiveRequests.find((group) => ownerIds.has(group.recipient.id))
+      ?.recipient ?? positiveRequests[0]?.recipient;
+  const requestGroups =
+    totalRequests > 0 && defaultRecipient
+      ? [
+          {
+            id: "requests",
+            label: requestsCopy.label(totalRequests),
+            defaultId: defaultRecipient.id,
+            defaultName: defaultRecipient.name,
+            note: requestsCopy.fallback,
+            recipients,
+          },
+        ]
+      : [];
 
   return {
     agents,
