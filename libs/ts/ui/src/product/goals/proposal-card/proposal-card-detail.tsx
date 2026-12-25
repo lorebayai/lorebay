@@ -46,8 +46,12 @@ export function ProposalCardDetail({
         <div>
           <dt>{t("ui.goals.proposalCard.deadline")}</dt>
           <dd>
-            <del>{change.deadline.before}</del>{" "}
-            <strong>{change.deadline.after}</strong>
+            <del>
+              <bdi>{change.deadline.before}</bdi>
+            </del>{" "}
+            <strong>
+              <bdi>{change.deadline.after}</bdi>
+            </strong>
           </dd>
         </div>
         <div>

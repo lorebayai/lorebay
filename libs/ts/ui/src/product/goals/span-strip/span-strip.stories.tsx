@@ -35,7 +35,7 @@ const periods: readonly SpanStripPeriod[] = [
     headline: "Collected the partner list",
     tasksEnded: 3,
     checks: noChecks,
-    spend: { amount: 60 },
+    spend: { amount: null },
   },
   {
     id: "nov-9",
@@ -43,7 +43,7 @@ const periods: readonly SpanStripPeriod[] = [
     headline: "List signed off; kit drafted",
     tasksEnded: 4,
     checks: oneCheck,
-    spend: { amount: 75 },
+    spend: { amount: 1, unit: "license" },
   },
   {
     id: "nov-16",

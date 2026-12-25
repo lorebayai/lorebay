@@ -573,7 +573,12 @@ export function GoalStatusWords({
         <span className={styles.wordsLine}>
           <strong>{state?.label}</strong> ·{" "}
           {detail ?? <PlainDetail goal={goal} />}
-          {goal.reason && ` · ${goal.reason}`}
+          {goal.reason && (
+            <>
+              {" · "}
+              <bdi>{goal.reason}</bdi>
+            </>
+          )}
         </span>
         {goal.copy && goal.space && (
           <span className={styles.wordsLine}>
