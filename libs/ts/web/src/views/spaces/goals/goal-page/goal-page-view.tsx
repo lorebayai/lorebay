@@ -523,7 +523,10 @@ function GoalPage(input: GoalPageViewProps) {
           {!phone && (
             <WaitingCard action={waiting} receipt={receipt} pager={pager} />
           )}
-          <FactList facts={goalFacts(t, dueFormat, locale, props)} phone={phone} />
+          <FactList
+            facts={goalFacts(t, dueFormat, locale, props)}
+            phone={phone}
+          />
         </aside>
         <div className={css.main}>
           <Tabs

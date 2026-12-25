@@ -1140,7 +1140,7 @@ function GoalRecordStory({
       addedGates: record ? record.addedGates : addedGates,
     });
     const gateTerms =
-      gates.length === 1 ? (
+      gates.length === 1 && gates[0] !== undefined ? (
         gateWords(t, gates[0])
       ) : (
         <ul>

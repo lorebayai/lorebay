@@ -371,7 +371,8 @@ export function goalSample(state: string) {
     cadence: "Weekly",
     editorTerms: undefined as SavedGoalTerms | undefined,
     period: undefined as string | undefined,
-    gate: (key === "G-1" ? octoberPrintGate : undefined) as GoalGate | undefined,
+    gate: (key === "G-1" ? octoberPrintGate : undefined) as
+      GoalGate | undefined,
   };
 }
 

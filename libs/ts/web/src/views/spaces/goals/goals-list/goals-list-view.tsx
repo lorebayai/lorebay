@@ -665,18 +665,18 @@ function ScopedGoalsList({
         return dateOrder(first.due) - dateOrder(second.due);
       return goalRank(first) - goalRank(second);
     });
-  function filterField(
+  function filterField<T extends string>(
     id: string,
     label: string,
-    values: readonly string[],
-    labels?: Readonly<Record<string, string>>,
+    values: readonly T[],
+    labelOf?: (value: T) => string,
   ) {
     return {
       id,
       label,
       options: values.map((value) => ({
         value,
-        label: labels && labels[value] ? t(labels[value]) : undefined,
+        label: labelOf?.(value),
         count: eligible.filter((goal) => matches(goal, { [id]: [value] }))
           .length,
       })),
@@ -687,18 +687,20 @@ function ScopedGoalsList({
     label: t(sortKeys[value]),
   }));
   const filterFields = [
-    filterField("view", t("web.goalPages.list.fieldView"), presets, presetKeys),
+    filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
+      t(presetKeys[value]),
+    ),
     filterField(
       "state",
       t("web.goalPages.list.fieldState"),
-      [...states, "Proposed"],
-      stateKeys,
+      [...states, "Proposed"] as const,
+      (value) => t(stateKeys[value]),
     ),
     filterField(
       "health",
       t("web.goalPages.list.fieldHealth"),
       goalHealthOrder,
-      healthKeys,
+      (value) => t(healthKeys[value]),
     ),
     filterField("owner", t("web.goalPages.list.fieldOwner"), [
       ...new Set(eligible.map(({ owner }) => owner)),
@@ -892,7 +894,11 @@ function ScopedGoalsList({
             }
             const count = otherProposals.length;
             return (
-              <Group key={group} title={t(groupKeys[group])} count={rows.length}>
+              <Group
+                key={group}
+                title={t(groupKeys[group])}
+                count={rows.length}
+              >
                 {visible.map(row)}
                 {count > 0 && (
                   <GoalListFold

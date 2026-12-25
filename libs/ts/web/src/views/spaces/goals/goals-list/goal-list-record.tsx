@@ -24,7 +24,11 @@ import {
 import { useState, type ReactNode } from "react";
 import { useFormats } from "@lorebay/ui/format";
 import { ChecksTab } from "../goal-page/checks-tab";
-import { gateWords, targetTermsWords } from "../new-goal/goal-setup-view";
+import {
+  cadenceWords,
+  gateWords,
+  targetTermsWords,
+} from "../new-goal/goal-setup-view";
 import { money } from "../goal-page/goal-model";
 import { UpdatesTab } from "../goal-page/updates-tab";
 import { keepTogether } from "../../space-words";
@@ -81,9 +85,7 @@ export function ChecksFigure({
       data-track-only={trackOnly || undefined}
       aria-hidden={trackOnly || undefined}
       aria-label={
-        trackOnly
-          ? undefined
-          : t("web.goalPages.list.checksPassCount", tally)
+        trackOnly ? undefined : t("web.goalPages.list.checksPassCount", tally)
       }
     >
       {!trackOnly && (

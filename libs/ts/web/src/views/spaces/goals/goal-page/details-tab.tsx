@@ -32,11 +32,11 @@ const periodTones = {
   "update-missing": "warning",
 } as const;
 
-const periodOutcomeKeys: Record<StandingOutcome, string> = {
+const periodOutcomeKeys = {
   held: "web.goalPages.details.periodHeld",
   failed: "web.goalPages.details.periodFailed",
   "update-missing": "web.goalPages.details.periodUpdateMissing",
-};
+} as const satisfies Record<StandingOutcome, string>;
 
 const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
@@ -287,7 +287,9 @@ export function DetailsTab({
               <dt>{label}</dt>
               <dd>
                 {value}
-                {inferred && <small>{t("web.goalPages.details.inferred")}</small>}
+                {inferred && (
+                  <small>{t("web.goalPages.details.inferred")}</small>
+                )}
                 {id === "ask_before" && !!addGate?.approvers.length && (
                   <AddGoalGate {...addGate} />
                 )}

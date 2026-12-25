@@ -127,13 +127,9 @@ export function GoalsTimeline({
       : new Date((latest + 4) * dayMilliseconds).toISOString().slice(0, 10);
   const parts: string[] = [];
   if (proposed)
-    parts.push(
-      t("web.goalPages.timeline.proposedGoals", { count: proposed }),
-    );
+    parts.push(t("web.goalPages.timeline.proposedGoals", { count: proposed }));
   if (finished)
-    parts.push(
-      t("web.goalPages.timeline.finishedGoals", { count: finished }),
-    );
+    parts.push(t("web.goalPages.timeline.finishedGoals", { count: finished }));
   if (undated)
     parts.push(t("web.goalPages.timeline.undatedGoals", { count: undated }));
 
