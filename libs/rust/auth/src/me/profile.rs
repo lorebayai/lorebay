@@ -6,11 +6,13 @@ use lorebay_core::{
     AccountCall, ActorChannel, CallerError, PersonError, TenantError, TenantInputError, TenantSlug,
     WriteOperation,
 };
+use lorebay_database::begin_read;
 use lorebay_http::{
     ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
 };
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{Problem, ProblemDocument};
+use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
@@ -27,6 +29,7 @@ use crate::domain::profile::{
     ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
     validate_name, validate_time_zone,
 };
+use crate::inbound::usernames::suggest_username;
 use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
@@ -158,7 +161,18 @@ pub(crate) async fn change(
         let record = change_email(&state, &caller, key, &headers, &body).await?;
         return Ok((no_store_headers(), Json(WriteResult::done(record))).into_response());
     }
-    let change = parse_change(&body)?;
+    let change = match parse_change(&body) {
+        Ok(change) => change,
+        Err(problem) => {
+            let raw = body.get("username").and_then(Value::as_str);
+            return Err(match raw {
+                Some(raw) if TenantSlug::try_from(raw.to_owned()).is_err() => {
+                    with_username_suggestion(&state, raw, None, problem).await
+                }
+                _ => problem,
+            });
+        }
+    };
     let username = change
         .username
         .as_ref()
@@ -346,6 +360,39 @@ pub(crate) fn username_input_problem(error: TenantInputError) -> AuthProblem {
         error => error.message(),
     };
     field_problem("username", "invalid", detail).into()
+}
+
+pub(crate) async fn attach_username_suggestion(
+    tx: &DatabaseTransaction,
+    raw: &str,
+    name: Option<&str>,
+    problem: AuthProblem,
+) -> AuthProblem {
+    let Ok(suggestion) = suggest_username(tx, Some(raw), name).await else {
+        return problem;
+    };
+    let mut inner = problem.into_problem();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the suggestion is a name, not a sentence"
+    )]
+    let value = Message::verbatim(suggestion.as_str().to_owned());
+    inner.suggestion = Some(value);
+    inner.into()
+}
+
+pub(crate) async fn with_username_suggestion(
+    state: &AuthState,
+    raw: &str,
+    name: Option<&str>,
+    problem: AuthProblem,
+) -> AuthProblem {
+    let Ok(read) = begin_read(state.database.connection()).await else {
+        return problem;
+    };
+    let enriched = attach_username_suggestion(&read, raw, name, problem).await;
+    let _ = read.commit().await;
+    enriched
 }
 
 pub(crate) fn profile_problem(
