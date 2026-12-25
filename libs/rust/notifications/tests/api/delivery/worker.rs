@@ -13,10 +13,11 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
-    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EmailsConfig,
-    EventPolicy, Fields, Link, NotificationClass, NotificationConsumer, NotificationFacts,
-    NotificationType, Notifier, NotifierCapabilities, RenderContext, RenderedEmail, RenderedText,
-    TypeHandler, TypeRegistry, UpdateKind, core_types, list_deliveries,
+    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EmailSettings,
+    EmailsConfig, EventPolicy, Fields, Link, NotificationClass, NotificationConsumer,
+    NotificationFacts, NotificationType, Notifier, NotifierCapabilities, RenderContext,
+    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
+    list_deliveries, retry_at,
 };
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -163,6 +164,42 @@ async fn put_off_five_times(
     Ok(())
 }
 
+/// The settings of a server that sets `keep_trying_for` to an hour and nothing else.
+fn hour_of_trying() -> Result<EmailSettings> {
+    let mut checks = Checks::new(Vec::new());
+    let config = EmailsConfig::builder().keep_trying_for(Some("1h".into()));
+    let emails = config.build().check(&mut checks.root().group("emails"));
+    checks.finish()?;
+    Ok(emails)
+}
+
+#[test]
+fn retry_wait_varies_at_longest_without_passing_it() -> Result<()> {
+    let now = AT.parse::<DateTime<Utc>>()?;
+    let emails = hour_of_trying()?;
+    let longest = TimeDelta::seconds(150);
+    // The fourth wait doubles past the longest; the fortieth overflows the doubling.
+    for attempts in [4, 40] {
+        let waits: Vec<_> = (0..32)
+            .map(|_| retry_at(now, now + TimeDelta::hours(1), attempts, None, &emails) - now)
+            .collect();
+        assert!(waits.iter().all(|wait| *wait <= longest));
+        assert!(waits.iter().any(|wait| *wait < longest));
+    }
+    Ok(())
+}
+
+#[test]
+fn retry_at_takes_jitter_over_100_percent_as_100() -> Result<()> {
+    let now = AT.parse::<DateTime<Utc>>()?;
+    let emails = EmailSettings::builder().retry_jitter(250_u32).build();
+    for _ in 0..32 {
+        let next = retry_at(now, now + TimeDelta::hours(24), 1, None, &emails);
+        assert!((now..=now + TimeDelta::seconds(60)).contains(&next));
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn retry_waits_and_gives_up_by_keep_trying_for() -> Result<()> {
     with_database(async |db| {
@@ -170,10 +207,7 @@ async fn retry_waits_and_gives_up_by_keep_trying_for() -> Result<()> {
         let clock = Arc::new(TestClock::new(start));
         let (event, directory) = account_mail(1, start)?;
         let account = event.account_id.context("missing account")?;
-        let mut checks = Checks::new(Vec::new());
-        let config = EmailsConfig::builder().keep_trying_for(Some("1h".into()));
-        let emails = config.build().check(&mut checks.root().group("emails"));
-        checks.finish()?;
+        let emails = hour_of_trying()?;
         let mut pipeline = email_pipeline(
             directory.clone(),
             Arc::new(InProcessLiveBus::default()),

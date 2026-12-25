@@ -13,10 +13,10 @@ use crate::{Delivery, DeliveryState, EmailSettings};
 
 /// Returns the next attempt time for a delivery retry, clamped to `expires`.
 ///
-/// Doubles `emails.retry_first` by `2^(attempts.saturating_sub(1))`, caps the backoff after
-/// [`retry_jitter`] at `emails.retry_longest`, and uses the maximum of that delay and `after`.
-/// Returns `expires` if `expires` is not after `now` or if the computed delay reaches or passes
-/// `expires`.
+/// Doubles `emails.retry_first` by `2^(attempts.saturating_sub(1))` up to `emails.retry_longest`,
+/// varies it by `emails.retry_jitter` percent (100 at most) without passing `retry_longest`, and uses
+/// the maximum of that delay and `after`. Returns `expires` if `expires` is not after `now` or if the
+/// computed delay reaches or passes `expires`.
 pub fn retry_at(
     now: DateTime<Utc>,
     expires: DateTime<Utc>,
@@ -262,18 +262,19 @@ fn row_scopes(row: &Model) -> RowScopes {
 const CLAIM_MARGIN: Duration = Duration::from_secs(110);
 const EXPIRE_LIMIT: u64 = 100;
 
-/// The wait doubles from `retry.first`; the cap follows the jitter, so no wait passes `retry.longest`.
+/// Capped before the jitter, so waits at the cap still vary, and after it, so none passes the cap.
 fn backoff(attempts: i32, emails: &EmailSettings) -> Duration {
     let exponent = u32::try_from(attempts.saturating_sub(1)).unwrap_or_default();
-    2_u32
+    let wait = 2_u32
         .checked_pow(exponent)
         .and_then(|factor| emails.retry_first.checked_mul(factor))
-        .map_or(emails.retry_longest, |wait| {
-            let jitter = f64::from(emails.retry_jitter) / 100.0;
-            wait.mul_f64(1.0 + retry_jitter(jitter))
-                .min(emails.retry_longest)
-        })
+        .map_or(emails.retry_longest, |wait| wait.min(emails.retry_longest));
+    // A Host builds `EmailSettings` unchecked, and a negative factor would panic.
+    let jitter = f64::from(emails.retry_jitter.min(100)) / 100.0;
+    wait.mul_f64(1.0 + retry_jitter(jitter))
+        .min(emails.retry_longest)
 }
+
 fn storable(message: &str) -> bool {
     !message.contains('\0') && message.chars().take(257).count() <= 256
 }
