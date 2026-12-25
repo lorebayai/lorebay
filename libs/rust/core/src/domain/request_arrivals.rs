@@ -584,7 +584,8 @@ async fn read_session_arrivals(
         })
         .await?;
     let news = match moment {
-        Some(moment) => answer_space_news(state, caller, &ack, (moment, began)).await,
+        // Boxed, or callers' futures grow past the default test stack.
+        Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
     Ok(ArrivalsList { items, news })

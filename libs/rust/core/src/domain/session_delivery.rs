@@ -337,7 +337,8 @@ pub async fn deliver_session(
     if request.news
         && let Some(SessionDelivery::Start(start)) = &mut delivery
     {
-        add_space_news(state, &selected_caller, start).await;
+        // Boxed, or callers' futures grow past the default test stack.
+        Box::pin(add_space_news(state, &selected_caller, start)).await;
     }
     Ok(delivery)
 }

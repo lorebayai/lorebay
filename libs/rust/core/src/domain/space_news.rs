@@ -274,7 +274,7 @@ async fn settle_news(
     };
     let called = called.then_some(began);
     if (mark.is_some() || called.is_some())
-        && let Err(error) = bounded(save_news_mark(state, caller, (mark, called))).await
+        && let Err(error) = bounded(Box::pin(save_news_mark(state, caller, (mark, called)))).await
     {
         tracing::warn!(%error, "Could not save what was heard of others' work");
     }
