@@ -104,7 +104,6 @@ pub(super) fn confirm_goal() -> (ToolName, Tool) {
             "goal_id":{"type":"string"},
             "request":{"type":"string","description":"The Achievement request ID or key."},
             "revision":{"type":"integer","minimum":1,"maximum":i64::MAX,"description":"The revision returned by the preview."},
-            "passes":{"type":"array","items":{"type":"string"}},
             "confirm":{"type":"boolean","default":false,"description":"True confirms; omit or false returns the preview without changing the goal."},
             "quote":{"type":"string"}
         }),
