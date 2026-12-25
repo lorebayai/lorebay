@@ -452,18 +452,12 @@ impl From<SpaceMemberError> for ToolError {
             SpaceMemberError::Access(error) => Self::from_space_access(&error),
             SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
             SpaceMemberError::InvalidPageSize(_) => Self::invalid_limit(),
-            SpaceMemberError::NotFound => Self::from_operation("space.not_found", &error),
-            SpaceMemberError::LastOwner => Self::from_operation("space.last_owner", &error),
-            SpaceMemberError::UserNotFound => Self::from_operation("member.not_in_tenant", &error),
-            SpaceMemberError::RemovedByLead { .. } => {
-                Self::from_operation("access.role_not_allowed", &error)
-            }
             SpaceMemberError::InvalidInput {
                 field,
                 code,
                 detail,
             } => Self::validation_field(field, code, detail),
-            error => Self::unexpected(&error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
