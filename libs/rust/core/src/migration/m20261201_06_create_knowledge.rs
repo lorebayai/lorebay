@@ -44,6 +44,8 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(big_integer(SpaceKnowledge::Number))
         .col(text(SpaceKnowledge::Path))
         .col(text_null(SpaceKnowledge::DisplayName))
+        .col(text(SpaceKnowledge::NameFolded).default(""))
+        .col(text_null(SpaceKnowledge::TextFolded))
         .col(path_key)
         .col(big_integer_null(SpaceKnowledge::LatestVersion))
         .col(boolean(SpaceKnowledge::Rule).default(false))

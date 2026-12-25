@@ -28,7 +28,7 @@ use super::space_access::{
     check_space, check_space_membership, roles_in_spaces, tenant_space,
 };
 use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_new_space_slug, rename_space_slug, slug_from_name,
+    SETTINGS_SLUG, checked_slug, claim_new_space_slug, free_space_slug, rename_space_slug,
 };
 use super::space_state::{SpaceEntry, open_space, open_space_for_visibility_change};
 use super::storage_totals::{live_scope, live_space};
@@ -47,8 +47,8 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_space_state, messages,
-    read_memberships, space_of_target,
+    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
+    lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
 };
 
 mod discovery;
@@ -149,7 +149,10 @@ pub enum SpaceInputError {
     NulByte(&'static str),
     PersonalAdders,
     PersonalVisibility,
-    SlugRequired,
+    SlugRequired {
+        /// A free slug the person can give.
+        suggestion: String,
+    },
     TooManyChars(&'static str, usize),
 }
 
@@ -157,7 +160,7 @@ impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::Empty(field) | Self::NulByte(field) | Self::TooManyChars(field, _) => field,
-            Self::InvalidSlug | Self::SlugRequired => "slug",
+            Self::InvalidSlug | Self::SlugRequired { .. } => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::InvalidHoldReason => "reason",
             Self::InvalidHoldSentence => "sentence",
@@ -171,7 +174,7 @@ impl SpaceInputError {
 
     pub const fn field_code(&self) -> &'static str {
         match self {
-            Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
+            Self::Empty(_) | Self::NoChanges | Self::SlugRequired { .. } => "required",
             Self::InvalidAdders
             | Self::InvalidAgentRole
             | Self::InvalidHoldReason
@@ -221,7 +224,9 @@ impl SpaceInputError {
             Self::PersonalVisibility => {
                 message!(messages, "core-validation-failed-space-personal-visibility")
             }
-            Self::SlugRequired => message!(messages, "core-validation-failed-space-slug-required"),
+            Self::SlugRequired { .. } => {
+                message!(messages, "core-validation-failed-space-slug-required")
+            }
             Self::TooManyChars(_, max) => message!(
                 messages,
                 "core-validation-failed-too-many-chars",
@@ -353,11 +358,20 @@ pub(crate) async fn live_archived_space(
     Ok(connection.query_one(&query).await?.is_some())
 }
 
+/// The address a new space asks for.
+#[derive(Clone, Debug)]
+enum NewSlug {
+    /// The name makes none, so a person's create is refused until one is given.
+    Ask,
+    Given(String),
+    /// `space` or the next free one, for an agent's create whose name makes none.
+    Pick,
+}
+
 #[derive(Clone, Debug)]
 pub struct NewSpace {
     name: String,
-    // None only for an agent's create whose name sets no slug.
-    slug: Option<String>,
+    slug: NewSlug,
     agent_ok: bool,
     agent_role: SpaceRole,
     visibility: Option<SpaceVisibility>,
@@ -367,21 +381,26 @@ impl NewSpace {
     /// A new space has no About line; `change_space` sets one.
     pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
-        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
-        Ok(Self::with_slug(name, Some(slug)))
+        let slug = match slug.or_else(|| slug_from_name(&name)) {
+            Some(slug) => NewSlug::Given(checked_slug(slug)?),
+            None => NewSlug::Ask,
+        };
+        Ok(Self::with_slug(name, slug))
     }
 
     /// As `new`, but never refuses a name that sets no slug: the space takes `space` or the next free one.
     pub fn for_agent(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = match slug {
-            Some(slug) => Some(checked_slug(slug)?),
-            None => slug_from_name(&name).ok(),
+            Some(slug) => NewSlug::Given(checked_slug(slug)?),
+            None => slug_from_name(&name)
+                .and_then(|slug| checked_slug(slug).ok())
+                .map_or(NewSlug::Pick, NewSlug::Given),
         };
         Ok(Self::with_slug(name, slug))
     }
 
-    fn with_slug(name: String, slug: Option<String>) -> Self {
+    fn with_slug(name: String, slug: NewSlug) -> Self {
         Self {
             name,
             slug,
@@ -931,6 +950,14 @@ pub(crate) async fn create_begun_space(
         .lock_active_by_id(&caller.tenant_id, caller.person_id())
         .await?
         .ok_or(TenantError::NotFound)?;
+    let slug = match input.slug.clone() {
+        NewSlug::Given(slug) => Some(slug),
+        NewSlug::Pick => None,
+        NewSlug::Ask => {
+            let suggestion = free_space_slug(write.transaction(), &caller.tenant_id).await?;
+            return Err(SpaceInputError::SlugRequired { suggestion }.into());
+        }
+    };
     let now = write.now_millis()?;
     let space = insert_space(write, caller, &input, space_id, now).await?;
     let reference = SpaceReference {
@@ -940,7 +967,7 @@ pub(crate) async fn create_begun_space(
         write.transaction(),
         &caller.tenant_id,
         &reference.id,
-        input.slug,
+        slug,
         now,
     )
     .await?;
@@ -1079,6 +1106,10 @@ async fn space_page_in(
             has_more,
         )
     };
+    let next_cursor = spaces.last().filter(|_| has_more).map(|row| {
+        let name = SortKey::Text(row.space.name_folded.clone());
+        encode_keyset(binding, name, row.space.id)
+    });
     let items = build_spaces(
         handle.transaction(),
         state.settings(),
@@ -1087,17 +1118,6 @@ async fn space_page_in(
         &caller_person,
     )
     .await?;
-    let next_cursor = items
-        .last()
-        .filter(|_| has_more)
-        .map(|space| {
-            Ok::<_, SpaceError>(encode_keyset(
-                binding,
-                SortKey::Text(space.name.clone()),
-                require_stored_id(&space.id)?,
-            ))
-        })
-        .transpose()?;
     Ok(Page { items, next_cursor })
 }
 
@@ -1126,7 +1146,7 @@ async fn session_space_page(
         let spaces = membership_spaces(handle, caller, memberships).await?;
         position = spaces
             .last()
-            .map(|row| (row.space.name.clone(), row.space.id.to_string()));
+            .map(|row| (row.space.name_folded.clone(), row.space.id.to_string()));
         for space in spaces {
             if !session_start_space_allowed(
                 state,
@@ -1348,6 +1368,7 @@ async fn lock_space_for_change(
 fn space_change_model(space: &space::Model, changes: SpaceChanges) -> space::ActiveModel {
     let mut model = space.clone().into_active_model();
     if let Some(name) = changes.name {
+        model.name_folded = Set(fold_letters(&name));
         model.name = Set(name);
     }
     if let Some(about) = changes.about {
@@ -1646,7 +1667,7 @@ pub(super) async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: u16 = 4;
+const CURSOR_VERSION: u16 = 5;
 pub(super) const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 pub(super) async fn person_for(
@@ -1683,6 +1704,7 @@ async fn insert_space(
             id: Set(space_id),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
+            name_folded: Set(fold_letters(&input.name)),
             about: Set(None),
             visibility: Set(input
                 .visibility
@@ -1717,6 +1739,7 @@ async fn insert_owner(
     let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
+        agent_name_folded: Set(None),
         state: Set("active".to_owned()),
         id: Set(primary_key()),
         tenant_id: Set(person.tenant_id),
@@ -1787,13 +1810,7 @@ fn space_cursor_scope(
     view: SpaceView,
     visibility: Option<SpaceVisibility>,
 ) -> Result<String, SpaceError> {
-    let words = q.map(|value| {
-        value
-            .as_str()
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect::<Vec<_>>()
-    });
+    let words = q.map(|value| folded_words(value.as_str()));
     let scope = serde_json::to_string(&(&caller.tenant_id, words, view, visibility))
         .map_err(anyhow::Error::from)?;
     Ok(sha256_hex(&scope))
@@ -1820,7 +1837,7 @@ fn space_position(
 }
 
 fn valid_space_position(name: &str, id: Uuid) -> bool {
-    !id.is_nil() && validate_chars("name", name, SPACE_NAME_MAX_CHARS).is_ok()
+    !id.is_nil() && !name.contains('\0')
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {

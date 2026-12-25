@@ -571,6 +571,32 @@ async fn add_person_lists_choices_when_name_is_shared() -> Result<()> {
 }
 
 #[tokio::test]
+async fn add_person_keeps_accounts_apart_when_names_differ_in_accent() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        create_account(&orgs, "jose", "José García").await?;
+        let session = create_browser_session(orgs.state(), "alice").await?;
+        for (body, status, code) in [
+            (
+                json!({"name": "Jose García"}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "person.username_required",
+            ),
+            (
+                json!({"name": "Jose García", "id": "jose"}),
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            ),
+        ] {
+            let request = ("/namespaces/acme/people", body, token(&session)?);
+            assert_add_refusal(orgs.state(), request, (status, code)).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn add_person_changes_nothing_when_person_is_in() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;

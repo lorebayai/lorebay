@@ -386,7 +386,21 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
 
 impl From<SpaceInputError> for ApiProblem {
     fn from(error: SpaceInputError) -> Self {
-        Self::invalid(error.field(), error.field_code(), error.message())
+        let field = InvalidField::builder()
+            .field(error.field())
+            .code(error.field_code())
+            .detail(error.message())
+            .build();
+        let mut problem = validation_failed(vec![field]);
+        if let SpaceInputError::SlugRequired { suggestion } = error {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the suggestion is a space slug, not a sentence"
+            )]
+            let suggestion = Message::verbatim(suggestion);
+            problem.suggestion = Some(suggestion);
+        }
+        problem.into()
     }
 }
 
