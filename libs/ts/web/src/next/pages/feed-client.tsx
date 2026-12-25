@@ -336,12 +336,6 @@ function project(
   }
 
   const task = card.record.kind === "task";
-  const requestKinds = {
-    question: "Question",
-    proposal: "Review",
-    result: "Review",
-    approval: "Approval",
-  } as const;
 
   function lineWords(line: FeedCard["lines"][number]) {
     const href = line.folded.length
@@ -352,41 +346,36 @@ function project(
       line.kind,
     );
     // TODO(#1424): feed line schema has no request kind or blocking field yet.
-    const request =
-      line.kind === "request_opened"
-        ? /^request opened: (question|approval|proposal|result)( · Blocking)?\b/u.exec(
-            line.text,
-          )
-        : null;
     const requestKind =
-      request && requestKinds[request[1] as keyof typeof requestKinds];
+      line.kind === "request_opened"
+        ? /^Asked for review of\b/u.test(line.text)
+          ? "Review"
+          : /^Asked to approve\b|^Asked for approval\b/u.test(line.text)
+            ? "Approval"
+            : /^Asked to confirm\b/u.test(line.text)
+              ? "Goal decision"
+              : /^Proposed\b/u.test(line.text)
+                ? "Review"
+                : /^Asked\b/u.test(line.text)
+                  ? "Question"
+                  : undefined
+        : undefined;
+    const requestBlocking =
+      Boolean(requestKind) && / · Blocking$/u.test(line.text);
     return {
       id: line.changes.join(","),
       byline:
         actor &&
-        (provenance || actor.sponsor ? (
+        (actor.kind === "agent" && (provenance || actor.sponsor) ? (
           <ProvenanceLine
-            segments={
-              actor.kind === "agent"
-                ? [
-                    {
-                      kind: "agent",
-                      name: actor.name,
-                      harness: actor.vendor && { harness: actor.vendor.name },
-                      forName: actor.sponsor?.name,
-                    },
-                  ]
-                : [
-                    {
-                      kind: "action",
-                      action:
-                        line.kind === "answer"
-                          ? t("web.catchUp.feed.answered")
-                          : t("web.catchUp.feed.recorded"),
-                      actor: actor.name,
-                    },
-                  ]
-            }
+            segments={[
+              {
+                kind: "agent",
+                name: actor.name,
+                harness: actor.vendor && { harness: actor.vendor.name },
+                forName: actor.sponsor?.name,
+              },
+            ]}
           />
         ) : actor.kind === "agent" ? (
           <AgentMark name={actor.name} harness={actor.vendor?.name} nested />
@@ -406,7 +395,7 @@ function project(
         line.text
       ),
       figure: requestKind ? (
-        <RequestChip kind={requestKind} blocking={Boolean(request[2])} />
+        <RequestChip kind={requestKind} blocking={requestBlocking} />
       ) : undefined,
     };
   }
@@ -430,8 +419,16 @@ function project(
     if (!record) continue;
     if (counts.result_delivered) {
       // TODO(#1424): feed line schema has no structured delivered result title yet.
-      const title = text.replace(/^result delivered: /u, "");
-      keepNewest(deliveries, { record, at, title });
+      const raw = text.replace(/^Delivered /u, "");
+      if (raw !== "a removed result") {
+        const title =
+          raw === "a result"
+            ? card.record.kind === "task" && card.record.id === record.id
+              ? card.record.title
+              : (record.key ?? card.record.title)
+            : raw;
+        keepNewest(deliveries, { record, at, title });
+      }
     }
     const review = counts.verdict_accepted
       ? {
@@ -457,7 +454,6 @@ function project(
   ) => ({
     id: record.id,
     title: heading,
-    preview: { kind: "md" as const, head: heading, lines: [] },
     state,
     stateTone,
     href: link(record),
@@ -505,8 +501,13 @@ function project(
           {Object.hasOwn(feedStateKeys, card.record.state)
             ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
             : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
-        </StateChip>{" "}
-        · {t("web.catchUp.feed.changeCount", { count: card.count })}
+        </StateChip>
+        {!(
+          card.lines.length === 1 &&
+          card.lines[0]?.folded.length &&
+          card.lines[0].changes.length === card.count &&
+          /\b\d+ (?:changes?|identical questions)\b/u.test(card.lines[0].text)
+        ) && <> · {t("web.catchUp.feed.changeCount", { count: card.count })}</>}
       </>
     ),
     changes: card.lines.filter((line) => !line.folded.length).map(lineWords),

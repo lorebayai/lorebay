@@ -563,10 +563,12 @@ function InboxContent(projection: InboxViewProps) {
           state:
             outcome.rich ??
             outcome.message ??
-            t("web.catchUp.inbox.outcomePair", {
-              verb: verbLabel(t, outcome.verb),
-              answer: outcome.answer,
-            }),
+            (outcome.answer
+              ? t("web.catchUp.inbox.outcomePair", {
+                  verb: verbLabel(t, outcome.verb),
+                  answer: outcome.answer,
+                })
+              : verbLabel(t, outcome.verb)),
         }
       : item;
   });
