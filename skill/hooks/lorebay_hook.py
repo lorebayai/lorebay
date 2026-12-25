@@ -1694,11 +1694,15 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
     token = read_access_token(harness, mcp_url)
     if not token:
+        uses_codex_file = (
+            harness == "codex"
+            and _read_codex_config().get("mcp_oauth_credentials_store") == "file"
+        )
         note = (
-            "Lorebay's hooks are on, but they can't read Codex's Lorebay sign-in here, so "
-            "briefings, arrivals and claim renewals don't run automatically; MCP still works. "
-            "Call get_session_start over MCP to sign in or start your Lorebay session."
-            if harness == "codex"
+            "Lorebay's hooks are on, but they couldn't find or read Codex's Lorebay sign-in here, so "
+            "briefings, arrivals and claim renewals don't run automatically. Tell your person once if "
+            "they haven't heard this, and call get_session_start over MCP to sign in or start your Lorebay session."
+            if harness == "codex" and not uses_codex_file
             else "Call get_session_start over MCP to sign in or start your Lorebay session."
         )
         return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{note}")

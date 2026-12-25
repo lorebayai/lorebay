@@ -17,16 +17,27 @@ Without a connected tool it opens as [Connect a tool](#connect-a-tool) does.
 The Space field starts on the space the person joined last and shows plain
 text for a person in one space.
 
-While Claude Code is connected and Lorebay hasn't heard from its plugin, a
-block under the prompt reads "Suggested: add the plugin. Claude Code hears
-what's new with every message and is reminded to keep your tasks up to
-date.", with Copy the request and Not now. Under them, always shown: "It's a
-small program on your computer that runs during your chats, with each message
-and each tool Claude Code uses. It uses Lorebay's sign-in. Your chat isn't
-sent to Lorebay. Your agent saves only what belongs to your work, such as
-tasks, results and your own words for a decision. Turn it off under /plugin,
-Installed." Not now closes the block until the page loads again. The block also follows "Claude
-Code is connected" when a wait ends. No other tool gets it.
+While Claude Code or Codex is connected and Lorebay hasn't heard from its
+plugin, a block under the prompt reads "Suggested: add the plugin." followed
+for Claude Code by "Claude Code hears what's new with every message and is
+reminded to keep your tasks up to date." and for Codex by "Codex can hear
+what's new with every message and be reminded to keep your tasks up to
+date.", with Copy the request and Not now. Under them, always shown for
+Claude Code: "It's a small program on your computer that runs during your
+chats, with each message and each tool Claude Code uses. It uses Lorebay's
+sign-in. Your chat isn't sent to Lorebay. Your agent saves only what belongs
+to your work, such as tasks, results and your own words for a decision. Turn
+it off under /plugin, Installed." For Codex: "It's a small program on your
+computer that runs during your chats, with each message and each tool Codex
+uses. It reads Codex's sign-in from a file or the macOS Keychain; elsewhere
+(such as a Linux keyring) news, arrivals and claim renewals don't run
+automatically. Your chat isn't sent to Lorebay. Your agent saves only what
+belongs to your work, such as tasks, results and your own words for a
+decision. In your next chat Codex shows the plugin's hooks for you to
+review; they run only if you trust them. Ask Codex to remove it to turn it
+off." Not now closes the block until the page loads again (tracked per tool).
+The block also follows "Claude Code is connected" or "Codex is connected"
+when a wait ends. Only Claude Code and Codex get it.
 
 Stories in Storybook
 
@@ -39,6 +50,8 @@ Stories in Storybook
 - Plugin suggested
 - Plugin suggested on a phone
 - Plugin suggested after connecting
+- Codex plugin suggested
+- Codex plugin suggested on a phone
 - Plugin request copy refused
 - Join prompt copy refused
 

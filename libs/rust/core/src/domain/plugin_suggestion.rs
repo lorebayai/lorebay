@@ -40,21 +40,31 @@ pub fn plugin_suggestion(tool: &str, source_ref: &str, space: &str) -> PluginSug
     } else {
         "your space"
     };
-    let tail = if tool == "codex" {
-        format!(
-            r#"Install only after a clear yes. Run `{command}`, then say: "Added. In your next chat Codex shows the plugin's hooks for you to review. They run only if you trust them. To turn it off, just ask me."
+    let (offer, tail) = if tool == "codex" {
+        (
+            format!(
+                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use. Where it can read Codex's sign-in (a file or the macOS Keychain), I hear what's new and remember to update your tasks; elsewhere, those don't run automatically. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
+            ),
+            format!(
+                r#"Install only after a clear yes. Run `{command}`, then say: "Added. In your next chat Codex shows the plugin's hooks for you to review. They run only if you trust them. To turn it off, just ask me."
 If they ask to turn it off, run `codex plugin remove lorebay@lorebay`; if that is refused, tell them to remove it in Codex's /plugins.
-If Codex refuses the command, don't try again or another way, and say: "Codex refused to add the plugin, so nothing was added. Everything else works.""#
+If Codex refuses the command, don't try again or another way, and say: "Codex refused to add the plugin, so the plugin wasn't added. Everything else works.""#
+            ),
         )
     } else {
-        format!(
-            r#"Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, just ask me."
+        (
+            format!(
+                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use, so I hear what's new and remember to update your tasks. It uses Lorebay's sign-in. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
+            ),
+            format!(
+                r#"Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, just ask me."
 If they ask to turn it off, run `claude plugin disable lorebay`; if that is refused, tell them to type /plugin and open Installed.
 If Claude Code's safety check refuses the command, don't try again or another way, and say: "Claude Code's safety check refused to add the plugin, so nothing was added. Everything else works. To add it yourself, type /plugin marketplace add lorebayai/lorebay#{source_ref}, then /plugin, and choose lorebay under Discover.""#
+            ),
         )
     };
     let message = format!(
-        r#"Say this whole offer once, without shortening it, in your person's language, after any job they gave you and never in the middle of one: "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use, so I hear what's new and remember to update your tasks. It uses Lorebay's sign-in. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
+        r#"Say this whole offer once, without shortening it, in your person's language, after any job they gave you and never in the middle of one: "{offer}"
 {tail}
 If they say no, or give you work without answering, go on with the work and don't ask again."#
     );

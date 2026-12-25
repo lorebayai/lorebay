@@ -482,4 +482,6 @@ server's discovery answer gives, then the org's slug. Name it `lorebay-` and
 the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
 address from the server's own. When the person asks to turn off Lorebay's
 plugin in Claude Code, run `claude plugin disable lorebay`; if that is
-refused, tell them to type `/plugin` and open Installed.
+refused, tell them to type `/plugin` and open Installed. When the person asks
+to turn off Lorebay's plugin in Codex, run `codex plugin remove lorebay@lorebay`;
+if that is refused, tell them to remove it in Codex's `/plugins`.

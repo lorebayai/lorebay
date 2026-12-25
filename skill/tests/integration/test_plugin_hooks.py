@@ -1905,8 +1905,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 context = json.loads(without.stdout)["hookSpecificOutput"]["additionalContext"]
                 self.assertIn("Call get_session_start over MCP to sign in", context)
                 if harness == "codex":
-                    self.assertIn("Lorebay's hooks are on", context)
-                    self.assertIn("can't read Codex's Lorebay sign-in", context)
+                    # _setup_codex_env sets mcp_oauth_credentials_store = "file", so a missing entry means signed out.
+                    self.assertNotIn("Lorebay's hooks are on", context)
+                    cfg = Path(env["CODEX_HOME"]) / "config.toml"
+                    cfg.write_text(f'[mcp_servers.lorebay]\nurl = "{mcp_url}"\n', encoding="utf-8")
+                    unreadable = _run_hook("session-start", {"session_id": "s1b", "cwd": tmp, "source": "startup"}, env)
+                    unreadable_context = json.loads(unreadable.stdout)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("Lorebay's hooks are on", unreadable_context)
+                    self.assertIn("couldn't find or read Codex's Lorebay sign-in", unreadable_context)
+                    self.assertNotIn("MCP still works", unreadable_context)
                 self.assertEqual(server.state["requests"], [])
 
                 cred.write_text(with_address, encoding="utf-8")

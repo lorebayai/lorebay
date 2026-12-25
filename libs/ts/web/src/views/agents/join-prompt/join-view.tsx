@@ -230,8 +230,10 @@ function PluginSuggestion({
   return (
     <div className={styles.plugin}>
       <p>
-        <strong>Suggested: add the plugin.</strong> {name} hears what’s new with
-        every message and is reminded to keep your tasks up to date.
+        <strong>Suggested: add the plugin.</strong>{" "}
+        {codex
+          ? "Codex can hear what’s new with every message and be reminded to keep your tasks up to date."
+          : "Claude Code hears what’s new with every message and is reminded to keep your tasks up to date."}
       </p>
       <div className={styles.pluginActions} data-phone={phone || undefined}>
         <div className={styles.pluginCopy}>
@@ -246,13 +248,9 @@ function PluginSuggestion({
         {notNow}
       </div>
       <p className={styles.hint}>
-        It’s a small program on your computer that runs during your chats, with
-        each message and each tool {name} uses. It uses Lorebay’s sign-in. Your
-        chat isn’t sent to Lorebay. Your agent saves only what belongs to your
-        work, such as tasks, results and your own words for a decision.{" "}
         {codex
-          ? "In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
-          : "Turn it off under /plugin, Installed."}
+          ? "It’s a small program on your computer that runs during your chats, with each message and each tool Codex uses. It reads Codex’s sign-in from a file or the macOS Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim renewals don’t run automatically. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
+          : `It’s a small program on your computer that runs during your chats, with each message and each tool ${name} uses. It uses Lorebay’s sign-in. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. Turn it off under /plugin, Installed.`}
       </p>
       {children}
     </div>
@@ -328,7 +326,11 @@ export function PluginHint({
             </PopoverClose>
           }
         >
-          <p className={styles.hint}>Added it already? Start a new chat.</p>
+          <p className={styles.hint}>
+            {tool === "codex"
+              ? "Added it already? Start a new chat. If Codex keeps its sign-in outside a file or the macOS Keychain, this suggestion stays because Lorebay hasn’t heard from the plugin."
+              : "Added it already? Start a new chat."}
+          </p>
         </PluginSuggestion>
       </PopoverContent>
     </Popover>

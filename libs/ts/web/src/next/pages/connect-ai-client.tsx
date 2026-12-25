@@ -24,6 +24,7 @@ import { ConnectMessage } from "../../views/agents/join-prompt/connect-message";
 import {
   AddressStep,
   ClaudeConnect,
+  type PluginTool,
 } from "../../views/agents/join-prompt/join-view";
 import type { Connect } from "./connect-ai-data";
 import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
@@ -68,7 +69,9 @@ export function ConnectAi({
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
   const [admin, setAdmin] = useState(false);
-  const [pluginDismissed, setPluginDismissed] = useState(false);
+  const [pluginDismissed, setPluginDismissed] = useState<
+    Partial<Record<PluginTool, boolean>>
+  >({});
   const connecting = state.kind === "card" || state.kind === "next";
   useReadOnReturn(connecting, refresh);
   const open = chosen !== undefined;
@@ -94,13 +97,22 @@ export function ConnectAi({
           onChoose: choose,
           plugin:
             state.pluginRequest &&
-            !pluginDismissed &&
-            (state.tool === "claude-code" || state.tool === "codex")
+            (state.tool === "claude-code" || state.tool === "codex") &&
+            !pluginDismissed[state.tool]
               ? {
                   request: state.pluginRequest,
                   tool: state.tool,
                   onDismiss: () => {
-                    setPluginDismissed(true);
+                    const dismissedTool = state.tool;
+                    if (
+                      dismissedTool === "claude-code" ||
+                      dismissedTool === "codex"
+                    ) {
+                      setPluginDismissed((current) => ({
+                        ...current,
+                        [dismissedTool]: true,
+                      }));
+                    }
                   },
                 }
               : undefined,

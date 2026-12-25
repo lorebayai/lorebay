@@ -142,7 +142,6 @@ const pluginStates: Readonly<Record<string, string>> = {
   "plugin-join": "join-prompt",
   "plugin-connected": "connected",
   "plugin-codex-join": "join-prompt",
-  "plugin-codex-connected": "connected",
   "plugin-row": "list",
 };
 
@@ -458,7 +457,7 @@ export function PeopleAgentsStory({
   const phone = useStoryPhone(forcePhone);
   const initial = rosterSample(mode).map((sample) => {
     const record =
-      suggestsPlugin && sample.id === moss.id
+      suggestsPlugin && sample.id === (codexPlugin ? cedar.id : moss.id)
         ? {
             ...sample,
             pluginRequest: codexPlugin ? codexPluginRequest : pluginRequest,
