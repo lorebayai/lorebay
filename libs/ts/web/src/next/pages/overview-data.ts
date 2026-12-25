@@ -360,13 +360,18 @@ async function readPins(context: OverviewContext) {
       if (entry) liveViews.set(entry[0], entry[1]);
     }
   }
-  type Pin = PinnedRecord & { pinnedBy: string; pinnedVersion?: number };
+  type Pin = PinnedRecord & {
+    place: number;
+    pinnedBy: string;
+    pinnedVersion?: number;
+  };
   return items.flatMap((item): Pin | never[] => {
     const { target, version, newer } = item;
     const record = {
       id: target.id,
       title: target.name,
       access: "open" as const,
+      place: item.place,
       pinnedBy: item.pinned_by.name,
     };
     if (target.kind === "entry")

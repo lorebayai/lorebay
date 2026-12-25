@@ -11,6 +11,7 @@ import {
   useLayoutEffect,
   useMemo,
   useOptimistic,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -239,28 +240,67 @@ export function TaskLiveClient({
   }, [canvas, more, status, session, index?.next_cursor]);
 
   const [order, setOrder] = useState<"newest" | "oldest">(choice.twin_order);
-  const [lastChoice, setLastChoice] = useState(choice);
-  if (
-    choice.view !== lastChoice.view ||
-    choice.twin_order !== lastChoice.twin_order ||
-    choice.zoom !== lastChoice.zoom
-  ) {
-    setLastChoice(choice);
-    setView((current) => ({
-      ...current,
-      mode: choice.view,
-      zoom: at === undefined ? zoomLevel(choice.zoom) : 2,
-    }));
-    setOrder(choice.twin_order);
-  }
+  const lastChoice = useRef(choice);
+  const pendingChoice = useRef<Partial<LiveViewChoice>>({});
+  const saveSeq = useRef<Partial<Record<keyof LiveViewChoice, number>>>({});
   useEffect(() => {
-    session?.setOrder(order);
-  }, [session, order]);
+    const previous = lastChoice.current;
+    lastChoice.current = choice;
+    const pending = pendingChoice.current;
+    const take = <K extends keyof LiveViewChoice>(key: K) => {
+      const incoming = choice[key];
+      if (pending[key] !== undefined) {
+        if (incoming === pending[key]) pending[key] = undefined;
+        return undefined;
+      }
+      return incoming === previous[key] ? undefined : incoming;
+    };
+    const nextMode = take("view");
+    const nextZoom = take("zoom");
+    const nextOrder = take("twin_order");
+    if (nextMode !== undefined || nextZoom !== undefined) {
+      setView((current) => ({
+        ...current,
+        ...(nextMode !== undefined && { mode: nextMode }),
+        ...(nextZoom !== undefined && {
+          zoom: at === undefined ? zoomLevel(nextZoom) : 2,
+        }),
+      }));
+    }
+    if (nextOrder !== undefined) {
+      setOrder(nextOrder);
+      session?.setOrder(nextOrder);
+    }
+  }, [choice, at, session]);
   const saveChoice = (patch: Partial<LiveViewChoice>) => {
+    const keys = Object.keys(patch) as (keyof LiveViewChoice)[];
+    const seqs: Partial<Record<keyof LiveViewChoice, number>> = {};
+    for (const key of keys) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      const next = (saveSeq.current[key] ?? 0) + 1;
+      saveSeq.current[key] = next;
+      seqs[key] = next;
+      Object.assign(pendingChoice.current, { [key]: value });
+    }
+    const clearFailed = () => {
+      for (const key of keys) {
+        if (seqs[key] !== undefined && saveSeq.current[key] === seqs[key]) {
+          pendingChoice.current = {
+            ...pendingChoice.current,
+            [key]: undefined,
+          };
+        }
+      }
+    };
     void saveLiveViewChoiceAction({
       namespace: scene.namespace,
       ...patch,
-    }).catch(() => undefined);
+    })
+      .then((result) => {
+        if (!result.ok) clearFailed();
+      })
+      .catch(clearFailed);
   };
   const [optimisticPin, setOptimisticPin] = useOptimistic(pin);
   const [, startPin] = useTransition();
