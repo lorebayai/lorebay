@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { trackClipboardRefusal } from "../../sample/story-clipboard";
 import { sampleBases, waysInAddresses } from "../../sample/ways-in";
+import { AddressStateView } from "./address-state-view";
 import {
   AddressStory,
   type AddressState,
@@ -99,6 +100,12 @@ export const Error: Story = { ...story("error"), name: "Server error" };
 export const ErrorPhone: Story = {
   ...story("error", true),
   name: "Server error on a phone",
+};
+
+export const PseudoLocale: Story = {
+  name: "Pseudo-locale",
+  globals: { locale: "en-XA" },
+  render: () => <AddressStateView state="error" onRetry={() => undefined} />,
 };
 
 export const Offline: Story = { ...story("offline"), name: "Offline" };

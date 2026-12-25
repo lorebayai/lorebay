@@ -1,6 +1,7 @@
 pub(crate) mod agent_files;
 mod agent_headers;
 mod mcp;
+mod unattended_runs;
 
 use crate::helpers as api_helpers;
 use crate::idempotency;

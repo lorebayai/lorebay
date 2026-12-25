@@ -1,7 +1,7 @@
 use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::mem::take;
+use std::mem::{replace, take};
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
@@ -68,6 +68,8 @@ pub enum RequestAudience {
 #[derive(Clone, Debug)]
 pub struct RelaySignIn {
     pub posts: bool,
+    /// An unattended run relays no decision, whatever its `posts`.
+    pub unattended: bool,
     pub tool_name: String,
     pub tool_version: Option<String>,
     pub vendor: RelayVendor,
@@ -553,13 +555,20 @@ enum ReadFailure<E> {
     Operation(E),
 }
 
-/// Owns an agent write debit until the transaction commits; dropping it releases the debit.
+/// Owns a rate-limit debit until `finish_write` commits it; dropping it releases the debit.
 pub struct AgentWriteReservation {
     store: Arc<dyn RateLimitStore>,
     reservation: Option<RateLimitReservation>,
 }
 
 impl AgentWriteReservation {
+    pub fn new(store: Arc<dyn RateLimitStore>, reservation: RateLimitReservation) -> Self {
+        Self {
+            store,
+            reservation: Some(reservation),
+        }
+    }
+
     fn commit(mut self) {
         self.reservation = None;
     }
@@ -1891,7 +1900,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = preapproved || defers_allowance(operation);
+        let defer_allowance = preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -2132,6 +2141,7 @@ impl<'a> Write<'a> {
             Some(
                 WriteSubject::Account(_)
                 | WriteSubject::AddPerson(_)
+                | WriteSubject::ControlOperation { .. }
                 | WriteSubject::PersonChange { .. }
                 | WriteSubject::SpaceRoleCap { .. }
                 | WriteSubject::SpaceVisibility(_)
@@ -2184,6 +2194,7 @@ impl<'a> Write<'a> {
             Some(
                 WriteSubject::Account(_)
                 | WriteSubject::AddPerson(_)
+                | WriteSubject::ControlOperation { .. }
                 | WriteSubject::Person(_)
                 | WriteSubject::PersonChange { .. }
                 | WriteSubject::SpaceRoleCap { .. }
@@ -3006,6 +3017,14 @@ impl<'a> Write<'a> {
         self.current_operation
     }
 
+    /// Lets an approval's change read the write as its own operation; returns what to put back.
+    pub(crate) fn set_current_operation(
+        &mut self,
+        operation: Option<WriteOperation>,
+    ) -> Option<WriteOperation> {
+        replace(&mut self.current_operation, operation)
+    }
+
     pub(crate) fn check_planned_space(&self, space: Uuid) -> Result<(), SpaceAccessError> {
         if self
             .planned_space
@@ -3093,6 +3112,7 @@ pub enum WriteOperation {
     AddRenditions,
     AddRequestReminders,
     AddRound,
+    AddRun,
     AnswerRequest,
     ApprovePersonRequest,
     ApprovePersonalContextProposal,
@@ -3332,15 +3352,20 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
     }
 }
 
-fn defers_allowance(operation: WriteOperation) -> bool {
-    matches!(
-        operation,
-        WriteOperation::AddMember
-            | WriteOperation::ChangeSpace
-            | WriteOperation::CreateSpace
-            | WriteOperation::DeleteSpace
-            | WriteOperation::RestoreSpace
-    )
+fn defers_allowance(operation: WriteOperation, subject: Option<WriteSubject<'_>>) -> bool {
+    let unresolved_ask = matches!(
+        subject,
+        Some(WriteSubject::ControlOperation { subject: None, .. })
+    );
+    unresolved_ask
+        || matches!(
+            operation,
+            WriteOperation::AddMember
+                | WriteOperation::ChangeSpace
+                | WriteOperation::CreateSpace
+                | WriteOperation::DeleteSpace
+                | WriteOperation::RestoreSpace
+        )
 }
 
 fn person_add_origin(
@@ -3351,6 +3376,7 @@ fn person_add_origin(
         Some(WriteSubject::AddPerson(offer)) => Some(offer.via),
         Some(
             WriteSubject::Account(_)
+            | WriteSubject::ControlOperation { .. }
             | WriteSubject::Person(_)
             | WriteSubject::PersonChange { .. }
             | WriteSubject::SpaceRoleCap { .. }

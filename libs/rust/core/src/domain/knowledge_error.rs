@@ -1,7 +1,9 @@
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use thiserror::Error;
 
 use super::{CallerError, KnowledgeInputError, PageSizeError, SpaceAccessError};
+use crate::messages;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -16,27 +18,56 @@ pub enum KnowledgeError {
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error(
-        "Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both."
-    )]
+    #[error("{}", self.message().english())]
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Knowledge name is already in use{}", if *.deleted { " by a deleted entry; roll it back instead" } else { "" })]
+    #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
-    #[error("Knowledge entry not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("This Rule needs {needed}% of the Rules limit; {left}% is left.")]
+    #[error("{}", self.message().english())]
     RulesLimitReached { needed: u64, left: u64 },
-    #[error("Knowledge entry changed since you opened it; version {current_version} is in force.")]
+    #[error("{}", self.message().english())]
     VersionChanged { current_version: i64 },
-    #[error("Knowledge version not found")]
+    #[error("{}", self.message().english())]
     VersionNotFound,
 }
 
 impl KnowledgeError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        let count = |value: u64| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Input(error) => error.message(),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidFilter => message!(messages, "request-invalid-query-knowledge-filter"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::NameTaken { deleted: true } => {
+                message!(messages, "knowledge-name-taken-deleted")
+            }
+            Self::NameTaken { deleted: false } => message!(messages, "knowledge-name-taken"),
+            Self::NotFound => message!(messages, "knowledge-not-found"),
+            Self::RulesLimitReached { needed, left } => message!(
+                messages,
+                "knowledge-rules-limit-reached",
+                needed = count(*needed),
+                left = count(*left),
+            ),
+            Self::VersionChanged { current_version } => message!(
+                messages,
+                "knowledge-version-changed",
+                current_version = Value::Count(*current_version),
+            ),
+            Self::VersionNotFound => message!(messages, "knowledge-version-not-found"),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),

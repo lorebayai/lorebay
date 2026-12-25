@@ -38,3 +38,13 @@ const catalogs: Record<string, typeof en> = { en, qaa: withEnglish(en, qaa) };
 /** The library's messages in `locale`, or English where it has no catalog. */
 export const uiMessages = (locale: string): typeof en =>
   (Object.hasOwn(catalogs, locale) ? catalogs[locale] : undefined) ?? en;
+
+/** Every leaf of a catalog as a dotted key, in one pass over that catalog. */
+export type LeafMessageKey<T, Prefix extends string> = {
+  [K in keyof T & string]: T[K] extends string
+    ? `${Prefix}.${K}`
+    : LeafMessageKey<T[K], `${Prefix}.${K}`>;
+}[keyof T & string];
+
+/** A key of the library's own catalog. */
+export type UiMessageKey = LeafMessageKey<typeof en, "ui">;

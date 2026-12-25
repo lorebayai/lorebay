@@ -49,6 +49,21 @@ export const RuleChangePhone = {
   name: "A long Rule change · phone",
 };
 
+export const OwnRuleChange = {
+  ...review("knowledge-review", "ownRule"),
+  name: "Your own Rule change",
+};
+
+export const OwnRuleChangePhone = {
+  ...review("knowledge-review", "ownRule", true),
+  name: "Your own Rule change · phone",
+};
+
+export const SomeoneElsesRuleChange = {
+  ...review("knowledge-review", "othersRule"),
+  name: "Someone else’s Rule change",
+};
+
 export const KnowledgeChange = {
   ...review("knowledge-review", "oneChange"),
   name: "One Knowledge change",

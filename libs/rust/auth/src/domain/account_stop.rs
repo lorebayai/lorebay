@@ -8,6 +8,7 @@ use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::session::SessionRepository;
+use crate::repository::setup_link::SetupLinkRepository;
 
 const ACCOUNT_STOPPED_REASON: &str = "account_stopped";
 
@@ -70,6 +71,11 @@ pub async fn change_account_stop(
             .connection(write.transaction())
             .build()
             .end_open_for_account(account.id, now, ACCOUNT_STOPPED_REASON)
+            .await?;
+        SetupLinkRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .end_for_account(account.id, now)
             .await?;
     }
     write.record_account_stop(account.id, stopped)?;

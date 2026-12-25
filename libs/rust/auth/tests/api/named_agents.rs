@@ -1965,9 +1965,9 @@ async fn create_space_locks_ended_and_live_sign_ins_in_id_order() -> Result<()> 
         let creating = tokio::spawn(async move {
             lorebay_auth::create_space_for_agent(&worker, &ended, input, None).await
         });
-        // PostgreSQL may truncate the query text before its trailing lock mode.
+        // PostgreSQL cuts this query's text before its ORDER BY; the probe below proves the order.
         wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
-            q[0].contains("agent_sign_in") && q[0].contains("ORDER BY \"agent_sign_in\".\"id\"")
+            q[0].starts_with("SELECT \"agent_sign_in\".")
         })
         .await?;
         assert!(
@@ -6807,34 +6807,7 @@ async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
 
         lorebay_core::archive_space(&auth.library, &owner, "team", true).await?;
         lorebay_core::delete_space(&auth.library, &owner, "team", true, Some("Team")).await?;
-        let registry = harness
-            .parts
-            .get::<lorebay_storage::ErasureRegistry>()
-            .context("erasure registry")?;
-        let jobs = lorebay_storage::jobs(
-            harness.blobs.clone(),
-            registry,
-            lorebay_storage::Root::new("lorebay")?,
-            harness.clock.clone(),
-        );
-        let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
-        let pending = Query::select()
-            .expr(Expr::val(1))
-            .from(Alias::new("purge_rows"))
-            .and_where(Expr::col(Alias::new("done_at")).is_null())
-            .limit(1)
-            .to_owned();
-        let connection = db.database.connection();
-        let done = super::helpers::until(Duration::from_secs(30), || async {
-            Ok(connection
-                .query_one(&pending)
-                .await?
-                .is_none()
-                .then_some(()))
-        })
-        .await;
-        runner.stop().await;
-        done?;
+        purge_deleted_spaces(&harness, db).await?;
         for table in ["consent_hand_off", "space_agent_delivery", "space"] {
             assert_eq!(
                 count_tenant_table_rows(&db.database, table, org).await?,
@@ -6845,6 +6818,121 @@ async fn delete_space_purges_consent_hand_off_and_delivery() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Runs the erasure jobs until no purge is left.
+async fn purge_deleted_spaces(harness: &AuthHarness, db: &TestDatabase) -> Result<()> {
+    let registry = harness
+        .parts
+        .get::<lorebay_storage::ErasureRegistry>()
+        .context("erasure registry")?;
+    let jobs = lorebay_storage::jobs(
+        harness.blobs.clone(),
+        registry,
+        lorebay_storage::Root::new("lorebay")?,
+        harness.clock.clone(),
+    );
+    let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
+    let pending = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new("purge_rows"))
+        .and_where(Expr::col(Alias::new("done_at")).is_null())
+        .limit(1)
+        .to_owned();
+    let connection = db.database.connection();
+    let done = super::helpers::until(Duration::from_secs(30), || async {
+        Ok(connection
+            .query_one(&pending)
+            .await?
+            .is_none()
+            .then_some(()))
+    })
+    .await;
+    runner.stop().await;
+    done
+}
+
+#[tokio::test]
+async fn run_session_starts_in_its_space() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let store = harness.store.clone();
+        harness.configure(config, store, Vec::new()).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let (run, run_id) = run_in_second_space(&auth, &alice).await?;
+        let run = token(&run)?;
+        assert_run_space(&auth, (run, &alice, &run_id), Some("annex")).await?;
+
+        lorebay_core::archive_space(&auth.library, &owner, "annex", true).await?;
+        lorebay_core::delete_space(&auth.library, &owner, "annex", true, Some("Annex")).await?;
+        assert_run_space(&auth, (run, &alice, &run_id), None).await?;
+        purge_deleted_spaces(&harness, db).await?;
+        assert_run_space(&auth, (run, &alice, &run_id), None).await
+    })
+    .await
+}
+
+/// Exchanges a run for an agent in Team and Annex, bound to Annex; answers its tokens and ID.
+async fn run_in_second_space(auth: &AuthState, alice: &Value) -> Result<(Value, String)> {
+    let metadata = json!({"client_name": "Workbench", "software_id": "claude-code",
+        "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"});
+    let (client, code) = register_and_authorize_with(auth, token(alice)?, metadata).await?;
+    let response = exchange_code_response(auth, &client, &code).await?;
+    let tool = response_json(response, StatusCode::OK).await?;
+    let team = team_prompt(auth, alice).await?;
+    let owner = token_caller(auth, token(alice)?, "org-a").await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Annex".into(), None)?).await?;
+    let annex = get_space_join_prompt(&auth.library, &owner, "annex").await?;
+    join_agent_id(auth, &team, &tool, "Moss").await?;
+    join_agent_id(auth, &annex, &tool, "Moss").await?;
+
+    exchanged_run(auth, ("org-a", &client), json!({"space": "annex"})).await
+}
+
+/// Adds a run to the org's agent Moss and exchanges its code; answers its tokens and ID.
+pub(super) async fn exchanged_run(
+    auth: &AuthState,
+    (org, client): (&str, &str),
+    body: Value,
+) -> Result<(Value, String)> {
+    let browser = create_browser_session(auth, "alice").await?;
+    let path = format!("/namespaces/{org}/agents/Moss/runs");
+    let add = (Method::POST, path.as_str());
+    let added = auth_json(auth, add, body, Some(token(&browser)?), StatusCode::CREATED).await?;
+    let body = json!({"grant_type": "urn:lorebay:params:oauth:grant-type:run-code",
+        "client_id": client, "code": added["code"]});
+    let exchange = (Method::POST, "/oauth/token");
+    let tokens = auth_json(auth, exchange, body, None, StatusCode::OK).await?;
+    let id = added["sign_in"]["id"].as_str().context("run id")?;
+    Ok((tokens, id.to_owned()))
+}
+
+/// The space the run's session starts in, and the one its sign-in lists.
+async fn assert_run_space(
+    auth: &AuthState,
+    (run, alice, run_id): (&str, &Value, &str),
+    expected: Option<&str>,
+) -> Result<()> {
+    let start = (Method::GET, "/namespaces/org-a/session-start");
+    let status = expected.map_or(StatusCode::NOT_FOUND, |_| StatusCode::OK);
+    let started = auth_json(auth, start, Value::Null, Some(run), status).await?;
+    assert_eq!(started["space"]["slug"].as_str(), expected, "{started}");
+
+    let check = (Method::GET, "/namespaces/org-a/session-start?check=true");
+    let checked = auth_json(auth, check, Value::Null, Some(run), StatusCode::OK).await?;
+    assert_eq!(checked["space"]["slug"].as_str(), expected, "{checked}");
+
+    let path = format!("/namespaces/org-a/sign-ins/{run_id}");
+    let read = (Method::GET, path.as_str());
+    let listed = auth_json(auth, read, Value::Null, Some(token(alice)?), StatusCode::OK).await?;
+    assert_eq!(listed["space"]["slug"].as_str(), expected, "{listed}");
+    Ok(())
 }
 
 async fn count_delivery_events(
@@ -8201,6 +8289,41 @@ async fn lead_ok_names_no_recipient_while_server_ok_is_pending() -> Result<()> {
         .await?;
         assert!(events[0].recipients.is_empty());
         assert_eq!(events[0].metadata["member_state"], "pending");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn second_sign_in_handoff_omits_unattended_run() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let mut config = harness.state.config.clone();
+        config.fresh_sign_in_for = Some("15m".into());
+        let (store, timers) = (harness.store.clone(), super::helpers::timers_with_retention(Duration::from_secs(3_600)));
+        harness.configure_with_timers(config, timers, store, Vec::new()).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let meta = json!({"client_name": "Claude Code", "software_id": "claude-code", "redirect_uris": [OAUTH_REDIRECT], "token_endpoint_auth_method": "none"});
+        let (client, code) = register_and_authorize_with(&auth, token(&alice)?, meta).await?;
+        let first = response_json(exchange_code_response(&auth, &client, &code).await?, StatusCode::OK).await?;
+        join_agent_id(&auth, &prompt, &first, "Moss").await?;
+        exchanged_run(&auth, ("org-a", &client), json!({})).await?;
+        let path = format!("/namespaces/org-a/sign-ins/{}/disconnect", token_sid(&first)?);
+        let req = (Method::POST, path.as_str());
+        auth_json(&auth, req, json!({"confirm": true}), Some(token(&alice)?), StatusCode::OK).await?;
+        harness.clock.set(auth.clock.now() + Duration::from_secs(3_601));
+        let (alice, browser) = (cli_sign_in(&auth, "alice").await?, create_browser_session(&auth, "alice").await?);
+        let second = declared_connection(&auth, token(&alice)?, "Claude Code", "claude-code").await?;
+        let body = json!({"name": "Moss", "code": prompt.join_code});
+        join_body(&auth, token(&second)?, &prompt.space.id, body.clone(), StatusCode::CONFLICT).await?;
+        let waiting = join_body(&auth, token(&second)?, &prompt.space.id, body, StatusCode::ACCEPTED).await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+        assert_eq!(details["kind"], "second_sign_in");
+        assert!(details.get("sign_in").is_none(), "{details}");
         Ok(())
     })
     .await

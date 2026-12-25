@@ -53,6 +53,7 @@ impl Entitlements for DaemonEntitlements {
                 Some(
                     WriteSubject::Account(_)
                     | WriteSubject::AddPerson(_)
+                    | WriteSubject::ControlOperation { .. }
                     | WriteSubject::PersonChange { .. }
                     | WriteSubject::SpaceRoleCap { .. }
                     | WriteSubject::SpaceVisibility(_)

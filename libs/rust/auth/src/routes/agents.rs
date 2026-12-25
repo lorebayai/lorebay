@@ -51,6 +51,7 @@ use crate::problem::{
 use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
 
 mod person_join;
+pub(super) mod runs;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

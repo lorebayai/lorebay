@@ -117,6 +117,12 @@
   line-height: 1.5;
 }
 
+.wholeRow {
+  --request-row-undo-duration-size: var(--duration-pin-undo);
+
+  flex: 1 1 100%;
+}
+
 .empty {
   margin: 0;
   padding-block: 14px;

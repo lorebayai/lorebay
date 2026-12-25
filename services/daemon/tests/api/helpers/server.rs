@@ -28,7 +28,7 @@ use url::Url;
 
 use super::database::daemon_sqlite;
 use super::fixtures::write_users;
-use super::worker_events::{WorkerEvent, record_worker_event};
+use super::worker_events::{PRINTED_LINE, WorkerEvent, record_worker_event};
 use super::{
     Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api, namespace_path,
 };
@@ -265,6 +265,14 @@ impl Server {
             events.push(event);
         }
         events
+    }
+
+    /// The plain lines the server has written to standard output; a start's own are all there.
+    pub fn printed_lines(&mut self) -> Vec<String> {
+        self.worker_events_so_far()
+            .into_iter()
+            .filter_map(|mut event| event.remove(PRINTED_LINE))
+            .collect()
     }
 
     pub async fn startup_org_defaults(&mut self) -> Vec<WorkerEvent> {

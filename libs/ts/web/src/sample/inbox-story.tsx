@@ -412,6 +412,7 @@ export function InboxStory({
       preset.all || openAll ? "all" : preset.receipt ? "resolved" : "queue",
   });
   const [filters, setFilters] = useState(() => filtersFor(state));
+  const [tookBack, setTookBack] = useState<string>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
     stateRequests(baseState, state === "worst-case", true).map((request) =>
@@ -1226,6 +1227,20 @@ export function InboxStory({
         onFiltersChange={setFilters}
         onOrderChange={setOrder}
         onSelect={setSelected}
+        receipt={
+          tookBack
+            ? {
+                row: tookBack,
+                message: "You took this change back.",
+                refused: false,
+                closed: true,
+              }
+            : undefined
+        }
+        onWithdrawChange={() => {
+          setTookBack(selected.id);
+          return Promise.resolve(undefined);
+        }}
         onDecision={(subject, binding, answer, details) => {
           onDecisionAttempt?.(subject, binding, answer, details);
           if (linkedQueue)
