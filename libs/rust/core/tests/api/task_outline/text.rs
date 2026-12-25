@@ -1048,3 +1048,94 @@ async fn create_claimed_task(fixture: &Fixture, agent: &Caller, title: &str) -> 
         .unwrap();
     task
 }
+
+#[tokio::test]
+async fn read_task_outline_text_keeps_multiple_results_in_one_chapter_stable() {
+    with_postgres(async |fixture| assert_multiple_results_stable(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_multiple_results_stable(fixture).await).await;
+}
+
+async fn finish_full_result(fixture: &Fixture, task: &CreatedTask, tag: &str) {
+    let res = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some(format!("Headline {tag}")))
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice(format!("{tag} choice 1"))
+                    .build(),
+                DecisionInput::builder()
+                    .choice(format!("{tag} choice 2"))
+                    .build(),
+            ])
+            .verified(vec![
+                VerifiedItemInput::builder()
+                    .what(format!("{tag} check 1"))
+                    .outcome(VerifiedAgentOutcome::Pass)
+                    .build(),
+                VerifiedItemInput::builder()
+                    .what(format!("{tag} check 2"))
+                    .outcome(VerifiedAgentOutcome::Fail)
+                    .build(),
+            ])
+            .open(vec![
+                OpenNoteInput::builder()
+                    .text(format!("{tag} note 1"))
+                    .build(),
+                OpenNoteInput::builder()
+                    .text(format!("{tag} note 2"))
+                    .build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    let finish_in = TaskFinishInput::builder()
+        .result(res)
+        .ending(TaskEnding::Done)
+        .build();
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, key_target(task), finish_in).await)
+        .await
+        .unwrap();
+}
+
+async fn assert_multiple_results_stable(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Multiple results in chapter").await;
+    save_checkpoint(fixture, &fixture.agent, &task, "Work step", None).await;
+    finish_full_result(fixture, &task, "first").await;
+    let ret_in = ReturnTaskInput::builder()
+        .version(1)
+        .tag(TaskReturnTag::Incomplete)
+        .reason(TaskReason::try_from("Retry".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |w| return_task(w, &fixture.person, key_target(&task), ret_in).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |w| claim_task(w, &fixture.agent, key_target(&task)).await)
+        .await
+        .unwrap();
+    finish_full_result(fixture, &task, "second").await;
+    wait_kind(fixture, 1, TASK_RETURNED.name).await;
+
+    let first = read_text(fixture, &fixture.agent, &task, empty_input())
+        .await
+        .unwrap();
+    assert!(first.text.contains("v1") && first.text.contains("v2"));
+    assert!(
+        first.text.find("the 2nd decision of v1").unwrap()
+            < first.text.find("the 1st decision of v2").unwrap(),
+        "{}",
+        first.text
+    );
+    for _ in 0..20 {
+        let again = read_text(fixture, &fixture.agent, &task, empty_input())
+            .await
+            .unwrap();
+        assert_eq!(again.text, first.text);
+    }
+}

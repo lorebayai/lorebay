@@ -521,6 +521,11 @@ fn reopen_direct_requests(
             header.waits.push((**req).clone());
         }
     }
+    for list in [&mut header.waits, &mut header.proposals] {
+        list.sort_by(|a, b| {
+            (a.details.created_at, &a.details.id).cmp(&(b.details.created_at, &b.details.id))
+        });
+    }
 }
 
 fn reopen_last_proposal(proposals: &mut [KnowledgeProposal]) {

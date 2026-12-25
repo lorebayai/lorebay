@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
@@ -120,17 +120,17 @@ struct RenderCtx<'a> {
 }
 
 struct ResultPlacements<'a> {
-    result_chapter: HashMap<i64, (i64, &'a str, &'a str)>,
-    decisions: HashMap<i64, Vec<(usize, String, &'a DecisionItem)>>,
-    notes: HashMap<i64, Vec<(usize, String, &'a OpenNote)>>,
-    checks: HashMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>>,
+    result_chapter: BTreeMap<i64, (i64, &'a str, &'a str)>,
+    decisions: BTreeMap<i64, Vec<(usize, String, &'a DecisionItem)>>,
+    notes: BTreeMap<i64, Vec<(usize, String, &'a OpenNote)>>,
+    checks: BTreeMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>>,
 }
 
 fn collect_placements<'a>(records: &'a super::Records) -> ResultPlacements<'a> {
-    let mut result_chapter = HashMap::new();
-    let mut raw_decisions: HashMap<i64, Vec<(i64, Uuid, &'a DecisionItem)>> = HashMap::new();
-    let mut raw_notes: HashMap<i64, Vec<(i64, Uuid, &'a OpenNote)>> = HashMap::new();
-    let mut checks: HashMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>> = HashMap::new();
+    let mut result_chapter = BTreeMap::new();
+    let mut raw_decisions: BTreeMap<i64, Vec<(i64, Uuid, &'a DecisionItem)>> = BTreeMap::new();
+    let mut raw_notes: BTreeMap<i64, Vec<(i64, Uuid, &'a OpenNote)>> = BTreeMap::new();
+    let mut checks: BTreeMap<i64, Vec<(i64, Uuid, &'a VerifiedItem)>> = BTreeMap::new();
     for (&(chapter, _, at, id), content) in records {
         match content {
             Content::Result(res) => {
@@ -157,9 +157,9 @@ fn collect_placements<'a>(records: &'a super::Records) -> ResultPlacements<'a> {
 }
 
 fn number_items<'a, T>(
-    raw: HashMap<i64, Vec<(i64, Uuid, &'a T)>>,
+    raw: BTreeMap<i64, Vec<(i64, Uuid, &'a T)>>,
     noun: &str,
-) -> HashMap<i64, Vec<(usize, String, &'a T)>> {
+) -> BTreeMap<i64, Vec<(usize, String, &'a T)>> {
     raw.into_iter()
         .map(|(ver, mut items)| {
             items.sort_by_key(|(at, id, _)| (*at, *id));
@@ -175,8 +175,10 @@ fn number_items<'a, T>(
         .collect()
 }
 
-type TimedEntry = (i64, usize, Marked);
-type AskedEntry = (i64, usize, bool, Marked, Option<WaitingMeta>);
+// Unique tie-breaker across records and result versions: (at, kind_rank, result_version, index, id).
+type BucketSortKey = (i64, u8, i64, usize, Uuid);
+type TimedEntry = (BucketSortKey, Marked);
+type AskedEntry = (BucketSortKey, bool, Marked, Option<WaitingMeta>);
 type TailEntry = (bool, Marked, Option<WaitingMeta>);
 
 #[derive(Default)]
@@ -262,24 +264,30 @@ fn append_bucket_items(
     for (at, r) in b.events {
         push_item(items, ch_num, (Section::Header, 1, at, false), r, None);
     }
-    b.asked.sort_by_key(|(at, sub, _, _, _)| (*at, *sub));
+    b.asked.sort_by_key(|(key, _, _, _)| *key);
     if newest {
         b.asked.reverse();
     }
-    for (at, _, is_wait, r, waiting) in b.asked {
-        push_item(items, ch_num, (Section::Asked, 2, at, is_wait), r, waiting);
+    for (key, is_wait, r, waiting) in b.asked {
+        push_item(
+            items,
+            ch_num,
+            (Section::Asked, 2, key.0, is_wait),
+            r,
+            waiting,
+        );
     }
     for (section, rank, mut list) in [
         (Section::Checked, 3, b.checked),
         (Section::Files, 4, b.files),
         (Section::Notes, 5, b.notes),
     ] {
-        list.sort_by_key(|(at, sub, _)| (*at, *sub));
+        list.sort_by_key(|(key, _)| *key);
         if newest {
             list.reverse();
         }
-        for (at, _, r) in list {
-            push_item(items, ch_num, (section, rank, at, false), r, None);
+        for (key, r) in list {
+            push_item(items, ch_num, (section, rank, key.0, false), r, None);
         }
     }
     for (is_wait, r, waiting) in tail {
@@ -299,7 +307,7 @@ fn collect_chapter_buckets(ctx: &RenderCtx<'_>, ch: &Chapter) -> ChapterBuckets 
     let mut b = ChapterBuckets::default();
     let mut seen = HashSet::new();
     let range = (ch_num, 0, i64::MIN, Uuid::nil())..=(ch_num, u8::MAX, i64::MAX, Uuid::max());
-    for (&(_, _, at, _), content) in ctx.loaded.records.range(range) {
+    for (&(_, _, at, id), content) in ctx.loaded.records.range(range) {
         match content {
             Content::Result(r) => b.events.push((at, format_result_line(r, v))),
             Content::Verdict(vd) => b.events.push((at, format_verdict_line(vd, v))),
@@ -315,18 +323,21 @@ fn collect_chapter_buckets(ctx: &RenderCtx<'_>, ch: &Chapter) -> ChapterBuckets 
             )),
             Content::Request(req) if !ctx.loaded.extras.is_shared_channel => {
                 seen.insert(req.details.id.as_str());
-                push_request_entries(ctx, ch, at, req, &mut b.asked);
+                push_request_entries(ctx, ch, (at, id), req, &mut b.asked);
             }
             Content::Outcome(req) if !ctx.loaded.extras.is_shared_channel => {
                 b.asked
-                    .push((at, 0, false, format_outcome_line(req, v), None));
+                    .push(((at, 1, 0, 0, id), false, format_outcome_line(req, v), None));
             }
             Content::VerificationOutcome(ver, key, o) => {
                 b.checked
-                    .push((at, 1000, format_check_outcome(*ver, key, o, v)));
+                    .push(((at, 1, *ver, 0, id), format_check_outcome(*ver, key, o, v)));
             }
-            Content::File(f) => b.files.push((at, 0, format_file_line(f, v))),
-            Content::LinkStatus(f) => b.files.push((at, 1, format_link_status_line(f, v))),
+            Content::File(f) => b.files.push(((at, 0, 0, 0, id), format_file_line(f, v))),
+            Content::LinkStatus(f) => {
+                b.files
+                    .push(((at, 1, 0, 0, id), format_link_status_line(f, v)));
+            }
             _ => {}
         }
     }
@@ -357,7 +368,7 @@ fn collect_extra_asked(
                 );
                 let meta =
                     whole_outline.then(|| (ch_num, chapter_base_name(ch), *at, id.to_string()));
-                asked.push((*at, 0, true, line.into(), meta));
+                asked.push(((*at, 0, 0, 0, *id), true, line.into(), meta));
             }
         }
         return;
@@ -367,7 +378,8 @@ fn collect_extra_asked(
             && chapter_for_time(&ctx.loaded.chapters, req.details.created_at)
                 .is_some_and(|c| c.heading.number == ch_num)
         {
-            push_proposal_lines(ctx.agents, req, asked);
+            let id = stored_id(&req.details.id).unwrap_or_default();
+            push_proposal_lines(ctx.agents, id, req, asked);
         }
     }
 }
@@ -389,40 +401,53 @@ fn collect_chapter_results(ctx: &RenderCtx<'_>, ch: &Chapter, b: &mut ChapterBuc
                     v,
                     (whole_outline, ch_num),
                 );
-                b.asked.push((ch.heading.at, 1000 + *idx, false, r, None));
+                b.asked
+                    .push(((ch.heading.at, 2, ver, *idx, Uuid::nil()), false, r, None));
             }
         }
         if let Some(checks) = ctx.placements.checks.get(&ver) {
             for (idx, &(_, _, check)) in checks.iter().enumerate() {
                 let r = format_check(Some(ver), check, (agent_id, agent_name), v);
-                b.checked.push((ch.heading.at, idx, r));
+                b.checked
+                    .push(((ch.heading.at, 0, ver, idx, Uuid::nil()), r));
             }
         }
         if let Some(notes) = ctx.placements.notes.get(&ver) {
             for (idx, label, note) in notes {
                 let r = format_note(label, note, (agent_id, agent_name), v);
-                b.notes.push((ch.heading.at, *idx, r));
+                b.notes
+                    .push(((ch.heading.at, 0, ver, *idx, Uuid::nil()), r));
             }
         }
     }
 }
 
-fn push_proposal_lines(agents: AgentForms<'_>, req: &PersonRequest, items: &mut Vec<AskedEntry>) {
+fn push_proposal_lines(
+    agents: AgentForms<'_>,
+    id: Uuid,
+    req: &PersonRequest,
+    items: &mut Vec<AskedEntry>,
+) {
     for (p_idx, proposal) in req.details.proposals.iter().enumerate() {
         let rendered = format_proposal_line(req, proposal, agents);
-        items.push((req.details.created_at, p_idx, false, rendered, None));
+        items.push((
+            (req.details.created_at, 0, 0, p_idx, id),
+            false,
+            rendered,
+            None,
+        ));
     }
 }
 
 fn push_request_entries(
     ctx: &RenderCtx<'_>,
     ch: &Chapter,
-    at: i64,
+    (at, id): (i64, Uuid),
     req: &PersonRequest,
     items: &mut Vec<AskedEntry>,
 ) {
     if req.details.kind == "proposal" {
-        push_proposal_lines(ctx.agents, req, items);
+        push_proposal_lines(ctx.agents, id, req, items);
     } else if req.details.status == PersonRequestStatus::Pending {
         let rendered = format_waiting_request_whole(req, ctx.agents);
         let meta = ctx.query.chapter.is_none().then(|| {
@@ -433,10 +458,10 @@ fn push_request_entries(
                 req.details.id.clone(),
             )
         });
-        items.push((at, 0, true, rendered, meta));
+        items.push(((at, 0, 0, 0, id), true, rendered, meta));
     } else {
         let rendered = format_asked_request_line(req, ctx.agents);
-        items.push((at, 0, false, rendered, None));
+        items.push(((at, 0, 0, 0, id), false, rendered, None));
     }
 }
 
