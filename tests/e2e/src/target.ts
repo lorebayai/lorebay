@@ -68,6 +68,8 @@ export interface Org {
 export interface OrgOptions {
   /** Puts the org on a server of its own, so `renameOrg` can rename it. */
   readonly own?: boolean;
+  /** Turns `release.step_up` on for this org's own server (implies `own`, always SQLite). */
+  readonly stepUp?: boolean;
 }
 
 /** What a journey needs from a server that discovery can't say. */

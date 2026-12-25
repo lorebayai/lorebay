@@ -121,8 +121,13 @@ async function claimServer(
 }
 
 // An org of its own runs on the run's kind of database, so the Postgres run renames on Postgres.
-function ownDatabaseUrl(serverFolder: string, block: number): string {
-  if (!process.env.DATABASE_URL?.startsWith("postgres")) {
+// A step-up server always uses SQLite so it never claims the single Postgres own-org database.
+async function ownDatabaseUrl(
+  folder: string,
+  serverFolder: string,
+  stepUp: boolean,
+): Promise<string> {
+  if (stepUp || !process.env.DATABASE_URL?.startsWith("postgres")) {
     return `sqlite:${join(serverFolder, "lorebay.sqlite3")}`;
   }
   const url = process.env[ownDatabaseVariable];
@@ -131,13 +136,20 @@ function ownDatabaseUrl(serverFolder: string, block: number): string {
       `Set ${ownDatabaseVariable} to an empty database on DATABASE_URL's server`,
     );
   }
-  if (block > 1) {
-    throw new Error(`${ownDatabaseVariable} holds one org of its own per run`);
+  try {
+    await mkdir(join(folder, "servers", "postgres-own"));
+  } catch (error) {
+    if (taken(error)) {
+      throw new Error(
+        `${ownDatabaseVariable} holds one org of its own per run`,
+      );
+    }
+    throw error;
   }
   return url;
 }
 
-async function orgOfItsOwn(count: number): Promise<Org> {
+async function orgOfItsOwn(count: number, stepUp = false): Promise<Org> {
   const folder = runFolder();
   const pool = await readPool(folder);
   if (count > pool.usernames.length) {
@@ -155,7 +167,8 @@ async function orgOfItsOwn(count: number): Promise<Org> {
       at,
       org: own,
       users: join(folder, "users.json"),
-      databaseUrl: ownDatabaseUrl(serverFolder, block),
+      databaseUrl: await ownDatabaseUrl(folder, serverFolder, stepUp),
+      stepUp,
     },
     ownShutdown.signal,
   );
@@ -201,7 +214,9 @@ export const lorebayd: Target = {
   ],
   facts: { timers: journeyTimers },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
-    if (options?.own) return ownOperation(() => orgOfItsOwn(people));
+    if (options?.own || options?.stepUp) {
+      return ownOperation(() => orgOfItsOwn(people, Boolean(options.stepUp)));
+    }
     return { ...org, people: await freshPeople(people) };
   },
   webAdapters(given: Org) {
