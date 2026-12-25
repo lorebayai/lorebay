@@ -25,6 +25,7 @@ import { forgetRecovery } from "../../server/held-recovery";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
+  isSessionCookie,
   recoveryCookie,
   type CookieChange,
   type CookieChanges,
@@ -305,6 +306,17 @@ export function mergeCookieChanges(
   return Array.from(merged.values());
 }
 
+/** True when an account flow's answer opens or replaces a browser session. */
+export function setsSession(answer: RecoveryAnswer): boolean {
+  return (
+    answer.kind === "signed_in" ||
+    (answer.kind === "next_page" &&
+      answer.changes?.cookies.some(
+        ({ name, maxAge }) => maxAge > 0 && isSessionCookie(name),
+      ) === true)
+  );
+}
+
 export async function resendConfirmationEmail(
   form: ResendConfirmation,
 ): Promise<AuthState<AuthFlow>> {
@@ -382,14 +394,13 @@ export async function localAuthAction(
       return { ok: false, code: "unavailable" };
 
     const replaced =
-      result.kind === "signed_in" && !options.keepSession
+      !options.keepSession && setsSession(result)
         ? await endReplacedSession(snapshot)
         : undefined;
     // Next.js controls cache headers on POST action responses.
     for (const cookie of mergeCookieChanges(replaced, result.changes, change))
       store.set(cookie);
-    if (result.kind === "signed_in" && !options.keepSession)
-      store.set(clearFreshChallenge());
+    if (result.kind === "signed_in") store.set(clearFreshChallenge());
     answer = result;
   } catch (error) {
     return refused(error);

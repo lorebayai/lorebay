@@ -131,6 +131,7 @@ function refresh(
   key: string,
   adapter: WebSession,
   cookies: SessionCookies,
+  headers: Headers,
 ): Promise<SessionRefresh> {
   let inFlight = refreshes.get(adapter);
   if (!inFlight) {
@@ -141,7 +142,7 @@ function refresh(
   if (pending) return pending;
 
   const running = Promise.resolve()
-    .then(() => adapter.refresh(cookies))
+    .then(() => adapter.refresh(cookies, headers))
     .finally(() => inFlight.delete(key));
   inFlight.set(key, running);
   return running;
@@ -165,7 +166,7 @@ async function refreshChanges(
     return { session: session.kind, verified: session };
 
   const key = sessionIdentity(session, cookies);
-  const result = await refresh(key, host.session, cookies);
+  const result = await refresh(key, host.session, cookies, request.headers);
   if (result.kind === "refreshed")
     return {
       session: result.state.kind,

@@ -238,9 +238,11 @@ const agentEffects = z.object({
   working_tasks: count,
   planned_assignments: count,
   requests: count,
+  released_goals: count,
   canceled_task_keys: z.array(agentEffectKey),
   returned_task_keys: z.array(agentEffectKey),
   withdrawn_request_keys: z.array(agentEffectKey),
+  released_goal_keys: z.array(agentEffectKey),
 });
 export type AgentEffects = z.output<typeof agentEffects>;
 

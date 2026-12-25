@@ -121,8 +121,6 @@ export const spaceRequestSummary = z.object({
     .optional(),
 });
 
-export type SpaceRequestSummary = z.infer<typeof spaceRequestSummary>;
-
 export const listSpaceRequests = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests",
@@ -179,6 +177,77 @@ export const leaveSpace = endpoint({
   caller: "web_session",
 });
 
+const count = z.number().int().nonnegative();
+
+const previewPerson = z.object({
+  id: z.string(),
+  username: z.string(),
+  name: z.string(),
+});
+
+export const spaceMemberPreviewGoal = z.object({
+  kind: z.literal("goal"),
+  goal_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  recipient: previewPerson,
+});
+
+export const spaceMemberPreviewAgent = z.object({
+  kind: z.literal("agent"),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  tasks_canceled: count,
+  planned_tasks_returned: count,
+  requests_withdrawn: count,
+  goals_released: count,
+});
+
+export const spaceMemberPreviewRequests = z.object({
+  kind: z.literal("requests"),
+  count,
+  recipient: previewPerson,
+});
+
+export const spaceMemberPreviewItem = z.discriminatedUnion("kind", [
+  spaceMemberPreviewGoal,
+  spaceMemberPreviewAgent,
+  spaceMemberPreviewRequests,
+]);
+
+export type SpaceMemberPreviewGoal = z.output<typeof spaceMemberPreviewGoal>;
+export type SpaceMemberPreviewAgent = z.output<typeof spaceMemberPreviewAgent>;
+export type SpaceMemberPreviewRequests = z.output<
+  typeof spaceMemberPreviewRequests
+>;
+
+export type SpaceMemberPreview = {
+  goals: SpaceMemberPreviewGoal[];
+  agents: SpaceMemberPreviewAgent[];
+  requests: SpaceMemberPreviewRequests[];
+};
+
+const memberPreviewWire = z.array(
+  z.union([z.string(), z.looseObject({ kind: z.string() })]),
+);
+const previewKinds = new Set<string>(
+  spaceMemberPreviewItem.options.map((schema) => schema.shape.kind.value),
+);
+
+export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
+  const entries = memberPreviewWire.parse(value);
+  const goals: SpaceMemberPreviewGoal[] = [];
+  const agents: SpaceMemberPreviewAgent[] = [];
+  const requests: SpaceMemberPreviewRequests[] = [];
+  for (const item of entries) {
+    if (typeof item === "string" || !previewKinds.has(item.kind)) continue;
+    const parsed = spaceMemberPreviewItem.parse(item);
+    if (parsed.kind === "goal") goals.push(parsed);
+    else if (parsed.kind === "agent") agents.push(parsed);
+    else requests.push(parsed);
+  }
+  return { goals, agents, requests };
+}
 export const removeMember = endpoint({
   method: "DELETE",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
