@@ -20,7 +20,7 @@ export { readDiscovery } from "./discovery";
 export { freshChallengeCookie } from "./fresh-challenge";
 export { coreRoles } from "./core-roles";
 export { readFrame, type FrameData } from "./frame";
-export { gate, type GateAnswer } from "./gate";
+export { endedSignIn, gate, type GateAnswer } from "./gate";
 export { DrawnNamespace } from "../next/layouts/current-namespace";
 export {
   lostNamespaceMove,

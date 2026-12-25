@@ -1,9 +1,8 @@
-import { englishTranslator } from "./translator";
 import { matchRoute, routePath } from "../routes";
 import type { FileRecords } from "../views/spaces/files/file-view/file-record";
 import { physicalFilePin } from "./story-pin-records";
 import { pinKey, type SavedPin } from "./story-pins";
-import { ageText, type Request } from "../views/spaces/requests/request";
+import type { Request } from "../views/spaces/requests/request";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type {
@@ -19,6 +18,7 @@ import type {
 } from "@lorebay/ui/live-now";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { person, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { addressedGoalLive } from "./goal-live";
 import { type Catalog, type StoredCopy } from "./space-file-catalog";
 import {
@@ -518,7 +518,7 @@ export function overviewResults(
       },
       review,
       waitsOnId: waiting?.assigned,
-      age: ageText(englishTranslator, days * 1440),
+      age: formats("en").age(days * 1440),
       ageMinutes: days * 1440,
       deliveredOn,
     });

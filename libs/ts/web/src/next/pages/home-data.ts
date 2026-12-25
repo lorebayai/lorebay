@@ -3,6 +3,7 @@ import "server-only";
 
 import { host } from "@host";
 import type { ConnectedToolRecord } from "@lorebay/ui/connected-tools";
+import { formats } from "@lorebay/ui/format";
 import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
@@ -26,7 +27,6 @@ import type {
 import type { HomeTool } from "../../views/home/home-page/widget-order";
 import type { Request } from "../../views/spaces/requests/request";
 import {
-  ageText,
   requestHref,
   spaceOnlyTarget,
 } from "../../views/spaces/requests/request";
@@ -52,6 +52,7 @@ export type HomeContext = {
   webBase: string;
   nowMs: number;
   t: Translate;
+  locale: string;
   /** Done lately counts every goal, not only the reader's. */
   allGoals?: boolean;
 };
@@ -69,7 +70,10 @@ type ProjectedRow = HomeFeedRow &
 export function homeContext({
   namespace,
   ...read
-}: Pick<HomeContext, "userId" | "released" | "timeZone" | "t" | "allGoals"> & {
+}: Pick<
+  HomeContext,
+  "userId" | "released" | "timeZone" | "t" | "locale" | "allGoals"
+> & {
   namespace: Pick<PageNamespace, "id" | "slug" | "person_id">;
 }): HomeContext {
   return {
@@ -82,13 +86,9 @@ export function homeContext({
   };
 }
 
-function dayIn(timeZone: string, at: number): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
-}
-
 /** Home's data before any source has answered. */
 export function emptyData(context: HomeContext): HomeSecondaryData {
-  const date = dayIn(context.timeZone, context.nowMs);
+  const date = formats(context.locale, context.timeZone).isoDay(context.nowMs);
   return {
     today: date,
     asOf: context.nowMs,
@@ -132,6 +132,7 @@ export function requestPage(
 function waitingRequest(row: InboxRequest, context: HomeContext): Request {
   const view = requestView(
     context.t,
+    context.locale,
     row,
     {
       namespace: context.namespace,
@@ -465,9 +466,11 @@ function resultCard(
     cover: covers[file.kind] ?? "page",
     state: resultState(result),
     ageMinutes: minutes,
-    age: ageText(context.t, minutes),
+    age: formats(context.locale).age(minutes),
     reviewer: result.waits_on_you,
-    deliveredOn: dayIn(context.timeZone, Date.parse(result.delivered_at)),
+    deliveredOn: formats(context.locale, context.timeZone).isoDay(
+      result.delivered_at,
+    ),
     file: file.title,
     version: file.version ? `v${String(file.version)}` : undefined,
   };
@@ -485,15 +488,16 @@ async function readResults(context: HomeContext) {
 
 function doneWeeks(
   figure: DoneLatelyFigure,
+  locale: string,
 ): HomeSecondaryData["done"]["weeks"] {
   const zone = figure.window.time_zone;
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: zone });
+  const { isoDay } = formats(locale, zone);
   return figure.items.flatMap(({ refs, points }) => {
     const space = refs[0];
     return space
       ? points.map((point) => ({
           spaceId: space.id,
-          weekOf: day.format(new Date(point.start)),
+          weekOf: isoDay(point.start),
           goalsAchieved: 0,
           resultsAccepted: point.accepted,
         }))
@@ -506,7 +510,7 @@ async function readDone(context: HomeContext) {
     namespace: context.namespace,
     goals: context.allGoals ? "all" : undefined,
   });
-  return doneWeeks(figure);
+  return doneWeeks(figure, context.locale);
 }
 
 const sources = {
