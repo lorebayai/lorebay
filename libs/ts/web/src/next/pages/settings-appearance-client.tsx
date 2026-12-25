@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { z } from "zod";
 
 import type { changeAppearance, getAppearance } from "../../api/accounts";
@@ -68,9 +68,11 @@ function buildAppearancePatch(
 
 export function SettingsAppearanceClient({
   viewerId,
+  title,
   initialAppearance,
 }: {
   viewerId: string;
+  title: string;
   initialAppearance: AppearanceData;
 }) {
   const router = useRouter();
@@ -84,17 +86,24 @@ export function SettingsAppearanceClient({
   const [prevInitial, setPrevInitial] = useState(initialAppearance);
   const [previous, setPrevious] = useState<AppearancePreferences>();
   const [saveState, setSaveState] = useState<"saved" | "refused">();
+  const [refusalDetail, setRefusalDetail] = useState<string>();
+  const [canRetrySave, setCanRetrySave] = useState(true);
   const [pendingCount, setPendingCount] = useState(0);
 
   const pendingRef = useRef(0);
   const optimisticRef = useRef(preferences);
   const confirmedRef = useRef(confirmed);
+  const latestInitialRef = useRef(initialAppearance);
   const queueRef = useRef<QueuedPatch[]>([]);
   const drainingRef = useRef(false);
   const pendingRetryRef = useRef<{ signature: string; key: string } | null>(
     null,
   );
   const failedTargetRef = useRef<AppearancePreferences | null>(null);
+
+  useLayoutEffect(() => {
+    latestInitialRef.current = initialAppearance;
+  }, [initialAppearance]);
 
   useEffect(() => {
     confirmedRef.current = confirmed;
@@ -121,6 +130,8 @@ export function SettingsAppearanceClient({
         setPreferences(nextVisual);
         setPrevious(undefined);
         setSaveState(undefined);
+        setRefusalDetail(undefined);
+        setCanRetrySave(true);
       }
     }
   }
@@ -179,22 +190,33 @@ export function SettingsAppearanceClient({
               setPrevious(item.previous);
               setSaveState("saved");
             }
+            setRefusalDetail(undefined);
+            setCanRetrySave(true);
           }
           continue;
         }
 
+        const hasRefusalDetail = result.code !== "unavailable";
         pendingRetryRef.current =
           result.code === "unavailable"
             ? { signature: item.signature, key: idempotencyKey }
             : null;
-        failedTargetRef.current = item.next;
+        failedTargetRef.current = optimisticRef.current;
         queueRef.current = [];
         pendingRef.current = 0;
         setPendingCount(0);
-        const rollback = appearanceFromApi(confirmedRef.current);
+        const latestServer =
+          latestInitialRef.current.revision > confirmedRef.current.revision
+            ? latestInitialRef.current
+            : confirmedRef.current;
+        confirmedRef.current = latestServer;
+        setConfirmed(latestServer);
+        const rollback = appearanceFromApi(latestServer);
         optimisticRef.current = rollback;
         setPreferences(rollback);
-        applyRootAppearance(document.documentElement, confirmedRef.current);
+        applyRootAppearance(document.documentElement, latestServer);
+        setRefusalDetail(hasRefusalDetail ? result.detail : undefined);
+        setCanRetrySave(result.code !== "viewer.changed");
         setSaveState("refused");
         break;
       }
@@ -212,6 +234,8 @@ export function SettingsAppearanceClient({
     if (!patch) return;
     const previousChoice = isUndo ? undefined : current;
     setSaveState(undefined);
+    setRefusalDetail(undefined);
+    setCanRetrySave(true);
     optimisticRef.current = next;
     setPreferences(next);
     applyRootAppearance(document.documentElement, appearanceToApi(next));
@@ -228,7 +252,7 @@ export function SettingsAppearanceClient({
   };
 
   return (
-    <PersonalSection title="Appearance">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange }) => (
         <AppearanceView
           frame={frame}
@@ -238,6 +262,8 @@ export function SettingsAppearanceClient({
           preferences={preferences}
           previews={previews}
           saveState={saveState}
+          refusalMessage={refusalDetail}
+          canRetrySave={canRetrySave}
           onChange={guardChange((next) => {
             enqueueChange(next);
           })}

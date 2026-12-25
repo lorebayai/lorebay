@@ -576,17 +576,11 @@ async function expectAppearanceSettings(
     name: "Theme",
     exact: true,
   });
-  const light = themeGroup.getByRole("radio", { name: "Light", exact: true });
   const dark = themeGroup.getByRole("radio", { name: "Dark", exact: true });
   const system = themeGroup.getByRole("radio", {
     name: "Match my device",
     exact: true,
   });
-  const restore = (await dark.isChecked())
-    ? dark
-    : (await light.isChecked())
-      ? light
-      : system;
   const second = await openSecondPage();
   try {
     await dark.click();
@@ -602,20 +596,11 @@ async function expectAppearanceSettings(
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(dark).toBeChecked();
 
-    await restore.click();
+    await system.click();
     await expect(page.getByText("Appearance saved.")).toBeVisible();
-    if (restore === system) {
-      await expect(page.locator("html")).not.toHaveAttribute("data-theme");
-      if (hasLive)
-        await expect(second.locator("html")).not.toHaveAttribute("data-theme");
-    } else if (restore === light) {
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-      if (hasLive)
-        await expect(second.locator("html")).toHaveAttribute(
-          "data-theme",
-          "light",
-        );
-    }
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    if (hasLive)
+      await expect(second.locator("html")).not.toHaveAttribute("data-theme");
   } finally {
     await second.context().close();
   }

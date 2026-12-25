@@ -350,7 +350,7 @@ button.requestLine:hover {
   gap: var(--space-xs);
   min-block-size: var(--space-target-touch);
   color: var(--color-link);
-  text-decoration: none;
+  text-decoration: var(--link-decoration, none);
 }
 
 .recordLink:hover {
@@ -634,7 +634,7 @@ button.requestLine:hover {
   padding-block: var(--space-xs) 20px;
   color: inherit;
   font: var(--type-label-md);
-  text-decoration: none;
+  text-decoration: var(--link-decoration, none);
 }
 
 .waitFoot a:hover {
@@ -790,7 +790,7 @@ button.requestLine:hover {
 
 .widgetTitleAction {
   color: inherit;
-  text-decoration: none;
+  text-decoration: var(--link-decoration, none);
 }
 
 .editLayout {

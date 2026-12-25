@@ -1,4 +1,6 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
+import { webMessages } from "../../../messages";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { requestAddress } from "../../server/address";
@@ -33,12 +35,14 @@ async function SettingsAppearancePage() {
     };
   });
 
+  const title = webMessages(await getLocale()).shell.pageNames
+    .settings_appearance;
   if (result.kind === "failed") {
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={new URL(address, host.bases.web).href}
-        sectionTitle="Appearance"
+        sectionTitle={title}
       />
     );
   }
@@ -54,6 +58,7 @@ async function SettingsAppearancePage() {
       <SettingsAppearanceClient
         key={viewerId}
         viewerId={viewerId}
+        title={title}
         initialAppearance={appearance}
       />
     </>
