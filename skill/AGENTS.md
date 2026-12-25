@@ -29,8 +29,9 @@ Follow these playbook fragments:
   none, that neither carries
   `mcpServers` or `userConfig`, and that no file under `skill/`,
   `.claude-plugin/` or `.agents/` (outside `skill/tests/`) embeds a server URL
-  or MCP endpoint path. Two plugin changes conflict on that line: merge
-  `main`, run `--stamp`, and never pick a side by hand. It also checks that Antigravity's manifest
+  or MCP endpoint path. Two plugin changes conflict on that line: replace the
+  conflict block with `"version": ""`, merge `main`, then run `--stamp`, and
+  never pick a side by hand. It also checks that Antigravity's manifest
   `.antigravity-plugin/plugin.json` shares that metadata and those skills and
   has no `hooks`, `mcpServers`, `userConfig` or `version`, and that every
   command in `hooks.json`, which Antigravity reads, names an executable `./`

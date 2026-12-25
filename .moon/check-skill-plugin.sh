@@ -4,13 +4,14 @@ set -euo pipefail
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 python3 - "$@" <<'PY'
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 import urllib.parse
@@ -93,10 +94,21 @@ release = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"][
 
 def plugin_content_hash():
     skill_root = Path("skill")
-    skipped_names = {"README.md", "AGENTS.md", "CLAUDE.md", "moon.yml"}
+    skipped_names = {"README.md", "AGENTS.md", "CLAUDE.md", "moon.yml", ".DS_Store"}
     digest = hashlib.sha256()
+    raw_paths = None
+    if Path(".git").exists():
+        listed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "skill"],
+            capture_output=True,
+            check=False,
+        )
+        if listed.returncode == 0:
+            raw_paths = [Path(p) for p in listed.stdout.decode("utf-8").split("\0") if p]
+    if raw_paths is None:
+        raw_paths = list(skill_root.rglob("*"))
     paths = []
-    for path in skill_root.rglob("*"):
+    for path in raw_paths:
         if not path.is_file():
             continue
         rel = path.relative_to(skill_root)
@@ -125,7 +137,17 @@ version = claude.get("version")
 version_pattern = rf"^{re.escape(release)}\+\d{{12}}\.{re.escape(content_hash)}$"
 if stamp:
     if not isinstance(version, str) or not re.fullmatch(version_pattern, version):
-        stamp_time = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
+        now_dt = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        prev_match = (
+            re.fullmatch(rf"{re.escape(release)}\+(\d{{12}})\.[0-9a-f]{{8}}", version)
+            if isinstance(version, str)
+            else None
+        )
+        if prev_match:
+            prev_dt = datetime.strptime(prev_match.group(1), "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+            if now_dt <= prev_dt:
+                now_dt = prev_dt + timedelta(minutes=1)
+        stamp_time = now_dt.strftime("%Y%m%d%H%M")
         stamped = f"{release}+{stamp_time}.{content_hash}"
         raw_manifest = Path(claude_path).read_text(encoding="utf-8")
         updated_manifest, count = re.subn(

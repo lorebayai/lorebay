@@ -8,20 +8,6 @@ use typed_builder::TypedBuilder;
 use super::join_prompt_connect::PLUGIN_REPOSITORY;
 use crate::text_safety::shown_characters;
 
-static PLUGIN_VERSION: LazyLock<String> = LazyLock::new(|| {
-    serde_json::from_str::<Value>(include_str!(
-        "../../../../../skill/.claude-plugin/plugin.json"
-    ))
-    .ok()
-    .and_then(|manifest| manifest.get("version")?.as_str().map(str::to_owned))
-    .unwrap_or_default()
-});
-
-/// The version of the plugin shipped beside this server.
-pub fn plugin_version() -> &'static str {
-    PLUGIN_VERSION.as_str()
-}
-
 /// The tools Lorebay suggests its plugin for, as `get_join_prompt` names them.
 pub const PLUGIN_TOOLS: [&str; 2] = ["claude-code", "codex"];
 
@@ -74,7 +60,7 @@ If Codex refuses the command, don't try again or another way, and say: "Codex re
             ),
         )
     } else {
-        let commit_note = if is_commit_ref(source_ref) {
+        let commit_note = if tool == "claude-code" && is_commit_ref(source_ref) {
             "\nIf it fails saying the remote branch was not found, this Claude Code is older than 2.1.324: say \"Your Claude Code is too old for this plugin. Update Claude Code, then ask me again.\" and try nothing else."
         } else {
             ""
@@ -97,6 +83,20 @@ If they say no, or give you work without answering, go on with the work and don'
     );
     PluginSuggestion { command, message }
 }
+
+/// The version of the plugin shipped beside this server.
+pub fn plugin_version() -> &'static str {
+    PLUGIN_VERSION.as_str()
+}
+
+static PLUGIN_VERSION: LazyLock<String> = LazyLock::new(|| {
+    serde_json::from_str::<Value>(include_str!(
+        "../../../../../skill/.claude-plugin/plugin.json"
+    ))
+    .ok()
+    .and_then(|manifest| manifest.get("version")?.as_str().map(str::to_owned))
+    .unwrap_or_default()
+});
 
 fn is_commit_ref(source_ref: &str) -> bool {
     source_ref.len() == 40 && source_ref.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -168,6 +168,7 @@ mod tests {
             ("claude-code", "main"),
             ("claude-code", "v0.1.4"),
             ("codex", sha),
+            ("other-tool", sha),
         ] {
             assert!(
                 !plugin_suggestion(tool, source_ref, "Ops")
