@@ -32,6 +32,7 @@ import {
   type SubmitEvent,
   type RefObject,
 } from "react";
+import { isValidSpaceSlug, spaceSlugMaxLength } from "../../space-address";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
 import css from "./create-a-space-view.module.css";
 
@@ -99,19 +100,19 @@ export function CreateASpaceView({
       .replace(/\p{Mark}/gu, "")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
-      .slice(0, 63)
+      .slice(0, spaceSlugMaxLength)
       .replace(/-+$/u, "");
-  const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
+  const validSlug = isValidSpaceSlug(slug);
   const availability = validSlug ? addressUnavailable(slug) : undefined;
   const nameError = name.trim() ? "" : "Enter a space name.";
   const addressError =
     availability === "reserved"
-      ? `That address is used by ${organization}.`
+      ? `${slug} is reserved for settings. Choose another.`
       : availability === "taken"
-        ? `Taken in ${organization}. Try ${slug}-2.`
+        ? `${slug} is already taken in ${organization}. Try ${slug}-2.`
         : validSlug
           ? ""
-          : "Enter an address with lowercase letters, numbers and hyphens.";
+          : "Use 1 to 63 lowercase letters (a–z), numbers or hyphens, starting and ending with a letter or number.";
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&
@@ -119,11 +120,15 @@ export function CreateASpaceView({
     visibility === refusal.draft.visibility
       ? refusal
       : undefined;
+  const showAddressError =
+    attempted ||
+    (edited !== undefined && edited !== "") ||
+    availability !== undefined;
   const nameMessage =
     (attempted && nameError) ||
     (shownRefusal?.field === "name" ? shownRefusal.message : "");
   const addressMessage =
-    (attempted && addressError) ||
+    (showAddressError && addressError) ||
     (shownRefusal?.field === "slug" ? shownRefusal.message : "");
   const size = phone ? "touch" : "lg";
   const canCreate =
@@ -265,10 +270,13 @@ export function CreateASpaceView({
                   setVisibility(value);
               }}
             >
-              <SelectTrigger aria-labelledby={form + "-visibility"}>
+              <SelectTrigger
+                className={css.visibilityTrigger}
+                aria-labelledby={form + "-visibility"}
+              >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent sheetTitle="Who can find it?">
+              <SelectContent size="lg" sheetTitle="Who can find it?">
                 <SelectList>
                   <SelectItem value="Open">Open</SelectItem>
                   <SelectItem value="Private" disabled={Boolean(privateLimit)}>

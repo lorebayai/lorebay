@@ -5,37 +5,29 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 import { useRouter } from "next/navigation";
 import {
-  startTransition,
-  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  startTransition,
   type ReactNode,
 } from "react";
 
 import { newIdempotencyKey } from "../../shell/action-result";
-import {
-  basedRouteHref,
-  type RouteNavigation,
-} from "../../shell/route-navigation";
-import { OverlayPresence } from "../../shell/overlay-presence";
+import { type RouteNavigation } from "../../shell/route-navigation";
+import { slugFromSpaceHref } from "../../views/spaces/space-address";
 import { PersonalLandingView } from "../../views/home/personal-namespace/personal-landing-view";
-import {
-  CreateASpaceView,
-  type CreateASpaceViewProps,
-  type SpaceDraft,
-} from "../../views/spaces/spaces/create-a-space/create-a-space-view";
 import {
   OrgSpacesView,
   type DirectoryDialogState,
 } from "../../views/spaces/spaces/org-spaces/org-spaces-view";
-import { createSpaceAction, joinSpaceAction } from "../actions/space";
-import { StartMove } from "../layouts/moved-address";
+import { joinSpaceAction } from "../actions/space";
 import { FocusedRequestClient } from "./focused-request-client";
 import { namespaceSearch, type NamespaceQuery } from "./namespace-projection";
 import { networkResult } from "./network-result";
 import { words } from "./query-values";
 import type { FocusedRequestModel } from "./request-projection";
+import { SpaceCreateDialog, useCreateSpace } from "./space-create-dialog";
 import { useAddressQuery } from "./use-address-query";
 import { usePhone } from "./use-phone";
 import { useAppRefresh } from "../../shell/navigation";
@@ -43,11 +35,6 @@ import { useAppRefresh } from "../../shell/navigation";
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
 const noop = () => {};
-
-type CreationState = {
-  pending: boolean;
-  refusal?: CreateASpaceViewProps["refusal"];
-};
 
 type JoinFeedback = WriteOutcome & { accepted?: string };
 const unavailable =
@@ -79,14 +66,9 @@ export function NamespaceClient({
   spacesTabEmpty?: ReactNode;
 }) {
   const router = useRouter();
-  const startMove = useContext(StartMove);
   const refresh = useAppRefresh();
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
-  const [creation, setCreation] = useState<CreationState>({ pending: false });
-  const [unresolvedSlug, setUnresolvedSlug] = useState<string | undefined>();
-  const pending = useRef(false);
-  const attempt = useRef<(SpaceDraft & { key: string }) | undefined>(undefined);
   const joining = useRef(new Set<string>());
   const joinKeys = useRef(new Map<string, string>());
   const [joins, setJoins] = useState<Record<string, JoinFeedback>>({});
@@ -128,96 +110,27 @@ export function NamespaceClient({
     }
   }
 
-  function addressUnavailable(slug: string) {
-    if (slug === "settings") return "reserved" as const;
-    // Keep retrying an unresolved submit with its stored key even after live refresh lists the new space.
-    if (slug === unresolvedSlug) return undefined;
-    const href = basedRouteHref(webBase, "space", { namespace, space: slug });
-    if (href && spaces.some((space) => space.href === href))
-      return "taken" as const;
-  }
-
-  async function handleCreate(draft: SpaceDraft) {
-    if (!canCreate || pending.current) return;
-    pending.current = true;
-    setCreation({ pending: true });
-    if (
-      attempt.current?.name !== draft.name ||
-      attempt.current.slug !== draft.slug ||
-      attempt.current.visibility !== draft.visibility
-    ) {
-      attempt.current = {
-        ...draft,
-        key: newIdempotencyKey(),
-      };
-    }
-    const { key } = attempt.current;
-    try {
-      const result = await networkResult(() =>
-        createSpaceAction({
-          namespace,
-          name: draft.name,
-          slug: draft.slug,
-          // The server refuses any visibility in a Personal namespace.
-          visibility: personal
-            ? undefined
-            : draft.visibility === "Private"
-              ? "private"
-              : "open",
-          idempotencyKey: key,
+  const takenSlugs = useMemo(
+    () =>
+      new Set(
+        spaces.flatMap((space) => {
+          const slug = slugFromSpaceHref(space.href);
+          return slug ? [slug] : [];
         }),
-      );
-      if (result.ok) {
-        attempt.current = undefined;
-        setUnresolvedSlug(undefined);
-        setCreation({ pending: false });
-        const href = basedRouteHref(webBase, "space", {
-          namespace,
-          space: result.value.slug,
-        });
-        startMove(() => {
-          setDialog(undefined);
-          if (href) router.push(href);
-          router.refresh();
-        });
-        return;
-      }
-      // Without an answer the space may exist, so retrying the same draft reuses its key.
-      if (result.code !== "unavailable") attempt.current = undefined;
-      setUnresolvedSlug(result.code === "unavailable" ? draft.slug : undefined);
-      const takenSuggestion =
-        result.code === "space.slug_taken" && "suggestion" in result
-          ? result.suggestion
-          : undefined;
-      const refusalMessage =
-        takenSuggestion !== undefined
-          ? `${draft.slug} is taken in ${organization}. Try ${takenSuggestion}.`
-          : (result.detail?.replace(
-              / is taken in this namespace\./u,
-              ` is taken in ${organization}.`,
-            ) ?? "Lorebay couldn’t create this space.");
-      setCreation({
-        pending: false,
-        refusal: {
-          draft,
-          field: "field" in result ? result.field : undefined,
-          message: refusalMessage,
-        },
-      });
-    } catch (error) {
-      setUnresolvedSlug(draft.slug);
-      setCreation({
-        pending: false,
-        refusal: {
-          draft,
-          message: unavailable,
-        },
-      });
-      throw error;
-    } finally {
-      pending.current = false;
-    }
-  }
+      ),
+    [spaces],
+  );
+  const createSpace = useCreateSpace({
+    namespace,
+    organization,
+    webBase,
+    personal,
+    canCreate,
+    takenSlugs,
+    onCreated: () => {
+      setDialog(undefined);
+    },
+  });
 
   async function handleJoin(space: DirectorySpace) {
     const { id } = space;
@@ -270,8 +183,7 @@ export function NamespaceClient({
   }
 
   function changeDialog(next?: DirectoryDialogState) {
-    if (!pending.current && next?.kind === "create")
-      setCreation({ pending: false });
+    if (next?.kind === "create") createSpace.reset();
     setDialog(next);
   }
 
@@ -283,9 +195,9 @@ export function NamespaceClient({
   };
   const create = {
     personal,
-    pending: creation.pending,
-    refusal: creation.refusal,
-    addressUnavailable,
+    pending: createSpace.pending,
+    refusal: createSpace.refusal,
+    addressUnavailable: createSpace.addressUnavailable,
   };
 
   return (
@@ -307,30 +219,24 @@ export function NamespaceClient({
                 : undefined
             }
           />
-          <OverlayPresence
-            selection={
-              canCreate && dialog?.kind === "create" ? dialog : undefined
-            }
-            selectionKey={dialog?.kind === "create" ? namespace : undefined}
-          >
-            {(_, lifecycle) => (
-              <CreateASpaceView
-                {...create}
-                lifecycle={lifecycle}
-                phone={phone}
-                navigation={pushed}
-                namespace={namespace}
-                webBase={webBase}
-                organization={organization}
-                onClose={() => {
-                  changeDialog();
-                }}
-                onCreate={(draft) => {
-                  if (lifecycle.open) void handleCreate(draft);
-                }}
-              />
-            )}
-          </OverlayPresence>
+          <SpaceCreateDialog
+            open={canCreate && dialog?.kind === "create"}
+            phone={phone}
+            navigation={pushed}
+            namespace={namespace}
+            webBase={webBase}
+            organization={organization}
+            personal={personal}
+            pending={createSpace.pending}
+            refusal={createSpace.refusal}
+            addressUnavailable={createSpace.addressUnavailable}
+            onClose={() => {
+              changeDialog();
+            }}
+            onCreate={(draft) => {
+              void createSpace.handleCreate(draft);
+            }}
+          />
         </>
       ) : (
         <OrgSpacesView
@@ -379,7 +285,7 @@ export function NamespaceClient({
           }}
           onRestore={noop}
           onCreate={(draft) => {
-            void handleCreate(draft);
+            void createSpace.handleCreate(draft);
           }}
         />
       )}
