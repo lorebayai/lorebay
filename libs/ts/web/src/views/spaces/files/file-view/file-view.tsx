@@ -47,6 +47,7 @@ import {
 import { ScanNotice } from "@lorebay/ui/scan-notice";
 import {
   Agent,
+  AgentName,
   Dock,
   Dot,
   Face,
@@ -2105,10 +2106,24 @@ function FileRecordView({
                     {original.agent || original.harness ? (
                       t.rich("web.files.fileView.correctedBylineAgent", {
                         name: file.correctedDescription.by,
+                        original: original.name,
                         v: (chunks) => <bdi>{chunks}</bdi>,
                         by: (chunks) => <span>{chunks}</span>,
+                        who: (chunks) => (
+                          <AgentName
+                            name={original.name}
+                            harness={original.harness}
+                          >
+                            {chunks}
+                          </AgentName>
+                        ),
                         agent: (chunks) => (
-                          <Agent {...original} small label prefix={chunks} />
+                          <Agent
+                            {...original}
+                            small
+                            label
+                            labelContent={chunks}
+                          />
                         ),
                       })
                     ) : (
@@ -2123,8 +2138,22 @@ function FileRecordView({
                   </>
                 ) : copy.author.agent || copy.author.harness ? (
                   t.rich("web.files.fileView.descriptionByAgent", {
+                    name: copy.author.name,
+                    who: (chunks) => (
+                      <AgentName
+                        name={copy.author.name}
+                        harness={copy.author.harness}
+                      >
+                        {chunks}
+                      </AgentName>
+                    ),
                     agent: (chunks) => (
-                      <Agent {...copy.author} small label prefix={chunks} />
+                      <Agent
+                        {...copy.author}
+                        small
+                        label
+                        labelContent={chunks}
+                      />
                     ),
                   })
                 ) : (
