@@ -21,6 +21,10 @@ pub struct Model {
     pub link_token: String,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub operation: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub arguments: Option<Json>,
     pub reverses_decision: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
     pub from_task_deleted: bool,

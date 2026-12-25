@@ -2,7 +2,7 @@ import {
   directionGlobalType,
   withDirection,
 } from "../../ui/.storybook/direction";
-import { withLocale } from "../../ui/.storybook/locale";
+import { localeGlobalType, withLocale } from "../../ui/.storybook/locale";
 import { uiMessages } from "@lorebay/ui/messages";
 import { webMessages } from "../messages";
 import { drawUnbuiltPages } from "../src/shell/route-navigation";
@@ -45,6 +45,7 @@ function FoundationGlobals({
 
 const preview = {
   globalTypes: {
+    locale: localeGlobalType,
     direction: directionGlobalType,
     theme: {
       description: "Color theme",
@@ -70,7 +71,12 @@ const preview = {
       },
     },
   },
-  initialGlobals: { direction: "ltr", theme: "system", motion: "system" },
+  initialGlobals: {
+    locale: "en",
+    direction: "ltr",
+    theme: "system",
+    motion: "system",
+  },
   decorators: [
     (Story, context) => (
       <FoundationGlobals

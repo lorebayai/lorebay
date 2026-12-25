@@ -18,5 +18,10 @@
   },
   "joinSpace": {
     "offer": "You can join this space."
+  },
+  "unpin": {
+    "stillPinned": "{name} is still pinned. {reason}",
+    "notRestored": "{name} wasn’t pinned again. {reason}",
+    "undoFailed": "Couldn’t pin it again. Try again."
   }
 }

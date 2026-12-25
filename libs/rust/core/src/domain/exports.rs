@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -16,6 +17,7 @@ use super::request_decide::{database_now, live_database_now};
 use super::space_access::{READ_ROLES, check_active_person, check_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::export::{ActiveModel, Model};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{ExportRepository, PersonRepository, TenantRepository, export_read_guard};
 use crate::{
@@ -108,32 +110,84 @@ pub enum ExportError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("This export has expired. Start a new one for a fresh copy.")]
+    #[error("{}", self.message().english())]
     Expired,
     #[error(transparent)]
     File(#[from] AgentFileError),
-    #[error("Send an Idempotency-Key to do this.")]
+    #[error("{}", self.message().english())]
     IdempotencyKeyRequired,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Export not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Only {starter}, who started this export, can save it.")]
-    NotStarter { starter: String },
-    #[error("An export of {name} is already running, started by {starter} at {time}.")]
+    #[error("{}", self.message().english())]
+    NotStarter { starter: Option<String> },
+    #[error("{}", self.message().english())]
     Running {
         name: String,
-        starter: String,
+        starter: Option<String>,
         time: String,
     },
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error(
-        "Content was removed from {name} since this export was made. Export it again for a fresh one."
-    )]
+    #[error("{}", self.message().english())]
     Voided { name: String },
+}
+
+impl ExportError {
+    /// The refusal's words; empty for failures answered as server or storage errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
+            Self::Expired => message!(messages, "core-export-expired"),
+            Self::File(error) => error.to_string().into(),
+            Self::IdempotencyKeyRequired => {
+                message!(messages, "core-export-idempotency-key-required")
+            }
+            Self::NotFound => message!(messages, "core-export-not-found"),
+            Self::NotStarter {
+                starter: Some(starter),
+            } => message!(
+                messages,
+                "core-export-not-starter",
+                starter = Value::Text(starter.clone()),
+            ),
+            Self::NotStarter { starter: None } => {
+                message!(messages, "core-export-not-starter-former")
+            }
+            Self::Running {
+                name,
+                starter: Some(starter),
+                time,
+            } => message!(
+                messages,
+                "core-export-running",
+                name = Value::Text(name.clone()),
+                starter = Value::Text(starter.clone()),
+                time = Value::Text(time.clone()),
+            ),
+            Self::Running {
+                name,
+                starter: None,
+                time,
+            } => message!(
+                messages,
+                "core-export-running-former",
+                name = Value::Text(name.clone()),
+                time = Value::Text(time.clone()),
+            ),
+            Self::Tenant(error) => error.message(),
+            Self::Voided { name } => message!(
+                messages,
+                "core-export-voided",
+                name = Value::Text(name.clone()),
+            ),
+        }
+    }
 }
 
 struct ScopeAccess {
@@ -338,7 +392,11 @@ async fn require_export_permission(
         if *role == SpaceRole::Owner {
             return Ok(());
         }
-        format!("Only an Owner of {} can export it.", access.name)
+        message!(
+            messages,
+            "core-export-role-space-owner",
+            name = Value::Text(access.name.clone()),
+        )
     } else {
         let permitted = match caller.tenant_kind {
             TenantKind::Personal => stored_id(caller.person_id()) == access.personal_owner,
@@ -351,15 +409,16 @@ async fn require_export_permission(
         if permitted {
             return Ok(());
         }
-        format!(
-            "Only people with export permission for {} can export it.",
-            access.name
+        message!(
+            messages,
+            "core-export-role-org-permission",
+            name = Value::Text(access.name.clone()),
         )
     };
     Err(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code: "access.role_not_allowed",
-        sentence: sentence.into(),
+        sentence,
         members: Default::default(),
     })
     .into())
@@ -394,13 +453,13 @@ async fn scope_access(
     })
 }
 
-async fn starter_name(tx: &DatabaseTransaction, row: &Model) -> Result<String, DbErr> {
+async fn starter_name(tx: &DatabaseTransaction, row: &Model) -> Result<Option<String>, DbErr> {
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
         .by_id(&row.tenant_id.to_string(), &row.started_by.to_string())
         .await?;
-    Ok(person.map_or_else(|| "a former member".to_owned(), |person| person.name))
+    Ok(person.map(|person| person.name))
 }
 
 /// Reads an export for its starter, who must still be able to export it; an expired one is not found.

@@ -6,7 +6,13 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { Check } from "lucide-react";
-import { useCallback, type MouseEvent, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useId,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -28,6 +34,10 @@ export type RequestRowHeldProps = Omit<PartProps<"div">, "children"> & {
   paused?: boolean;
   onUndo: (event: MouseEvent<HTMLElement>) => void;
   undoRef?: Ref<HTMLButtonElement>;
+  /** Undo was pressed and waits for its answer. */
+  undoPending?: boolean;
+  /** The caller reads the row out itself. */
+  silent?: boolean;
   undoLabel?: string;
   /** Read after the action by screen readers. */
   undoHint?: string;
@@ -42,12 +52,15 @@ export function RequestRowHeld({
   paused = false,
   onUndo,
   undoRef,
+  undoPending,
+  silent,
   undoLabel = "Undo",
   undoHint = "Undo for 10 seconds.",
   render,
   className,
   ...props
 }: RequestRowHeldProps) {
+  const textId = useId();
   const syncTimer = useCallback(
     (bar: HTMLSpanElement | null) => {
       const [drain] = bar?.getAnimations() ?? [];
@@ -72,7 +85,11 @@ export function RequestRowHeld({
             <span className={styles.check}>
               <Icon icon={Check} />
             </span>
-            <p className={styles.heldText} role="status">
+            <p
+              id={textId}
+              className={styles.heldText}
+              role={silent ? undefined : "status"}
+            >
               {verb}
               {detail && (
                 <>
@@ -87,6 +104,8 @@ export function RequestRowHeld({
               className={styles.undo}
               size="sm"
               variant="ghost"
+              loading={undoPending}
+              aria-describedby={textId}
               onClick={onUndo}
             >
               {undoLabel}

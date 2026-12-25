@@ -194,6 +194,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     ok: false,
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
+    messageKey: result.messageKey,
   };
 }
 

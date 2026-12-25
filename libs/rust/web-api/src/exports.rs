@@ -9,6 +9,7 @@ use lorebay_core::{
     Written, create_export_in, get_export, read_export_content, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -19,6 +20,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::files::content::range;
 use crate::files::headers::{download_headers, range_headers};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::problems::ApiProblem;
 
 const EXPORTS: &str = "/namespaces/{namespace}/exports";
@@ -38,7 +40,7 @@ impl ScopeRequest {
             _ => Err(ApiProblem::invalid(
                 "scope",
                 "invalid",
-                "Choose a space or set org to true.",
+                message!(messages, "web-api-validation-failed-export-scope"),
             )),
         }
     }

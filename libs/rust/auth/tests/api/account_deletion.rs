@@ -2578,6 +2578,7 @@ impl PeopleEntitlements {
             Some(
                 WriteSubject::Account(_)
                 | WriteSubject::AddPerson(_)
+                | WriteSubject::ControlOperation { .. }
                 | WriteSubject::Person(_)
                 | WriteSubject::PersonChange { .. }
                 | WriteSubject::SpaceRoleCap { .. }

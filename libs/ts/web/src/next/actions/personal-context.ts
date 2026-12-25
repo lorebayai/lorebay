@@ -102,6 +102,9 @@ async function run<Schema extends z.ZodType, Output>(
     ok: false,
     code: result.code,
     ...(result.detail !== undefined ? { detail: result.detail } : {}),
+    ...(result.messageKey !== undefined
+      ? { messageKey: result.messageKey }
+      : {}),
     ...(Object.keys(fields).length > 0 ? { fields } : {}),
   };
 }
