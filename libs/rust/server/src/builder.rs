@@ -191,8 +191,9 @@ impl ServerBuilder {
         self
     }
 
-    /// Runs host setup once the org, the users file's people and the Server admins are in place,
-    /// before either entry point serves requests. A returned error refuses startup.
+    /// Runs host setup once the org, the users file's people and the Server admins are in place:
+    /// before `initialize`, jobs and requests, in every process role and with `org.bootstrap` off,
+    /// but in no maintenance command. A returned error refuses startup and closes the database.
     pub fn on_accounts(
         mut self,
         hook: impl FnOnce(AuthState) -> BoxFuture<'static, Result<()>> + Send + Sync + 'static,
