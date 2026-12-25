@@ -35,7 +35,8 @@ pub async fn org_person_account(
         .map(|link| link.account_id))
 }
 
-/// Updates `account.stopped_at` to `stopped` and records `account.stop_changed` when it changes.
+/// Stops or starts the account and records `account.stop_changed` when that changes.
+/// Stopping sets `account.stopped_at`; starting clears it and sets `account.restarted_at`.
 pub async fn change_account_stop(
     write: &mut Write<'_>,
     account_id: Uuid,
@@ -64,8 +65,7 @@ pub async fn change_account_stop(
         return Ok(());
     }
     let now = stored_time(write.clock_time().timestamp_millis())?;
-    let stopped_at = stopped.then_some(now);
-    accounts.set_stopped_at(account.id, stopped_at).await?;
+    accounts.set_stop(account.id, stopped, now).await?;
     if stopped {
         SessionRepository::builder()
             .connection(write.transaction())

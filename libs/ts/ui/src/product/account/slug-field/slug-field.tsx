@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { slugFromName } from "../../../format/search-text";
 import { Icon } from "../../../icon";
 import type { Translate } from "../../../../messages";
 import { Button } from "../../../primitives/button";
@@ -68,37 +69,6 @@ function validationReason(slug: string): SlugInvalidReason | undefined {
   if (!slug) return "empty";
   if (slug.length > 63) return "tooLong";
   if (!slugShape.test(slug)) return "invalidShape";
-}
-
-const plainLetters: Readonly<Record<string, string>> = {
-  ß: "ss",
-  æ: "ae",
-  ð: "d",
-  đ: "d",
-  ħ: "h",
-  ı: "i",
-  ł: "l",
-  ŋ: "n",
-  ø: "o",
-  œ: "oe",
-  ŧ: "t",
-  þ: "th",
-};
-
-/** Turns a name or draft into a slug using the server's Latin letter folding. */
-export function slugFromName(value: string): string {
-  let folded = "";
-  for (const character of value
-    .normalize("NFKD")
-    .replace(/\p{Mark}+/gu, "")
-    .toLowerCase()) {
-    folded += plainLetters[character] ?? character;
-  }
-  return folded
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63)
-    .replace(/-+$/g, "");
 }
 
 type Draft = { slug: string; verified?: true };
@@ -256,7 +226,7 @@ export function SlugField({
       publish({ status: "checking" });
       const invalid = validationReason(draft.slug);
       if (invalid) {
-        const fixed = slugFromName(draft.slug);
+        const fixed = slugFromName(draft.slug) ?? "";
         let suggestion: string | undefined;
         if (!validationReason(fixed)) {
           try {

@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { refuseClipboard } from "../../../sample/story-clipboard";
 import {
   registryAsOf as asOf,
@@ -54,7 +55,7 @@ const registryPages = (
   const live = items.filter(({ disconnected }) => !disconnected);
   return {
     total: live.length,
-    choices: registryChoices(items),
+    choices: registryChoices(items, formats("en").compare),
     counts: {
       ...registryCounts(live, registryStatusDetails),
       disconnected: undefined,

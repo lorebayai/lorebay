@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Undo2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -71,7 +72,6 @@ const orders = [
   { value: "a-z", label: "A–Z" },
 ] as const;
 const count = new Intl.NumberFormat("en-US");
-const goalOrder = new Intl.Collator("en-US");
 
 const kindLabels = [
   ["checksFailed", "check failed", "checks failed"],
@@ -94,11 +94,12 @@ function compareRecords(
   a: ReturnedAndFailedRecord,
   b: ReturnedAndFailedRecord,
   order: ReturnedAndFailedOrder,
+  compare: (first: string, second: string) => number,
 ) {
   return (
     Number(a.goal == null) - Number(b.goal == null) ||
     (order === "a-z"
-      ? goalOrder.compare(a.goal ?? "", b.goal ?? "")
+      ? compare(a.goal ?? "", b.goal ?? "")
       : b.current - a.current)
   );
 }
@@ -148,6 +149,7 @@ export function ReturnedAndFailed({
   ...frameProps
 }: ReturnedAndFailedProps) {
   const t = useTranslations();
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = frameOrder?.value ?? order ?? localOrder;
@@ -197,7 +199,7 @@ export function ReturnedAndFailed({
             },
           ]
         : scopedRecords
-            .sort((a, b) => compareRecords(a, b, activeOrder))
+            .sort((a, b) => compareRecords(a, b, activeOrder, format.compare))
             .slice(0, size === "M" ? 5 : 8)
             .map((record) => goalBar(record, size === "L"));
     content = (

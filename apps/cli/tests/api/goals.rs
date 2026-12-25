@@ -525,8 +525,7 @@ async fn goal_change_gate_drop_and_reopen_from_the_terminal() {
 
 #[tokio::test]
 async fn goal_confirm_and_not_yet_from_the_terminal() {
-    let released = json!({"release":{"achievement_requests":true}});
-    let server = Server::signed_in_with(released).await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
     let first = pass_and_read_request(&server, &space).await;
@@ -923,7 +922,7 @@ async fn assert_cli_doing_now(server: &Server, space: &str) {
 
 #[tokio::test]
 async fn agent_shell_relays_goal_confirmation() {
-    let server = Server::signed_in_with(json!({"release":{"achievement_requests":true}})).await;
+    let server = Server::signed_in().await;
     let space = create(&server, "Team").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
     let add = [

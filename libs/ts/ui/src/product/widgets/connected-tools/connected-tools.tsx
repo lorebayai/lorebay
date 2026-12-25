@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "../../../format";
 import { Plug } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { CountStrip, type CountStripItem } from "../../../patterns/count-strip";
@@ -542,9 +543,12 @@ export function ConnectedTools({
     const sortKey = change ? { ...source, status: change.sortStatus } : source;
     return { source, record, change, sortKey };
   });
+  const format = useFormats();
   const sorted = rows
     .filter(({ sortKey }) => size === "L" || sortKey.status.state !== "live")
-    .sort((a, b) => sortSignIns(a.sortKey, b.sortKey, resolvedOrder))
+    .sort((a, b) =>
+      sortSignIns(a.sortKey, b.sortKey, resolvedOrder, format.compare),
+    )
     .slice(0, limits[size]);
   const empty =
     state.kind === "empty" || (state.kind === "ready" && !scoped.length);

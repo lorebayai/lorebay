@@ -125,7 +125,8 @@ export function HomeThisWeek({
     .filter((item) => !filters?.kind || item.kind === filters.kind)
     .sort(
       (a, b) =>
-        (order === "space" ? a.space.localeCompare(b.space) : 0) || a.at - b.at,
+        (order === "space" ? format.compare(a.space, b.space) : 0) ||
+        a.at - b.at,
     );
   const upcoming = dates.filter(({ at }) => at >= asOfDay);
   if (!dates.length || (phone && !fullList && !upcoming.length))

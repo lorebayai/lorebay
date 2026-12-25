@@ -3,7 +3,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use super::{
-    ChapterRecords, Content, OutlineOrder, OutlineRead, Target, TaskError, TaskOutlineHeader,
+    ChapterRecords, Content, OutlineExtras, OutlineOrder, OutlineRead, Target, TaskError,
+    TaskOutlineHeader,
 };
 use crate::domain::agent_file_stores::{file_scopes, version_scopes};
 use crate::domain::agent_files::link_person_names;
@@ -22,6 +23,7 @@ impl OutlineRead<'_> {
         &self,
         records: &mut ChapterRecords<'_>,
         header: &mut TaskOutlineHeader,
+        extras: &mut OutlineExtras,
     ) -> Result<(), TaskError> {
         let tx = self.handle.transaction();
         let (mut files, mut versions) = if self.space_allows("get_file").await? {
@@ -50,13 +52,14 @@ impl OutlineRead<'_> {
             self.file_records(records, header, files, versions).await?;
         }
 
-        self.result_records(records, header, &allowed).await
+        self.result_records(records, header, extras, &allowed).await
     }
 
     async fn result_records(
         &self,
         records: &mut ChapterRecords<'_>,
         header: &mut TaskOutlineHeader,
+        extras: &mut OutlineExtras,
         allowed: &BTreeSet<Target>,
     ) -> Result<(), TaskError> {
         let rows = self.repo().results(self.chapter.is_none()).await?;
@@ -75,6 +78,7 @@ impl OutlineRead<'_> {
             redact_evidence(&mut version.result, allowed);
             version.result = version.result.with_empty_sections();
             if version.version == 0 {
+                extras.draft_author = Some((version.agent_id, version.agent_name));
                 header.draft = Some(version.result);
                 continue;
             }

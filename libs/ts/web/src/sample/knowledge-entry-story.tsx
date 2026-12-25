@@ -1,5 +1,6 @@
 "use client";
 
+import { formats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../shell/app-frame";
 import { useSampleCopy } from "./frame-search";
 import { sampleNavigation } from "./frame";
@@ -571,7 +572,7 @@ function withEntryFacts(folder: Folder, entry: Entry): Folder {
 }
 
 function entryFolderPath(root: Folder, folderName: string) {
-  const place = knowledgeFolderOptions(root).find(
+  const place = knowledgeFolderOptions(root, formats("en").compare).find(
     ({ label }) => label === folderName,
   )?.path;
   return place ?? [folderName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")];
@@ -788,7 +789,7 @@ function KnowledgeRecordStory({
         ),
   );
   const [location, setLocation] = useState<Location>(fixture.location);
-  const folderOptions = knowledgeFolderOptions(root);
+  const folderOptions = knowledgeFolderOptions(root, formats("en").compare);
   const selectedFolder = (path: readonly string[]) =>
     folderLabel(folderOptions, path) ?? root.name;
   const folderOf = (id: string) =>
@@ -1204,8 +1205,10 @@ function KnowledgeRecordStory({
         };
         const address = entryAddress(tree, entry.id);
         const folder =
-          folderLabel(knowledgeFolderOptions(tree), address?.path ?? []) ??
-          tree.name;
+          folderLabel(
+            knowledgeFolderOptions(tree, formats("en").compare),
+            address?.path ?? [],
+          ) ?? tree.name;
         tree = replaceInTree(
           tree,
           next,
@@ -1268,7 +1271,10 @@ function KnowledgeRecordStory({
     (scopedMetadata ? 0 : fixture.rules) +
       (ruleLength(publishedRoot) - initialRuleLength) / 100,
   );
-  const publishedFolders = knowledgeFolderOptions(publishedRoot);
+  const publishedFolders = knowledgeFolderOptions(
+    publishedRoot,
+    formats("en").compare,
+  );
   const publishedFolderOf = (id: string) =>
     folderLabel(
       publishedFolders,
@@ -1326,7 +1332,10 @@ function KnowledgeRecordStory({
       if (!approved?.approver) continue;
       const path = entryAddress(tree, entry.id)?.path ?? [];
       const folder =
-        folderLabel(knowledgeFolderOptions(tree), path) ?? tree.name;
+        folderLabel(
+          knowledgeFolderOptions(tree, formats("en").compare),
+          path,
+        ) ?? tree.name;
       versions = [
         {
           n: (versions[0]?.n ?? 0) + 1,

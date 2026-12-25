@@ -576,6 +576,7 @@ export function DirectoryStory({
                   visibility: "Open" as const,
                 },
                 field: "slug" as const,
+                suggestion: "field-planning-2",
                 message: `Taken in ${emptyNamespace?.namespace.name ?? orgName}. Try field-planning-2.`,
               }
             : undefined,
