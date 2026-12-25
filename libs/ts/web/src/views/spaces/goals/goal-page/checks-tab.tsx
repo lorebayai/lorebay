@@ -120,15 +120,19 @@ function CheckRow({
           ) : (
             <CheckAuthor check={check} />
           )}
-          {fileFinding
-            ? t.rich("web.goals.checksTab.checkedBy", {
+          {fileFinding ? (
+            <span>
+              {t.rich("web.goals.checksTab.checkedBy", {
                 state,
                 dated: date ? "yes" : "no",
                 author,
                 date: date ?? "",
                 v: (chunks) => <bdi>{chunks}</bdi>,
-              })
-            : check.summary}
+              })}
+            </span>
+          ) : (
+            check.summary
+          )}
         </span>
         <Icon className={css.disclosure} icon={ChevronDown} />
       </button>
@@ -280,7 +284,9 @@ export function ChecksTab({
             <span className={css.rowTitle}>
               {t("web.goals.confirmAchieved.title")}
             </span>
-            <span className={css.meta}>{finalStep}</span>
+            <span className={css.meta}>
+              <span>{finalStep}</span>
+            </span>
           </div>
         </li>
       )}
