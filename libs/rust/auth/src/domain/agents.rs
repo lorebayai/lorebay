@@ -11,9 +11,9 @@ use lorebay_core::{
     AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
     PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
     ResolvedAgentRequestsFacts, ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS,
-    VendorSpec, WaitingProposal, agent_has_space, findable_space_names, load_agent_list_facts,
-    person_by_id, person_by_username, read_agent_after_write, read_agent_prompt_transaction,
-    read_agent_transaction,
+    VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
+    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
+    read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -727,7 +727,7 @@ struct ParsedListOptions {
     connections: Vec<AgentConnection>,
     vendors: Vec<String>,
     spaces: Vec<String>,
-    q: Option<String>,
+    q: Option<Vec<String>>,
     sort: AgentSort,
     resolved_requests_cursor: Option<String>,
 }
@@ -790,7 +790,7 @@ struct ProjectedCandidate {
     status: AgentStatus,
     connection: AgentConnection,
     state: String,
-    name_key: String,
+    name_folded: String,
     id: Uuid,
     sponsor_id: Uuid,
     sponsor_name: Option<String>,
@@ -923,7 +923,7 @@ fn parse_enum_filters<T: Ord + for<'a> TryFrom<&'a str>>(
     Ok(parsed)
 }
 
-fn parse_query_text(q: Option<String>) -> Result<Option<String>, AgentError> {
+fn parse_query_text(q: Option<String>) -> Result<Option<Vec<String>>, AgentError> {
     let Some(raw) = q else {
         return Ok(None);
     };
@@ -933,8 +933,7 @@ fn parse_query_text(q: Option<String>) -> Result<Option<String>, AgentError> {
             "Search text must not contain NUL bytes.",
         ));
     }
-    let trimmed = raw.trim();
-    Ok((!trimmed.is_empty()).then(|| trimmed.to_lowercase()))
+    Ok((!raw.trim().is_empty()).then(|| folded_words(&raw)))
 }
 
 fn invalid_filter(field: &'static str, detail: &str) -> AgentError {
@@ -1070,7 +1069,7 @@ fn list_cursor_binding(
     Ok(CursorBinding::builder()
         .list(format!("agents:{tenant_id}:{}", sha256_hex(&scope)))
         .caller(account_id.to_owned())
-        .version(5_u16)
+        .version(6_u16)
         .build())
 }
 
@@ -1145,16 +1144,16 @@ fn filter_sort_and_paginate(
         .filter(|entry| matches_filters(entry, parsed, core_facts))
         .collect();
     filtered.sort_by(|a, b| {
-        (a.disconnected, a.band, &a.name_key, a.id).cmp(&(
+        (a.disconnected, a.band, &a.name_folded, a.id).cmp(&(
             b.disconnected,
             b.band,
-            &b.name_key,
+            &b.name_folded,
             b.id,
         ))
     });
     if let Some(after) = after {
         filtered.retain(|entry| {
-            (entry.disconnected, entry.band, &entry.name_key, entry.id)
+            (entry.disconnected, entry.band, &entry.name_folded, entry.id)
                 > (after.0, after.1, &after.2, after.3)
         });
     }
@@ -1200,8 +1199,11 @@ fn matches_filters(
     {
         return false;
     }
-    if let Some(q) = &parsed.q
-        && !entry.name_key.contains(q)
+    if let Some(words) = &parsed.q
+        && (words.is_empty()
+            || !words
+                .iter()
+                .all(|word| entry.name_folded.contains(word.as_str())))
     {
         return false;
     }
@@ -1219,16 +1221,16 @@ fn decode_agent_cursor(
     let SortKey::Text(payload) = position.sort_key else {
         return Err(AgentError::InvalidCursor);
     };
-    let (disconnected, band, name_key) = serde_json::from_str::<(bool, u8, String)>(&payload)
+    let (disconnected, band, name_folded) = serde_json::from_str::<(bool, u8, String)>(&payload)
         .map_err(|_| AgentError::InvalidCursor)?;
-    Ok(Some((disconnected, band, name_key, position.id)))
+    Ok(Some((disconnected, band, name_folded, position.id)))
 }
 
 fn encode_agent_cursor(
     binding: &CursorBinding,
     entry: &ProjectedCandidate,
 ) -> Result<String, DbErr> {
-    let payload = serde_json::to_string(&(entry.disconnected, entry.band, &entry.name_key))
+    let payload = serde_json::to_string(&(entry.disconnected, entry.band, &entry.name_folded))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(encode_keyset_cursor(
         binding,
@@ -2075,7 +2077,7 @@ fn project_candidate(
     let state = agent_state(&agent, summary.usable);
     let id = agent.id;
     let sponsor_id = agent.sponsor_person_id;
-    let name_key = agent.name_key.clone();
+    let name_folded = fold_letters(&agent.name);
     let vendor_code = agent.vendor_code.clone();
     ProjectedCandidate::builder()
         .agent(agent)
@@ -2084,7 +2086,7 @@ fn project_candidate(
         .status(status)
         .connection(connection)
         .state(state)
-        .name_key(name_key)
+        .name_folded(name_folded)
         .id(id)
         .sponsor_id(sponsor_id)
         .sponsor_name(sponsor_name)

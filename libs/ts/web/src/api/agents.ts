@@ -166,7 +166,7 @@ const resolvedAgentRequest = z.object({
       kind: z.literal("agent"),
       id: z.string(),
       name: z.string(),
-      sponsor: z.string(),
+      sponsor: z.object({ id: z.string(), name: z.string() }),
     }),
     z.object({
       kind: z.literal("person"),

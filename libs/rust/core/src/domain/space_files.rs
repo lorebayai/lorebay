@@ -8,6 +8,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::AgentMark;
 use super::agent_file_stores::{
     file_scopes, read_file_detail, read_file_text, version_scopes, version_tombstone,
 };
@@ -22,7 +23,7 @@ use super::people::people_names;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
-use super::task_marks::{add_agent_marks, file_slot};
+use super::task_marks::{add_agent_marks, agent_mark, file_slot, vendor_marks};
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
@@ -308,7 +309,7 @@ pub(super) async fn file_detail(
     }
     let mut summary = file_summary(file, version, task.number, &names, &people)?;
     turned_down.mark(id, &mut summary.file);
-    summary.file.agent_vendor = mark;
+    summary.file.agent_mark = mark;
     Ok(AgentFileDetail {
         file: summary,
         space: identity,
@@ -324,14 +325,18 @@ async fn file_history(
     tx: &DatabaseTransaction,
     (file, shown): (&space_agent_file::Model, Uuid),
     names: &HashMap<Uuid, String>,
-) -> Result<(Vec<FileVersion>, Option<Box<KnowledgeProposalVendor>>), AgentFileError> {
+) -> Result<(Vec<FileVersion>, Option<Box<AgentMark>>), AgentFileError> {
+    let tenant = file.tenant_id.to_string();
     // A link has no versions.
     let Some(latest) = file.latest_version else {
-        let marks = state
-            .agent_vendor_marks(tx, file.tenant_id, &[shown], state.read_time())
-            .await?;
-        let mark = marks.get(&shown).map(|found| Box::new(found.into()));
-        return Ok((Vec::new(), mark));
+        let marks = vendor_marks(state, tx, file.tenant_id, &[shown], state.read_time()).await?;
+        let found = marks.get(&shown);
+        let sponsor: Vec<_> = found
+            .map(|mark| mark.sponsor_id.to_string())
+            .into_iter()
+            .collect();
+        let people = people_names(tx, &tenant, &sponsor).await?;
+        return Ok((Vec::new(), agent_mark(found, &people)?));
     };
     let rows = AgentFileVersionRepository::builder()
         .connection(tx)
@@ -350,20 +355,15 @@ async fn file_history(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let people: Vec<_> = live
-        .filter_map(|row| row.person_id.map(|id| id.to_string()))
-        .collect();
-    let people = people_names(tx, &file.tenant_id.to_string(), &people).await?;
     let now = live_database_now(tx).await?;
-    let mut marks = HashMap::new();
-    for batch in agents.chunks(RESULT_BATCH) {
-        marks.extend(
-            state
-                .agent_vendor_marks(tx, file.tenant_id, batch, now)
-                .await?,
-        );
-    }
-    let mark = marks.get(&shown).map(|found| Box::new(found.into()));
+    let marks = vendor_marks(state, tx, file.tenant_id, &agents, now).await?;
+    let people: Vec<_> = live
+        .filter_map(|row| row.person_id)
+        .chain(marks.get(&shown).map(|mark| mark.sponsor_id))
+        .map(|id| id.to_string())
+        .collect();
+    let people = people_names(tx, &tenant, &people).await?;
+    let mark = agent_mark(marks.get(&shown), &people)?;
     let versions = versions
         .into_iter()
         .map(|(row, tombstone)| FileVersion::from_row(row, tombstone, names, &people, &marks))

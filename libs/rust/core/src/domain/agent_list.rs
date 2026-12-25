@@ -18,8 +18,8 @@ use super::key::{KeyKind, format_key};
 use super::live::readable_live_tasks;
 use super::person_request_input::PersonRequestError;
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestResolution, RequestWords,
-    project_requests_at,
+    PersonRequestListItem, PersonRequestPerson, RequestAsker, RequestProjectionMode,
+    RequestResolution, RequestWords, project_requests_at,
 };
 use super::reject_nul;
 use super::space_access::SpaceRole;
@@ -150,7 +150,7 @@ pub enum ResolvedRequestAsker {
     Agent {
         id: String,
         name: String,
-        sponsor: String,
+        sponsor: PersonRequestPerson,
     },
     Person {
         id: String,
@@ -944,19 +944,16 @@ fn map_resolved_agent_request(
         title: target.title,
         version: target.version.unwrap_or(1),
     });
-    let asker = match row.requester_agent_id {
-        Some(agent_id) => ResolvedRequestAsker::Agent {
-            id: agent_id.to_string(),
+    let asker = match item.asker {
+        RequestAsker::Agent { id, sponsor, .. } => ResolvedRequestAsker::Agent {
+            id,
             name: item
                 .requester_agent_name
                 .or_else(|| target.as_ref().map(|target| target.title.clone()))
                 .unwrap_or_default(),
-            sponsor: row.requested_by.to_string(),
+            sponsor,
         },
-        None => ResolvedRequestAsker::Person {
-            id: row.requested_by.to_string(),
-            name: item.requested_by,
-        },
+        RequestAsker::Person { id, name } => ResolvedRequestAsker::Person { id, name },
     };
     Ok(ResolvedAgentRequest {
         id: item.id,

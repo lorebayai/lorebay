@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{IntoActiveModel, Set};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -30,7 +31,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, OperationAccess, OperationHandle, SpaceAccessError, SpaceEntry, SpaceError,
-    TargetKind, Write, WriteOperation, open_space,
+    TargetKind, Write, WriteOperation, messages, open_space,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -86,7 +87,10 @@ pub async fn change_goal_gates(
         lock_owned_goal(write, caller, space, goal, WriteOperation::ChangeGoalGates).await?;
     require_state(write, &row).await?;
     if changes.add.is_none() && changes.edit.is_none() && changes.remove.is_none() {
-        return Err(invalid("gates", "Give a gate to add, edit or remove."));
+        return Err(invalid(
+            "gates",
+            message!(messages, "core-validation-failed-goal-gate-change-required"),
+        ));
     }
     let mut draft = draft(write, &row).await?;
     let mut gates = draft
@@ -193,48 +197,109 @@ pub(super) async fn require_state(
     write: &Write<'_>,
     row: &space_goal::Model,
 ) -> Result<(), GoalError> {
-    let reopen = write.current_operation() == Some(WriteOperation::ReopenGoal);
+    let op = write.current_operation();
+    let reopen = op == Some(WriteOperation::ReopenGoal);
     if (!reopen && row.state == "active")
         || (reopen && matches!(row.state.as_str(), "achieved" | "dropped"))
     {
         return Ok(());
     }
     let key = goal_key(row);
-    let pursue = write.current_operation() == Some(WriteOperation::PursueGoal);
-    let finding = write.current_operation() == Some(WriteOperation::AddFinding);
-    let join = write.current_operation() == Some(WriteOperation::JoinGoal);
-    let detail = match row.state.as_str() {
-        "achieved" | "dropped" if finding => {
-            format!("{key} is {}, so its checks take no findings.", row.state)
-        }
-        "declined" if finding => format!("{key} was declined, so its checks take no findings."),
-        "achieved" | "dropped" if pursue => {
-            format!("{key} is {}, so no agent can work on it.", row.state)
-        }
-        "declined" if pursue => format!("{key} was declined, so no agent can work on it."),
-        "achieved" | "dropped" if join => {
-            format!("{key} is {}, so no agent can verify it.", row.state)
-        }
-        "declined" if join => format!("{key} was declined, so no agent can verify it."),
-        "active" => format!("{key} is already active."),
-        "achieved" | "dropped" => format!("{key} is {}. Reopen it to change it.", row.state),
-        "declined" => format!(
-            "{key} was declined, so it can't be {}.",
-            if reopen { "reopened" } else { "changed" }
-        ),
-        "proposed" => format!(
-            "{key} isn't started yet. It's still proposed, so agents wait until {} approves it.",
-            PersonRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
-                .await?
-                .ok_or(GoalError::NotFound)?
-                .name
-        ),
-        _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
+    let detail = if row.state == "proposed" {
+        let owner = PersonRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
+            .await?
+            .ok_or(GoalError::NotFound)?
+            .name;
+        message!(
+            messages,
+            "goal-state-invalid-proposed",
+            goal = MessageValue::Text(key),
+            owner = MessageValue::Text(owner)
+        )
+    } else {
+        state_invalid_message(&key, &row.state, op)?
     };
     Err(GoalError::StateInvalid(detail))
+}
+
+fn state_invalid_message(
+    key: &str,
+    state: &str,
+    op: Option<WriteOperation>,
+) -> Result<Message, GoalError> {
+    Ok(match state {
+        "achieved" | "dropped" => ended_state_message(key, state, op),
+        "declined" => declined_state_message(key, op),
+        "active" => message!(
+            messages,
+            "goal-state-invalid-active",
+            goal = MessageValue::Text(key.to_owned())
+        ),
+        _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
+    })
+}
+
+fn ended_state_message(key: &str, state: &str, op: Option<WriteOperation>) -> Message {
+    match op {
+        Some(WriteOperation::AddFinding) => message!(
+            messages,
+            "goal-state-invalid-finding-ended",
+            goal = MessageValue::Text(key.to_owned()),
+            state = MessageValue::Text(state.to_owned())
+        ),
+        Some(WriteOperation::PursueGoal) => {
+            agent_only(format!("{key} is {state}, so no agent can work on it."))
+        }
+        Some(WriteOperation::JoinGoal) => {
+            agent_only(format!("{key} is {state}, so no agent can verify it."))
+        }
+        _ => message!(
+            messages,
+            "goal-state-invalid-change-ended",
+            goal = MessageValue::Text(key.to_owned()),
+            state = MessageValue::Text(state.to_owned())
+        ),
+    }
+}
+
+fn declined_state_message(key: &str, op: Option<WriteOperation>) -> Message {
+    match op {
+        Some(WriteOperation::AddFinding) => message!(
+            messages,
+            "goal-state-invalid-finding-declined",
+            goal = MessageValue::Text(key.to_owned())
+        ),
+        Some(WriteOperation::PursueGoal) => {
+            agent_only(format!("{key} was declined, so no agent can work on it."))
+        }
+        Some(WriteOperation::JoinGoal) => {
+            agent_only(format!("{key} was declined, so no agent can verify it."))
+        }
+        op => {
+            let action = if op == Some(WriteOperation::ReopenGoal) {
+                "reopen"
+            } else {
+                "change"
+            };
+            message!(
+                messages,
+                "goal-state-invalid-change-declined",
+                goal = MessageValue::Text(key.to_owned()),
+                action = MessageValue::Text(action.to_owned())
+            )
+        }
+    }
+}
+
+fn agent_only(sentence: String) -> Message {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    Message::verbatim(sentence)
 }
 
 pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<Draft, GoalError> {
@@ -366,7 +431,10 @@ fn resolve_checks(
     if draft.checks.len() + edits.iter().filter(|(index, _)| index.is_none()).count()
         == remove.len()
     {
-        return Err(invalid("remove", "Keep at least one check."));
+        return Err(invalid(
+            "remove",
+            message!(messages, "core-validation-failed-goal-keep-check"),
+        ));
     }
     Ok(CheckEdits { edits, remove })
 }
@@ -396,7 +464,11 @@ pub(super) fn check_index(
     if reference.trim().is_empty() {
         return Err(invalid(
             field,
-            format!("Give a check of {}.", goal_key(row)),
+            message!(
+                messages,
+                "core-validation-failed-goal-check-required-key",
+                goal = MessageValue::Text(goal_key(row))
+            ),
         ));
     }
     named_check(identities, reference)
@@ -406,7 +478,17 @@ pub(super) fn check_index(
                 .iter()
                 .position(|check| check.check_id == identity.id)
         })
-        .ok_or_else(|| invalid(field, format!("{} has no {reference}.", goal_key(row))))
+        .ok_or_else(|| {
+            invalid(
+                field,
+                message!(
+                    messages,
+                    "core-validation-failed-goal-no-check",
+                    goal = MessageValue::Text(goal_key(row)),
+                    reference = MessageValue::Text(reference.to_owned())
+                ),
+            )
+        })
 }
 
 /// The identity a check key or ID names, current or removed.
@@ -438,7 +520,11 @@ fn check_once(
         .number;
     Err(invalid(
         field,
-        format!("C-{number} is named twice. Give each check one change."),
+        message!(
+            messages,
+            "core-validation-failed-goal-check-twice",
+            check = MessageValue::Count(number)
+        ),
     ))
 }
 
@@ -507,7 +593,11 @@ async fn merged_check(
     {
         return Err(invalid(
             "checks",
-            format!("Give C-{number} its new wording, kind, target, decider or evidence."),
+            message!(
+                messages,
+                "core-validation-failed-goal-check-change-required",
+                check = MessageValue::Count(number)
+            ),
         ));
     }
     let mut input = current
@@ -577,10 +667,12 @@ fn check_row(
 ) -> Result<space_goal_term_check::Model, GoalError> {
     let target = input.target.as_ref();
     let wording = quoted(
-        input
-            .wording
-            .as_deref()
-            .ok_or_else(|| invalid("checks.wording", "Give words."))?,
+        input.wording.as_deref().ok_or_else(|| {
+            invalid(
+                "checks.wording",
+                message!(messages, "core-validation-failed-goal-words-required"),
+            )
+        })?,
         caller,
     );
     let mut row = space_goal_term_check::Model {
@@ -767,9 +859,10 @@ async fn change_gates(
         if remove == Some(index) {
             return Err(invalid(
                 "remove",
-                format!(
-                    "Gate {} is both edited and removed. Give it one change.",
-                    index + 1
+                message!(
+                    messages,
+                    "core-validation-failed-goal-gate-conflict",
+                    gate = MessageValue::Count(i64::try_from(index + 1).unwrap_or(i64::MAX))
                 ),
             ));
         }
@@ -779,7 +872,11 @@ async fn change_gates(
         if edit.wording.is_none() && edit.person.is_none() {
             return Err(invalid(
                 "edit",
-                format!("Give gate {} new wording or a person.", index + 1),
+                message!(
+                    messages,
+                    "core-validation-failed-goal-gate-edit-required",
+                    gate = MessageValue::Count(i64::try_from(index + 1).unwrap_or(i64::MAX))
+                ),
             ));
         }
         if let Some(mut wording) = edit.wording {
@@ -815,7 +912,17 @@ fn gate_index(
                 || gate["id"].as_str() == Some(reference)
         })
         .map(|(index, _)| index)
-        .ok_or_else(|| invalid(field, format!("{} has no gate {reference}.", goal_key(row))))
+        .ok_or_else(|| {
+            invalid(
+                field,
+                message!(
+                    messages,
+                    "core-validation-failed-goal-no-gate",
+                    goal = MessageValue::Text(goal_key(row)),
+                    reference = MessageValue::Text(reference.to_owned())
+                ),
+            )
+        })
 }
 
 async fn gate_person(
@@ -828,7 +935,7 @@ async fn gate_person(
     deciding_person(write.transaction(), caller, space, Some(person))
         .await
         .map_err(|error| match error {
-            GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.to_string()),
+            GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.message()),
             error => error,
         })
 }

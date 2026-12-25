@@ -20,9 +20,7 @@ use super::request_arrivals::NewArrival;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_input::validate_one_line;
-use super::{
-    KnowledgeProposalVendor, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState,
-};
+use super::{AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
@@ -48,7 +46,7 @@ pub struct TaskLink {
     pub agent_id: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

@@ -91,7 +91,7 @@ pub struct PersonalContextVendor {
     pub name: String,
 }
 
-/// Trusted vendor mark and weakest live sign-in strength for an agent.
+/// Trusted vendor mark, weakest live sign-in strength and person of an agent.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
@@ -99,6 +99,8 @@ pub struct AgentVendorMark {
     /// The code stored with the agent; `None` for a tool that matches no vendor.
     pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
+    /// The person the agent works for.
+    pub sponsor_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1506,7 +1508,8 @@ pub struct MembershipPosition<'a> {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    /// Memberships after this one, ordered by `space.name` (byte order) then `space.id`.
+    /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
+    /// by space ID.
     pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
     #[builder(default = None)]
