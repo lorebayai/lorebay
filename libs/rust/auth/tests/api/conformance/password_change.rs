@@ -482,6 +482,21 @@ async fn change_password_returns_validation_failed_for_setup_code_password_lengt
 }
 
 #[tokio::test]
+async fn change_password_returns_validation_failed_when_setup_code_is_blank() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+
+        let response = patch_by_code(&driver, " ", PASSWORD).await?;
+
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        let problem = assert_refused(response, status, "validation.failed").await?;
+        assert_eq!(problem["errors"][0]["field"], "code", "{problem}");
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn delete_account_removes_setup_link_that_names_account() -> Result<()> {
     with_database(async |db| {
         let driver = database_driver(db).await?;
