@@ -1,15 +1,16 @@
 # The refusals lorebay-core words for pages.
 
+# What a comment is on, as the $label of the messages below; a file's name or a Knowledge key can stand there too.
 comment-label-proposal = the change to { $key }
 comment-label-result = { $task }'s result
 comment-not-author = Comment { $number } on { $label } is { $author }'s; only { $author } can change it.
     .title = Comment author only
 comment-not-offered = Comments go on files, Knowledge entries and proposals, and task results.
     .title = Comments unavailable
-comment-text-removed-detail = An Owner removed the text of comment { $number } on { $label }, so it can't be edited.
 comment-too-long = A comment holds up to 5,000 characters; yours has { $actual }.
     .title = Comment too long
 core-access-role-not-allowed-comment-viewer = Viewers in { $space } can read comments but not write them.
+core-comment-text-removed = An Owner removed the text of comment { $number } on { $label }, so it can't be edited.
 core-not-found-generic-comment = Not found.
 core-not-found-generic-feed = The record could not be found.
 core-not-found-generic-pin = Record not found.

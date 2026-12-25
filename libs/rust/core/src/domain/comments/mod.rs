@@ -250,7 +250,7 @@ impl CommentError {
             Self::Nul => message!(messages, "core-validation-failed-comment-nul"),
             Self::TextRemoved { number, label } => message!(
                 messages,
-                "comment-text-removed-detail",
+                "core-comment-text-removed",
                 number = Value::Count(*number),
                 label = Value::Message(label.clone()),
             ),
