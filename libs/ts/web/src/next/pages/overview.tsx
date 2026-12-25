@@ -11,7 +11,7 @@ import { readInitialJoin } from "../../server/join-prompt";
 import { slotContext } from "../../slots";
 import type { OverviewClientProps } from "./overview-client";
 import type { readSpacePage } from "./space-page";
-import { calendarDayInZone } from "./files-data";
+import { formats } from "@lorebay/ui/format";
 
 /** Whether the card may be drawn, so that only then its join prompt is read. */
 function cardDue({ setup_card: card }: SpaceLayoutAnswer) {
@@ -69,7 +69,7 @@ export async function readOverview(
       : space.held
         ? (space.hold?.sentence ?? "This space is read-only.")
         : undefined,
-    today: calendarDayInZone(new Date(asOf).toISOString(), timeZone),
+    today: formats(locale, timeZone).isoDay(asOf),
     asOf,
     spaceBanner: host.slots.spaceBanner?.(context),
   };

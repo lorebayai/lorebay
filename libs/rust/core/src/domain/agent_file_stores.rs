@@ -56,8 +56,8 @@ use crate::repository::{
 use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
     FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
-    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, StorageOrigin, TargetKind, TaskTarget,
-    UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
+    PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
+    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -690,7 +690,12 @@ pub fn file_location_owners() -> Vec<Arc<dyn LocationOwner>> {
 pub fn file_purge_functions(
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+    settings: &Settings,
 ) -> Vec<Arc<dyn PurgeFunction>> {
+    let step_rows = u64::from(settings.file_purge_step_rows.get());
+    let deliverable_step_rows = u64::from(settings.purge_batch_rows.get())
+        .saturating_sub(step_rows)
+        .max(1);
     [
         ScopeKind::Tenant,
         ScopeKind::Space,
@@ -712,6 +717,8 @@ pub fn file_purge_functions(
             Arc::new(FilePurge {
                 kind,
                 cause,
+                step_rows,
+                deliverable_step_rows,
                 entitlements: entitlements.clone(),
                 events: events.clone(),
             }) as Arc<dyn PurgeFunction>
@@ -1018,8 +1025,6 @@ pub(super) fn unknown_file(error: AgentFileError) -> AgentFileError {
 }
 
 const STORE_SWEEP_INTERVAL: Duration = Duration::from_secs(3600);
-const STEP_ROWS: u64 = 250;
-const DELIVERABLE_STEP_ROWS: u64 = 1_000 - STEP_ROWS;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1071,8 +1076,16 @@ struct FileLocations;
 struct FilePurge {
     kind: ScopeKind,
     cause: ErasureCause,
+    step_rows: u64,
+    deliverable_step_rows: u64,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+}
+
+#[derive(Clone, Copy)]
+struct FilePurgeRule {
+    cause: ErasureCause,
+    deliverable_step_rows: u64,
 }
 
 struct PurgeKey {
@@ -1173,11 +1186,20 @@ impl PurgeFunction for FilePurge {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
         async move {
-            let mut keys =
-                ranged_file_keys(tx, request.scope, request.from, request.to, STEP_ROWS + 1)
-                    .await?;
-            let more = keys.len() as u64 > STEP_ROWS;
-            keys.truncate(STEP_ROWS as usize);
+            let mut keys = ranged_file_keys(
+                tx,
+                request.scope,
+                request.from,
+                request.to,
+                self.step_rows + 1,
+            )
+            .await?;
+            let more = keys.len() as u64 > self.step_rows;
+            keys.truncate(self.step_rows as usize);
+            let rule = FilePurgeRule {
+                cause: self.cause,
+                deliverable_step_rows: self.deliverable_step_rows,
+            };
             let origins = purge_origins(tx, request.scope, self.cause, &keys).await?;
             let versions = keys
                 .iter()
@@ -1199,7 +1221,7 @@ impl PurgeFunction for FilePurge {
                     tx,
                     request,
                     &keys[..versions],
-                    self.cause,
+                    rule,
                     &StorageSettlement {
                         entitlements: self.entitlements.as_ref(),
                         job: Some(PurgeEvents {
@@ -1210,7 +1232,7 @@ impl PurgeFunction for FilePurge {
                 )
                 .await?
             } else {
-                purge_file_parents(tx, request.scope, &keys, self.cause).await?
+                purge_file_parents(tx, request.scope, &keys, rule).await?
             };
             Ok(PurgeStep {
                 done: !more && processed == keys.len(),
@@ -1341,7 +1363,7 @@ async fn purge_versions(
     tx: &DatabaseTransaction,
     request: &PurgeRequest<'_>,
     keys: &[PurgeKey],
-    cause: ErasureCause,
+    rule: FilePurgeRule,
     settlement: &StorageSettlement<'_>,
 ) -> Result<usize, StorageError> {
     let ids = keys
@@ -1364,7 +1386,7 @@ async fn purge_versions(
         && let (Some(row), Some(parent)) = (rows.first(), parents.into_iter().next())
         && row.completed_at.is_some()
         && row.erased_at.is_none()
-        && !prepare_version_scrub(tx, &files, parent, row, cause).await?
+        && !prepare_version_scrub(tx, &files, parent, row, rule).await?
     {
         return Ok(0);
     }
@@ -1393,7 +1415,7 @@ async fn purge_versions(
             .map_err(storage_db)?;
     } else {
         versions
-            .scrub_erased(row, now, version_tombstone(cause).to_owned())
+            .scrub_erased(row, now, version_tombstone(rule.cause).to_owned())
             .await
             .map_err(storage_db)?;
     }
@@ -1432,14 +1454,14 @@ async fn prepare_version_scrub(
     files: &AgentFileRepository<'_, DatabaseTransaction>,
     parent: file::Model,
     row: &version::Model,
-    cause: ErasureCause,
+    rule: FilePurgeRule,
 ) -> Result<bool, StorageError> {
     let remaining = purge_deliverable_references(
         tx,
         &[parent.id],
         Some(row.version_number.ok_or(StorageError::Corrupt)?),
         ScopeKind::Version,
-        cause,
+        rule,
     )
     .await?;
     if remaining.is_some() {
@@ -1460,7 +1482,7 @@ async fn purge_file_parents(
     tx: &DatabaseTransaction,
     scope: &Scope,
     keys: &[PurgeKey],
-    cause: ErasureCause,
+    rule: FilePurgeRule,
 ) -> Result<usize, StorageError> {
     if keys.is_empty() {
         return Ok(0);
@@ -1485,7 +1507,7 @@ async fn purge_file_parents(
         .position(|id| held.contains(id))
         .unwrap_or(ids.len());
     let ids = &ids[..ready];
-    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, cause).await?;
+    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, rule).await?;
     let ready = remaining.map_or(ids.len(), |file| ids.partition_point(|id| *id < file));
     files
         .delete_ids(ids[..ready].to_vec())
@@ -1499,25 +1521,24 @@ async fn purge_deliverable_references(
     file_ids: &[Uuid],
     version: Option<i64>,
     kind: ScopeKind,
-    cause: ErasureCause,
+    rule: FilePurgeRule,
 ) -> Result<Option<Uuid>, StorageError> {
     let deliverables = TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build();
+    let limit = rule.deliverable_step_rows;
     let mut references = deliverables
-        .references_to_files(file_ids, version, DELIVERABLE_STEP_ROWS + 1)
+        .references_to_files(file_ids, version, limit + 1)
         .await
         .map_err(storage_db)?;
-    let remaining = references
-        .get(DELIVERABLE_STEP_ROWS as usize)
-        .map(|(file, _)| *file);
-    references.truncate(DELIVERABLE_STEP_ROWS as usize);
+    let remaining = references.get(limit as usize).map(|(file, _)| *file);
+    references.truncate(limit as usize);
     let ids = references.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
     if kind == ScopeKind::Tenant {
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
         deliverables
-            .tombstone_ids(&ids, version_tombstone(cause))
+            .tombstone_ids(&ids, version_tombstone(rule.cause))
             .await
             .map_err(storage_db)?;
     }

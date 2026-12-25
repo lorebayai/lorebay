@@ -23,9 +23,15 @@ pub struct Config {
     /// Exports one process builds side by side, each of a different namespace: 1 to 16, 2 by default.
     #[builder(default = None)]
     pub exports_at_once: Option<usize>,
+    /// Rows one `core.files` purge step reads: 1 to `purge_batch_rows - 1`, 250 by default.
+    #[builder(default = None)]
+    pub file_purge_step_rows: Option<u32>,
     /// The old slugs a namespace keeps, positive, 10 by default. Lowering it frees none; a namespace at or past it adds none.
     #[builder(default = None)]
     pub kept_slugs_max: Option<u32>,
+    /// Rows one `core.home` space or record purge batch takes, and the row ceiling of one `core.files` step: 2 to 1000, 1000 by default.
+    #[builder(default = None)]
+    pub purge_batch_rows: Option<u32>,
     /// How long a started file upload and its address last, `1s` to `24h`; `1h` by default.
     #[builder(default = None)]
     pub upload_store_lifetime: Option<DurationText>,
@@ -44,7 +50,9 @@ pub struct Settings {
     pub agent_activity_saved_every: Duration,
     pub check_findings_shown: NonZeroU32,
     pub exports_at_once: NonZeroUsize,
+    pub file_purge_step_rows: NonZeroU32,
     pub kept_slugs_max: NonZeroU32,
+    pub purge_batch_rows: NonZeroU32,
     pub subtasks_named: NonZeroUsize,
     pub other_agent_tasks_named: NonZeroUsize,
     /// From `timers`: `TimersConfig::check` sets it.
@@ -116,18 +124,51 @@ impl Config {
             defaults.other_agent_tasks_named.get(),
             1..=OTHER_AGENT_TASKS_NAMED_MAX,
         );
+        let (file_purge_step_rows, purge_batch_rows) = self.check_purge_limits(group, &defaults);
         Settings {
             agent_activity_saved_every: every.value,
             check_findings_shown: NonZeroU32::new(findings.value)
                 .unwrap_or(defaults.check_findings_shown),
             exports_at_once: NonZeroUsize::new(exports.value).unwrap_or(defaults.exports_at_once),
+            file_purge_step_rows,
             kept_slugs_max: NonZeroU32::new(slugs.value).unwrap_or(defaults.kept_slugs_max),
+            purge_batch_rows,
             upload_store_lifetime: lifetime.value,
             subtasks_named: NonZeroUsize::new(subtasks.value).unwrap_or(defaults.subtasks_named),
             other_agent_tasks_named: NonZeroUsize::new(named.value)
                 .unwrap_or(defaults.other_agent_tasks_named),
             ..defaults
         }
+    }
+
+    fn check_purge_limits(
+        &self,
+        group: &mut Group<'_>,
+        defaults: &Settings,
+    ) -> (NonZeroU32, NonZeroU32) {
+        let batch = group.count(
+            "purge_batch_rows",
+            self.purge_batch_rows,
+            defaults.purge_batch_rows.get(),
+            2..=PURGE_BATCH_ROWS_MAX,
+        );
+        let step = group.count(
+            "file_purge_step_rows",
+            self.file_purge_step_rows,
+            defaults.file_purge_step_rows.get(),
+            1..,
+        );
+        if step.value >= batch.value {
+            let allowed = match batch.value {
+                2 => "1".to_owned(),
+                max => format!("1 to {}", max - 1),
+            };
+            group.refuse_number(&step, allowed, &[&batch]);
+        }
+        (
+            NonZeroU32::new(step.value).unwrap_or(defaults.file_purge_step_rows),
+            NonZeroU32::new(batch.value).unwrap_or(defaults.purge_batch_rows),
+        )
     }
 }
 
@@ -137,7 +178,9 @@ impl Default for Settings {
             agent_activity_saved_every: DEFAULT_AGENT_ACTIVITY_SAVED_EVERY,
             check_findings_shown: DEFAULT_CHECK_FINDINGS_SHOWN,
             exports_at_once: DEFAULT_EXPORTS_AT_ONCE,
+            file_purge_step_rows: DEFAULT_FILE_PURGE_STEP_ROWS,
             kept_slugs_max: DEFAULT_KEPT_SLUGS_MAX,
+            purge_batch_rows: DEFAULT_PURGE_BATCH_ROWS,
             subtasks_named: DEFAULT_SUBTASKS_NAMED,
             other_agent_tasks_named: DEFAULT_OTHER_AGENT_TASKS_NAMED,
             request_reminder: DEFAULT_REQUEST_REMINDER,
@@ -187,7 +230,11 @@ const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(
 const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
+const DEFAULT_FILE_PURGE_STEP_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(249);
 const DEFAULT_KEPT_SLUGS_MAX: NonZeroU32 = NonZeroU32::MIN.saturating_add(9);
+const DEFAULT_PURGE_BATCH_ROWS: NonZeroU32 = NonZeroU32::MIN.saturating_add(999);
+// `PurgeFunction::purge` removes at most 1,000 rows per transaction.
+const PURGE_BATCH_ROWS_MAX: u32 = 1_000;
 const DEFAULT_SUBTASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(9);
 const DEFAULT_OTHER_AGENT_TASKS_NAMED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(4);
 const OTHER_AGENT_TASKS_NAMED_MAX: usize = 100;

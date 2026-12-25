@@ -10,13 +10,13 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { LineChart, type LineChartProps } from "@lorebay/ui/line-chart";
 import { SpendFigure, type SpendFigureProps } from "@lorebay/ui/spend-figure";
+import { formats } from "@lorebay/ui/format";
 import { useId, useRef, useState, type ReactNode } from "react";
 import {
   GoalGateFields,
   type GoalGateDraft,
 } from "../new-goal/goal-setup-view";
 import {
-  dateLabel,
   elapsedDays,
   money,
   standingPeriodWords,
@@ -80,7 +80,7 @@ function GoalSpend({
       <p>
         {used === undefined
           ? `${format(budget)} budget · nothing reported`
-          : `${format(used)} of ${format(budget)} · ${dateLabel(locale, asOf)}`}
+          : `${format(used)} of ${format(budget)} · ${formats(locale, "UTC").monthDay(asOf)}`}
       </p>
       {!!samples.length && (
         <LineChart
@@ -96,7 +96,7 @@ function GoalSpend({
               ? (Math.max(1, samples.length - 1) * term) / elapsed
               : undefined
           }
-          endDate={due && dateLabel(locale, due)}
+          endDate={due && formats(locale, "UTC").monthDay(due)}
           references={[
             { id: "budget", label: "Budget", value: budget, tone: "faint" },
           ]}
@@ -107,7 +107,8 @@ function GoalSpend({
       ) : (
         projected && (
           <p>
-            At this pace the budget runs out {dateLabel(locale, projected)}
+            At this pace the budget runs out{" "}
+            {formats(locale, "UTC").monthDay(projected)}
             {daysBefore !== undefined &&
               daysBefore > 0 &&
               `, ${String(daysBefore)} d before the deadline`}{" "}
@@ -264,7 +265,8 @@ export function DetailsTab({
               .map(({ name, date, outcome }) => (
                 <li key={name} className={css.historyRow}>
                   <span>
-                    {name} <small>{dateLabel(locale, date)}</small>
+                    {name}{" "}
+                    <small>{formats(locale, "UTC").monthDay(date)}</small>
                   </span>
                   <span
                     className={css.updateHealth}

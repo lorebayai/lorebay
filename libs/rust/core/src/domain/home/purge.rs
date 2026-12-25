@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -21,21 +22,19 @@ use crate::entity::{
 };
 
 /// Registers the purge of Home rows naming a deleted or erased namespace, space, record or account.
-pub fn home_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
+pub fn home_purge_functions(batch_rows: NonZeroU32) -> Vec<Arc<dyn PurgeFunction>> {
+    let batch = u64::from(batch_rows.get());
     [ErasureCause::Deletion, ErasureCause::Erasure]
         .into_iter()
         .flat_map(|cause| {
             [ScopeKind::Tenant, ScopeKind::Space, ScopeKind::Record].map(|kind| (kind, cause))
         })
         .chain([(ScopeKind::Account, ErasureCause::Deletion)])
-        .map(|(kind, cause)| Arc::new(HomePurge(kind, cause)) as Arc<dyn PurgeFunction>)
+        .map(|(kind, cause)| Arc::new(HomePurge(kind, cause, batch)) as Arc<dyn PurgeFunction>)
         .collect()
 }
 
-// Rows one batch of a space's or record's purge takes.
-const BATCH: u64 = 1_000;
-
-struct HomePurge(ScopeKind, ErasureCause);
+struct HomePurge(ScopeKind, ErasureCause, u64);
 
 /// Rows that name a space or record, as one step of its purge.
 #[derive(Clone, Copy)]
@@ -97,7 +96,7 @@ impl PurgeFunction for HomePurge {
                 };
                 remove_next_batch(request.from, 4, remove).await?
             } else {
-                remove_naming(tx, id, naming, request.from).await?
+                remove_naming(tx, id, naming, request.from, self.2).await?
             };
             Ok(PurgeStep {
                 done: last_key.is_none(),
@@ -131,15 +130,16 @@ async fn remove_naming(
     scope: Uuid,
     steps: &[Naming],
     cursor: Option<&str>,
+    batch: u64,
 ) -> Result<Option<String>, StorageError> {
     let (start, mut after) = cursor.map(parse_cursor).transpose()?.unwrap_or((0, None));
     for (step, naming) in steps.iter().enumerate().skip(start) {
-        let page = naming.page(tx, scope, after.take()).await?;
+        let page = naming.page(tx, scope, after.take(), batch).await?;
         let Some(&(last, _)) = page.last() else {
             continue;
         };
         remove_page(tx, scope, *naming, &page).await?;
-        if page.len() as u64 == BATCH {
+        if page.len() as u64 == batch {
             return Ok(Some(format!("{step:02}:{last}")));
         }
         let next = step + 1;
@@ -289,12 +289,13 @@ impl Naming {
         }
     }
 
-    /// Up to `BATCH` rows past `after` by primary key, each with its Home.
+    /// Up to `batch` rows past `after` by primary key, each with its Home.
     async fn page(
         self,
         tx: &DatabaseTransaction,
         scope: Uuid,
         after: Option<Uuid>,
+        batch: u64,
     ) -> Result<Vec<(Uuid, Uuid)>, StorageError> {
         let widgets = |filter: SimpleExpr| {
             widget::Entity::find()
@@ -306,7 +307,7 @@ impl Naming {
                         .add_option(after.map(|after| widget::Column::Id.gt(after))),
                 )
                 .order_by_asc(widget::Column::Id)
-                .limit(BATCH)
+                .limit(batch)
                 .into_tuple()
                 .all(tx)
         };
@@ -323,7 +324,7 @@ impl Naming {
                             .add_option(after.map(|after| pin::Column::Id.gt(after))),
                     )
                     .order_by_asc(pin::Column::Id)
-                    .limit(BATCH)
+                    .limit(batch)
                     .into_tuple()
                     .all(tx)
                     .await

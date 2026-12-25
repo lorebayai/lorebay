@@ -539,12 +539,12 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &all, |_| true),
-        "Security, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
+        "Security, your exports, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "the account setting groups Security, places the intrinsic copy before Host phrases, and omits dormant types"
     );
     assert_eq!(
         always_sent(&registry, &all, |_| false),
-        "Security, changes to your access, accepted handoffs, and extra policy receipts.",
+        "Security, your exports, changes to your access, accepted handoffs, and extra policy receipts.",
         "unreleased declarations cannot contribute their words or trigger a copy"
     );
 
@@ -563,7 +563,7 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     };
     assert_eq!(
         always_sent(&registry, &transactional_only, |_| true),
-        "Changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
+        "Your exports, changes to your access, copies of decisions recorded in your name, review receipts, accepted handoffs, and extra policy receipts.",
         "relay copies need a transactional identity independently of other classes"
     );
     let export = always_declaration("example.exports", "your exports");

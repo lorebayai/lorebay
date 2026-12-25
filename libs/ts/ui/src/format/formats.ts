@@ -78,7 +78,8 @@ function create(tag: string, zone: string) {
     return number(count, {
       style: "unit",
       unit,
-      unitDisplay: style ? "long" : "short",
+      // Spelled out, a wait still reads "5 min".
+      unitDisplay: style && unit !== "minute" ? "long" : "short",
       useGrouping: false,
     });
   }

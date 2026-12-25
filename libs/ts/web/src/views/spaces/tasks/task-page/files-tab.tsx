@@ -4,15 +4,11 @@ import { useLocale, useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { FileListRow } from "@lorebay/ui/file-list-row";
+import { formats } from "@lorebay/ui/format";
 import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { fileDownload } from "./file-download";
-import {
-  fileWarning,
-  sizeText,
-  versionText,
-  type FileRecord,
-} from "./files-model";
+import { fileWarning, versionText, type FileRecord } from "./files-model";
 import { FileCard } from "./file-card";
 import { HostText } from "./host-text";
 
@@ -51,7 +47,7 @@ function fileLine(
     file.draft || (file.version !== undefined && file.version !== groupVersion)
       ? versionText(t, file)
       : undefined,
-    file.size === undefined ? undefined : sizeText(locale, file.size),
+    file.size === undefined ? undefined : formats(locale).size(file.size),
     file.summary,
   ]
     .filter(Boolean)

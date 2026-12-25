@@ -31,7 +31,9 @@ export type ConsentStoryProps = {
 function consentData(state: ConsentStoryState) {
   const viewer = state === "viewer";
   const request: ConsentRequest =
-    state === "add-tool" || state === "added-tool" || state === "add-canceled"
+    state.startsWith("add-tool") ||
+    state === "added-tool" ||
+    state === "add-canceled"
       ? consentFixture.addTool
       : state === "add-agent" || state === "added-agent"
         ? consentFixture.addAgent
@@ -60,6 +62,14 @@ function consentData(state: ConsentStoryState) {
         ? consentTools.fromDocument
         : consentTools.fromDocumentLocal;
     return { tool, request, choices, org: consentFixture.org };
+  }
+
+  if (state === "add-tool-web" || state === "add-tool-long-domain") {
+    const tool =
+      state === "add-tool-web"
+        ? consentTools.codex
+        : consentTools.ledgerLongDomain;
+    return { tool, request, org: consentFixture.org };
   }
 
   const tool =

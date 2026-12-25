@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import type { TaskDetail, TaskResult } from "../api/tasks";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
@@ -632,7 +631,6 @@ const servedPassagesProps = projectTask(servedPassagesTask, {
     locale: "en",
     now: Date.parse("2026-11-25T10:15:00Z"),
     timeZone: "UTC",
-    t: englishTranslator,
   },
   checkpoints: [],
   result: servedPassagesResult,
@@ -734,7 +732,6 @@ const servedFilesProps = projectTask(servedFilesTask, {
     locale: "en",
     now: Date.parse("2026-11-25T10:15:00Z"),
     timeZone: "UTC",
-    t: englishTranslator,
   },
   checkpoints: [],
   result: servedFilesResult,
@@ -845,7 +842,6 @@ const servedPreProps = projectTask(servedPreTask, {
     locale: "en",
     now: Date.parse("2026-11-25T10:15:00Z"),
     timeZone: "UTC",
-    t: englishTranslator,
   },
   checkpoints: [],
   result: servedPreResult,
@@ -940,7 +936,6 @@ const servedJsonProps = projectTask(servedJsonTask, {
     locale: "en",
     now: Date.parse("2026-11-25T10:15:00Z"),
     timeZone: "UTC",
-    t: englishTranslator,
   },
   checkpoints: [],
   result: servedJsonResult,

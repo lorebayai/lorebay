@@ -186,10 +186,14 @@ async fn assert_version_purge_removes_pin(fixture: &Fixture) {
     tombstone(fixture, space, scope).await;
     assert_eq!(page_targets(&list().await.unwrap().items), [(1, entry)]);
 
-    let function = file_purge_functions(Arc::new(AllowAll), fixture.state.events().clone())
-        .into_iter()
-        .find(|f| f.scope_kind() == scope.kind && f.cause() == ErasureCause::Erasure)
-        .unwrap();
+    let function = file_purge_functions(
+        Arc::new(AllowAll),
+        fixture.state.events().clone(),
+        &lorebay_core::Settings::default(),
+    )
+    .into_iter()
+    .find(|f| f.scope_kind() == scope.kind && f.cause() == ErasureCause::Erasure)
+    .unwrap();
     let request = PurgeRequest {
         scope: &scope,
         from: None,
@@ -412,7 +416,12 @@ pub(super) async fn tombstone(fixture: &Fixture, space: Uuid, scope: Scope) {
     mark_content(fixture, space, scope, ErasureCause::Erasure).await;
 }
 
-async fn mark_content(fixture: &Fixture, space: Uuid, scope: Scope, cause: ErasureCause) {
+pub(super) async fn mark_content(
+    fixture: &Fixture,
+    space: Uuid,
+    scope: Scope,
+    cause: ErasureCause,
+) {
     let erasure = Erasure {
         scope,
         tenant_id: Some(uid(&fixture.person.tenant_id)),
