@@ -157,6 +157,12 @@ pub struct Limit {
     pub stop: u64,
     /// Who set the limit, as a limit line names it after "set by".
     pub set_by: String,
+    /// Message code for who set the limit, when the Host gives one.
+    #[builder(default = None)]
+    pub set_by_code: Option<String>,
+    /// Values for `set_by_code`, empty when none are given.
+    #[builder(default)]
+    pub set_by_values: serde_json::Map<String, Value>,
 }
 
 /// The tenant or space `limits` reports on, by its ID.
