@@ -15,6 +15,16 @@ use crate::operation::object_refs;
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
 use crate::{Caller, Write, WriteOperation, messages};
 
+/// The task snapshot returned by [`renew_task_claim`] and whether the caller holds its claim.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskClaimRenewal {
+    /// The current task snapshot with tool marks skipped.
+    pub task: TaskRead,
+    /// Whether the calling session holds this task's claim.
+    pub renewed: bool,
+}
+
 pub async fn claim_task(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -77,16 +87,6 @@ pub async fn claim_task(
         write.queue_arrival_move(&task);
     }
     save_hold(write, caller, task, &original.state).await
-}
-
-/// The task snapshot returned by [`renew_task_claim`] and whether the caller holds its claim.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TaskClaimRenewal {
-    /// The current task snapshot with tool marks skipped.
-    pub task: TaskRead,
-    /// Whether the calling session holds this task's claim.
-    pub renewed: bool,
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.

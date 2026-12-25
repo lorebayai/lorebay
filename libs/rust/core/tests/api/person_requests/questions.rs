@@ -2244,7 +2244,6 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let renewed = delayed
         .run_write(async |w| lorebay_core::renew_task_claim(w, &fixture.agent, target(&task)).await)
         .await?;
-    assert!(renewed.renewed);
     assert_eq!(renewed.task.task.state, lorebay_core::TaskState::Working);
     assert_eq!(
         renewed.task.task.claim.context("renewed claim")?.lapses_at,

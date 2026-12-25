@@ -3721,7 +3721,6 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     _run_hook("post-tool-use", _post_tool("sess-a", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-9", "key": "T-9"}), env_a)
                     _run_hook("post-tool-use", _post_tool("sess-a", workdir, local_tool), env_a)
                     _run_hook("post-tool-use", _post_tool("sess-b", workdir, "mcp__lorebay__claim_task", {"task_id": "t-9", "agent_id": "a1"}, {"task_id": "t-9", "key": "T-9", "state": "working"}), env_b)
-                    _run_hook("post-tool-use", _post_tool("sess-b", workdir, local_tool), env_b)
                     holder["session"] = "sess-b"
                     doc_a = _read_settled_state(sessions_a)
                     doc_a["sessions"]["sess-a"]["last_renewed_at"] = time.time() - 301.0
