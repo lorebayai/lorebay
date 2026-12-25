@@ -103,7 +103,7 @@ export function whoseChange(
   // Only the way back proposed after "Not me" carries a note; it is nobody's own.
   if (!viewerPersonId || req.words?.note) return undefined;
   if (req.asker.kind === "agent")
-    return req.asker.sponsor === viewerPersonId ? "agent" : undefined;
+    return req.asker.sponsor.id === viewerPersonId ? "agent" : undefined;
   return req.asker.id === viewerPersonId ? "person" : undefined;
 }
 

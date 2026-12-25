@@ -2,7 +2,7 @@
   anchor-scope: --phone-story-dock;
 }
 
-.toastFrame nav[aria-label="Sections"] {
+.toastFrame nav[data-shell-nav="sections"] {
   anchor-name: --phone-story-dock;
 }
 

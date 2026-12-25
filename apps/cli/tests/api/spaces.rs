@@ -522,6 +522,38 @@ async fn space_create_takes_slug_for_name_without_latin_letters() {
 }
 
 #[tokio::test]
+async fn space_create_names_free_slug_when_name_has_no_latin_letters() {
+    let server = team().await;
+    let refused = server
+        .run(&[
+            "space",
+            "create",
+            "\u{5E74}\u{5EA6}\u{8BA1}\u{5212}",
+            "--json",
+        ])
+        .await;
+    let error = assert_json_error(&refused, 2, "validation.failed");
+    let detail = error["detail"].as_str().unwrap_or_default();
+    assert!(detail.ends_with("Add --slug space."), "{detail}");
+
+    let named = [
+        "space",
+        "create",
+        "\u{5E74}\u{5EA6}\u{8BA1}\u{5212}",
+        "--slug",
+        "space",
+    ];
+    assert_success(&server.run(&named).await);
+
+    let next = server
+        .run(&["space", "create", "\u{5B63}\u{5EA6}\u{8BA1}\u{5212}"])
+        .await;
+    assert_eq!(next.status.code(), Some(2));
+    let printed = String::from_utf8_lossy(&next.stderr);
+    assert!(printed.contains("Add --slug space-2."), "{printed}");
+}
+
+#[tokio::test]
 async fn member_add_refuses_other_role_for_member() {
     let server = team().await;
     let space = create(&server, "Team").await;

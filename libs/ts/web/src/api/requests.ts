@@ -233,7 +233,7 @@ export const asker = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
   named.extend({
     kind: z.literal("agent"),
-    sponsor: id,
+    sponsor: named,
     vendor: vendor.optional(),
   }),
 ]);

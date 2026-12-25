@@ -59,7 +59,7 @@ const knowledgeEntry = z.object({
   name: z.string(),
   version: z.number().int().positive().nullable(),
   kind: versionKind.nullable(),
-  state: z.enum(["proposed", "in_force", "change_waiting"]),
+  state: z.enum(["proposed", "in_force", "change_waiting", "removed"]),
   summary: z.string().nullable(),
   content: z.string().nullable(),
   provenance: knowledgeProvenance.nullable(),
@@ -91,7 +91,7 @@ export const knowledgeWrite = z.union([
   submitted,
   knowledgeEntry.extend({
     outcome: z.literal("done"),
-    removed: z.array(z.string()).default([]),
+    removed_text: z.array(z.string()).default([]),
   }),
 ]);
 

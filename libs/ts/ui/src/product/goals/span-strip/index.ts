@@ -4,4 +4,5 @@ export {
   type SpanStripLivePeriod,
   type SpanStripPeriod,
   type SpanStripProps,
+  type SpanStripSpend,
 } from "./span-strip";

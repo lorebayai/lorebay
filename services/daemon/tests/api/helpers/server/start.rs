@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use futures_util::future::LocalBoxFuture;
-use lorebay_core::person_name_search_key;
+use lorebay_core::fold_letters;
 use lorebay_testkit::{
     AuthKind, FixtureHost, HostCases, OrgHandle, PersonHandle, RunningServer, SetupLinks,
     TestConfig, TokenHandle,
@@ -114,7 +114,7 @@ pub async fn link_org(server: &Server, account: &str, username: &str, role: &str
         .expr(Expr::col(Alias::new("id")))
         .expr(Expr::value(username))
         .expr(Expr::value(username))
-        .expr(Expr::value(person_name_search_key(username)))
+        .expr(Expr::value(fold_letters(username)))
         .expr(Expr::value(Utc::now().fixed_offset()))
         .expr(Expr::value(false))
         .expr(Expr::value(Uuid::now_v7()))

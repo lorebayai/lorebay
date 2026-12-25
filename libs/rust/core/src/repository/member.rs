@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType,
-    NullOrdering, Order, Query, SelectStatement, WindowStatement,
+    Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoIden, JoinType, LockType, NullOrdering,
+    Order, Query, SelectStatement, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::DepartureSpaces;
-use super::knowledge::{collated, keyword_condition};
+use super::knowledge::{collated, folded_words_condition};
 use super::space::{addressable_space, space_page_query};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
@@ -23,7 +23,7 @@ use crate::entity::{space, space_person};
 use crate::members::PersonMemberRoles;
 use crate::{
     MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceMemberPreview, SpaceRole,
-    SpaceRoleCounts, person_name_search_key,
+    SpaceRoleCounts, fold_letters,
 };
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
@@ -55,6 +55,7 @@ pub(crate) struct GroupedPersonRecord {
     pub id: Uuid,
     pub username: String,
     pub name: String,
+    pub name_folded: String,
     pub own_role: String,
     pub through_reach: bool,
     pub space_role_cap: Option<String>,
@@ -169,7 +170,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     ) -> Result<Vec<GroupedPersonRecord>, DbErr> {
         let backend = self.connection.get_database_backend();
         let mut query = grouped_people_query(backend, &roster);
-        let name = collated(backend, Expr::col((SpacePerson::Table, SpacePerson::Name)));
+        let name = collated(
+            backend,
+            Expr::col((SpacePerson::Table, SpacePerson::NameFolded)),
+        );
         if let Some(after) = roster.after {
             query.cond_where(
                 Cond::any().add(name.clone().gt(&after.name)).add(
@@ -205,7 +209,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .order_by(
                 collated(
                     self.connection.get_database_backend(),
-                    Expr::col(Column::AgentName),
+                    Expr::col(Column::AgentNameFolded),
                 ),
                 Order::Asc,
             )
@@ -297,6 +301,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn rename_agent(&self, members: &[Uuid], name: &str, now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::AgentName, Expr::value(name))
+            .col_expr(Column::AgentNameFolded, Expr::value(fold_letters(name)))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
             .filter(Column::Id.is_in(members.iter().copied()))
             .exec(self.connection)
@@ -916,7 +921,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::State.is_in(["active", "pending"]))
             .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None)))
             .filter(addressable_space((Entity, Column::SpaceId)))
-            .order_by_asc(space::Column::Name)
+            .order_by_asc(collated(
+                self.connection.get_database_backend(),
+                Expr::col((space::Entity, space::Column::NameFolded)),
+            ))
             .order_by_asc(space::Column::Id)
             .into_tuple::<(Uuid, String, String)>()
             .all(self.connection)
@@ -1024,7 +1032,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 WindowStatement::partition_by((Entity, Column::SpaceId))
                     .order_by_expr(own_role_rank(), Order::Asc)
                     .order_by_expr(
-                        collated(backend, Expr::col((SpacePerson::Table, SpacePerson::Name))),
+                        collated(
+                            backend,
+                            Expr::col((SpacePerson::Table, SpacePerson::NameFolded)),
+                        ),
                         Order::Asc,
                     )
                     .order_by((SpacePerson::Table, SpacePerson::Id), Order::Asc)
@@ -1186,6 +1197,7 @@ fn grouped_people_query(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> 
         .column((SpacePerson::Table, SpacePerson::Id))
         .column((SpacePerson::Table, SpacePerson::Username))
         .column((SpacePerson::Table, SpacePerson::Name))
+        .column((SpacePerson::Table, SpacePerson::NameFolded))
         .column((SpacePerson::Table, SpacePerson::SpaceRoleCap))
         .column((SpacePerson::Table, SpacePerson::SpaceRoleCapSetBy))
         .columns(
@@ -1211,13 +1223,8 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
     let filters = roster.filters;
     let mut names = Cond::all();
     if let Some(q) = &filters.q {
-        for word in person_name_search_key(q.as_str()).split_whitespace() {
-            names = names.add(keyword_condition(
-                backend,
-                word,
-                [(SpacePerson::Table, SpacePerson::NameFolded).into_column_ref()],
-            ));
-        }
+        let column = (SpacePerson::Table, SpacePerson::NameFolded);
+        names = names.add(folded_words_condition(backend, q.as_str(), column));
     }
     let mut person = Cond::all()
         .add(Expr::col((Entity, Column::State)).is_in(["active", "removed"]))
@@ -1257,14 +1264,8 @@ fn agent_match_query(
     }
     if let Some(q) = &filters.q {
         // A matching person includes all role-matching agents when kind is unset.
-        let mut agent_names = Cond::all();
-        for word in q.as_str().split_whitespace() {
-            agent_names = agent_names.add(keyword_condition(
-                backend,
-                word,
-                [(RosterAgents::Table, Column::AgentName).into_column_ref()],
-            ));
-        }
+        let column = (RosterAgents::Table, Column::AgentNameFolded);
+        let agent_names = folded_words_condition(backend, q.as_str(), column);
         agents.cond_where(if filters.kind.is_none() {
             Cond::any().add(names).add(agent_names)
         } else {
