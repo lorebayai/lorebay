@@ -73,12 +73,13 @@ export interface HostRoleAdapter {
     namespace: string,
     personIds: string[],
   ): Promise<Record<string, string>>;
-  /** Previews the change until the caller confirms it. */
+  /** Previews the change until the caller confirms it, reusing `idempotencyKey` across retries and fresh sign-in. */
   changeRole(
     namespace: string,
     personId: string,
     roleId: string,
     confirm: boolean,
+    idempotencyKey?: string,
   ): Promise<RoleChange>;
   /** Applies filters before paging by role rank, name and person ID. */
   listMembers?(

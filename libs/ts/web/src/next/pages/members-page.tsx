@@ -134,6 +134,7 @@ export async function MembersPageView({
 
     return {
       kind: "ready",
+      accountId: access.viewer?.userId ?? "",
       namespace,
       released: [...released],
       restrictedTo,
@@ -171,6 +172,7 @@ export async function MembersPageView({
           slug: data.namespace.slug,
           name: data.namespace.name,
         }}
+        accountId={data.accountId}
         viewerId={data.namespace.person_id ?? ""}
         roles={roles}
         hostRoleChanges={Boolean(adapter)}

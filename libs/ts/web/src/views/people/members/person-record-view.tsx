@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
@@ -85,12 +86,14 @@ export interface PersonRecordViewProps extends PeopleNavigation {
   };
   onRetry?: () => void;
   initialOperation?: MemberOperation;
+  resumed?: { id: string; operation: MemberOperation };
 }
 
 type RoleIntent = { kind: "role"; from: string; to: string };
 type RemovalIntent = { kind: "removal" };
 type Intent = RoleIntent | RemovalIntent;
-type WriteResult = { role?: string } | { refusal: string };
+type WriteResult =
+  { role?: string } | { refusal: string } | { preview: RoleChange };
 type RoleReview = {
   kind: "role";
   intent: RoleIntent;
@@ -98,6 +101,7 @@ type RoleReview = {
   impact: RoleChangeImpact;
   confirm: () => Promise<WriteResult>;
   sent?: boolean;
+  previewChanged?: boolean;
 };
 type RemovalReview = {
   kind: "removal";
@@ -128,6 +132,7 @@ const noAnswer = "No answer came back. Reload to see if it saved.";
 async function answer(run: () => Promise<WriteResult>) {
   try {
     const result = await run();
+    if ("preview" in result) return { preview: result.preview };
     return "refusal" in result
       ? {
           outcome: {
@@ -283,8 +288,10 @@ function Record({
   removal,
   onRetry,
   initialOperation,
+  resumed,
   ...suppliedNavigation
 }: PersonRecordViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const navigation = {
     ...suppliedNavigation,
@@ -300,7 +307,21 @@ function Record({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [phonePickerRoot, setPhonePickerRoot] = useState<HTMLElement>();
   const [operation, setOperation] = useState(initialOperation);
+  const [appliedResume, setAppliedResume] = useState<string>();
   const [roleReceipt, setRoleReceipt] = useState<RoleReceipt>();
+  if (resumed && resumed.id !== appliedResume) {
+    setAppliedResume(resumed.id);
+    setOperation(resumed.operation);
+    if (
+      resumed.operation.kind === "done" &&
+      resumed.operation.intent.kind === "role"
+    ) {
+      setRoleReceipt({
+        from: resumed.operation.intent.from,
+        role: resumed.operation.intent.to,
+      });
+    }
+  }
   const suppliedRole = memberRole(member, roles);
   const unsentRole =
     operation?.intent.kind === "role" &&
@@ -398,7 +419,18 @@ function Record({
       replace(current, { ...current, sent: true });
     }
     const result = await answer(run);
-    if (result.outcome) {
+    if (result.preview) {
+      const next: RoleChange = result.preview;
+      if (current.kind === "role") {
+        replace(current, {
+          ...current,
+          sent: false,
+          previewChanged: true,
+          change: next,
+          impact: roleImpact(member, next),
+        });
+      }
+    } else if (result.outcome) {
       replace(current, {
         kind: "outcome",
         intent,
@@ -479,9 +511,7 @@ function Record({
         confirm: async () => {
           const receipt = await host(target, to, true);
           if ("refusal" in receipt) return receipt;
-          return receipt.applied
-            ? { role: to }
-            : { refusal: "The role couldn’t be changed." };
+          return receipt.applied ? { role: to } : { preview: receipt };
         },
       });
     } catch {
@@ -826,7 +856,13 @@ function Record({
             replace(roleReview, undefined);
           }}
           onConfirm={() => changeRole(roleReview, roleReview.confirm)}
-        />
+        >
+          {roleReview.previewChanged && (
+            <Notice tone="warning">
+              {t("web.people.roleChange.previewChanged")}
+            </Notice>
+          )}
+        </RoleImpactDialog>
       )}
       {showRecord && removalReview && (
         <MemberEffects

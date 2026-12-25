@@ -4,7 +4,15 @@
     "openRequests": "{count, plural, one {# open request passes on} other {# open requests pass on}}",
     "privateGoals": "{goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "{requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
-    "nothing": "Nothing"
+    "nothing": "Nothing",
+    "previewChanged": "What this change does is different now. Check the list above and confirm to continue.",
+    "resumeAccountChanged": "Your signed-in account changed, so the role change wasn’t made.",
+    "resumeNamespaceChanged": "This organization changed, so the role change wasn’t made.",
+    "resumeUnavailable": "This role change is no longer available, so nothing was changed.",
+    "resumeRoleChanged": "This person’s role changed since you started, so nothing was changed.",
+    "resumeAlreadySet": "This person already has that role, so nothing was changed.",
+    "resumeFreshSignInFailed": "A fresh sign-in is still required to change this role. Try again.",
+    "resumeNoAnswer": "No answer came back. Reload to see if the role changed."
   },
   "roles": {
     "adminLabel": "Admin",
