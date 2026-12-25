@@ -715,7 +715,7 @@ pub(super) async fn recorded_many(
     let board = Board::load(
         (tx, state, Some(caller)),
         &row,
-        space,
+        &space.space.name,
         (&unique_checks, row.terms_version),
         &findings,
     )

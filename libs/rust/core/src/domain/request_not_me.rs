@@ -12,7 +12,7 @@ use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, request_label,
     settle_or_take_back_hold,
 };
-use super::request_relays::{RelayAct, RelayTarget, relay_context};
+use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, relay_words};
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at};
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
@@ -27,7 +27,7 @@ use crate::repository::{
     RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, WriteOperation};
+use crate::{LibrarySettings, RelaySignIn, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
@@ -782,12 +782,7 @@ async fn not_me_decision(
     let before_status = row.status.clone();
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
-        if before_status == "resolved"
-            && row.status == "pending"
-            && let Some(goal_id) = row.goal_id
-        {
-            super::goals::refresh_reopened_many(write, &[goal_id]).await?;
-        }
+        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
@@ -808,16 +803,75 @@ async fn not_me_decision(
     } else {
         reopen_request(write, row, relay.person_id).await?
     };
-    if before.status == "resolved"
-        && parent.status == "pending"
-        && let Some(goal_id) = parent.goal_id
-    {
-        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
-    }
+    super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
+}
+
+pub(super) struct PreviewedNotMe {
+    pub sign_in: Option<RelaySignIn>,
+    pub row: request::Model,
+    pub relay: relay::Model,
+}
+
+pub(super) async fn prepare_preview_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (recorded, step, quote, kind): (&relay::Model, NotMeStep, Option<&str>, &str),
+) -> Result<PreviewedNotMe, PersonRequestError> {
+    let (row, _) =
+        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
+    let relay = locked_relay(write, caller, row.id, recorded).await?;
+    if step != NotMeStep::Void {
+        let field = if step == NotMeStep::Hold {
+            "hold"
+        } else {
+            "undo"
+        };
+        return Err(super::request_ask::invalid(
+            field,
+            &format!("A {kind} cannot be held or undone; confirm its preview to take it back."),
+        ));
+    }
+    let sign_in = relay_gate(
+        write,
+        caller,
+        RelayTarget::Request(&row),
+        (quote.is_some(), RelayAct::TakeBack),
+    )
+    .await?;
+    Ok(PreviewedNotMe {
+        sign_in,
+        row,
+        relay,
+    })
+}
+
+pub(super) async fn finish_preview_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
+    input: NotMeRequestInput,
+    preview: Vec<String>,
+) -> Result<Vec<String>, PersonRequestError> {
+    let noun = decision_noun(Some(&relay.operation));
+    if input.confirm != Some(true) || input.preview.is_none() {
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    }
+    if input.preview.as_deref() != Some(preview.as_slice()) {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
+    }
+    let words = relay_words(
+        write,
+        caller,
+        RelayTarget::Request(request),
+        (sign_in, input.quote, RelayAct::TakeBack),
+    )
+    .await?;
+    Ok(words.map_or_else(Vec::new, |words| words.removed))
 }
 
 /// Voids a relay and records it, once its request waits again.

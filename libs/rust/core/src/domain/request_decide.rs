@@ -583,12 +583,7 @@ pub async fn record_request_pickup(
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let before_status = row.status.clone();
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
-    if before_status == "resolved"
-        && row.status == "pending"
-        && let Some(goal_id) = row.goal_id
-    {
-        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
-    }
+    super::goals::refresh_if_reopened(write, &before_status, &row).await?;
     super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());

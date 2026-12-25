@@ -26,7 +26,7 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
-use crate::entity::{space_goal, space_goal_pursuit};
+use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalTermsRepository,
@@ -610,6 +610,20 @@ pub(in crate::domain) async fn end_departed_pursuits(
         })
         .collect();
     refresh_released_goals(write, &ended, now).await?;
+    Ok(())
+}
+
+pub(in crate::domain) async fn refresh_if_reopened(
+    write: &mut Write<'_>,
+    before_status: &str,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    if before_status == "resolved"
+        && row.status == "pending"
+        && let Some(goal_id) = row.goal_id
+    {
+        refresh_reopened_many(write, &[goal_id]).await?;
+    }
     Ok(())
 }
 

@@ -920,8 +920,7 @@ async fn assert_cli_doing_now(server: &Server, space: &str) {
 
 #[tokio::test]
 async fn agent_shell_relays_goal_confirmation() {
-    let released = json!({"release":{"achievement_requests":true}});
-    let server = Server::signed_in_with(released).await;
+    let server = Server::signed_in_with(json!({"release":{"achievement_requests":true}})).await;
     let space = create(&server, "Team").await;
     assert_success(&set(&server, &space, &["--check", "Ready"]).await);
     let add = [

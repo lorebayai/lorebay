@@ -200,15 +200,6 @@ pub(super) async fn standing_checks(
     standing_checks_for(write, goal, &space.space.name, None).await
 }
 
-/// Loads the goal's standing checks when only its space's name is known.
-pub(super) async fn standing_checks_named(
-    write: &Write<'_>,
-    goal: &space_goal::Model,
-    space_name: &str,
-) -> Result<Vec<StandingCheck>, GoalError> {
-    standing_checks_for(write, goal, space_name, None).await
-}
-
 /// Loads the goal's standing checks, naming agents for `reader_person` when given.
 pub(super) async fn standing_checks_for(
     write: &Write<'_>,
@@ -234,8 +225,7 @@ pub(super) async fn standing_checks_for(
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let mut board =
-        Board::load_named(at, goal, space_name, (&rows, goal.terms_version), &claims).await?;
+    let mut board = Board::load(at, goal, space_name, (&rows, goal.terms_version), &claims).await?;
     let tenant = goal.tenant_id.to_string();
     if let Some(reader) = reader_person {
         board

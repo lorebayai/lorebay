@@ -25,7 +25,7 @@ use crate::domain::person_request_withdraw::withdrawn_error;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::{decided_channel_and_device, request_label};
 use crate::domain::request_relays::{
-    RelayAct, RelayContext, RelayTarget, refusal_words, relay_gate, relay_words,
+    RelayAct, RelayContext, RelayTarget, refusal_words, relay_context, relay_gate, relay_words,
 };
 use crate::domain::short_links::request_short_link;
 use crate::domain::space_access::{
@@ -257,24 +257,17 @@ pub async fn not_yet_goal(
     .await?;
     if answered {
         write.finish_without_record();
-        return render(
-            (write.transaction(), write.state(), caller),
-            row,
-            &space,
-            None,
-        )
-        .await;
+        return render_goal(write, caller, &space, row).await;
     }
     require_confirmable(&row)?;
     let (request, _) = open_achievement(write, (caller, &space), &row).await?;
-    let relay = prepare_relay(
-        write,
-        caller,
-        (&row, &request),
-        input.quote,
-        RelayAct::NotYetGoal,
-    )
-    .await?;
+    let target = RelayTarget::Goal {
+        goal: &row,
+        request: &request,
+    };
+    let relay = relay_context(write, caller, target, (input.quote, RelayAct::NotYetGoal))
+        .await
+        .map_err(goal_relay_error)?;
     let request_id = request.id;
     resolve(
         write,
@@ -292,29 +285,7 @@ pub async fn not_yet_goal(
     );
     let updated = refresh_health(write, &row).await?;
     tell_pursuer_not_yet(write, caller, (row.id, request_id)).await?;
-    render(
-        (write.transaction(), write.state(), caller),
-        updated,
-        &space,
-        None,
-    )
-    .await
-}
-
-async fn prepare_relay(
-    write: &Write<'_>,
-    caller: &Caller,
-    (goal, request): (&space_goal::Model, &space_person_request::Model),
-    quote: Option<String>,
-    act: RelayAct,
-) -> Result<Option<RelayContext>, GoalError> {
-    let target = RelayTarget::Goal { goal, request };
-    let sign_in = relay_gate(write, caller, target, (quote.is_some(), act))
-        .await
-        .map_err(goal_relay_error)?;
-    relay_words(write, caller, target, (sign_in, quote, act))
-        .await
-        .map_err(goal_relay_error)
+    render_goal(write, caller, &space, updated).await
 }
 
 /// Checks a keyed repeat of either decision against the goal's owner as it is now.
@@ -804,13 +775,23 @@ async fn tell_pursuer_not_yet(
     Ok(())
 }
 
+async fn render_goal(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    row: space_goal::Model,
+) -> Result<GoalWrite, GoalError> {
+    let at = (write.transaction(), write.state(), caller);
+    render(at, row, space, None).await
+}
+
 async fn done(
     write: &Write<'_>,
     caller: &Caller,
     row: space_goal::Model,
     space: &AuthorizedSpace,
 ) -> Result<ConfirmGoalOutcome, GoalError> {
-    let at = (write.transaction(), write.state(), caller);
-    let goal = render(at, row, space, None).await?;
-    Ok(ConfirmGoalOutcome::Done(Box::new(goal)))
+    Ok(ConfirmGoalOutcome::Done(Box::new(
+        render_goal(write, caller, space, row).await?,
+    )))
 }

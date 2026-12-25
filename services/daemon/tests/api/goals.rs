@@ -509,13 +509,18 @@ async fn assert_goal_decision_refusals(
     (quill, bob, bob_agent): (&Value, &Value, &Value),
     goal_id: &str,
 ) {
-    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
     let pass =
         json!({"verdict":"pass", "evidence":"https://ci.example.com/1", "wording_version":1});
-    request(server, bob, Method::POST, &findings, pass)
-        .await
-        .error_for_status()
-        .unwrap();
+    request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/checks/C-1/findings"),
+        pass,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
     assert_eq!(
         call_error(server, quill, "confirm_goal", json!({"goal_id": goal_id})).await["code"],
         "request.relay_not_allowed"
@@ -564,13 +569,18 @@ async fn assert_goal_decision_writes(
     )
     .await;
     assert_eq!(not_yet["confirmation"]["not_yet"]["reason"], "Not yet");
-    let findings = format!("{GOALS}/G-1/checks/C-1/findings");
     let pass =
         json!({"verdict":"pass", "evidence":"https://ci.example.com/1", "wording_version":1});
-    request(server, bob, Method::POST, &findings, pass)
-        .await
-        .error_for_status()
-        .unwrap();
+    request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/checks/C-1/findings"),
+        pass,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
     let preview = call_error(server, juno, "confirm_goal", json!({"goal_id": goal_id})).await;
     let revision = preview["preview"][0]["revision"].as_i64().unwrap();
     let done = call(

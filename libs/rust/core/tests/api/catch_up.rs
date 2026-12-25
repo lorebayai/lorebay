@@ -3094,10 +3094,7 @@ async fn relay_and_void_goal_decisions(
     juno: &Caller,
     goal_at: lorebay_core::PursuitTarget<'_>,
 ) -> (Event, Event) {
-    use lorebay_core::{
-        GoalConfirm, GoalError, GoalNotYetAnswer, NotMeRequestInput, PersonRequestError,
-        PersonRequestTarget, confirm_goal, not_me_request, not_yet_goal,
-    };
+    use lorebay_core::{GoalNotYetAnswer, not_yet_goal};
     let ny = GoalNotYetAnswer {
         request: None,
         reason: "Wait".into(),
@@ -3114,28 +3111,35 @@ async fn relay_and_void_goal_decisions(
         .find(|e| e.kind == "request.resolved")
         .unwrap();
     let req_uuid = ev1.refs.record.as_ref().unwrap().id.to_string();
-    let target = PersonRequestTarget::Id(&req_uuid);
-    let void =
-        |decision: String, confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
-            decision,
-            quote: None,
-            hold: None,
-            undo: None,
-            confirm,
-            preview,
-        };
     let d1 = ev1.metadata["decision"].as_str().unwrap().to_owned();
-    state
-        .run_write(async |w| not_me_request(w, &fixture.person, target, void(d1, None, None)).await)
+    void_relayed_decision(fixture, state, &req_uuid, d1, false).await;
+    confirm_relayed_goal(state, juno, goal_at).await;
+    let ev2 = wait_for_events(&fixture.database, 2, |e| e.kind == "request.resolved")
         .await
+        .unwrap()
+        .into_iter()
+        .rfind(|e| e.kind == "request.resolved")
         .unwrap();
-    let Err(GoalError::ConfirmPreview { preview, .. }) = state
+    let d2 = ev2.metadata["decision"].as_str().unwrap().to_owned();
+    void_relayed_decision(fixture, state, &req_uuid, d2, true).await;
+    (ev1, ev2)
+}
+
+async fn confirm_relayed_goal(
+    state: &LibraryState,
+    juno: &Caller,
+    goal_at: lorebay_core::PursuitTarget<'_>,
+) {
+    use lorebay_core::{GoalConfirm, GoalError, confirm_goal};
+    let err = state
         .run_write(async |w| confirm_goal(w, juno, goal_at, GoalConfirm::default()).await)
         .await
-    else {
-        panic!("expected preview");
-    };
-    let rev = preview["revision"].as_i64().unwrap();
+        .unwrap_err();
+    let rev = match err {
+        GoalError::ConfirmPreview { preview, .. } => preview["revision"].as_i64(),
+        _ => None,
+    }
+    .unwrap();
     state
         .run_write(async |w| {
             let input = GoalConfirm {
@@ -3148,33 +3152,47 @@ async fn relay_and_void_goal_decisions(
         })
         .await
         .unwrap();
-    let ev2 = wait_for_events(&fixture.database, 2, |e| e.kind == "request.resolved")
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.kind == "request.resolved")
-        .last()
-        .unwrap();
-    let d2 = ev2.metadata["decision"].as_str().unwrap().to_owned();
-    let Err(PersonRequestError::ConfirmRequired { preview, .. }) = state
-        .run_write(async |w| {
-            not_me_request(w, &fixture.person, target, void(d2.clone(), None, None)).await
-        })
-        .await
-    else {
-        panic!("expected confirm preview");
+}
+
+async fn void_relayed_decision(
+    fixture: &Fixture,
+    state: &LibraryState,
+    req_uuid: &str,
+    decision: String,
+    with_confirm: bool,
+) {
+    use lorebay_core::{
+        NotMeRequestInput, PersonRequestError, PersonRequestTarget, not_me_request,
     };
+    let target = PersonRequestTarget::Id(req_uuid);
+    let void = |confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
+        decision: decision.clone(),
+        quote: None,
+        hold: None,
+        undo: None,
+        confirm,
+        preview,
+    };
+    if !with_confirm {
+        state
+            .run_write(async |w| not_me_request(w, &fixture.person, target, void(None, None)).await)
+            .await
+            .unwrap();
+        return;
+    }
+    let err = state
+        .run_write(async |w| not_me_request(w, &fixture.person, target, void(None, None)).await)
+        .await
+        .unwrap_err();
+    let preview = match err {
+        PersonRequestError::ConfirmRequired { preview, .. } => Some(preview),
+        _ => None,
+    }
+    .unwrap();
     state
         .run_write(async |w| {
-            not_me_request(
-                w,
-                &fixture.person,
-                target,
-                void(d2, Some(true), Some(preview)),
-            )
-            .await
+            not_me_request(w, &fixture.person, target, void(Some(true), Some(preview))).await
         })
         .await
         .unwrap();
-    (ev1, ev2)
 }

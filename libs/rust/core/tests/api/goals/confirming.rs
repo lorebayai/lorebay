@@ -17,6 +17,7 @@ use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
 };
 use serde_json::{Value, json};
+use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
 use super::findings::{
@@ -697,15 +698,9 @@ async fn relay_setup(
         pursue(&state, &quill, "G-1").await.unwrap();
     }
     if verified {
-        let find = NewFinding {
-            verdict: Some(lorebay_core::GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/runs/1".into()),
-            wording_version: Some(1),
-            ..NewFinding::default()
-        };
         state
-            .run_write(async |write| {
-                lorebay_core::add_finding(write, &dana, at("G-1"), "C-1", find).await
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &dana, at("G-1"), "C-1", pass()).await
             })
             .await
             .unwrap();
@@ -753,19 +748,23 @@ fn confirm_key(agent: &Caller, goal_id: &str, body: Value) -> KeyedWrite {
         .build()
 }
 
-async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
-    let target = PersonRequestTarget::Space {
-        space: SPACE,
-        request: req_key,
-    };
-    let ask = NotMeRequestInput {
-        decision: decision.to_string(),
+fn void_input(decision: &str) -> NotMeRequestInput {
+    NotMeRequestInput {
+        decision: decision.into(),
         quote: None,
         hold: None,
         undo: None,
         confirm: None,
         preview: None,
+    }
+}
+
+async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
+    let target = PersonRequestTarget::Space {
+        space: SPACE,
+        request: req_key,
     };
+    let ask = void_input(&decision.to_string());
     let preview = match r
         .state
         .run_write(async |w| not_me_request(w, &r.sam, target, ask).await)
@@ -776,12 +775,9 @@ async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
     }
     .unwrap();
     let confirm = NotMeRequestInput {
-        decision: decision.to_string(),
-        quote: None,
-        hold: None,
-        undo: None,
         confirm: Some(true),
         preview: Some(preview),
+        ..void_input(&decision.to_string())
     };
     r.state
         .run_write(async |w| not_me_request(w, &r.sam, target, confirm).await)
@@ -789,20 +785,22 @@ async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) {
         .unwrap();
 }
 
-async fn relay_confirm(r: &RelayTeam, caller: &Caller, quote: &str) -> (Goal, String, Uuid) {
-    let g = read(&r.state, &r.sam, "G-1").await;
-    let req_key = g.waiting[0].request.key.clone();
-    let revision = match r
-        .state
-        .run_write(async |write| {
-            confirm_goal(write, caller, at("G-1"), GoalConfirm::default()).await
-        })
+async fn relay_preview_rev(state: &LibraryState, caller: &Caller) -> i64 {
+    let preview = match state
+        .run_write(async |w| confirm_goal(w, caller, at("G-1"), GoalConfirm::default()).await)
         .await
     {
-        Err(GoalError::ConfirmPreview { preview, .. }) => preview["revision"].as_i64(),
+        Err(GoalError::ConfirmPreview { preview, .. }) => Some(preview),
         _ => None,
     }
     .unwrap();
+    preview["revision"].as_i64().unwrap()
+}
+
+async fn relay_confirm(r: &RelayTeam, caller: &Caller, quote: &str) -> (Goal, String, Uuid) {
+    let g = read(&r.state, &r.sam, "G-1").await;
+    let req_key = g.waiting[0].request.key.clone();
+    let revision = relay_preview_rev(&r.state, caller).await;
     let input = GoalConfirm {
         quote: Some(quote.into()),
         ..confirming(revision)
@@ -850,15 +848,7 @@ async fn relayed_confirmation_quotes_the_owner() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (true, true)).await;
         let owner = read(&r.state, &r.sam, "G-1").await.owner.name;
-        let rev = match r
-            .state
-            .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), GoalConfirm::default()).await)
-            .await
-        {
-            Err(GoalError::ConfirmPreview { preview, .. }) => preview["revision"].as_i64(),
-            _ => None,
-        }
-        .unwrap();
+        let rev = relay_preview_rev(&r.state, &r.juno).await;
         let missing = r
             .state
             .run_write(async |w| confirm_goal(w, &r.juno, at("G-1"), confirming(rev)).await)
@@ -993,13 +983,12 @@ async fn assert_viewer_repeat_refusal(f: &Fixture, r: &RelayTeam) {
     )
     .await
     .unwrap();
-    let Err(err) = write_once(&r.state, call(), async |_| {
+    let err = write_once(&r.state, call(), async |_| {
         Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!("repeat should not run"))
     })
     .await
-    else {
-        panic!("expected Viewer repeat refusal");
-    };
+    .err()
+    .unwrap();
     assert_eq!(
         err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
         "access.role_not_allowed"
@@ -1035,14 +1024,7 @@ async fn pursuing_agent_relays_not_yet() {
             read_req(&r.state, &r.sam, &req_key).await["resolution"]["relay"]["attribution"],
             "relayed by Quill, working on G-1"
         );
-        let voided = NotMeRequestInput {
-            decision: decision.to_string(),
-            quote: None,
-            hold: None,
-            undo: None,
-            confirm: None,
-            preview: None,
-        };
+        let voided = void_input(&decision.to_string());
         let target = PersonRequestTarget::Space {
             space: SPACE,
             request: &req_key,
@@ -1171,7 +1153,7 @@ async fn confirm_goal_shares_member_lock_order() {
             query
         };
         holder.query_one(&lock_member(None)).await.unwrap();
-        let (report_pid, mut pid) = tokio::sync::mpsc::unbounded_channel();
+        let (report_pid, mut pid) = unbounded_channel();
         let second = f.state_with(Gates {
             caller: Some(r.resolver.clone()),
             report_pid: Some(report_pid),
@@ -1233,14 +1215,7 @@ async fn reopen_achievement_refreshes_checks_after_goal_edit() {
             .run_write(async |w| lorebay_core::change_goal(w, &r.sam, SPACE, "G-1", remove).await)
             .await
             .unwrap();
-        let void = NotMeRequestInput {
-            decision: decision.to_string(),
-            quote: None,
-            hold: None,
-            undo: None,
-            confirm: None,
-            preview: None,
-        };
+        let void = void_input(&decision.to_string());
         let target = PersonRequestTarget::Space {
             space: SPACE,
             request: &req_key,
@@ -1280,44 +1255,33 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
             .request
             .key
             .clone();
-        let ny = GoalNotYetAnswer {
-            request: None,
+        let ny = |req: Option<String>, quote: Option<&str>| GoalNotYetAnswer {
+            request: req,
             reason: NOT_YET.into(),
-            quote: None,
+            quote: quote.map(str::to_owned),
         };
         r.state
-            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny).await)
+            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny(None, None)).await)
             .await
             .unwrap();
-        let ny_quote = GoalNotYetAnswer {
-            request: Some(req1),
-            reason: NOT_YET.into(),
-            quote: Some("No".into()),
-        };
         let res = r
             .state
-            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny_quote).await)
+            .run_write(async |w| {
+                not_yet_goal(w, &r.sam, at("G-1"), ny(Some(req1), Some("No"))).await
+            })
             .await;
         assert_refused(res, "validation.failed", "quote is only for an agent");
 
-        let find = NewFinding {
-            verdict: Some(lorebay_core::GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/2".into()),
-            wording_version: Some(1),
-            ..NewFinding::default()
-        };
         r.state
             .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", find).await
+                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
             })
             .await
             .unwrap();
         let g2 = read(&r.state, &r.sam, "G-1").await;
         let confirm = GoalConfirm {
             request: Some(g2.waiting[0].request.key.clone()),
-            revision: Some(g2.revision),
-            confirm: true,
-            ..GoalConfirm::default()
+            ..confirming(g2.revision)
         };
         r.state
             .run_write(async |w| confirm_goal(w, &r.sam, at("G-1"), confirm.clone()).await)
@@ -1346,64 +1310,58 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
     .await;
 }
 
+async fn setup_held_not_yet(f: &Fixture, r: &RelayTeam, extra_keys: &[&str]) {
+    let mut terms = input();
+    terms.checks = vec![pass_fail("The release is usable")];
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..r.sam.clone()
+    };
+    for key in extra_keys {
+        r.state
+            .run_write(async |w| set_goal(w, &r.sam, SPACE, terms.clone()).await)
+            .await
+            .unwrap();
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.dana, at(key), "C-1", pass()).await
+            })
+            .await
+            .unwrap();
+    }
+    for key in ["G-1"].into_iter().chain(extra_keys.iter().copied()) {
+        let waiting_req = &read(&r.state, &r.sam, key).await.waiting[0].request;
+        let (req_key, req_id) = (waiting_req.key.clone(), waiting_req.id.to_string());
+        let answer = GoalNotYetAnswer {
+            request: None,
+            reason: NOT_YET.into(),
+            quote: Some("Wait.".into()),
+        };
+        r.state
+            .run_write(async |w| not_yet_goal(w, &r.juno, at(key), answer).await)
+            .await
+            .unwrap();
+        let hold = NotMeRequestInput {
+            hold: Some(true),
+            ..void_input(&decision_id(&r.state, &r.sam, &req_key).await.to_string())
+        };
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: &req_key,
+        };
+        r.state
+            .run_write(async |w| not_me_request(w, &web, target, hold).await)
+            .await
+            .unwrap();
+        backdate(f, &req_id).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn take_back_lost_holds_refreshes_reopened_goals_in_bulk() {
     databases(async |f| {
         let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
-        let mut terms = input();
-        terms.checks = vec![pass_fail("The release is usable")];
-        let pass = NewFinding {
-            verdict: Some(lorebay_core::GoalVerdict::Pass),
-            evidence: Some("https://ci.example.com/runs/1".into()),
-            wording_version: Some(1),
-            ..NewFinding::default()
-        };
-        let web = Caller {
-            channel: Some(ActorChannel::Web),
-            ..r.sam.clone()
-        };
-        for key in ["G-2", "G-3"] {
-            r.state
-                .run_write(async |w| set_goal(w, &r.sam, SPACE, terms.clone()).await)
-                .await
-                .unwrap();
-            r.state
-                .run_write(async |w| {
-                    lorebay_core::add_finding(w, &r.dana, at(key), "C-1", pass.clone()).await
-                })
-                .await
-                .unwrap();
-        }
-        for key in ["G-1", "G-2", "G-3"] {
-            let waiting_req = &read(&r.state, &r.sam, key).await.waiting[0].request;
-            let (req_key, req_id) = (waiting_req.key.clone(), waiting_req.id.to_string());
-            let answer = GoalNotYetAnswer {
-                request: None,
-                reason: NOT_YET.into(),
-                quote: Some("Wait.".into()),
-            };
-            r.state
-                .run_write(async |w| not_yet_goal(w, &r.juno, at(key), answer).await)
-                .await
-                .unwrap();
-            let hold = NotMeRequestInput {
-                decision: decision_id(&r.state, &r.sam, &req_key).await.to_string(),
-                quote: None,
-                hold: Some(true),
-                undo: None,
-                confirm: None,
-                preview: None,
-            };
-            let target = PersonRequestTarget::Space {
-                space: SPACE,
-                request: &req_key,
-            };
-            r.state
-                .run_write(async |w| not_me_request(w, &web, target, hold).await)
-                .await
-                .unwrap();
-            backdate(f, &req_id).await.unwrap();
-        }
+        setup_held_not_yet(f, &r, &["G-2", "G-3"]).await;
         r.clock.advance(2 * DAY);
         tick(&r.state).await;
         let reads = Arc::new(AtomicUsize::new(0));
@@ -1470,8 +1428,7 @@ async fn relayed_goal_decisions_record_owner_recipients() {
             .await
             .unwrap()
             .into_iter()
-            .filter(|e| e.kind == "request.resolved")
-            .last()
+            .rfind(|e| e.kind == "request.resolved")
             .unwrap();
         assert!(ev2.recipients.contains(&sam_id));
     })
@@ -1483,14 +1440,9 @@ async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_i
         channel: Some(ActorChannel::Web),
         ..r.sam.clone()
     };
-    let decision = decision_id(&r.state, &r.sam, req_key).await.to_string();
     let hold = NotMeRequestInput {
-        decision,
-        quote: None,
         hold: Some(true),
-        undo: None,
-        confirm: None,
-        preview: None,
+        ..void_input(&decision_id(&r.state, &r.sam, req_key).await.to_string())
     };
     let target = PersonRequestTarget::Space {
         space: SPACE,

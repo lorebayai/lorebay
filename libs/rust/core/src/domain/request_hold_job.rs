@@ -157,11 +157,8 @@ async fn settle_hold(
     // A settled Not me has already put the task back to waiting at its deadline.
     if hold.kind == "pick" {
         super::task_leases::reconcile_request(write, &row).await?;
-    } else if before_status == "resolved"
-        && row.status == "pending"
-        && let Some(goal_id) = row.goal_id
-    {
-        super::goals::refresh_reopened_many(write, &[goal_id]).await?;
+    } else {
+        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
     }
     if settled.state != "settled" {
         write.finish_without_record();

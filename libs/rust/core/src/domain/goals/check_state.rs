@@ -12,7 +12,6 @@ use super::{
 };
 use crate::domain::agent_names::{agent_name, agent_names_for};
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
 use crate::repository::{
     GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
@@ -54,23 +53,6 @@ pub(super) struct Board {
 impl Board {
     /// Reads the findings behind a goal's checks at a terms version, and `named` ones beside them.
     pub(super) async fn load(
-        (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
-        row: &space_goal::Model,
-        space: &AuthorizedSpace,
-        (checks, version): (&[space_goal_term_check::Model], i64),
-        named: &[space_goal_finding::Model],
-    ) -> Result<Self, GoalError> {
-        Self::load_named(
-            (tx, state, caller),
-            row,
-            &space.space.name,
-            (checks, version),
-            named,
-        )
-        .await
-    }
-
-    pub(super) async fn load_named(
         (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
         row: &space_goal::Model,
         space_name: &str,

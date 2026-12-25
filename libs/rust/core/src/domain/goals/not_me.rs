@@ -8,12 +8,10 @@ use super::words::goal_achieved_reason;
 use super::{confirmation, pursuit};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
-use crate::domain::request_ask::invalid;
-use crate::domain::request_decide::lock_decision_target;
 use crate::domain::request_not_me::{
-    NotMeStep, apply_due_void, decision_noun, locked_relay, not_me_result, record_void,
+    NotMeStep, apply_due_void, finish_preview_not_me, not_me_result, prepare_preview_not_me,
+    record_void,
 };
-use crate::domain::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use crate::domain::stored::stored_time;
 use crate::domain::{DecidedRequest, NotMeRequestInput, PersonRequestError, PersonRequestTarget};
 use crate::entity::{
@@ -23,7 +21,7 @@ use crate::repository::{
     GoalPursuitRepository, GoalRepository, MemberRepository, PersonRepository,
     PersonRequestRepository, SpaceRepository,
 };
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, Write};
 
 struct RestorablePursuit {
     pursuit: space_goal_pursuit::Model,
@@ -45,44 +43,23 @@ pub(in crate::domain) async fn not_me_goal(
     target: PersonRequestTarget<'_>,
     (recorded, step, input): (&relay::Model, NotMeStep, NotMeRequestInput),
 ) -> Result<DecidedRequest, PersonRequestError> {
-    let (row, _) =
-        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
-    let relay = locked_relay(write, caller, row.id, recorded).await?;
-    if step != NotMeStep::Void {
-        let field = if step == NotMeStep::Hold {
-            "hold"
-        } else {
-            "undo"
-        };
-        return Err(invalid(
-            field,
-            "A goal confirmation cannot be held or undone; confirm its preview to take it back.",
-        ));
-    }
-    let sign_in = relay_gate(
+    let prep = prepare_preview_not_me(
         write,
         caller,
-        RelayTarget::Request(&row),
-        (input.quote.is_some(), RelayAct::TakeBack),
+        target,
+        (recorded, step, input.quote.as_deref(), "goal confirmation"),
     )
     .await?;
-    let plan = build_plan(write, caller, row, relay).await?;
+    let plan = build_plan(write, caller, prep.row, prep.relay).await?;
     let preview = preview_lines(write, caller, &plan).await?;
-    let noun = decision_noun(Some(&plan.relay.operation));
-    if input.confirm != Some(true) || input.preview.is_none() {
-        return Err(PersonRequestError::ConfirmRequired { noun, preview });
-    }
-    if input.preview.as_deref() != Some(preview.as_slice()) {
-        return Err(PersonRequestError::PreviewChanged { noun, preview });
-    }
-    let words = relay_words(
+    let removed = finish_preview_not_me(
         write,
         caller,
-        RelayTarget::Request(&plan.request),
-        (sign_in, input.quote, RelayAct::TakeBack),
+        (&plan.request, &plan.relay, prep.sign_in),
+        input,
+        preview,
     )
     .await?;
-    let removed = words.map_or_else(Vec::new, |words| words.removed);
     apply_plan(write, caller, plan, removed).await
 }
 
@@ -116,7 +93,7 @@ pub(in crate::domain) async fn reopen_achievement(
         .live_by_id(&goal.space_id.to_string())
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let checks = confirmation::standing_checks_named(write, &goal, &space.name)
+    let checks = confirmation::standing_checks_for(write, &goal, &space.name, None)
         .await
         .map_err(anyhow::Error::from)?;
     if let Some(lost) = checks.iter().find(|check| !check.passes()) {
@@ -297,13 +274,15 @@ async fn apply_plan(
             ),
             None => None,
         };
-        let mut facts = plan.goal.clone();
-        facts.state = "active".into();
-        facts.finished_at = None;
-        facts.finished_by_person_id = None;
-        facts.drop_reason = None;
+        let facts = space_goal::Model {
+            state: "active".into(),
+            finished_at: None,
+            finished_by_person_id: None,
+            drop_reason: None,
+            ..plan.goal.clone()
+        };
         let mut active = plan.goal.clone().into_active_model();
-        active.state = Set("active".into());
+        active.state = Set(facts.state.clone());
         active.finished_at = Set(None);
         active.finished_by_person_id = Set(None);
         active.drop_reason = Set(None);
