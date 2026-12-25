@@ -261,7 +261,7 @@ export function BarList({
   ...props
 }: BarListProps) {
   const t = useTranslations();
-  const { number, money, percent } = useFormats();
+  const { number, money } = useFormats();
   const legend: BarListLegend = givenLegend ?? [
     t("ui.patterns.barList.now"),
     t("ui.patterns.barList.before"),
@@ -351,7 +351,9 @@ export function BarList({
                     segments={parts}
                     scale={scale}
                     format={format}
-                    formatPercent={percent}
+                    formatPercent={(ratio) =>
+                      number(ratio, { style: "percent" })
+                    }
                   />
                   {previous != null && (
                     <FigureMark

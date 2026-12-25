@@ -215,7 +215,6 @@ export function WidgetGallery({
   const t = useTranslations();
   const home = context === "home";
   const text = { ...widgetGalleryLabels(t, context), ...labels };
-  const { destination } = text;
   const allSpaces: WidgetGallerySpace = { id: "", label: text.allSpaces };
   const { items, templateId } = board.value;
   const onBoard = new Set(items.map((item) => item.id));
@@ -278,7 +277,7 @@ export function WidgetGallery({
           chooseTemplate(template);
           board.close();
         }}
-        replace={changes ? { destination, changes, context } : undefined}
+        replace={changes ? { context, changes } : undefined}
       />
     );
   }
@@ -382,7 +381,7 @@ export function WidgetGallery({
           value={templateId}
           titleFor={(widgetId) => titles.get(widgetId) ?? widgetId}
           onSelect={chooseTemplate}
-          replace={changes ? { destination, changes, context } : undefined}
+          replace={changes ? { context, changes } : undefined}
         />
       )}
       {home && spaces.length > 0 && (

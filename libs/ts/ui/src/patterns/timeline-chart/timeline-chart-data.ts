@@ -65,6 +65,20 @@ export function formatDay(day: number, locale: string) {
   return formats(locale, "UTC").monthDay(day * millisecondsPerDay);
 }
 
+export function formatDayTime(day: number, hhmm: string, locale: string) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+  if (!match) return `${formatDay(day, locale)} ${hhmm}`;
+  const timestamp =
+    day * millisecondsPerDay +
+    (Number(match[1]) * 60 + Number(match[2])) * 60_000;
+  return formats(locale, "UTC").dateTime(timestamp, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function agendaDate(day: number, today: number, locale: string) {
   const timestamp = day * millisecondsPerDay;
   const elapsed = day - today;
@@ -190,7 +204,7 @@ export function resolveItem(
         : calendarDay(item.due);
   const date =
     item.kind === "point"
-      ? `${formatDay(due, locale)} ${formats(locale).clockTime(item.time)}`
+      ? formatDayTime(due, item.time, locale)
       : item.kind === "recurring" && !item.next
         ? ""
         : formatDay(due, locale);

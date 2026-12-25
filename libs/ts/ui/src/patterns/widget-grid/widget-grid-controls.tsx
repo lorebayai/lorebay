@@ -58,16 +58,31 @@ export function WidgetGridControls({
   // A space the reader left has no name here, so it is never shown by its ID.
   const known = scope.filter((id) => spaces.some((space) => space.id === id));
   const first = spaces.find(({ id }) => id === known[0])?.label;
-  const scopeLabel = !first
+  const scopeLabel = !first ? (
+    scope.length ? (
+      labels.otherSpaces
+    ) : (
+      labels.allSpaces
+    )
+  ) : known.length > 1 ? (
+    t.rich("ui.patterns.widgetGrid.scopeMoreRich", {
+      first,
+      count: number(known.length - 1, { useGrouping: false }),
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    })
+  ) : (
+    <bdi>{first}</bdi>
+  );
+  const accessibleScopeLabel = !first
     ? scope.length
       ? labels.otherSpaces
       : labels.allSpaces
     : known.length > 1
       ? t("ui.patterns.widgetGrid.scopeMore", {
-          first,
+          first: `\u2068${first}\u2069`,
           count: number(known.length - 1, { useGrouping: false }),
         })
-      : first;
+      : `\u2068${first}\u2069`;
   return (
     <div
       className={styles.widgetControls}
@@ -118,9 +133,9 @@ export function WidgetGridControls({
                   scope:
                     variant === "columns" && scope.length
                       ? t("ui.patterns.widgetGrid.spacesWithScope", {
-                          scope: scopeLabel,
+                          scope: accessibleScopeLabel,
                         })
-                      : scopeLabel,
+                      : accessibleScopeLabel,
                 })}
                 disabled={disabled}
               >

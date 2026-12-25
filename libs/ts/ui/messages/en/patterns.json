@@ -51,6 +51,7 @@
     "columnSizeMedium": "M, medium",
     "columnSizeLarge": "L, large",
     "scopeMore": "{first}, +{count}",
+    "scopeMoreRich": "<v>{first}</v>, +{count}",
     "spaces": "Spaces",
     "spacesWithScope": "Spaces, {scope}",
     "spacesForLabel": "{label}: {scope}",
@@ -144,7 +145,8 @@
     "retry": "Retry",
     "retrying": "Retrying",
     "empty": "Nothing yet",
-    "updated": "Updated {age} ago"
+    "updated": "Updated {age} ago",
+    "markLabel": "{label}: {detail}"
   },
   "lineChart": {
     "today": "Today",
@@ -157,7 +159,11 @@
     "empty": "{name}: nothing yet",
     "withPace": "{date} · pace {pace}",
     "pace": "pace {pace}",
-    "ofLimit": "of {limit}",
+    "meterLabel": "<strong>{current}</strong> of {limit}",
+    "meterValue": "{current} of {limit}",
+    "meterValueOverride": "{current} {of}",
+    "nameWithValue": "{name}: {value}",
+    "nameWithValueAndLabel": "{name}: {value} {label}",
     "nowPace": "{label}'s pace {pace}",
     "paceLabel": "Pace {pace}"
   },
@@ -174,7 +180,9 @@
     "treeCaption": "Each node and its links",
     "nameColumn": "Name",
     "detailColumn": "Detail",
-    "linksColumn": "Links"
+    "linksColumn": "Links",
+    "taskWithState": "{task}: {state}",
+    "taskJoin": "{first}; {second}"
   },
   "periodGrid": {
     "checkPassed": "Passed",
@@ -188,16 +196,17 @@
     "weekMissing": "Update missing",
     "week": "Week of {week}",
     "checkInWeek": "{check} · week of {week}",
-    "passed": "{passed} of {total} checks",
-    "passedSoFar": "{passed} of {total} checks so far",
+    "passed": "{passed, number, ::group-off} of {total, number, ::group-off} checks",
+    "passedSoFar": "{passed, number, ::group-off} of {total, number, ::group-off} checks so far",
     "noUpdate": "No update from {agent}",
     "noUpdateAgent": "No update from the agent",
     "current": "This week",
-    "showEarlier": "{weeks, plural, one {Show {formatted} earlier week} other {Show {formatted} earlier weeks}}",
+    "showEarlier": "{weeks, plural, one {Show {weeks, number, ::group-off} earlier week} other {Show {weeks, number, ::group-off} earlier weeks}}",
     "hideEarlier": "Show fewer",
     "caption": "Each week and its checks",
     "weekColumn": "Week",
     "stateColumn": "State",
+    "checkState": "{label}: {state}",
     "empty": "No periods yet."
   },
   "stackedBar": {
@@ -232,8 +241,7 @@
     "cancel": "Cancel",
     "templates": "Templates",
     "confirmTitle": "{action, select, reset {{context, select, home {Reset Home to {template}?} files {Reset the Files page to {template}?} other {Reset the Overview to {template}?}}} other {{context, select, home {Switch Home to {template}?} files {Switch the Files page to {template}?} other {Switch the Overview to {template}?}}}}",
-    "confirmTitleCustom": "{action} {destination} to {template}?",
-    "confirmDescription": "{changes, plural, one {Your {formatted} change goes away.} other {Your {formatted} changes go away.}}",
+    "confirmDescription": "{changes, plural, one {Your {changes, number, ::group-off} change goes away.} other {Your {changes, number, ::group-off} changes go away.}}",
     "destination": "{context, select, home {Home} files {the Files page} other {the Overview}}",
     "title": "Add a widget",
     "close": "Close the gallery",
@@ -284,7 +292,9 @@
     "atRisk": "{period} at risk",
     "offTrack": "{period} off track",
     "notSet": "{period} not set yet",
-    "todayBy": "today by {time}"
+    "todayBy": "today by {time}",
+    "itemDetail": "{label}: {detail}",
+    "itemWithState": "{label}<sr>, {state}</sr>"
   },
   "banner": {
     "dismiss": "Dismiss",

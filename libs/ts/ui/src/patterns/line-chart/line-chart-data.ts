@@ -97,7 +97,6 @@ export function lineChartValues(
   defaults: {
     nowLabel: string;
     lowerNowLabel: string;
-    lowercase?: boolean;
     formatValue: (value: number) => string;
   },
 ) {
@@ -114,9 +113,9 @@ export function lineChartValues(
   const nowDetail =
     nowLabel === undefined
       ? defaults.lowerNowLabel
-      : defaults.lowercase
+      : resolvedNow
         ? resolvedNow.charAt(0).toLowerCase() + resolvedNow.slice(1)
-        : resolvedNow;
+        : "";
   const measuredLabel = (point: LineChartPoint, index: number) =>
     index === latest && nowDetail
       ? `${point.label} · ${nowDetail}`

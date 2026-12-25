@@ -90,14 +90,8 @@ export function periodGridLabels(t: Translate): PeriodGridLabels {
       t("ui.patterns.periodGrid.checkInWeek", { check, week }),
     passed: (passed, total, current) =>
       current
-        ? t("ui.patterns.periodGrid.passedSoFar", {
-            passed: String(passed),
-            total: String(total),
-          })
-        : t("ui.patterns.periodGrid.passed", {
-            passed: String(passed),
-            total: String(total),
-          }),
+        ? t("ui.patterns.periodGrid.passedSoFar", { passed, total })
+        : t("ui.patterns.periodGrid.passed", { passed, total }),
     noUpdate: (agent) =>
       agent
         ? t("ui.patterns.periodGrid.noUpdate", {
@@ -105,11 +99,7 @@ export function periodGridLabels(t: Translate): PeriodGridLabels {
           })
         : t("ui.patterns.periodGrid.noUpdateAgent"),
     current: t("ui.patterns.periodGrid.current"),
-    showEarlier: (weeks) =>
-      t("ui.patterns.periodGrid.showEarlier", {
-        weeks,
-        formatted: String(weeks),
-      }),
+    showEarlier: (weeks) => t("ui.patterns.periodGrid.showEarlier", { weeks }),
     hideEarlier: t("ui.patterns.periodGrid.hideEarlier"),
     caption: t("ui.patterns.periodGrid.caption"),
     columns: {
@@ -450,6 +440,7 @@ function WeekList({
   text,
 }: WeeksProps &
   Pick<PeriodGridWeeksProps, "agent" | "renderWeekState"> & { limit: number }) {
+  const t = useTranslations();
   const { list } = useFormats();
   function row(week: PeriodGridWeek) {
     const states = checks.map(({ id }) => statusOf(week, id));
@@ -475,9 +466,11 @@ function WeekList({
               className={styles.pips}
               role="img"
               aria-label={list(
-                checks.map(
-                  ({ id, label }) =>
-                    `${label}: ${text.checks[statusOf(week, id)]}`,
+                checks.map(({ id, label }) =>
+                  t("ui.patterns.periodGrid.checkState", {
+                    label,
+                    state: text.checks[statusOf(week, id)],
+                  }),
                 ),
                 "comma",
               )}
@@ -546,27 +539,7 @@ export function PeriodGrid({
   ...props
 }: PeriodGridProps) {
   const t = useTranslations();
-  const { number } = useFormats();
-  const defaults = periodGridLabels(t);
-  const text: PeriodGridLabels = {
-    ...defaults,
-    passed: (passed, total, current) =>
-      current
-        ? t("ui.patterns.periodGrid.passedSoFar", {
-            passed: number(passed, { useGrouping: false }),
-            total: number(total, { useGrouping: false }),
-          })
-        : t("ui.patterns.periodGrid.passed", {
-            passed: number(passed, { useGrouping: false }),
-            total: number(total, { useGrouping: false }),
-          }),
-    showEarlier: (weeks) =>
-      t("ui.patterns.periodGrid.showEarlier", {
-        weeks,
-        formatted: number(weeks, { useGrouping: false }),
-      }),
-    ...labels,
-  };
+  const text: PeriodGridLabels = { ...periodGridLabels(t), ...labels };
   const figureClass = cx(styles.figure, className);
   const hasPeriods =
     props.variant === "table"

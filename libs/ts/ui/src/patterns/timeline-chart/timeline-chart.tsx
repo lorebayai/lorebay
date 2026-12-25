@@ -211,6 +211,7 @@ function TimelineLane({
   at: (day: number) => number;
   markers: NonNullable<TimelineChartProps["markers"]>;
 }) {
+  const t = useTranslations();
   const locale = useLocale();
   const { list } = formats(locale);
   const { item, due, date, relative, overdue, ends, owner } = entry;
@@ -280,7 +281,14 @@ function TimelineLane({
       value={item.id}
       label={tooltipLabel}
       detail={leading && state ? `${detail} · ${state}` : detail}
-      aria-label={leading && state ? `${tooltipLabel}: ${detail}` : undefined}
+      aria-label={
+        leading && state
+          ? t("ui.patterns.timelineChart.itemDetail", {
+              label: tooltipLabel,
+              detail,
+            })
+          : undefined
+      }
       aria-description={
         list(
           [state, isWeekly ? owner : undefined].filter(Boolean) as string[],
@@ -384,6 +392,7 @@ function RecurringMark({
   entry: ResolvedItem;
   leading: boolean;
 }) {
+  const t = useTranslations();
   const { item, periodDescriptions } = entry;
   if (item.kind !== "recurring") return null;
 
@@ -398,7 +407,11 @@ function RecurringMark({
       value={item.id}
       label={label}
       detail={leading && state ? `${detail} · ${state}` : detail}
-      aria-label={leading && state ? `${label}: ${detail}` : undefined}
+      aria-label={
+        leading && state
+          ? t("ui.patterns.timelineChart.itemDetail", { label, detail })
+          : undefined
+      }
       aria-description={
         [state, periodDescriptions].filter(Boolean).join(" · ") || undefined
       }
@@ -542,6 +555,7 @@ function TimelineLanes({
   to: number;
   markers: NonNullable<TimelineChartProps["markers"]>;
 }) {
+  const locale = useLocale();
   const dated = items.filter(({ item }) => item.kind !== "recurring");
   const recurring = items.filter(({ item }) => item.kind === "recurring");
   const lastDay = dated.reduce((end, { due }) => Math.max(end, due), to);
@@ -611,7 +625,7 @@ function TimelineLanes({
         <div className={styles.ongoing}>
           <p className={styles.group}>{text.ongoing}</p>
           <FigureMarks
-            name={`${name}, ${text.ongoing}`}
+            name={formats(locale).list([name, text.ongoing], "comma")}
             className={styles.marks}
           >
             {recurring.map((entry) => (
@@ -645,6 +659,7 @@ function TimelineAgenda({
   agendaGroups?: boolean;
   text: TimelineChartLabels;
 }) {
+  const t = useTranslations();
   const locale = useLocale();
   const groupId = useId();
   const leading = markers === "leading";
@@ -748,10 +763,15 @@ function TimelineAgenda({
                         <Icon icon={Repeat} className={styles.repeat} />
                       </>
                     )}
-                    {item.label}
-                    {leading && item.state && (
-                      <VisuallyHidden>, {item.state.label}</VisuallyHidden>
-                    )}
+                    {leading && item.state
+                      ? t.rich("ui.patterns.timelineChart.itemWithState", {
+                          label: item.label,
+                          state: item.state.label,
+                          sr: (chunks) => (
+                            <VisuallyHidden>{chunks}</VisuallyHidden>
+                          ),
+                        })
+                      : item.label}
                     {isWeekly && (
                       <span className={styles.agendaSuffix}>
                         {" · "}

@@ -242,6 +242,12 @@ function CheckLevels({
     });
   }
 
+  const formatTask = ({ keyLabel, title, state }: MapGraphTask) => {
+    const task = [keyLabel, title].filter(Boolean).join(" ");
+    return state
+      ? t("ui.patterns.mapGraph.taskWithState", { task, state })
+      : task;
+  };
   const table =
     variant === "graph" && branches.length > 0
       ? {
@@ -251,24 +257,24 @@ function CheckLevels({
             { id: "state", label: text.columns.state },
             { id: "tasks", label: text.columns.tasks },
           ],
-          rows: branches.map(({ id, check, tasks }) => ({
-            id,
-            cells: {
-              check: check.label,
-              state:
-                typeof check.detail === "string"
-                  ? check.detail
-                  : check.detail?.join(" · "),
-              tasks:
-                tasks
-                  .map(
-                    ({ keyLabel, title, state }) =>
-                      [keyLabel, title].filter(Boolean).join(" ") +
-                      (state ? `: ${state}` : ""),
-                  )
-                  .join("; ") || text.noTasks,
-            },
-          })),
+          rows: branches.map(({ id, check, tasks }) => {
+            const entries = tasks.map(formatTask);
+            return {
+              id,
+              cells: {
+                check: check.label,
+                state:
+                  typeof check.detail === "string"
+                    ? check.detail
+                    : check.detail?.join(" · "),
+                tasks: entries.length
+                  ? entries.reduce((first, second) =>
+                      t("ui.patterns.mapGraph.taskJoin", { first, second }),
+                    )
+                  : text.noTasks,
+              },
+            };
+          }),
         }
       : undefined;
   const taskLimit = Math.max(0, Math.trunc(limit));

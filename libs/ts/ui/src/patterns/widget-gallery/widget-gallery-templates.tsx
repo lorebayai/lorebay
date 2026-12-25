@@ -25,11 +25,6 @@ export interface WidgetGalleryTemplatesLabels {
   reset: string;
   switch: string;
   cancel: string;
-  confirmTitle: (
-    action: string,
-    destination: string,
-    template: string,
-  ) => string;
   confirmDescription: (changes: number) => string;
 }
 
@@ -41,17 +36,8 @@ export function widgetGalleryTemplatesLabels(
     reset: t("ui.patterns.widgetGallery.reset"),
     switch: t("ui.patterns.widgetGallery.switch"),
     cancel: t("ui.patterns.widgetGallery.cancel"),
-    confirmTitle: (action, destination, template) =>
-      t("ui.patterns.widgetGallery.confirmTitleCustom", {
-        action,
-        destination,
-        template,
-      }),
     confirmDescription: (changes) =>
-      t("ui.patterns.widgetGallery.confirmDescription", {
-        changes,
-        formatted: String(changes),
-      }),
+      t("ui.patterns.widgetGallery.confirmDescription", { changes }),
   };
 }
 
@@ -63,9 +49,8 @@ export interface WidgetGalleryTemplatesProps {
   titleFor: (widgetId: string) => string;
   onSelect: (template: WidgetGalleryTemplate) => void;
   replace?: {
-    destination: string;
+    context: "home" | "overview" | "files";
     changes: number;
-    context?: "home" | "overview" | "files";
   };
 }
 
@@ -88,17 +73,11 @@ function TemplateChoices({
   replace,
 }: WidgetGalleryTemplatesProps & { Heading: "h2" | "h3" }) {
   const t = useTranslations();
-  const { list, number } = useFormats();
+  const { list } = useFormats();
   const id = useId();
   const [openTemplate, setOpenTemplate] = useState<string>();
-  const defaults = widgetGalleryTemplatesLabels(t);
   const text: WidgetGalleryTemplatesLabels = {
-    ...defaults,
-    confirmDescription: (changes) =>
-      t("ui.patterns.widgetGallery.confirmDescription", {
-        changes,
-        formatted: number(changes, { useGrouping: false }),
-      }),
+    ...widgetGalleryTemplatesLabels(t),
     ...labels,
   };
 
@@ -173,17 +152,11 @@ function TemplateChoices({
                   >
                     <div>
                       <PopoverTitle render={<strong />}>
-                        {replace.context && !labels?.confirmTitle
-                          ? t("ui.patterns.widgetGallery.confirmTitle", {
-                              action: current ? "reset" : "switch",
-                              context: replace.context,
-                              template: template.name,
-                            })
-                          : text.confirmTitle(
-                              action,
-                              replace.destination,
-                              template.name,
-                            )}
+                        {t("ui.patterns.widgetGallery.confirmTitle", {
+                          action: current ? "reset" : "switch",
+                          context: replace.context,
+                          template: template.name,
+                        })}
                       </PopoverTitle>{" "}
                       <PopoverDescription render={<span />}>
                         {text.confirmDescription(replace.changes)}
