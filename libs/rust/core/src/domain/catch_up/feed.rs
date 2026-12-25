@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::entity::{member, space_person};
 use crate::{
     Caller, CallerError, KnowledgeProposalVendor, LibraryState, NamespaceIdentity,
-    SpaceAccessError, TenantError, people_names,
+    SpaceAccessError, TenantError, messages, people_names,
 };
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
@@ -68,20 +68,39 @@ pub enum FeedError {
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{1}")]
-    Invalid(&'static str, &'static str),
-    #[error("The record could not be found.")]
+    #[error("{}", .1.english())]
+    Invalid(&'static str, Message),
+    #[error("{}", self.message().english())]
     NotFound,
     #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
     PersonOnly(String),
-    #[error("Seen state is unavailable here.")]
+    #[error("{}", self.message().english())]
     SeenStateUnsupported,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("The mark did not finish in time.")]
+    #[error("{}", self.message().english())]
     Timeout,
+}
+
+impl FeedError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::BrowserOnly(detail) | Self::Invalid(_, detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "core-not-found-generic-feed"),
+            #[expect(clippy::disallowed_methods, reason = "agent-only CLI refusal")]
+            Self::PersonOnly(_) => Message::verbatim(self.to_string()),
+            Self::SeenStateUnsupported => {
+                message!(messages, "core-server-feature-unsupported-seen-state")
+            }
+            Self::Space(error) => error.message(),
+            Self::Tenant(error) => error.message(),
+            Self::Timeout => message!(messages, "core-server-timeout-seen-mark"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -223,17 +242,26 @@ pub(super) fn wire_time(time: DateTime<Utc>) -> String {
 impl FeedFilters {
     pub(super) fn validate(&self) -> Result<(), FeedError> {
         if self.goal.is_some() && self.space.is_none() {
-            return Err(FeedError::Invalid("goal", "Give a space with the goal."));
+            return Err(FeedError::Invalid(
+                "goal",
+                message!(messages, "core-validation-failed-feed-goal"),
+            ));
         }
         if self.cards.as_ref().is_some_and(|ids| ids.len() > 100) {
-            return Err(FeedError::Invalid("cards", "Give at most 100 card IDs."));
+            return Err(FeedError::Invalid(
+                "cards",
+                message!(messages, "core-validation-failed-feed-cards"),
+            ));
         }
         if self
             .kinds
             .iter()
             .any(|kind| !CHANGE_KINDS.contains(&kind.as_str()))
         {
-            return Err(FeedError::Invalid("kind", "Choose a Feed change kind."));
+            return Err(FeedError::Invalid(
+                "kind",
+                message!(messages, "core-validation-failed-feed-kind"),
+            ));
         }
         Ok(())
     }
@@ -249,7 +277,10 @@ impl FeedPosition {
     ) -> Result<FeedPageRequest, FeedError> {
         let limit = self.limit.unwrap_or(default);
         if !(1..=100).contains(&limit) {
-            return Err(FeedError::Invalid("limit", "Choose a limit from 1 to 100."));
+            return Err(FeedError::Invalid(
+                "limit",
+                message!(messages, "core-validation-failed-feed-limit"),
+            ));
         }
         let scope =
             serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
@@ -270,25 +301,35 @@ impl FeedPosition {
         if self.before.is_none() && self.before_card.is_some() {
             return Err(FeedError::Invalid(
                 "before_card",
-                "Give a time with the card ID.",
+                message!(messages, "core-validation-failed-feed-before-card"),
             ));
         }
-        let invalid = FeedError::Invalid("cursor", "Give a cursor from this Feed selection.");
+        let invalid = FeedError::Invalid(
+            "cursor",
+            message!(messages, "core-validation-failed-feed-cursor-selection"),
+        );
         if self.cursor.is_some() && self.before.is_some() {
             return Err(FeedError::Invalid(
                 "before",
-                "Choose either before or cursor.",
+                message!(messages, "core-validation-failed-feed-before-or-cursor"),
             ));
         }
         if let Some(position) = decode_keyset(binding, self.cursor.as_deref(), invalid)? {
             return match position.sort_key {
                 SortKey::Integer(ms) => Ok((Some((ms, position.id)), None)),
                 SortKey::Text(value) => {
-                    let cursor = serde_json::from_str::<FeedCursor>(&value)
-                        .map_err(|_| FeedError::Invalid("cursor", "Give a Feed cursor."))?;
+                    let cursor = serde_json::from_str::<FeedCursor>(&value).map_err(|_| {
+                        FeedError::Invalid(
+                            "cursor",
+                            message!(messages, "core-validation-failed-feed-cursor"),
+                        )
+                    })?;
                     Ok((Some((cursor.at, position.id)), Some(cursor.total)))
                 }
-                _ => Err(FeedError::Invalid("cursor", "Give a Feed cursor.")),
+                _ => Err(FeedError::Invalid(
+                    "cursor",
+                    message!(messages, "core-validation-failed-feed-cursor"),
+                )),
             };
         }
         if self
@@ -297,7 +338,7 @@ impl FeedPosition {
         {
             return Err(FeedError::Invalid(
                 "before",
-                "Give a time to the millisecond or second.",
+                message!(messages, "core-validation-failed-feed-before-precision"),
             ));
         }
         Ok((
