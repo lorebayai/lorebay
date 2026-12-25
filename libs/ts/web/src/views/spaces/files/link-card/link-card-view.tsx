@@ -66,6 +66,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { keepTogether } from "../../space-words";
 import type { FileActor } from "../file-view/file-record";
 import fileStyles from "./link-card-file-context.module.css";
 import css from "./link-card-view.module.css";
@@ -476,7 +477,7 @@ function LinkCard({
                   <span>
                     {t.rich("web.files.linkCard.forSponsorOnDate", {
                       sponsor: record.sponsor,
-                      date: record.date,
+                      date: keepTogether(record.date),
                       v: (chunks) => <bdi>{chunks}</bdi>,
                     })}
                   </span>

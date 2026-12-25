@@ -65,7 +65,7 @@
     "openCompactSr": "{title} in {source} (opens in a new tab)",
     "openIn": "Open in {source}",
     "openNewTab": "(opens in a new tab)",
-    "evidenceLine": "<check>Backs <pip></pip></check> <quote>“{checkText}” ·</quote> <copy>copy as of {date}</copy>",
+    "evidenceLine": "<check>Backs <pip></pip></check> <quote>\"{checkText}\" ·</quote> <copy>copy as of {date}</copy>",
     "withdrawingReport": "Withdrawing report",
     "reportingProblem": "Reporting access problem",
     "withdrawReport": "Withdraw my report",

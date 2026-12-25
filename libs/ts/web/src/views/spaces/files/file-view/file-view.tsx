@@ -1372,12 +1372,14 @@ function FileRecordView({
       )}
       {pinned && (
         <p className={css.note} data-in-header={!phone && pin ? "" : undefined}>
-          {t.rich("web.files.fileView.pinnedNote", {
-            place: pinned.place,
-            by: pinned.by,
-            version: copy.number,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
+          <span>
+            {t.rich("web.files.fileView.pinnedNote", {
+              place: pinned.place,
+              by: pinned.by,
+              version: copy.number,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
         </p>
       )}
       {(showVersions ||
@@ -2100,21 +2102,30 @@ function FileRecordView({
                 {file.correctedDescription ? (
                   <>
                     <Face name={file.correctedDescription.by} size="sm" />
-                    {original.agent || original.harness
-                      ? t.rich("web.files.fileView.correctedBylineAgent", {
-                          name: file.correctedDescription.by,
-                          v: (chunks) => <bdi>{chunks}</bdi>,
-                          agent: () => <Agent {...original} small label />,
-                        })
-                      : t.rich("web.files.fileView.correctedBylinePerson", {
+                    {original.agent || original.harness ? (
+                      t.rich("web.files.fileView.correctedBylineAgent", {
+                        name: file.correctedDescription.by,
+                        v: (chunks) => <bdi>{chunks}</bdi>,
+                        by: (chunks) => <span>{chunks}</span>,
+                        agent: (chunks) => (
+                          <Agent {...original} small label prefix={chunks} />
+                        ),
+                      })
+                    ) : (
+                      <span>
+                        {t.rich("web.files.fileView.correctedBylinePerson", {
                           name: file.correctedDescription.by,
                           original: original.name,
                           v: (chunks) => <bdi>{chunks}</bdi>,
                         })}
+                      </span>
+                    )}
                   </>
                 ) : copy.author.agent || copy.author.harness ? (
                   t.rich("web.files.fileView.descriptionByAgent", {
-                    agent: () => <Agent {...copy.author} small label />,
+                    agent: (chunks) => (
+                      <Agent {...copy.author} small label prefix={chunks} />
+                    ),
                   })
                 ) : (
                   <>
