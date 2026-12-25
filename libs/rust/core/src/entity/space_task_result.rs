@@ -13,9 +13,7 @@ pub struct Model {
     pub id: Uuid,
     #[sea_orm(unique_key = "space_task_result_tenant_id_id_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "space_task_result_task_version")]
     pub task_id: Uuid,
-    #[sea_orm(unique_key = "space_task_result_task_version")]
     pub version: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub headline: Option<String>,
@@ -33,12 +31,22 @@ pub struct Model {
     pub review_changed_at: Option<DateTimeWithTimeZone>,
     pub used_by_agent_id: Option<Uuid>,
     pub used_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(unique)]
+    pub checkpoint_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_checkpoint::Entity",
+        from = "(Column::TenantId, Column::CheckpointId)",
+        to = "(super::space_checkpoint::Column::TenantId, super::space_checkpoint::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceCheckpoint,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
@@ -65,6 +73,12 @@ pub enum Relation {
     SpaceTaskVerdict,
     #[sea_orm(has_many = "super::space_task_verified_item::Entity")]
     SpaceTaskVerifiedItem,
+}
+
+impl Related<super::space_checkpoint::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceCheckpoint.def()
+    }
 }
 
 impl Related<super::space_person::Entity> for Entity {

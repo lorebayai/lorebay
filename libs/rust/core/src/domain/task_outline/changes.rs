@@ -265,7 +265,7 @@ impl Changes {
         match record {
             "checkpoint" => {
                 self.checkpoints.insert(id);
-                self.fields.insert(Field::Timing);
+                self.fields.extend([Field::Timing, Field::Draft]);
             }
             "request" => {
                 self.requests.insert(id);

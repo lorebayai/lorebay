@@ -870,35 +870,40 @@ impl LibraryState {
         &self,
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let transaction = self.database.begin_write().await?;
-        let result = self
-            .run_write_in_transaction(&transaction, async |context| {
-                let value = write(context).await?;
-                if context.operations != 1 {
-                    return Err(
-                        anyhow::anyhow!("A write must run exactly one library operation").into(),
-                    );
+        // Transaction state and commit futures must not inflate every caller's stack across awaits.
+        Box::pin(async move {
+            let transaction = self.database.begin_write().await?;
+            let result = self
+                .run_write_in_transaction(&transaction, async |context| {
+                    let value = write(context).await?;
+                    if context.operations != 1 {
+                        return Err(anyhow::anyhow!(
+                            "A write must run exactly one library operation"
+                        )
+                        .into());
+                    }
+                    Ok(value)
+                })
+                .await;
+            let outcome = match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    if let Err(cause) = self.database.abandon_write(transaction).await {
+                        tracing::error!(%cause, "could not abandon write");
+                    }
+                    return Err(error);
                 }
-                Ok(value)
-            })
-            .await;
-        let outcome = match result {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                if let Err(cause) = self.database.abandon_write(transaction).await {
-                    tracing::error!(%cause, "could not abandon write");
-                }
-                return Err(error);
-            }
-        };
-        self.finish_write_with_erasures(
-            transaction,
-            &outcome.records,
-            &outcome.erasure_records,
-            outcome.rate_limit_reservation,
-        )
-        .await?;
-        Ok(outcome.value)
+            };
+            self.finish_write_with_erasures(
+                transaction,
+                &outcome.records,
+                &outcome.erasure_records,
+                outcome.rate_limit_reservation,
+            )
+            .await?;
+            Ok(outcome.value)
+        })
+        .await
     }
 
     /// Reruns the whole write, up to three times, when Core marks its plan stale.

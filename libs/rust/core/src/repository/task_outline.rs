@@ -103,6 +103,7 @@ impl<C: ConnectionTrait> TaskOutlineRepository<'_, C> {
         result::Entity::find()
             .filter(result::Column::TenantId.eq(self.tenant_id))
             .filter(result::Column::TaskId.eq(self.task_id))
+            .filter(result::Column::CheckpointId.is_null())
     }
 
     pub async fn results(&self, include_draft: bool) -> Result<Vec<result::Model>, DbErr> {

@@ -3411,6 +3411,7 @@ async fn assert_holder_writes_move_session(
         headline: "Moved to sess-1".to_owned().try_into()?,
         body: None,
         steps: None,
+        result: None,
     };
     state
         .run_write(async |write| add_checkpoint(write, sess_1, target(task_1), checkpoint).await)
