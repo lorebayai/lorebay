@@ -156,6 +156,36 @@
     "loading": "Loading the entry",
     "moreActions": "More actions"
   },
+  "diffView": {
+    "changed": "{count, plural, one {{formatted} changed} other {{formatted} changed}}",
+    "added": "{count, plural, one {{formatted} added} other {{formatted} added}}",
+    "removed": "{count, plural, one {{formatted} removed} other {{formatted} removed}}",
+    "becomes": "<before></before> <arrow>→</arrow><sr> becomes </sr> <after></after>",
+    "body": "Body",
+    "unchanged": "Unchanged",
+    "summary": "Summary",
+    "fieldChanged": "{label} changed",
+    "noChanges": "No changes",
+    "versionStep": "{before} to {after}",
+    "changeStep": "Change {position} of {total}",
+    "addedLabel": "Added",
+    "removedLabel": "Removed",
+    "versions": "Versions",
+    "earlierChange": "Earlier change",
+    "laterChange": "Later change",
+    "addedPrefix": "added:",
+    "removedPrefix": "removed:",
+    "codeBlock": "Code block",
+    "tableSource": "Table source",
+    "unchangedLinesShown": "{count, plural, one {{formatted} unchanged line shown} other {{formatted} unchanged lines shown}}",
+    "unchangedLines": "{count, plural, one {{formatted} unchanged line} other {{formatted} unchanged lines}}",
+    "beforeAndAfter": "Before and after",
+    "before": "Before",
+    "after": "After",
+    "notInEarlier": "Not in the earlier version",
+    "removedInThis": "Removed in this version",
+    "blankLine": "blank line"
+  },
   "filterBar": {
     "filters": "Filters",
     "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
@@ -191,6 +221,34 @@
   "loadMore": {
     "end": "End of list.",
     "tryAgain": "Try again"
+  },
+  "markdownEditor": {
+    "body": "Body",
+    "hint": "Markdown works here",
+    "mode": "Mode",
+    "write": "Write",
+    "preview": "Preview",
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "boldTitle": "Bold (⌘B)",
+    "bold": "Bold",
+    "list": "List",
+    "linkEntry": "Link to an entry",
+    "linked": "Linked {name}",
+    "emptyPreview": "Nothing to preview yet.",
+    "boldPlaceholder": "bold text",
+    "findEntry": "Find an entry",
+    "noEntryNamed": "No entry named “<v>{query}</v>”",
+    "noEntries": "No entries to link.",
+    "entries": "Entries"
+  },
+  "markdownView": {
+    "linkBroken": "link broken",
+    "opensInNewTab": "(opens in a new tab)",
+    "tableScroll": "Table, scrolls sideways",
+    "codeBlock": "Code block",
+    "showLess": "Show less",
+    "showAll": "Show all"
   },
   "newItemsPill": {
     "new": "{count, plural, one {{formatted} new} other {{formatted} new}}"
