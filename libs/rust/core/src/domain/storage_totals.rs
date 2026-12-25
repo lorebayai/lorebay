@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lorebay_messages::{Value, message};
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
     Alias, CommonTableExpression, Condition, DynIden, Expr, ExprTrait, Func, IntoIden, JoinType,
@@ -16,6 +17,7 @@ use crate::entity::{
     space_tenant as tenant,
 };
 use crate::events::prefix_edge;
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::{
     CallTarget, Caller, CallerError, FILE_BYTES_FREED, LibraryState, Limit, LimitSubject, Position,
@@ -158,12 +160,16 @@ fn near_storage_limit(limit: &Limit) -> bool {
 }
 
 fn leads_only(space: String) -> Result<SpaceAccessError, SpaceAccessError> {
-    let sentence = format!("Only Owners and Admins of {space} can see its storage.");
+    let sentence = message!(
+        messages,
+        "core-access-role-not-allowed-storage",
+        space = Value::Text(space.clone()),
+    );
     let members = serde_json::Map::from_iter([("space".to_owned(), space.into())]);
     Ok(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code: "access.role_not_allowed",
-        sentence: sentence.into(),
+        sentence,
         members: members.try_into().map_err(anyhow::Error::from)?,
     })
     .into())

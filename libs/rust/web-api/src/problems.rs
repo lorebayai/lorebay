@@ -637,7 +637,7 @@ impl From<KnowledgeInputError> for ApiProblem {
             KnowledgeInputError::RollbackVersion => "from",
             _ => error.field(),
         };
-        Self::invalid(field, "invalid", error.to_string())
+        Self::invalid(field, "invalid", error.message())
     }
 }
 
@@ -648,15 +648,15 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
-            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.to_string()),
+            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
             KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
-            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
+            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
             KnowledgeError::RulesLimitReached { .. } => {
-                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.to_string())
+                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }
             KnowledgeError::VersionChanged { .. } => {
-                Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
+                Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }
             error => Self::internal(&error),
         }
