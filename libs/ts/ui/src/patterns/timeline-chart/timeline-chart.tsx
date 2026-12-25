@@ -805,9 +805,10 @@ export function TimelineChart({
   ...props
 }: TimelineChartProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const text = { ...timelineChartLabels(t), ...labels };
   const day = calendarDay(today);
-  const entries = items.map((item) => resolveItem(item, day, text));
+  const entries = items.map((item) => resolveItem(item, day, text, locale));
   return renderElement(
     "div",
     mergeProps(

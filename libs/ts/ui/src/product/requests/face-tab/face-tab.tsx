@@ -86,8 +86,10 @@ export function FaceTab({
 export type FaceTabAnswer = {
   by: string;
   choice: string;
-  /** Display time in HH:MM. */
+  /** Display time such as `"10:24 AM"`. */
   time: string;
+  /** Machine-readable time for `<time dateTime>`, such as `"10:24"`. */
+  dateTime?: string;
 };
 
 export type FaceTabQuestion = Pick<
@@ -276,7 +278,10 @@ export function FaceTabTask({
                         </span>
                         <span className={styles.resultText}>
                           {answerLabel(answer)}{" "}
-                          <time className={styles.time} dateTime={answer.time}>
+                          <time
+                            className={styles.time}
+                            dateTime={answer.dateTime}
+                          >
                             {answer.time}
                           </time>
                         </span>

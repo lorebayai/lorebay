@@ -1134,7 +1134,7 @@ export function RequestStates() {
           dimmed
           result={
             <Outcome status={{ object: "request", state: "withdrawn" }}>
-              Tide withdrew it at 9:40
+              Tide withdrew it at 9:40 AM
             </Outcome>
           }
         />,

@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { routePath } from "../routes";
 import { alsoRequest, octoberPrintGate, requests } from "./inbox";
 import { world } from "@lorebay/ui/story-data";
@@ -448,22 +449,27 @@ export const linkedTaskStates = {
   [taskAddress(baseVariants.canceled)]: "canceled",
 };
 
+const interviewChapterData = [
+  { number: 1, at: "09:20", headline: "Gathered 14 interview notes" },
+  { number: 2, at: "09:49", headline: "Drafted all 14 follow-ups" },
+  {
+    number: 3,
+    at: "10:12",
+    headline: "Sent 9 of 14",
+    state: "live" as const,
+    counts: { files: 1 },
+  },
+];
+
 const interviewEmails: NowContent = {
   headline: "Sent 9 of 14",
   brief: "Send a follow-up email after each customer interview.",
   elapsed: "1 h 12 min",
   emails: { sent: 9, total: 14 },
-  chapters: [
-    { number: 1, when: "9:20 AM", headline: "Gathered 14 interview notes" },
-    { number: 2, when: "9:49 AM", headline: "Drafted all 14 follow-ups" },
-    {
-      number: 3,
-      when: "10:12 AM",
-      headline: "Sent 9 of 14",
-      state: "live",
-      counts: { files: 1 },
-    },
-  ],
+  chapters: interviewChapterData.map(({ at, ...chapter }) => ({
+    ...chapter,
+    when: formats("en").clockTime(at),
+  })),
   drafts: [
     {
       id: "d-1",
@@ -820,11 +826,11 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
           },
         ],
       },
-      history: interviewEmails.chapters?.map(({ when, headline }, index) => ({
+      history: interviewChapterData.map(({ at, headline }, index) => ({
         number: index + 1,
-        when: `Nov 25, ${when}`,
+        when: `Nov 25, ${formats("en").clockTime(at)}`,
         headline,
-        dateTime: `2026-11-25T${["09:20", "09:49", "10:12"][index] ?? "09:20"}:00+01:00`,
+        dateTime: `2026-11-25T${at}:00+01:00`,
         path:
           routePath("task_live", {
             namespace: "rowanfield",

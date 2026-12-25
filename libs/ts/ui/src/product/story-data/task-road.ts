@@ -120,7 +120,7 @@ export function taskRoadStoryChapters(
     return {
       id: String(index + 1),
       name: beforeFirst
-        ? "Starting · since 9:58"
+        ? "Starting · since 9:58 AM"
         : live
           ? enlarged
             ? enlargedTitle

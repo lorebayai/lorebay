@@ -52,6 +52,7 @@ const invoice = task("T-38");
 const calls = task("T-48");
 const partnerKit = task("T-29");
 const answerTime = "10:24 AM";
+const answerDateTime = "10:24";
 
 function taskDetails(entry: {
   key: string;
@@ -107,6 +108,7 @@ function RefundTask({
           by: world.me.first,
           choice: fixture(options[0]).label,
           time: answerTime,
+          dateTime: answerDateTime,
         }
       : undefined,
   );
@@ -115,6 +117,7 @@ function RefundTask({
       by: world.me.first,
       choice: text ?? option.label,
       time: answerTime,
+      dateTime: answerDateTime,
     });
   }
 

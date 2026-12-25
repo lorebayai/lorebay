@@ -437,7 +437,7 @@ What's holding up the refunds?
 │ Order #4821 is $640, over the $500 cap. Refund in full?                            │
 │ [H / Claude] Harbor · Question · R-12                                              │
 │                                                                                    │
-│ ✓ You answered Refund $500 · on the card in Claude · 10:24                         │
+│ ✓ You answered Refund $500 · on the card in Claude · 10:24 AM                      │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

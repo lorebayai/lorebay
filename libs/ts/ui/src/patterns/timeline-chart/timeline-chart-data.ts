@@ -184,7 +184,7 @@ export function resolveItem(
   item: TimelineChartItem,
   today: number,
   labels: TimelineChartLabels,
-  locale?: string,
+  locale: string,
 ) {
   const ends =
     item.kind === "weekly"
@@ -200,7 +200,7 @@ export function resolveItem(
         : calendarDay(item.due);
   const date =
     item.kind === "point"
-      ? `${formatDay(due)} ${locale ? formats(locale).clockTime(item.time) : item.time}`
+      ? `${formatDay(due)} ${formats(locale).clockTime(item.time)}`
       : item.kind === "recurring" && !item.next
         ? ""
         : formatDay(due);
@@ -254,9 +254,9 @@ export function timelineChartTable(
     locale,
   }: {
     today: string;
+    locale: string;
     caption?: string;
     labels?: Partial<TimelineChartLabels>;
-    locale?: string;
   },
 ): FigureTableData {
   const text = { ...timelineChartLabels(t), ...labels };

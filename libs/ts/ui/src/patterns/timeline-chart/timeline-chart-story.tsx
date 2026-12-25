@@ -1,4 +1,4 @@
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
 import { Figure } from "../figure";
 import { FigureTray } from "../figure/figure-tray-story";
@@ -24,6 +24,7 @@ export function TimelineChartExample({
   size?: "wide" | "medium" | "small" | "agenda" | "phone";
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   return (
     <div className={styles.stage} data-size={size}>
       <FigureTray title={title} icon={Calendar}>
@@ -33,6 +34,7 @@ export function TimelineChartExample({
           continuation={continuation}
           table={timelineChartTable(t, chart.items, {
             today: chart.today,
+            locale,
             caption: chart.name,
           })}
           state={

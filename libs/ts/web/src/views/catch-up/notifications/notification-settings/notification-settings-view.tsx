@@ -52,6 +52,7 @@ import {
 } from "react";
 import { EmailPreview } from "./email-preview";
 import {
+  digestTime,
   formatDigestHour,
   frequencyLabels,
   type MutedItem,
@@ -251,6 +252,8 @@ function Preferences({
     setTimeError(undefined);
   }
   const locale = useLocale();
+  const wholeHourRangeError = `Enter a whole hour, from ${digestTime(0, locale)} to ${digestTime(23 * 60, locale)}.`;
+  const wholeHourExampleError = `Pick a whole hour, such as ${digestTime(8 * 60, locale)}.`;
   const alwaysSent = useRef<HTMLElement>(null);
   const noEmail = useRef<HTMLParagraphElement>(null);
   const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -424,14 +427,12 @@ function Preferences({
                     onValueChange={(value) => {
                       if (value === null) {
                         setTimeDraft(null);
-                        setTimeError(
-                          "Enter a whole hour, from 00:00 to 23:00.",
-                        );
+                        setTimeError(wholeHourRangeError);
                         return;
                       }
                       if (!formatDigestHour(value)) {
                         setTimeDraft(value);
-                        setTimeError("Pick a whole hour, such as 08:00.");
+                        setTimeError(wholeHourExampleError);
                         return;
                       }
                       setTimeDraft(undefined);
@@ -440,18 +441,16 @@ function Preferences({
                     }}
                     onInvalidChange={(invalid) => {
                       if (invalid) {
-                        setTimeError(
-                          "Enter a whole hour, from 00:00 to 23:00.",
-                        );
+                        setTimeError(wholeHourRangeError);
                       } else if (timeDraft === undefined) {
                         setTimeError(undefined);
                       } else {
                         setTimeError(
                           timeDraft === null
-                            ? "Enter a whole hour, from 00:00 to 23:00."
+                            ? wholeHourRangeError
                             : formatDigestHour(timeDraft)
                               ? undefined
-                              : "Pick a whole hour, such as 08:00.",
+                              : wholeHourExampleError,
                         );
                       }
                     }}

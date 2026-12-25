@@ -98,18 +98,18 @@ const launch: readonly Chapter[] = [
     result: { id: "faq", title: "Crew FAQ", kind: "document", version: 2 },
     events: [
       {
-        time: "Nov 25 · 9:15 am",
+        time: "Nov 25 · 9:15 AM",
         author: "Harbor",
         text: "Delivered Crew FAQ and emails, version 2",
         quote: "The FAQ and both launch emails match the Crew plan sheet.",
       },
       {
-        time: "Nov 24 · 2:30 pm",
+        time: "Nov 24 · 2:30 PM",
         author: "Quill",
         text: "Moved the plan sheet check ahead of the launch email",
       },
       {
-        time: "Nov 21 · 10:00 am",
+        time: "Nov 21 · 10:00 AM",
         author: "Elena Ortiz",
         person: true,
         text: "Approved the plan and checks on the web",
@@ -126,20 +126,20 @@ const launch: readonly Chapter[] = [
     summary: "2 decisions, 1 dead end",
     events: [
       {
-        time: "Nov 20 · 3:00 pm",
+        time: "Nov 20 · 3:00 PM",
         author: "Priya Nair",
         person: true,
         text: "Checked “Plan limits match the shipped plan sheet” and found a difference",
         quote: "The user limit and phone support differ from the sheet.",
       },
       {
-        time: "Nov 19 · 10:10 am",
+        time: "Nov 19 · 10:10 AM",
         author: "Harbor",
         text: "Ended the Fleet-only rewrite",
         quote: "The Crew email still needs the actual user limit.",
       },
       {
-        time: "Nov 17 · 9:00 am",
+        time: "Nov 17 · 9:00 AM",
         author: "Elena Ortiz",
         person: true,
         text: "Approved the revised check wording on the web",
@@ -157,12 +157,12 @@ const launch: readonly Chapter[] = [
     result: { id: "plan", title: "Plan limits", kind: "sheet", version: 2 },
     events: [
       {
-        time: "Nov 16 · 3:11 pm",
+        time: "Nov 16 · 3:11 PM",
         author: "Quill",
         text: "Delivered the plan sheet and asked Miles to read it",
       },
       {
-        time: "Nov 14 · 11:40 am",
+        time: "Nov 14 · 11:40 AM",
         author: "Miles Carter",
         person: true,
         text: "Accepted the plan sheet, version 2",
@@ -178,14 +178,14 @@ const launch: readonly Chapter[] = [
     summary: "2 decisions, 1 dead end",
     events: [
       {
-        time: "Nov 3 · 9:00 am",
+        time: "Nov 3 · 9:00 AM",
         author: "Elena Ortiz",
         person: true,
         text: "Set the goal, the three checks and Dec 10 as the due date",
         version: 1,
       },
       {
-        time: "Nov 3 · 9:08 am",
+        time: "Nov 3 · 9:08 AM",
         author: "Quill",
         text: "Started working on the launch plan",
       },
@@ -208,13 +208,13 @@ const finished: readonly Chapter[] = [
     },
     events: [
       {
-        time: "Nov 25 · 11:00 am",
+        time: "Nov 25 · 11:00 AM",
         author: "Miles Carter",
         person: true,
         text: "Confirmed the goal achieved on the web",
       },
       {
-        time: "Nov 24 · 3:25 pm",
+        time: "Nov 24 · 3:25 PM",
         author: "Scout",
         text: "Delivered the interview notes, version 2",
       },
@@ -229,7 +229,7 @@ const finished: readonly Chapter[] = [
     summary: "1 decision",
     events: [
       {
-        time: "Nov 5 · 9:00 am",
+        time: "Nov 5 · 9:00 AM",
         author: "Miles Carter",
         person: true,
         text: "Approved the interview plan",
@@ -273,7 +273,7 @@ const extended: Chapter[] = [
       summary: index % 2 ? "1 decision" : "2 decisions, 1 dead end",
       events: [
         {
-          time: `${label} ${String(day)} · 9:15 am`,
+          time: `${label} ${String(day)} · 9:15 AM`,
           author: "Alexandria-Cassandra Montemayor-Worthington",
           person: true,
           text: "Approved the chapter’s revised terms on the web",
@@ -555,7 +555,7 @@ export const cards: readonly StreamCard[] = [
     title: "Ops & support",
     href: ops + "/members",
     date: "Yesterday",
-    time: "4:12 pm",
+    time: "4:12 PM",
     author: "Cedar",
     changes: [
       {
@@ -573,7 +573,7 @@ export const cards: readonly StreamCard[] = [
     key: "G-4",
     href: crew + "/goals/G-4",
     date: "Yesterday",
-    time: "2:30 pm",
+    time: "2:30 PM",
     author: "Lark",
     headline: "The plan table is in. I’ll check its mobile wording next.",
     status: "At risk",
@@ -616,7 +616,7 @@ export const cards: readonly StreamCard[] = [
     key: "T-54",
     href: ops + "/tasks/T-54",
     date: "Nov 20",
-    time: "11:15 am",
+    time: "11:15 AM",
     at: "2026-11-20T11:15:00Z",
     author: "Cedar",
     seen: true,
@@ -644,7 +644,7 @@ export const cards: readonly StreamCard[] = [
     key: "G-1",
     href: crew + "/goals/G-1",
     date: "Nov 19",
-    time: "11:15 am",
+    time: "11:15 AM",
     author: "Quill",
     seen: true,
     status: "Update missing",
