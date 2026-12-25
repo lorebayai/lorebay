@@ -169,6 +169,7 @@ function taskFilters(
 
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 const noop = () => {};
 
 export function TasksClient({
@@ -360,11 +361,11 @@ export function TasksClient({
       ? {
           kind: "copy" as const,
           label: serverPrompt.agent
-            ? t.markup("ui.shared.samplePromptAction.copyFor", {
+            ? t.markup("web.tasks.copyPromptFor", {
                 agent: serverPrompt.agent.name,
-                v: (text) => text,
+                v: isolate,
               })
-            : t("ui.shared.samplePromptAction.copy"),
+            : t("web.tasks.copyPrompt"),
           text: serverPrompt.text,
         }
       : serverPrompt?.kind === "connect" && agents

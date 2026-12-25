@@ -29,5 +29,7 @@
   "tasksShown": "Tasks shown",
   "claimLapsedLabel": "Agent",
   "claimLapsed": "Not at work on it",
-  "claimLapsedSince": "Not at work on it since {when}"
+  "claimLapsedSince": "Not at work on it since {when}",
+  "copyPrompt": "Copy a prompt for your agent",
+  "copyPromptFor": "Copy a prompt for <v>{agent}</v>"
 }
