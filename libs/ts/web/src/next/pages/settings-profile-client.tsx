@@ -2,7 +2,13 @@
 
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import type {
   DownloadRefusal,
@@ -12,6 +18,10 @@ import type {
   ProfileSave,
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
+import {
+  canonicalTimeZone,
+  sameTimeZone,
+} from "../../views/account/accounts/profile/time-zones";
 import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissing,
@@ -22,8 +32,9 @@ import { updateProfileAction } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 
-const dismissedZonePrefix = "lorebay:dismissed-time-zone-offer:";
-const dismissedZoneListeners = new Set<() => void>();
+// TODO(#1456): persist via appearance.time_zone_offered once the daemon releases appearance.
+const offeredZonePrefix = "lorebay:time-zone-offered:";
+const offeredZoneListeners = new Set<() => void>();
 
 function emptySubscribe() {
   return () => {};
@@ -34,54 +45,68 @@ function getDeviceTimeZone(): string {
   return isTimeZone(zone) ? zone : "";
 }
 
-function dismissedZoneKey(viewerId: string): string {
-  return `${dismissedZonePrefix}${encodeURIComponent(viewerId)}`;
+function offeredZoneKey(viewerId: string): string {
+  return `${offeredZonePrefix}${encodeURIComponent(viewerId)}`;
 }
 
-function subscribeDismissedZone(listener: () => void) {
-  dismissedZoneListeners.add(listener);
+function subscribeOfferedZone(listener: () => void) {
+  offeredZoneListeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key.startsWith(dismissedZonePrefix)) {
+    if (event.key === null || event.key.startsWith(offeredZonePrefix)) {
       listener();
     }
   };
   window.addEventListener("storage", onStorage);
   return () => {
-    dismissedZoneListeners.delete(listener);
+    offeredZoneListeners.delete(listener);
     window.removeEventListener("storage", onStorage);
   };
 }
 
-function readDismissedZone(viewerId: string): string | null {
+function readOfferedZone(viewerId: string): string | null {
   try {
-    return window.localStorage.getItem(dismissedZoneKey(viewerId));
+    return window.localStorage.getItem(offeredZoneKey(viewerId));
   } catch {
     return null;
   }
 }
 
-function writeDismissedZone(viewerId: string, zone: string) {
+function writeOfferedZone(viewerId: string, zone: string, notify: boolean) {
   try {
-    window.localStorage.setItem(dismissedZoneKey(viewerId), zone);
+    window.localStorage.setItem(offeredZoneKey(viewerId), zone);
   } catch {
-    // Ignore storage failures so dismissing still hides the offer for this view.
+    // Ignore storage failures so answering still hides the offer for this view.
   }
-  for (const listener of dismissedZoneListeners) listener();
+  if (notify) {
+    for (const listener of offeredZoneListeners) listener();
+  }
 }
 
 function supportedTimeZones(
   current: string,
   device: string,
 ): readonly string[] {
-  const zones = [current, device, "UTC"];
+  const seen = new Set<string>();
+  const zones: string[] = [];
+  const push = (raw: string) => {
+    const zone = raw.trim();
+    if (!zone) return;
+    const canonical = canonicalTimeZone(zone);
+    if (seen.has(canonical)) return;
+    seen.add(canonical);
+    zones.push(zone);
+  };
+  push(current);
+  push(device);
+  push("UTC");
   try {
     for (const zone of Intl.supportedValuesOf("timeZone")) {
-      zones.push(zone);
+      push(zone);
     }
   } catch {
     // Hosts without full ICU still keep the current zone, device zone and UTC.
   }
-  return [...new Set(zones.filter(Boolean))];
+  return zones;
 }
 
 function savedMessage(field: ProfileField): string {
@@ -128,7 +153,7 @@ export function SettingsProfileClient({
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSave>();
-  const [dismissedOverride, setDismissedOverride] = useState<{
+  const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
     zone: string;
   } | null>(null);
@@ -140,19 +165,28 @@ export function SettingsProfileClient({
     getDeviceTimeZone,
     () => "",
   );
-  const storedDismissedZone = useSyncExternalStore(
-    subscribeDismissedZone,
-    () => readDismissedZone(viewerId),
+  const storedOfferedZone = useSyncExternalStore(
+    subscribeOfferedZone,
+    () => readOfferedZone(viewerId),
     () => null,
   );
-  const dismissedZone =
-    dismissedOverride?.viewerId === viewerId
-      ? dismissedOverride.zone
-      : storedDismissedZone;
+  const offeredZone =
+    answeredOverride?.viewerId === viewerId
+      ? answeredOverride.zone
+      : storedOfferedZone;
   const deviceZoneOffer =
-    deviceZone && deviceZone !== account.zone && deviceZone !== dismissedZone
+    deviceZone &&
+    !sameTimeZone(deviceZone, account.zone) &&
+    !sameTimeZone(deviceZone, offeredZone)
       ? deviceZone
       : undefined;
+
+  useEffect(() => {
+    // Record on first view without notifying subscribers so the offer stays up for this visit.
+    if (!deviceZoneOffer) return;
+    if (sameTimeZone(deviceZoneOffer, readOfferedZone(viewerId))) return;
+    writeOfferedZone(viewerId, deviceZoneOffer, false);
+  }, [deviceZoneOffer, viewerId]);
 
   const editableFields = useMemo<readonly ProfileField[]>(
     () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
@@ -230,6 +264,11 @@ export function SettingsProfileClient({
                     state: "saved",
                     message: savedMessage(field),
                   });
+                  if (field === "zone") {
+                    const answered = deviceZone || result.value.time_zone;
+                    setAnsweredOverride({ viewerId, zone: answered });
+                    writeOfferedZone(viewerId, answered, true);
+                  }
                   const currentUrl = new URL(window.location.href);
                   if (
                     result.value.username !== previousUsername &&
@@ -291,10 +330,11 @@ export function SettingsProfileClient({
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
+            deviceZone={deviceZone || undefined}
             deviceZoneOffer={deviceZoneOffer}
             onDismissZoneOffer={(zone) => {
-              setDismissedOverride({ viewerId, zone });
-              writeDismissedZone(viewerId, zone);
+              setAnsweredOverride({ viewerId, zone });
+              writeOfferedZone(viewerId, zone, true);
             }}
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);

@@ -17,7 +17,6 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
-import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
 import { SlugInput } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -27,25 +26,19 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type SubmitEvent,
 } from "react";
 import { usernameWebBase } from "../sign-in/username-view";
 import { usernameRule } from "../sign-up/account-validation";
 import { profileFields, type ProfileField, type ProfileSave } from "./model";
-import { buildTimeZoneOptions, matchesTimeZoneQuery } from "./time-zones";
+import {
+  buildTimeZoneOptions,
+  sameTimeZone,
+  timeZoneLabel,
+} from "./time-zones";
 import styles from "./profile-view.module.css";
 
 const letters = new Intl.Segmenter();
-
-function emptySubscribe() {
-  return () => {};
-}
-
-function getDeviceZone() {
-  const zone = browserTimeZone();
-  return isTimeZone(zone) ? zone : "";
-}
 
 function validate(field: ProfileField, value: string, invalidEmail: boolean) {
   if (
@@ -57,7 +50,6 @@ function validate(field: ProfileField, value: string, invalidEmail: boolean) {
     return usernameRule;
   if (field === "email" && (!value || invalidEmail))
     return "Enter a valid email address.";
-  if (field === "zone" && !value) return "Choose a time zone.";
 }
 
 export function ProfileEditor({
@@ -65,6 +57,7 @@ export function ProfileEditor({
   initialValue,
   value,
   timeZones,
+  deviceZone,
   webBase,
   hasTokens,
   hasWebhooks,
@@ -78,6 +71,7 @@ export function ProfileEditor({
   initialValue?: string;
   value: string;
   timeZones: readonly string[];
+  deviceZone?: string;
   webBase: string;
   hasTokens: boolean;
   hasWebhooks: boolean;
@@ -90,14 +84,15 @@ export function ProfileEditor({
   const id = useId();
   const control = useRef<HTMLInputElement | HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const deviceZone = useSyncExternalStore(
-    emptySubscribe,
-    getDeviceZone,
-    () => "",
-  );
   const [draft, setDraft] = useState(
     initialValue ??
-      (field === "email" ? "" : field === "zone" ? value || deviceZone : value),
+      (field === "email"
+        ? ""
+        : field === "zone"
+          ? deviceZone && !sameTimeZone(deviceZone, value)
+            ? deviceZone
+            : value
+          : value),
   );
   const [error, setError] = useState<string>();
   const [edited, setEdited] = useState(false);
@@ -107,13 +102,9 @@ export function ProfileEditor({
   const zoneOptions = useMemo(
     () =>
       field === "zone"
-        ? buildTimeZoneOptions([draft, deviceZone, ...timeZones])
+        ? buildTimeZoneOptions([value, deviceZone ?? "", ...timeZones])
         : [],
-    [deviceZone, draft, field, timeZones],
-  );
-  const zoneMap = useMemo(
-    () => new Map(zoneOptions.map((option) => [option.value, option])),
-    [zoneOptions],
+    [deviceZone, field, timeZones, value],
   );
   const saving = save?.state === "saving";
   const message =
@@ -199,11 +190,7 @@ export function ProfileEditor({
             onQueryChange={(next, details) => {
               if (details.reason === "input-change") setZoneQuery(next);
             }}
-            filter={(item, query) => {
-              const option = zoneMap.get(item.value);
-              return option ? matchesTimeZoneQuery(option, query) : false;
-            }}
-            itemToLabel={(zone) => zoneMap.get(zone)?.label ?? zone}
+            itemToLabel={timeZoneLabel}
             presentation={compact ? "sheet" : "auto"}
             disabled={saving}
             onValueChange={(next) => {
@@ -238,6 +225,7 @@ export function ProfileEditor({
                     key={option.value}
                     value={option.value}
                     label={option.label}
+                    keywords={option.keywords}
                     trailing={
                       option.offset ? (
                         <span className={styles.zoneOffset}>
@@ -249,9 +237,7 @@ export function ProfileEditor({
                 ))}
               </ComboboxList>
               <ComboboxEmpty>
-                {zoneQuery.trim()
-                  ? `No time zone matches “${zoneQuery.trim()}”.`
-                  : "No time zones available."}
+                {`No time zone matches “${zoneQuery.trim()}”.`}
               </ComboboxEmpty>
             </ComboboxContent>
           </Combobox>

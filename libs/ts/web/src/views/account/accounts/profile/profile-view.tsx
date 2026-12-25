@@ -45,7 +45,7 @@ import {
 import { ProfileDeleteDialog } from "./profile-delete-dialog";
 import { ProfileEditor } from "./profile-editor";
 import { ProfilePhotoEditor } from "./profile-photo-editor";
-import { formatTimeZone } from "./time-zones";
+import { sameTimeZone, timeZoneLabel } from "./time-zones";
 import styles from "./profile-view.module.css";
 
 export type { ProfileViewProps } from "./model";
@@ -348,6 +348,7 @@ function ProfileContent({
         value={account[field]}
         initialValue={props.initialDraft}
         timeZones={props.timeZones}
+        deviceZone={props.deviceZone}
         compact={compact}
         save={save?.field === field ? save : undefined}
         webBase={props.webBase}
@@ -363,7 +364,10 @@ function ProfileContent({
   }
 
   const offer =
-    !offline && active !== "zone" && props.deviceZoneOffer !== account.zone
+    !offline &&
+    active !== "zone" &&
+    props.deviceZoneOffer &&
+    !sameTimeZone(props.deviceZoneOffer, account.zone)
       ? props.deviceZoneOffer
       : undefined;
   const zoneActions = offer ? (
@@ -456,7 +460,7 @@ function ProfileContent({
                     ) : field === "email" ? (
                       <Address value={email} />
                     ) : (
-                      formatTimeZone(account.zone)
+                      timeZoneLabel(account.zone)
                     )
                   }
                   hint={
@@ -479,7 +483,7 @@ function ProfileContent({
                 {field === "zone" && offer && (
                   <div className={styles.zoneOffer}>
                     <Notice tone="info" title="Update your time zone?">
-                      <p>Your device uses {formatTimeZone(offer)}.</p>
+                      <p>Your device uses {timeZoneLabel(offer)}.</p>
                       {!compact && zoneActions}
                     </Notice>
                     {compact && zoneActions}
