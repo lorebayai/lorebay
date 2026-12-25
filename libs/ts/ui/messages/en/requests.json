@@ -61,15 +61,18 @@
     "ownAnswerPlaceholderFallback": "Tell them what to do instead",
     "ownAnswerSubmit": "Send",
     "recorded": "You {answer} · on the web · {time}",
+    "recordedAnswered": "{quoted, select, yes {You answered “\u2068{answer}\u2069” · on the web · {time}} other {You answered \u2068{answer}\u2069 · on the web · {time}}}",
+    "recordedOutcome": "You {verb}{hasSubject, select, yes { \u2068{subject}\u2069} other {}}{hasReason, select, yes { · “\u2068{reason}\u2069”} other {}} · on the web · {time}",
     "alreadyAnswered": "Already answered by you in chat at {time}",
     "notRecorded": "your pick, \u2068{picked}\u2069, wasn't recorded",
     "nothingLeft": "nothing left to answer",
     "undo": "Undo",
     "undoHint": "Undo for 10 seconds.",
     "undone": "Undone",
-    "recommends": "recommends",
+    "agentRecommends": "<v>{name}</v> <word>recommends</word>",
     "cancel": "Cancel",
-    "heldAnnouncement": "{answer}. {undoHint}"
+    "heldAnswered": "Answered \u2068{answer}\u2069. {undoHint}",
+    "heldOutcome": "{verb}{hasSubject, select, yes { \u2068{subject}\u2069} other {}}. {undoHint}"
   },
   "faceTab": {
     "answeredOnWeb": "\u2068{by}\u2069 answered · \u2068{choice}\u2069 · on the web ·"
@@ -86,6 +89,7 @@
     "correctionSent": "Correction sent",
     "reason": "said why",
     "suggestsTo": "suggests to",
+    "suggestsToLine": "<author></author> <span>suggests to</span> <recipient></recipient>",
     "anchor": "On:",
     "sent": "Sent",
     "pickedUp": "Picked up",
@@ -99,7 +103,7 @@
     "announcedSent": "Sent at {time}.",
     "announcedPickedUp": "\u2068{recipient}\u2069 picked it up at {time}.",
     "announcedCorrected": "Correction sent. \u2068{recipient}\u2069 reads it on its next call.",
-    "announcedReadBack": "{text}.",
+    "announcedReadBack": "\u2068{text}\u2069.",
     "announcedAddressed": "Addressed.",
     "announcedNotTakenUp": "Not taken up.",
     "announcedNotPickedUp": "Not picked up.",
@@ -130,6 +134,8 @@
     "kindChange": "Change the goal",
     "suggest": "Suggest",
     "suggestTo": "Suggest to",
+    "suggestToLine": "<label>Suggest to</label> <agent></agent>",
+    "suggestToName": "Suggest to <v>{name}</v>",
     "suggestAgain": "Suggest again",
     "close": "Close",
     "done": "Done",
@@ -149,10 +155,10 @@
     "viewerDetail": "You can read along."
   },
   "verbCounts": {
-    "answer": "to answer",
-    "approve": "to approve",
-    "review": "to review",
-    "decide": "to decide"
+    "answerCount": "{number, plural, one {<b>{count}</b> to answer} other {<b>{count}</b> to answer}}",
+    "approveCount": "{number, plural, one {<b>{count}</b> to approve} other {<b>{count}</b> to approve}}",
+    "reviewCount": "{number, plural, one {<b>{count}</b> to review} other {<b>{count}</b> to review}}",
+    "decideCount": "{number, plural, one {<b>{count}</b> to decide} other {<b>{count}</b> to decide}}"
   },
   "waitingOnBanner": {
     "answeredOnWeb": "\u2068{answer}\u2069 · on the web"

@@ -30,7 +30,6 @@ import { RequestRowHeld } from "../request-row/request-row-held";
 import styles from "./answer-options.module.css";
 
 const holdMilliseconds = 10_000;
-const ownAnswer = "Write my own answer";
 const answered = { object: "request", state: "answered" } as const;
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -39,6 +38,8 @@ export type AnswerOption = {
   id: string;
   label: string;
   recommended?: boolean;
+  /** Marks the write-in option that opens the answer editor. */
+  own?: true;
   editor?: { placeholder: string; submitLabel: string };
   outcome?: {
     verb: string;
@@ -129,7 +130,7 @@ function getEditor(
 ) {
   return (
     option.editor ??
-    (option.label === ownAnswer
+    (option.own
       ? {
           placeholder: labels.ownAnswerPlaceholder(asker),
           submitLabel: labels.ownAnswerSubmit,
@@ -204,7 +205,7 @@ export function AnswerOptions({
   const name = typeof asker === "string" ? asker : asker?.name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
   const recommended = options.find(
-    (option) => option.recommended && option.label !== ownAnswer,
+    (option) => option.recommended && !option.own,
   );
   const ordered = recommended
     ? [recommended, ...options.filter((option) => option !== recommended)]
@@ -212,8 +213,8 @@ export function AnswerOptions({
   const choices =
     variant === "stacked"
       ? [
-          ...ordered.filter((option) => option.label !== ownAnswer),
-          ...ordered.filter((option) => option.label === ownAnswer),
+          ...ordered.filter((option) => !option.own),
+          ...ordered.filter((option) => option.own),
         ]
       : ordered;
   const [state, setState] = useState<AnswerState>(() =>
@@ -287,11 +288,19 @@ export function AnswerOptions({
     activeHold.current = answer;
     focusTarget.current = "undo";
     setState(answer);
+    const outcome = option.outcome;
     setAnnouncement(
-      t("ui.requests.answerOptions.heldAnnouncement", {
-        answer: spokenAnswer(pick, labels),
-        undoHint: labels.undoHint,
-      }),
+      outcome
+        ? t("ui.requests.answerOptions.heldOutcome", {
+            verb: outcome.verb,
+            hasSubject: outcome.subject ? "yes" : "no",
+            subject: outcome.subject ?? "",
+            undoHint: labels.undoHint,
+          })
+        : t("ui.requests.answerOptions.heldAnswered", {
+            answer: option.label,
+            undoHint: labels.undoHint,
+          }),
     );
   }
 
@@ -438,7 +447,7 @@ export function AnswerOptions({
 
   function renderOption(option: AnswerOption, index: number) {
     const key = shortcuts && index < 9 ? String(index + 1) : undefined;
-    const isOwn = option.label === ownAnswer;
+    const isOwn = Boolean(option.own);
     const stacked = variant === "stacked";
     const primary = stacked ? option === recommended : index === 0;
     return (
@@ -475,10 +484,13 @@ export function AnswerOptions({
                   tone={tones[tint]}
                 />
                 <span>
-                  <bdi>{name}</bdi>{" "}
-                  <span className={styles.recommendsWord}>
-                    {t("ui.requests.answerOptions.recommends")}
-                  </span>
+                  {t.rich("ui.requests.answerOptions.agentRecommends", {
+                    name,
+                    v: (value) => <bdi>{value}</bdi>,
+                    word: (chunks) => (
+                      <span className={styles.recommendsWord}>{chunks}</span>
+                    ),
+                  })}
                 </span>
               </span>
             )}
@@ -546,7 +558,24 @@ export function AnswerOptions({
       </div>
     );
   } else if (state.kind === "recorded") {
-    const copy = spokenAnswer(state.pick, labels);
+    const { option, text: written } = state.pick;
+    const outcome = option.outcome;
+    const recordedText = labelOverrides?.recorded
+      ? labelOverrides.recorded(spokenAnswer(state.pick, labels), state.time)
+      : outcome
+        ? t("ui.requests.answerOptions.recordedOutcome", {
+            verb: outcome.verb.charAt(0).toLowerCase() + outcome.verb.slice(1),
+            hasSubject: outcome.subject ? "yes" : "no",
+            subject: outcome.subject ?? "",
+            hasReason: written ? "yes" : "no",
+            reason: written ?? "",
+            time: state.time,
+          })
+        : t("ui.requests.answerOptions.recordedAnswered", {
+            quoted: written ? "yes" : "no",
+            answer: written || option.label,
+            time: state.time,
+          });
     content = (
       <div
         className={styles.recorded}
@@ -555,9 +584,9 @@ export function AnswerOptions({
         role="status"
         tabIndex={-1}
       >
-        <StatusLabel {...(state.pick.option.outcome?.status ?? answered)} />
+        <StatusLabel {...(outcome?.status ?? answered)} />
         <span className={styles.meta} dir="auto">
-          {isolateValues(labels.recorded(copy, state.time))}
+          {isolateValues(recordedText)}
         </span>
       </div>
     );
@@ -583,7 +612,7 @@ export function AnswerOptions({
     const { option, keyboard } = state;
     const editor = getEditor(option, labels, name);
     if (editor) {
-      const stackedOwn = variant === "stacked" && option.label === ownAnswer;
+      const stackedOwn = variant === "stacked" && Boolean(option.own);
       content = (
         <form
           className={styles.editor}

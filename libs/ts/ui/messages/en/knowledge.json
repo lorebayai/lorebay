@@ -3,11 +3,11 @@
     "label": "Age of open changes"
   },
   "byline": {
-    "provenanceRow": "{label} \u2068{actor}\u2069{hasSponsor, select, yes { for \u2068{sponsor}\u2069} other {}}{hasNote, select, yes {, {note}} other {}}, {date}",
+    "provenanceRow": "{label} \u2068{actor}\u2069{hasSponsor, select, yes { for \u2068{sponsor}\u2069} other {}}{hasNote, select, yes {, \u2068{note}\u2069} other {}}, {date}",
     "readsSummary": "{number, plural, one {{count} read, last 14 days} other {{count} reads, last 14 days}}",
     "readsInTasksSummary": "{number, plural, one {{count} read in {taskNumber, plural, one {{taskCount} task} other {{taskCount} tasks}}, last 14 days} other {{count} reads in {taskNumber, plural, one {{taskCount} task} other {{taskCount} tasks}}, last 14 days}}",
-    "reads": "reads",
-    "agentReads": "agent reads",
+    "readsCount": "{number, plural, one {<strong>{count}</strong> <small>read</small>} other {<strong>{count}</strong> <small>reads</small>}}",
+    "agentReadsCount": "{number, plural, one {<strong>{count}</strong> <small>agent read</small>} other {<strong>{count}</strong> <small>agent reads</small>}}",
     "proposedAgo": "Proposed {age} ago",
     "approvedOn": "Approved {date}",
     "provenanceTitle": "Provenance",
@@ -52,7 +52,7 @@
     "ruleThisSpace": "Agents read this in full at the start of every session in this space.",
     "changeWaiting": "A change is waiting for review. Agents read this version.",
     "attachments": "Attachments",
-    "attachedBy": "attached by",
+    "attachedByLine": "<label>attached by</label> <author><face></face><name>{by}</name></author> <when>{date}</when>",
     "links": "Links",
     "linksBroken": "Links · {count} broken",
     "connectedEntries": "Connected entries",

@@ -365,15 +365,33 @@ function Composer({
 
   const heading = (
     <span className={styles.heading}>
-      <span>{labels.suggestTo}</span>
-      <AgentMark
-        name={agent.name}
-        letter={agent.letter}
-        tone={agent.tone}
-        harness={agent.harness}
-        provenance={agent.provenance}
-        nested
-      />
+      {labelOverrides?.suggestTo ? (
+        <>
+          <span>{labelOverrides.suggestTo}</span>
+          <AgentMark
+            name={agent.name}
+            letter={agent.letter}
+            tone={agent.tone}
+            harness={agent.harness}
+            provenance={agent.provenance}
+            nested
+          />
+        </>
+      ) : (
+        t.rich("ui.requests.suggestComposer.suggestToLine", {
+          label: (chunks) => <span>{chunks}</span>,
+          agent: () => (
+            <AgentMark
+              name={agent.name}
+              letter={agent.letter}
+              tone={agent.tone}
+              harness={agent.harness}
+              provenance={agent.provenance}
+              nested
+            />
+          ),
+        })
+      )}
     </span>
   );
 
@@ -601,7 +619,16 @@ function Composer({
         title={
           receipt ? (
             <VisuallyHidden>
-              {labels.suggestTo} {agent.name}
+              {labelOverrides?.suggestTo ? (
+                <>
+                  {labelOverrides.suggestTo} <bdi>{agent.name}</bdi>
+                </>
+              ) : (
+                t.rich("ui.requests.suggestComposer.suggestToName", {
+                  name: agent.name,
+                  v: (value) => <bdi>{value}</bdi>,
+                })
+              )}
             </VisuallyHidden>
           ) : (
             heading
@@ -633,7 +660,16 @@ function Composer({
       >
         {receipt ? (
           <PopoverTitle render={<VisuallyHidden />}>
-            {labels.suggestTo} {agent.name}
+            {labelOverrides?.suggestTo ? (
+              <>
+                {labelOverrides.suggestTo} <bdi>{agent.name}</bdi>
+              </>
+            ) : (
+              t.rich("ui.requests.suggestComposer.suggestToName", {
+                name: agent.name,
+                v: (value) => <bdi>{value}</bdi>,
+              })
+            )}
           </PopoverTitle>
         ) : (
           <PopoverTitle className={styles.title}>{heading}</PopoverTitle>

@@ -175,12 +175,17 @@ function ReadCount({
         }
       >
         <span className={styles.readCount} aria-hidden="true">
-          <strong>{formattedCount}</strong>
-          <small>
-            {phone
-              ? t("ui.knowledge.byline.reads")
-              : t("ui.knowledge.byline.agentReads")}
-          </small>
+          {t.rich(
+            phone
+              ? "ui.knowledge.byline.readsCount"
+              : "ui.knowledge.byline.agentReadsCount",
+            {
+              number: count,
+              count: formattedCount,
+              strong: (chunks) => <strong>{chunks}</strong>,
+              small: (chunks) => <small>{chunks}</small>,
+            },
+          )}
         </span>
         <DailyBars counts={activity.counts} variant="byline" />
         <VisuallyHidden>{label}</VisuallyHidden>

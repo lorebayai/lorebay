@@ -351,16 +351,27 @@ export function Reading({
               title={name}
               reason={
                 <span className={styles.attachmentByline}>
-                  <span className={styles.attachmentLabel}>
-                    {t("ui.knowledge.reading.attachedBy")}
-                  </span>
-                  <span className={styles.attachmentAuthor}>
-                    <span className={styles.attachmentFace}>
-                      <Face name={by} />
-                    </span>
-                    <span className={styles.attachmentName}>{by}</span>
-                  </span>
-                  <span className={styles.attachmentDate}>{date}</span>
+                  {t.rich("ui.knowledge.reading.attachedByLine", {
+                    by,
+                    date,
+                    label: (chunks) => (
+                      <span className={styles.attachmentLabel}>{chunks}</span>
+                    ),
+                    author: (chunks) => (
+                      <span className={styles.attachmentAuthor}>{chunks}</span>
+                    ),
+                    face: () => (
+                      <span className={styles.attachmentFace}>
+                        <Face name={by} />
+                      </span>
+                    ),
+                    name: (chunks) => (
+                      <bdi className={styles.attachmentName}>{chunks}</bdi>
+                    ),
+                    when: (chunks) => (
+                      <span className={styles.attachmentDate}>{chunks}</span>
+                    ),
+                  })}
                 </span>
               }
               onOpen={onOpen}

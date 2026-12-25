@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 export function useQuestionPreview(
   question: string,
   enabled: boolean,
-  more = "more",
+  more: string,
 ) {
   const measure = useRef<HTMLSpanElement>(null);
   const firstAction = useRef<HTMLDivElement>(null);

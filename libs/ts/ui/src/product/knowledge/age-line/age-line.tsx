@@ -1,7 +1,7 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import {
-  ageHistogramWords,
+  ageHistogramParts,
   countWaitAges,
 } from "../../../patterns/age-histogram";
 import {
@@ -33,11 +33,7 @@ export function AgeLine({
   const oldest = formats.age(age < 1 ? Math.round(age * 60) : age * 60);
   const counts = countWaitAges(waits.map((wait) => wait * 60));
   const nonEmpty = Object.entries(counts).filter(([, count]) => count > 0);
-  const [oldestWords, ...bucketWords] = ageHistogramWords(
-    t,
-    counts,
-    oldest,
-  ).split(" · ");
+  const [oldestWords, ...bucketWords] = ageHistogramParts(t, counts, oldest);
   return renderElement(
     "div",
     mergeProps(

@@ -13,10 +13,10 @@ const verbs = ["answer", "approve", "review", "decide"] as const;
 export type RequestVerb = (typeof verbs)[number];
 
 const verbKeys = {
-  answer: "ui.requests.verbCounts.answer",
-  approve: "ui.requests.verbCounts.approve",
-  review: "ui.requests.verbCounts.review",
-  decide: "ui.requests.verbCounts.decide",
+  answer: "ui.requests.verbCounts.answerCount",
+  approve: "ui.requests.verbCounts.approveCount",
+  review: "ui.requests.verbCounts.reviewCount",
+  decide: "ui.requests.verbCounts.decideCount",
 } as const satisfies Record<RequestVerb, string>;
 
 export type VerbCount = {
@@ -34,21 +34,31 @@ export type VerbCountsProps = Omit<PartProps<"span">, "children"> & {
 function CountItems({ counts }: { counts: readonly VerbCount[] }) {
   const t = useTranslations();
   const formats = useFormats();
-  return counts.map(({ verb, count, label }) => (
-    <span className={styles.verbCount} data-zero={count === 0} key={verb}>
-      <span className={styles.verbTicks} aria-hidden="true">
-        {Array.from({ length: Math.min(6, count) }, (_, position) => (
-          <span className={styles.tick} key={position} data-verb={verb} />
-        ))}
+  return counts.map(({ verb, count, label }) => {
+    const formatted = count > 99 ? "99+" : formats.number(count);
+    return (
+      <span className={styles.verbCount} data-zero={count === 0} key={verb}>
+        <span className={styles.verbTicks} aria-hidden="true">
+          {Array.from({ length: Math.min(6, count) }, (_, position) => (
+            <span className={styles.tick} key={position} data-verb={verb} />
+          ))}
+        </span>
+        <span>
+          {label ? (
+            <>
+              <b className={styles.number}>{formatted}</b> {label}
+            </>
+          ) : (
+            t.rich(verbKeys[verb], {
+              number: count,
+              count: formatted,
+              b: (chunks) => <b className={styles.number}>{chunks}</b>,
+            })
+          )}
+        </span>
       </span>
-      <span>
-        <b className={styles.number}>
-          {count > 99 ? "99+" : formats.number(count)}
-        </b>{" "}
-        {label ?? t(verbKeys[verb])}
-      </span>
-    </span>
-  ));
+    );
+  });
 }
 
 export function VerbCounts({
@@ -93,7 +103,6 @@ export function RequestVerbCounts({
   render,
   ...props
 }: RequestVerbCountsProps) {
-  const t = useTranslations();
   return renderElement(
     "div",
     mergeProps(
@@ -105,7 +114,7 @@ export function RequestVerbCounts({
             counts={verbs.map((verb) => ({
               verb,
               count: counts[verb],
-              label: verbLabel ? verbLabel(verb) : t(verbKeys[verb]),
+              label: verbLabel?.(verb),
             }))}
           />
         ),

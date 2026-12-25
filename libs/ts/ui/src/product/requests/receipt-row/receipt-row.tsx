@@ -593,8 +593,6 @@ export function ReceiptRow({
   ...props
 }: ReceiptRowProps) {
   const t = useTranslations();
-  const suggestsTo =
-    labels?.suggestsTo ?? t("ui.requests.receiptRow.suggestsTo");
   const anchorLabel = labels?.anchor ?? t("ui.requests.receiptRow.anchor");
   return renderElement(
     "div",
@@ -605,9 +603,19 @@ export function ReceiptRow({
         children: (
           <>
             <div className={styles.identities}>
-              <ActorMark actor={author} />
-              <span>{suggestsTo}</span>
-              <AgentMark {...recipient} />
+              {labels?.suggestsTo ? (
+                <>
+                  <ActorMark actor={author} />
+                  <span>{labels.suggestsTo}</span>
+                  <AgentMark {...recipient} />
+                </>
+              ) : (
+                t.rich("ui.requests.receiptRow.suggestsToLine", {
+                  author: () => <ActorMark actor={author} />,
+                  span: (chunks) => <span>{chunks}</span>,
+                  recipient: () => <AgentMark {...recipient} />,
+                })
+              )}
             </div>
             <p className={styles.suggestion} dir="auto">
               “<bdi>{suggestion}</bdi>”
