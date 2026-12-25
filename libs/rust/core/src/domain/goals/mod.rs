@@ -1264,13 +1264,7 @@ impl GoalError {
             | Self::RequestWithdrawn(_)
             | Self::RoleHeld(_)
             | Self::RoleNotAllowed(_) => self.to_string().into(),
-            Self::NotTargetCheck { check } => {
-                message!(
-                    messages,
-                    "goal-not-target-check-reading",
-                    check = MessageValue::Count(*check)
-                )
-            }
+            Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::ReadingUnit {
                 check,
                 given,
@@ -1290,6 +1284,14 @@ impl GoalError {
             } => version_changed_msg(goal, *current, *given),
         }
     }
+}
+
+fn not_target_msg(check: i64) -> Message {
+    message!(
+        messages,
+        "goal-not-target-check-reading",
+        check = MessageValue::Count(check)
+    )
 }
 
 fn reading_unit_msg(check: i64, given: &str, expected: &str) -> Message {

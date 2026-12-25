@@ -28,10 +28,10 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
-use crate::messages;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
 };
+use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,

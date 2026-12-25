@@ -229,48 +229,10 @@ fn state_invalid_message(
 ) -> Result<Message, GoalError> {
     let goal = MessageValue::Text(key.to_owned());
     let state_val = || MessageValue::Text(state.to_owned());
-    let finding = op == Some(WriteOperation::AddFinding);
-    let pursue = op == Some(WriteOperation::PursueGoal);
-    let join = op == Some(WriteOperation::JoinGoal);
-    let reopen = op == Some(WriteOperation::ReopenGoal);
     Ok(match state {
-        "achieved" | "dropped" if finding => message!(
-            messages,
-            "goal-state-invalid-finding-ended",
-            goal = goal,
-            state = state_val()
-        ),
-        "declined" if finding => message!(messages, "goal-state-invalid-finding-declined", goal = goal),
-        "achieved" | "dropped" if pursue => message!(
-            messages,
-            "goal-state-invalid-pursue-ended",
-            goal = goal,
-            state = state_val()
-        ),
-        "declined" if pursue => message!(messages, "goal-state-invalid-pursue-declined", goal = goal),
-        "achieved" | "dropped" if join => message!(
-            messages,
-            "goal-state-invalid-join-ended",
-            goal = goal,
-            state = state_val()
-        ),
-        "declined" if join => message!(messages, "goal-state-invalid-join-declined", goal = goal),
+        "achieved" | "dropped" => ended_state_message(goal, state_val(), op),
+        "declined" => declined_state_message(goal, op),
         "active" => message!(messages, "goal-state-invalid-active", goal = goal),
-        "achieved" | "dropped" => message!(
-            messages,
-            "goal-state-invalid-change-ended",
-            goal = goal,
-            state = state_val()
-        ),
-        "declined" => {
-            let action = if reopen { "reopen" } else { "change" };
-            message!(
-                messages,
-                "goal-state-invalid-change-declined",
-                goal = goal,
-                action = MessageValue::Text(action.to_owned())
-            )
-        }
         "proposed" => message!(
             messages,
             "goal-state-invalid-proposed",
@@ -279,6 +241,66 @@ fn state_invalid_message(
         ),
         _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
     })
+}
+
+fn ended_state_message(
+    goal: MessageValue,
+    state: MessageValue,
+    op: Option<WriteOperation>,
+) -> Message {
+    match op {
+        Some(WriteOperation::AddFinding) => message!(
+            messages,
+            "goal-state-invalid-finding-ended",
+            goal = goal,
+            state = state
+        ),
+        Some(WriteOperation::PursueGoal) => message!(
+            messages,
+            "goal-state-invalid-pursue-ended",
+            goal = goal,
+            state = state
+        ),
+        Some(WriteOperation::JoinGoal) => message!(
+            messages,
+            "goal-state-invalid-join-ended",
+            goal = goal,
+            state = state
+        ),
+        _ => message!(
+            messages,
+            "goal-state-invalid-change-ended",
+            goal = goal,
+            state = state
+        ),
+    }
+}
+
+fn declined_state_message(goal: MessageValue, op: Option<WriteOperation>) -> Message {
+    match op {
+        Some(WriteOperation::AddFinding) => {
+            message!(messages, "goal-state-invalid-finding-declined", goal = goal)
+        }
+        Some(WriteOperation::PursueGoal) => {
+            message!(messages, "goal-state-invalid-pursue-declined", goal = goal)
+        }
+        Some(WriteOperation::JoinGoal) => {
+            message!(messages, "goal-state-invalid-join-declined", goal = goal)
+        }
+        op => {
+            let action = if op == Some(WriteOperation::ReopenGoal) {
+                "reopen"
+            } else {
+                "change"
+            };
+            message!(
+                messages,
+                "goal-state-invalid-change-declined",
+                goal = goal,
+                action = MessageValue::Text(action.to_owned())
+            )
+        }
+    }
 }
 
 pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<Draft, GoalError> {
