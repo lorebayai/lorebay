@@ -1,8 +1,10 @@
 use askama::{Error, Template};
+use lorebay_messages::{Locale, Message, message};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
-use crate::{Category, EmailRule, InlineImage, NotificationClass, RenderedText};
+use crate::types::format_email_quote;
+use crate::{Category, EmailRule, InlineImage, NotificationClass, RenderedText, messages};
 
 /// The logo every email opens with: the light lockup at twice its shown size.
 pub(crate) const LOGO: InlineImage = InlineImage {
@@ -12,29 +14,29 @@ pub(crate) const LOGO: InlineImage = InlineImage {
 
 /// What a digest shows in place of a notice's subject and lines.
 pub(crate) struct DigestBody {
-    pub(crate) title: String,
+    pub(crate) title: Message,
     pub(crate) sections: Vec<DigestSection>,
     /// When the digest comes and why, for the footer.
-    pub(crate) schedule: String,
+    pub(crate) schedule: Message,
 }
 
 pub(crate) struct DigestSection {
-    pub(crate) heading: Option<String>,
+    pub(crate) heading: Option<Message>,
     pub(crate) rows: Vec<DigestRow>,
 }
 
 pub(crate) struct DigestRow {
     /// A state word ahead of the title.
-    pub(crate) chip: Option<&'static str>,
-    pub(crate) title: String,
+    pub(crate) chip: Option<Message>,
+    pub(crate) title: Message,
     /// Muted words beside the title.
-    pub(crate) aside: Option<String>,
-    pub(crate) details: Vec<String>,
+    pub(crate) aside: Option<Message>,
+    pub(crate) details: Vec<Message>,
     pub(crate) url: Option<Url>,
 }
 
 impl DigestRow {
-    pub(crate) fn plain(title: impl Into<String>) -> Self {
+    pub(crate) fn plain(title: impl Into<Message>) -> Self {
         Self {
             chip: None,
             title: title.into(),
@@ -69,7 +71,7 @@ pub(crate) enum EmailFooter<'a> {
     Notification {
         class: NotificationClass,
         rule: &'a EmailRule,
-        reason: Option<&'a str>,
+        reason: Option<Message>,
     },
     RelayCopy,
 }
@@ -78,79 +80,74 @@ pub(crate) enum EmailFooter<'a> {
 pub(crate) fn footer(
     class: &NotificationClass,
     email: &EmailRule,
-    reason: Option<&str>,
-) -> Vec<String> {
+    reason: Option<Message>,
+) -> Vec<Message> {
     match (class, email, reason) {
-        (NotificationClass::Security, _, _) => vec![
-            "Lorebay always sends security emails. You can't turn them off.".into(),
-            ACCOUNT_WHY.into(),
-        ],
-        (NotificationClass::Transactional, EmailRule::Always { phrase, .. }, _) => vec![
-            format!("Lorebay always sends {phrase}. You can't turn them off."),
-            ACCOUNT_WHY.into(),
+        (
+            NotificationClass::Security | NotificationClass::Transactional,
+            EmailRule::Always { footer, .. },
+            _,
+        ) => vec![
+            footer.clone(),
+            message!(messages, "notifications-why-account"),
         ],
         (
             NotificationClass::Activity { category: None },
             EmailRule::Always { .. },
             Some(reason),
-        ) => {
-            vec![reason.into()]
-        }
+        ) => vec![reason],
         (
             NotificationClass::Activity { category: None },
-            EmailRule::Always { phrase, .. },
+            EmailRule::Always { footer, .. },
             None,
-        ) => {
-            vec![
-                format!("Lorebay always sends {phrase}."),
-                "You're receiving this email because this address was entered on Lorebay.".into(),
-            ]
-        }
+        ) => vec![
+            footer.clone(),
+            message!(messages, "notifications-why-address"),
+        ],
         (
             NotificationClass::Activity {
                 category: Some(Category::Digest),
             },
             _,
             _,
-        ) => vec![
-            "You're receiving this email because Summary email is on for your Lorebay account."
-                .into(),
-        ],
+        ) => vec![message!(messages, "notifications-why-digest")],
         (
             NotificationClass::Activity {
-                category: Some(category),
+                category: Some(Category::WaitingOnYou),
             },
             _,
             _,
-        ) => vec![format!(
-            "You're receiving this email because of your {} setting.",
-            category_label(*category)
-        )],
+        ) => vec![message!(messages, "notifications-why-waiting")],
         _ => Vec::new(),
     }
 }
 
-fn request_footer(why: &RequestWhy) -> Vec<String> {
-    let mut lines = vec![format!(
-        "Sent because this {} waits on you in {}.",
-        why.kind_word, why.namespace
-    )];
+fn request_footer(why: &RequestWhy) -> Vec<Message> {
+    let mut lines = vec![
+        format!(
+            "Sent because this {} waits on you in {}.",
+            why.kind_word, why.namespace
+        )
+        .into(),
+    ];
     if why.has_chat {
         lines.push("Answer on the page or in your own agent's chat.".into());
     }
     lines
 }
 
-/// Renders the plain-text and HTML parts with the footer links supplied for this category.
+/// Renders the plain-text and HTML parts in `locale`, with the footer links supplied for this
+/// category.
 pub(crate) fn render_email(
     rendered: &RenderedText,
     kind: EmailFooter<'_>,
     context: &EmailContext<'_>,
+    locale: &Locale,
 ) -> Result<(String, String), Error> {
     let (category, footer) = match kind {
         EmailFooter::Notification { class, rule, reason } => {
             let category = match class {
-                NotificationClass::Activity { category } => category.map(category_label),
+                NotificationClass::Activity { category } => category,
                 NotificationClass::Security | NotificationClass::Transactional => None,
             };
             let mut lines = match &context.request {
@@ -169,6 +166,8 @@ pub(crate) fn render_email(
         ]),
     };
     let data = Layout {
+        locale: *locale,
+        preheader: preheader(rendered, context, locale)?,
         rendered,
         title: context
             .digest
@@ -180,10 +179,30 @@ pub(crate) fn render_email(
         sections: context.digest.map_or(&[][..], |digest| &digest.sections),
         unsubscribe: category
             .zip(context.unsubscribe_page.as_ref())
-            .map(|(category, url)| UnsubscribeLink { category, url }),
+            .map(|(category, url)| UnsubscribeLink {
+                words: unsubscribe_words(category),
+                url,
+            }),
         settings: category.and(context.settings.as_ref()),
+        manage: message!(messages, "notifications-manage"),
     };
     data.render()
+}
+
+/// A digest's preview quotes its first news, so it is cut once worded.
+fn preheader(
+    rendered: &RenderedText,
+    context: &EmailContext<'_>,
+    locale: &Locale,
+) -> Result<Option<String>, Error> {
+    let Some(preheader) = &rendered.preheader else {
+        return Ok(None);
+    };
+    let words = preheader.render(locale).ok_or(Error::ValueMissing)?;
+    Ok(Some(match context.digest {
+        Some(_) => format_email_quote(&words, DIGEST_PREHEADER_CHARS),
+        None => words,
+    }))
 }
 
 pub(crate) fn action_url(base: &Url, path: &str) -> Option<Url> {
@@ -213,7 +232,7 @@ pub(crate) fn valid_email_url_base(base: &Url) -> bool {
         && base.fragment().is_none()
 }
 
-const ACCOUNT_WHY: &str = "You're receiving this email because it's about your Lorebay account.";
+const DIGEST_PREHEADER_CHARS: usize = 80;
 
 #[derive(Template)]
 #[template(path = "email/layout.html")]
@@ -222,18 +241,29 @@ struct HtmlLayout<'a> {
 }
 
 struct Layout<'a> {
+    locale: Locale,
+    preheader: Option<String>,
     rendered: &'a RenderedText,
-    title: &'a str,
+    title: &'a Message,
     logo: &'static str,
     home: Option<&'a Url>,
-    footer: &'a [String],
+    footer: &'a [Message],
     entries: &'a [RenderedText],
     sections: &'a [DigestSection],
     unsubscribe: Option<UnsubscribeLink<'a>>,
     settings: Option<&'a Url>,
+    manage: Message,
 }
 
 impl Layout<'_> {
+    fn direction(&self) -> &'static str {
+        if self.locale.is_right_to_left() {
+            "rtl"
+        } else {
+            "ltr"
+        }
+    }
+
     fn render(&self) -> Result<(String, String), Error> {
         Ok((
             TextLayout { data: self }.render()?,
@@ -249,52 +279,85 @@ struct TextLayout<'a> {
 }
 
 struct UnsubscribeLink<'a> {
-    category: &'static str,
+    words: Message,
     url: &'a Url,
 }
 
-fn category_label(category: Category) -> &'static str {
+fn unsubscribe_words(category: Category) -> Message {
     match category {
-        Category::Digest => "Summary",
-        Category::WaitingOnYou => "Waiting on you",
+        Category::Digest => message!(messages, "notifications-unsubscribe-digest"),
+        Category::WaitingOnYou => message!(messages, "notifications-unsubscribe-waiting"),
     }
 }
 
 mod filters {
     use std::fmt::Display;
 
-    use askama::filters::{Html, Safe, escape};
-    use askama::{Result, Values};
+    use askama::filters::Safe;
+    use askama::{Error, Result, Values};
+    use lorebay_messages::{Locale, Message};
 
-    /// Escapes the text, keeping each key such as T-41 on one line.
+    /// The words for a part askama escapes itself, or for the plain-text part.
     #[askama::filter_fn]
-    pub fn whole_keys(text: impl Display, _: &dyn Values) -> Result<Safe<String>> {
-        let text = text.to_string();
-        let mut words = Vec::new();
-        for word in text.split(' ') {
-            let escaped = escape(word, Html)?.to_string();
-            words.push(if is_key(word) {
-                format!("<span style=\"white-space: nowrap\">{escaped}</span>")
-            } else {
-                escaped
-            });
-        }
-        Ok(Safe(words.join(" ")))
+    pub fn plain(message: &Message, _: &dyn Values, locale: &Locale) -> Result<String> {
+        message.render(locale).ok_or(Error::ValueMissing)
     }
 
-    fn is_key(word: &str) -> bool {
-        let word = word.trim_matches(|one: char| !one.is_ascii_alphanumeric());
-        let owner = word
-            .strip_suffix("'s")
-            .or_else(|| word.strip_suffix("\u{2019}s"));
-        owner
-            .unwrap_or(word)
-            .split_once('-')
-            .is_some_and(|(kind, number)| {
-                kind.len() == 1
-                    && kind.starts_with(|one: char| one.is_ascii_uppercase())
-                    && !number.is_empty()
-                    && number.chars().all(|one| one.is_ascii_digit())
-            })
+    /// The words as escaped HTML, each value of unknown direction isolated.
+    #[askama::filter_fn]
+    pub fn marked(message: &Message, _: &dyn Values, locale: &Locale) -> Result<Safe<String>> {
+        message
+            .render_html(locale)
+            .map(Safe)
+            .ok_or(Error::ValueMissing)
+    }
+
+    /// Keeps each key such as T-41 in the HTML's text on one line.
+    #[askama::filter_fn]
+    pub fn whole_keys(html: impl Display, _: &dyn Values) -> Result<Safe<String>> {
+        let html = html.to_string();
+        let mut marked = String::with_capacity(html.len());
+        let mut rest = html.as_str();
+        while !rest.is_empty() {
+            let (text, tags) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
+            keep_keys(text, &mut marked);
+            let (tag, after) = tags.split_at(tags.find('>').map_or(tags.len(), |end| end + 1));
+            marked.push_str(tag);
+            rest = after;
+        }
+        Ok(Safe(marked))
+    }
+
+    /// Wraps each key that no ASCII letter, digit or hyphen touches, in any language's text.
+    fn keep_keys(text: &str, marked: &mut String) {
+        let bytes = text.as_bytes();
+        let joins = |at: usize| {
+            bytes
+                .get(at)
+                .is_some_and(|&one| one.is_ascii_alphanumeric() || one == b'-')
+        };
+        let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+        let mut copied = 0;
+        for (start, &kind) in bytes.iter().enumerate() {
+            let opens = kind.is_ascii_uppercase()
+                && bytes.get(start + 1) == Some(&b'-')
+                && digit(start + 2)
+                && !(start > 0 && joins(start - 1));
+            if !opens {
+                continue;
+            }
+            let mut end = start + 2;
+            while digit(end) {
+                end += 1;
+            }
+            if !joins(end) {
+                marked.push_str(&text[copied..start]);
+                marked.push_str("<span style=\"white-space: nowrap\">");
+                marked.push_str(&text[start..end]);
+                marked.push_str("</span>");
+                copied = end;
+            }
+        }
+        marked.push_str(&text[copied..]);
     }
 }

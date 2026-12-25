@@ -76,9 +76,9 @@ impl TypeHandler for Stopped {
             None => format!("Your token{token} stopped."),
         };
         let action = Action {
-            sentence: "Open Lorebay.".into(),
-            link: context.page_link("/settings/tokens", "Open Tokens".into()),
+            sentence: Some("Open Lorebay.".into()),
+            link: context.page_link("/settings/tokens", "Open Tokens"),
         };
-        Some(RenderedText::sentence(words, Some(action)))
+        Some(RenderedText::sentence(words.into(), Some(action)))
     }
 }

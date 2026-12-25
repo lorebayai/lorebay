@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
+use lorebay_messages::{Locale, message};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,9 +14,9 @@ use super::{
     Action, EmailPace, EmailRule, EventPolicy, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler, UpdateKind, moments,
 };
+use crate::messages;
 use crate::zone::{short_date, zoned_time};
 
-const ACCESS_EMAIL_PHRASE: &str = "emails about changes to your access";
 const AGENT_VIEW: Surface = Surface("agent_view");
 const AGENTS_PATH: &str = "/agents";
 const AT: &str = "at";
@@ -29,7 +30,8 @@ pub(super) fn types() -> [NotificationType; 7] {
             .class(NotificationClass::Transactional)
             .update_kind(Some(UpdateKind::Security))
             .email(EmailRule::Always {
-                phrase: ACCESS_EMAIL_PHRASE.into(),
+                footer: message!(messages, "notifications-always-access"),
+                listed: Some(message!(messages, "notifications-listed-access")),
                 pace: EmailPace::AtOnce,
             })
             .moments(BTreeMap::from([("agent_sign_in.unused".into(), vec![1])]))
@@ -78,7 +80,8 @@ fn security_type(key: &str, moment: &str, handler: impl TypeHandler + 'static) -
         .class(NotificationClass::Security)
         .update_kind(Some(UpdateKind::Security))
         .email(EmailRule::Always {
-            phrase: "security emails".into(),
+            footer: message!(messages, "notifications-always-security"),
+            listed: None,
             pace: EmailPace::AtOnce,
         })
         .moments(BTreeMap::from([(moment.into(), vec![1])]))
@@ -150,7 +153,9 @@ fn new_sign_in(
     } else {
         " unverified"
     };
-    let time = zoned_time(at, &context.zone);
+    let time = zoned_time(at, &context.zone)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_default();
     let line = if under_subject {
         format!("{tool}{unverified} in {namespace} at {time}.")
     } else {
@@ -158,11 +163,11 @@ fn new_sign_in(
     };
     let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), "Disconnect it");
     Some(RenderedText {
-        subject: format!("New sign-in for {agent}"),
+        subject: format!("New sign-in for {agent}").into(),
         preheader: None,
-        lines: vec![line],
+        lines: vec![line.into()],
         action: Some(Action {
-            sentence: "Was this you? If not, disconnect it.".into(),
+            sentence: Some("Was this you? If not, disconnect it.".into()),
             link,
         }),
     })
@@ -231,9 +236,9 @@ fn unused_sign_in(
     };
     let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
     Some(RenderedText {
-        subject: format!("{owner} is unused"),
+        subject: format!("{owner} is unused").into(),
         preheader: None,
-        lines: vec![line],
+        lines: vec![line.into()],
         action: Some(Action::button_or(
             link,
             "Open Agents in Lorebay to check or disconnect it.",
@@ -276,7 +281,9 @@ fn cut_off_sign_in(
     let tenant_id = fields.uuid(TENANT_ID)?;
     let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
     let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-    let time = zoned_time(at, &context.zone);
+    let time = zoned_time(at, &context.zone)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_default();
     let (agents, agent_names) = connection_agents(fields, context)?;
     let for_agents = if agent_names.is_empty() {
         String::new()
@@ -297,11 +304,11 @@ fn cut_off_sign_in(
     };
     let link = agent_link(context, tenant_id, only_agent, "Review sign-ins");
     Some(RenderedText {
-        subject,
+        subject: subject.into(),
         preheader: None,
-        lines: vec![line],
+        lines: vec![line.into()],
         action: Some(Action {
-            sentence: format!("If you still use {tool}, reconnect it."),
+            sentence: Some(format!("If you still use {tool}, reconnect it.").into()),
             link,
         }),
     })
@@ -365,7 +372,7 @@ fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<R
         let label = format!("Open {agent}");
         agent_link(context, tenant, fields.uuid(AGENT_ID), &label)
     });
-    Some(RenderedText::sentence(words, Action::button(link)))
+    Some(RenderedText::sentence(words.into(), Action::button(link)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -420,7 +427,7 @@ impl TypeHandler for SpaceDecision {
             }
             Self::OkGiven => format!("{actor} gave {agent}'s OK, so {agent} can work in {space}."),
         };
-        Some(RenderedText::sentence(words, Action::button(link)))
+        Some(RenderedText::sentence(words.into(), Action::button(link)))
     }
 }
 
