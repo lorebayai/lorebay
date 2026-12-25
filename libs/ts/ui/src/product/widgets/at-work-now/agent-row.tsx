@@ -1,6 +1,8 @@
+import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { BarSeriesPoint } from "../../../patterns/bar-series";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { Tile, type TileProps } from "../../../primitives/tile";
@@ -67,11 +69,21 @@ export function AgentStatus({
 }
 
 function Writes({ points, max }: AgentActivity) {
+  const t = useTranslations();
+  const format = useFormats();
+  const values = points
+    .map(({ value, label }) =>
+      t("ui.widgets.atWorkNow.writePoint", {
+        label,
+        count: format.number(value),
+      }),
+    )
+    .join("; ");
   return (
     <span
       className={styles.todayFigure}
       role="img"
-      aria-label={`Today's writes by hour: ${points.map(({ value, label }) => `${label}, ${String(value)}`).join("; ")}`}
+      aria-label={t("ui.widgets.atWorkNow.todayWrites", { values })}
       style={{ "--write-buckets": points.length } as CSSProperties}
     >
       {points.map(({ value, id }) => (
@@ -111,6 +123,7 @@ type AgentRowProps = {
 );
 
 export function AgentRow(props: AgentRowProps) {
+  const t = useTranslations();
   const { agent, status, onOpen, variant } = props;
   const name = <strong dir="auto">{agent.name}</strong>;
   const faceSize = variant === "work-summary" ? "home" : variant;
@@ -189,7 +202,14 @@ export function AgentRow(props: AgentRowProps) {
       <span className={styles.rosterFace}>{face}</span>
       <span className={styles.agentTitle}>
         {name}
-        {sponsor && <span className={styles.attribution}>for {sponsor}</span>}
+        {sponsor && (
+          <span className={styles.attribution}>
+            {t.rich("ui.widgets.atWorkNow.forSponsor", {
+              sponsor,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
+        )}
       </span>
       {statusLabel && <span className={styles.rosterMark}>{statusLabel}</span>}
       {line && (
@@ -248,7 +268,9 @@ export function AgentRow(props: AgentRowProps) {
         <IconButton
           className={styles.details}
           icon={ChevronRight}
-          label={`Open ${agent.name}’s details`}
+          label={t("ui.widgets.atWorkNow.openDetails", {
+            name: `\u2068${agent.name}\u2069`,
+          })}
           aria-expanded={Boolean(selected && !requestOpen)}
           onClick={(event) => {
             onDetails(event.currentTarget);
