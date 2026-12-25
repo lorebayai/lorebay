@@ -34,12 +34,13 @@ use uuid::Uuid;
 
 use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
+use crate::TenantSlug;
 use crate::caller_policy::{space_of_target, target_space_row, visible_target_space};
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::created_join_waiting;
 use crate::domain::live_database_now;
-use crate::domain::stored::require_stored_id;
+use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{ArchiveRule, NewArrival, archive_rule, arrival_active_model};
 use crate::entity::{agent_arrival, space_task};
@@ -530,13 +531,32 @@ pub struct LibrarySettings {
 }
 
 impl LibrarySettings {
-    /// The MCP address of the namespace `slug`, with one slash between parts.
-    pub fn mcp_address(&self, slug: &str) -> String {
+    /// The MCP address of the namespace `slug` and `id`, with one slash between parts.
+    pub fn mcp_address(&self, slug: &str, id: &str) -> String {
         let base = self.public_url.trim_end_matches('/');
         match self.mcp_path.trim_matches('/') {
-            "" => format!("{base}/{slug}"),
-            path => format!("{base}/{path}/{slug}"),
+            "" => format!("{base}/{slug}/{id}"),
+            path => format!("{base}/{path}/{slug}/{id}"),
         }
+    }
+}
+
+/// The namespace slug and canonical ID an MCP address carries.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct McpTarget {
+    pub slug: String,
+    pub id: String,
+}
+
+impl McpTarget {
+    /// Parses a namespace slug and canonical ID from an MCP address.
+    pub fn parse(slug: &str, id: &str) -> Option<Self> {
+        let slug = TenantSlug::stored(slug.to_owned())
+            .ok()?
+            .as_str()
+            .to_owned();
+        let id = stored_id(id)?.to_string();
+        Some(Self { slug, id })
     }
 }
 

@@ -12,28 +12,12 @@ import {
 } from "../library/model";
 
 export const healthFlags = [
-  {
-    id: "waiting",
-    label: "Changes waiting",
-    singular: "change waiting",
-    tone: "info",
-  },
-  {
-    id: "broken",
-    label: "Broken links",
-    singular: "broken link",
-    tone: "warning",
-  },
-  {
-    id: "due",
-    label: "Review dates passed",
-    filterLabel: "Review date passed",
-    singular: "review date passed",
-    tone: "neutral",
-  },
+  { id: "waiting", tone: "info" },
+  { id: "broken", tone: "warning" },
+  { id: "due", tone: "neutral" },
 ] as const;
 
-type HealthFlag = (typeof healthFlags)[number]["id"];
+export type HealthFlag = (typeof healthFlags)[number]["id"];
 
 export type HealthDrift = {
   role: "owner" | "admin" | "contributor" | "viewer";
@@ -51,14 +35,10 @@ export function healthDriftCounts(drift?: HealthDrift) {
   )
     return [];
   return [
-    {
-      id: "changed",
-      label: "Changed since marked up to date",
-      count: drift.changedSinceMarkedUpToDate,
-    },
-    { id: "orphaned", label: "Orphaned", count: drift.orphaned },
-    { id: "unused", label: "Unused", count: drift.unused },
-  ];
+    { id: "changed", count: drift.changedSinceMarkedUpToDate },
+    { id: "orphaned", count: drift.orphaned },
+    { id: "unused", count: drift.unused },
+  ] as const;
 }
 
 function flagCount(

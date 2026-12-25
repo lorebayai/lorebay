@@ -24,7 +24,10 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
-import { resolveKnowledgeDecline } from "../../server/knowledge-decline";
+import {
+  InvalidDuplicateError,
+  resolveKnowledgeDecline,
+} from "../../server/knowledge-decline";
 import { requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
@@ -183,7 +186,12 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
         "Knowledge is unavailable.",
       );
     }
-    return run(data as Omit<z.output<Schema>, "reader">);
+    try {
+      return await run(data as Omit<z.output<Schema>, "reader">);
+    } catch (error) {
+      if (error instanceof InvalidDuplicateError) localKey = error.messageKey;
+      throw error;
+    }
   }, fallback);
   if (result.ok) return result;
   const details = (

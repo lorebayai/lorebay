@@ -1,40 +1,51 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { ProposalWithdrawal } from "./review-model";
 
 /** Renders the status sentence for a withdrawn proposal or change inside one span so flex `.outcome` containers do not insert gaps before punctuation or `<time>`. */
 export function WithdrawnOutcome({
   withdrawal,
-  fallbackSubject = "this request",
-  prefix = "",
+  itemKind = "request",
+  showPrefix = false,
 }: {
   withdrawal: ProposalWithdrawal;
-  fallbackSubject?: string;
-  prefix?: string;
+  itemKind?: "request" | "change";
+  showPrefix?: boolean;
 }) {
+  const t = useTranslations();
   const { cause, told, by, requestKey, clock, date, isoDate } = withdrawal;
   if (cause) {
     return (
       <span>
-        {prefix}
-        {cause}
-        {told ? ` ${told} was told.` : ""}
+        {t.rich("web.knowledge.withdrawn.cause", {
+          hasPrefix: showPrefix ? "yes" : "no",
+          cause,
+          hasTold: told ? "yes" : "no",
+          told: told ?? "",
+          who: (name) => <bdi>{name}</bdi>,
+        })}
       </span>
     );
   }
-  const actor = by ?? "Lorebay";
-  const target = requestKey ?? fallbackSubject;
-  const when = clock && (
-    <>
-      {date ? ` on ${date} at ` : " at "}
-      {isoDate ? <time dateTime={isoDate}>{clock}</time> : clock}
-    </>
-  );
+  const actor = by ?? t("brand");
+  const whenKind = clock ? (date ? "dateTime" : "time") : "none";
   return (
     <span>
-      {prefix}
-      {actor} withdrew {target}
-      {when}.
+      {t.rich("web.knowledge.withdrawn.manual", {
+        hasPrefix: showPrefix ? "yes" : "no",
+        actor,
+        hasKey: requestKey ? "yes" : "no",
+        requestKey: requestKey ?? "",
+        subject: itemKind,
+        whenKind,
+        date: date ?? "",
+        clock: clock ?? "",
+        person: (name) => <bdi>{name}</bdi>,
+        key: (value) => <bdi>{value}</bdi>,
+        when: (value) =>
+          isoDate ? <time dateTime={isoDate}>{value}</time> : <>{value}</>,
+      })}
     </span>
   );
 }
@@ -47,22 +58,27 @@ export function WithdrawnMeta({
   withdrawal: ProposalWithdrawal;
   className?: string;
 }) {
+  const t = useTranslations();
   if (!withdrawal.cause) return null;
   const { by, clock, date, isoDate } = withdrawal;
   if (!by && !clock) return null;
   const formattedWhen = clock
     ? date
-      ? `${date}, ${clock}`
+      ? t("web.knowledge.withdrawn.dateTime", { date, clock })
       : clock
-    : undefined;
-  const timeNode =
-    formattedWhen &&
-    (isoDate ? <time dateTime={isoDate}>{formattedWhen}</time> : formattedWhen);
+    : "";
   return (
     <p className={className}>
-      {by ? `Withdrawn by ${by}` : null}
-      {by && timeNode ? " · " : null}
-      {timeNode}
+      {t.rich("web.knowledge.withdrawn.meta", {
+        hasBy: by ? "yes" : "no",
+        by: by ?? "",
+        both: by && formattedWhen ? "yes" : "no",
+        hasWhen: formattedWhen ? "yes" : "no",
+        whenText: formattedWhen,
+        person: (name) => <bdi>{name}</bdi>,
+        when: (value) =>
+          isoDate ? <time dateTime={isoDate}>{value}</time> : <>{value}</>,
+      })}
     </p>
   );
 }

@@ -13,8 +13,8 @@ use tokio::time::timeout;
 use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem,
-    file_url, mcp_path, namespace_path, oauth, pause_postgres_event_log, read_headers, request,
-    request_body, upload_ok, wait_for_postgres_locks,
+    file_url, namespace_path, oauth, pause_postgres_event_log, read_headers, request, request_body,
+    upload_ok, wait_for_postgres_locks,
 };
 use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
 
@@ -47,6 +47,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     wait_for_postgres_locks(&observer, 10).await;
     let probes = join_all(
         timeout_requests(&server, &person, &agent, &download)
+            .await
             .into_iter()
             .map(async |(seconds, exit_code, request)| {
                 let answer = request.timeout(Duration::from_secs(seconds)).send();
@@ -105,7 +106,7 @@ async fn authenticated_operations(
             format!("/api{}/{task_id}/checkpoints", tasks_path()),
             json!({"headline": "Web API timeout"}),
         ),
-        (mcp_path(), mcp),
+        (server.mcp_path().await, mcp),
     ] {
         let body = serde_json::to_vec(&body).unwrap();
         let mut stream = TcpStream::connect(server.address).await.unwrap();
@@ -174,18 +175,19 @@ fn block_pool(server: &Server, agent: &Value) -> JoinSet<Response> {
     requests
 }
 
-fn timeout_requests(
+async fn timeout_requests(
     server: &Server,
     person: &Value,
     agent: &Value,
     download: &Value,
 ) -> Vec<(u64, Value, RequestBuilder)> {
     let origin = format!("http://{}", server.address);
+    let mcp = server.mcp_path().await;
     // Waits under the 30-second pool wait hold registration and device start to their deadline.
     vec![
         (40, json!(8), server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
             .bearer_auth(person["access_token"].as_str().unwrap())),
-        (40, json!(8), server.client.post(format!("{origin}{}", mcp_path()))
+        (40, json!(8), server.client.post(format!("{origin}{mcp}"))
             .bearer_auth(agent["access_token"].as_str().unwrap())
             .header("accept", ACCEPT_TYPES).header(VERSION_HEADER, NEWEST_VERSION)
             .header("mcp-method", "tools/list")

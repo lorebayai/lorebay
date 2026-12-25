@@ -12,7 +12,7 @@ use crate::helpers::{
     agent_path, assert_invalid_cursor_times, assert_problem, authorize_for, call, call_error,
     call_version, confirm_agent_join, connect_personal_agent, create_password_session_ok,
     create_space, create_space_with_slug, exchange_client_with, initialize, invoke, invoke_at,
-    list_page, list_response, login, mcp_path, millis, namespace_path, namespace_space_path,
+    list_page, list_response, login, mcp_path_for, millis, namespace_path, namespace_space_path,
     request, request_body, task_key, two_people, two_people_with_personal_spaces, with_millis,
 };
 use crate::spaces::create_with_visibility;
@@ -1587,10 +1587,13 @@ async fn personal_namespace_create_space_omits_visibility() {
     let alice = create_password_session_ok(&server, DEVICE_A).await;
     let personal = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let org = server.authorize_agent("Org agent").await.tokens;
-    let personal_mcp = format!("/mcp/{TEST_USERNAME}");
+    let bearer = alice["access_token"].as_str().unwrap();
+    let personal_id = server.namespace_id(Some(bearer), TEST_USERNAME).await;
+    let personal_mcp = mcp_path_for(TEST_USERNAME, &personal_id);
+    let org_mcp = server.mcp_path().await;
     let body = request_body("tools/list", NEWEST_VERSION);
     let mut found = Vec::new();
-    for (path, tokens) in [(&personal_mcp, &personal), (&mcp_path(), &org)] {
+    for (path, tokens) in [(&personal_mcp, &personal), (&org_mcp, &org)] {
         let token = tokens["access_token"].as_str().unwrap();
         let response = server
             .client
@@ -1640,7 +1643,8 @@ async fn personal_namespace_space_refuses_a_visibility() {
     let agent = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
-    let mcp = format!("/mcp/{TEST_USERNAME}");
+    let id = server.namespace_id(Some(bearer), TEST_USERNAME).await;
+    let mcp = format!("/mcp/{TEST_USERNAME}/{id}");
     assert_agent_refuses_personal_visibility(&server, &agent, &mcp).await;
     assert_eq!(personal_space_count(&server, bearer).await, before_count);
     let ok = invoke_at(

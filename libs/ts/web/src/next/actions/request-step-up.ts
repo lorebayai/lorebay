@@ -15,13 +15,17 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
-import { resolveKnowledgeDecline } from "../../server/knowledge-decline";
+import {
+  InvalidDuplicateError,
+  resolveKnowledgeDecline,
+} from "../../server/knowledge-decline";
 import {
   readRuleStepUp,
   resolveRuleStepUpLink,
   type RuleStepUpModel,
 } from "../../server/request-step-up";
 import { requireViewer } from "../../server/session";
+import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
@@ -54,7 +58,11 @@ export type RuleStepUpActionOutcome =
       detail?: string;
       retryAtLabel?: string;
     }
-  | { kind: "decline_refused"; detail?: string }
+  | {
+      kind: "decline_refused";
+      detail?: string;
+      messageKey?: WebMessageKey;
+    }
   | { kind: "changed"; page: RuleStepUpModel; detail?: string }
   | { kind: "done"; page: RuleStepUpModel }
   | { kind: "recorded_refresh_failed" }
@@ -299,6 +307,13 @@ export async function declineRuleAction(
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error)) {
         return changedOutcome(token, shown, error);
+      }
+      if (error instanceof InvalidDuplicateError) {
+        return {
+          kind: "decline_refused",
+          detail: error.detail,
+          messageKey: error.messageKey,
+        };
       }
       if (
         error instanceof WebApiError &&

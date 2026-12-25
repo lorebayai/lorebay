@@ -322,6 +322,8 @@ function matchingSnippet(text: string, term: string) {
   return `${left ? "…" : ""}${text.slice(left, right).trim()}${right < text.length ? "…" : ""}`;
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 export function searchKnowledge(
   folder: Folder,
   levels: readonly Folder[],
@@ -337,11 +339,12 @@ export function searchKnowledge(
     at: Folder,
     names: readonly string[],
   ): { entry: Entry; place: string; snippet: string; rank: number }[] {
-    const place = names.join(" › ");
+    const placeRaw = names.join(" › ");
+    const place = names.map(isolate).join(" › ");
     const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
       if (entry.canonicalPath && folder !== at) return [];
       const pathMatch = foldLetters(
-        `${place} ${entry.name} ${entry.slug ?? entry.id}`,
+        `${placeRaw} ${entry.name} ${entry.slug ?? entry.id}`,
       ).includes(term);
       const summary = matchingSnippet(entry.summary, term);
       const body = matchingSnippet(entry.body, term);

@@ -1980,11 +1980,12 @@ pub(super) async fn authorize_registered_client(
     redirect: &str,
 ) -> Result<String> {
     let (consent_token, temporary_session) = consent_bearer(state, bearer).await?;
+    let org_id = state.org_tenant.get().context("missing org tenant")?;
     let input = json!({
         "client_id": client_id, "redirect_uri": redirect,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": format!("{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?)
+        "resource": format!("{}/{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?, org_id)
     });
     let details = read_sign_in_request(state, &consent_token, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");

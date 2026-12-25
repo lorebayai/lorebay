@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import {
   Activity,
   BookOpen,
@@ -18,124 +19,184 @@ import {
 } from "lucide-react";
 import type { LayoutItem, TemplateOption } from "./edit";
 
-const group = {
-  attention: "What is waiting on me?",
-  outcomes: "Are my goals getting done?",
-  agents: "What are my agents doing?",
-  changes: "What changed while I was away?",
-  knowledge: "Is the knowledge I rely on sound?",
-  shortcuts: "Where do I go next?",
-  upkeep: "Is it sound and within its limits?",
+export type WidgetGroup =
+  | "attention"
+  | "outcomes"
+  | "agents"
+  | "changes"
+  | "knowledge"
+  | "shortcuts"
+  | "upkeep";
+
+export function groupQuestion(t: Translate, group: WidgetGroup): string {
+  switch (group) {
+    case "attention":
+      return t("web.home.catalog.groups.attention");
+    case "outcomes":
+      return t("web.home.catalog.groups.outcomes");
+    case "agents":
+      return t("web.home.catalog.groups.agents");
+    case "changes":
+      return t("web.home.catalog.groups.changes");
+    case "knowledge":
+      return t("web.home.catalog.groups.knowledge");
+    case "shortcuts":
+      return t("web.home.catalog.groups.shortcuts");
+    case "upkeep":
+      return t("web.home.catalog.groups.upkeep");
+  }
+}
+
+export function groupName(t: Translate, group: WidgetGroup): string {
+  switch (group) {
+    case "attention":
+      return t("web.home.catalog.groupNames.attention");
+    case "outcomes":
+      return t("web.home.catalog.groupNames.outcomes");
+    case "agents":
+      return t("web.home.catalog.groupNames.agents");
+    case "changes":
+      return t("web.home.catalog.groupNames.changes");
+    case "knowledge":
+      return t("web.home.catalog.groupNames.knowledge");
+    case "shortcuts":
+      return t("web.home.catalog.groupNames.shortcuts");
+    case "upkeep":
+      return t("web.home.catalog.groupNames.upkeep");
+  }
+}
+
+export const widgetIcons = {
+  waiting: Hand,
+  asked: Inbox,
+  week: CalendarDays,
+  goals: Target,
+  done: CircleCheck,
+  results: Folder,
+  agents: Users,
+  live: Radio,
+  spend: Coins,
+  changes: Activity,
+  feed: Newspaper,
+  knowledge: BookOpen,
+  pinned: Pin,
+  start: Target,
+  tools: Plug,
+  "cant-open": Link2,
+  storage: HardDrive,
 };
 
-export const catalog = {
-  waiting: {
-    title: "Waiting on you",
-    group: group.attention,
-    description: "Requests you can answer or review.",
-    icon: Hand,
-  },
-  asked: {
-    title: "Asked by you",
-    group: group.attention,
-    description: "Requests you and your agents sent.",
-    icon: Inbox,
-  },
-  week: {
-    title: "This week",
-    group: group.attention,
-    description: "Goals and requests due in the next seven days.",
-    icon: CalendarDays,
-  },
-  goals: {
-    title: "My goals",
-    group: group.outcomes,
-    description: "Your goals, with the ones in trouble first.",
-    icon: Target,
-  },
-  done: {
-    title: "Done lately",
-    group: group.outcomes,
-    description: "Goals reached and results accepted this week.",
-    icon: CircleCheck,
-  },
-  results: {
-    title: "Latest results",
-    group: group.outcomes,
-    description: "The latest results across your spaces.",
-    icon: Folder,
-  },
-  agents: {
-    title: "My agents",
-    group: group.agents,
-    description: "What your agents are doing and who needs an answer.",
-    icon: Users,
-  },
-  live: {
-    title: "Live now",
-    group: group.agents,
-    description: "Open a live view for work in progress.",
-    icon: Radio,
-  },
-  spend: {
-    title: "Agent spend",
-    group: group.agents,
-    description: "Spend reported by your agents.",
-    icon: Coins,
-  },
-  changes: {
-    title: "Since you looked",
-    group: group.changes,
-    description: "What changed in the spaces you follow.",
-    icon: Activity,
-  },
-  feed: {
-    title: "Feed",
-    group: group.changes,
-    description: "The newest activity from your spaces.",
-    icon: Newspaper,
-  },
-  knowledge: {
-    title: "Knowledge to review",
-    group: group.knowledge,
-    description: "Knowledge changes that need a review.",
-    icon: BookOpen,
-  },
-  pinned: {
-    title: "Pinned",
-    group: group.shortcuts,
-    description: "Goals, entries and live views you open often.",
-    icon: Pin,
-  },
-  start: {
-    title: "Get started",
-    group: group.shortcuts,
-    description: "Bring your agent or set a goal.",
-    icon: Target,
-  },
-  tools: {
-    title: "Connected tools",
-    group: group.upkeep,
-    description: "Agent sign-ins that need attention.",
-    icon: Plug,
-  },
-  "cant-open": {
-    title: "Can’t open",
-    group: group.upkeep,
-    description: "Files your agents couldn’t open.",
-    icon: Link2,
-  },
-  storage: {
-    title: "Storage",
-    group: group.upkeep,
-    description: "How much space your files use.",
-    icon: HardDrive,
-  },
-};
+export type WidgetKind = keyof typeof widgetIcons;
 
-export type WidgetKind = keyof typeof catalog;
+export function catalog(t: Translate) {
+  return {
+    waiting: {
+      title: t("web.home.catalog.widgets.waiting.title"),
+      group: "attention" as const,
+      description: t("web.home.catalog.widgets.waiting.description"),
+      icon: widgetIcons.waiting,
+    },
+    asked: {
+      title: t("web.home.catalog.widgets.asked.title"),
+      group: "attention" as const,
+      description: t("web.home.catalog.widgets.asked.description"),
+      icon: widgetIcons.asked,
+    },
+    week: {
+      title: t("web.home.catalog.widgets.week.title"),
+      group: "attention" as const,
+      description: t("web.home.catalog.widgets.week.description"),
+      icon: widgetIcons.week,
+    },
+    goals: {
+      title: t("web.home.catalog.widgets.goals.title"),
+      group: "outcomes" as const,
+      description: t("web.home.catalog.widgets.goals.description"),
+      icon: widgetIcons.goals,
+    },
+    done: {
+      title: t("web.home.catalog.widgets.done.title"),
+      group: "outcomes" as const,
+      description: t("web.home.catalog.widgets.done.description"),
+      icon: widgetIcons.done,
+    },
+    results: {
+      title: t("web.home.catalog.widgets.results.title"),
+      group: "outcomes" as const,
+      description: t("web.home.catalog.widgets.results.description"),
+      icon: widgetIcons.results,
+    },
+    agents: {
+      title: t("web.home.catalog.widgets.agents.title"),
+      group: "agents" as const,
+      description: t("web.home.catalog.widgets.agents.description"),
+      icon: widgetIcons.agents,
+    },
+    live: {
+      title: t("web.home.catalog.widgets.live.title"),
+      group: "agents" as const,
+      description: t("web.home.catalog.widgets.live.description"),
+      icon: widgetIcons.live,
+    },
+    spend: {
+      title: t("web.home.catalog.widgets.spend.title"),
+      group: "agents" as const,
+      description: t("web.home.catalog.widgets.spend.description"),
+      icon: widgetIcons.spend,
+    },
+    changes: {
+      title: t("web.home.catalog.widgets.changes.title"),
+      group: "changes" as const,
+      description: t("web.home.catalog.widgets.changes.description"),
+      icon: widgetIcons.changes,
+    },
+    feed: {
+      title: t("web.home.catalog.widgets.feed.title"),
+      group: "changes" as const,
+      description: t("web.home.catalog.widgets.feed.description"),
+      icon: widgetIcons.feed,
+    },
+    knowledge: {
+      title: t("web.home.catalog.widgets.knowledge.title"),
+      group: "knowledge" as const,
+      description: t("web.home.catalog.widgets.knowledge.description"),
+      icon: widgetIcons.knowledge,
+    },
+    pinned: {
+      title: t("web.home.catalog.widgets.pinned.title"),
+      group: "shortcuts" as const,
+      description: t("web.home.catalog.widgets.pinned.description"),
+      icon: widgetIcons.pinned,
+    },
+    start: {
+      title: t("web.home.catalog.widgets.start.title"),
+      group: "shortcuts" as const,
+      description: t("web.home.catalog.widgets.start.description"),
+      icon: widgetIcons.start,
+    },
+    tools: {
+      title: t("web.home.catalog.widgets.tools.title"),
+      group: "upkeep" as const,
+      description: t("web.home.catalog.widgets.tools.description"),
+      icon: widgetIcons.tools,
+    },
+    "cant-open": {
+      title: t("web.home.catalog.widgets.cantOpen.title"),
+      group: "upkeep" as const,
+      description: t("web.home.catalog.widgets.cantOpen.description"),
+      icon: widgetIcons["cant-open"],
+    },
+    storage: {
+      title: t("web.home.catalog.widgets.storage.title"),
+      group: "upkeep" as const,
+      description: t("web.home.catalog.widgets.storage.description"),
+      icon: widgetIcons.storage,
+    },
+  };
+}
+
 export function widgetKind(kind: string): kind is WidgetKind {
-  return Object.hasOwn(catalog, kind);
+  return Object.hasOwn(widgetIcons, kind);
 }
 
 // The server refuses a space filter on these.
@@ -148,24 +209,29 @@ const unscoped: readonly string[] = [
 ];
 export const takesSpaces = (kind: string) => !unscoped.includes(kind);
 
-export const gallery = Object.entries(catalog).map(
-  ([kind, { title, group, description }]) => ({
-    kind,
-    title,
-    group,
-    description,
-  }),
-);
+export function gallery(t: Translate) {
+  return Object.entries(catalog(t)).map(
+    ([kind, { title, group, description }]) => ({
+      kind,
+      title,
+      group,
+      description,
+    }),
+  );
+}
+
 export const widget = (
   kind: WidgetKind,
   size: LayoutItem["size"],
   id: string = kind,
 ): LayoutItem => ({ id, kind, size });
-export const templates: readonly TemplateOption[] = [
+
+export const templateItems: readonly {
+  id: "balanced" | "decide" | "lead" | "run" | "follow";
+  items: readonly LayoutItem[];
+}[] = [
   {
     id: "balanced",
-    name: "Balanced",
-    job: "A bit of everything",
     items: [
       widget("waiting", "M"),
       widget("goals", "M"),
@@ -177,8 +243,6 @@ export const templates: readonly TemplateOption[] = [
   },
   {
     id: "decide",
-    name: "Decide",
-    job: "Focus on answers",
     items: [
       widget("waiting", "L"),
       widget("week", "M"),
@@ -189,8 +253,6 @@ export const templates: readonly TemplateOption[] = [
   },
   {
     id: "lead",
-    name: "Lead goals",
-    job: "Track goals and budget",
     items: [
       widget("goals", "L"),
       widget("waiting", "M"),
@@ -201,8 +263,6 @@ export const templates: readonly TemplateOption[] = [
   },
   {
     id: "run",
-    name: "Run agents",
-    job: "Watch your agents work",
     items: [
       widget("agents", "L"),
       widget("live", "M"),
@@ -213,8 +273,6 @@ export const templates: readonly TemplateOption[] = [
   },
   {
     id: "follow",
-    name: "Follow along",
-    job: "Catch up at a glance",
     items: [
       widget("changes", "L"),
       widget("results", "M"),
@@ -223,3 +281,41 @@ export const templates: readonly TemplateOption[] = [
     ],
   },
 ];
+
+function templateCopy(t: Translate, id: (typeof templateItems)[number]["id"]) {
+  switch (id) {
+    case "balanced":
+      return {
+        name: t("web.home.catalog.templates.balanced.name"),
+        job: t("web.home.catalog.templates.balanced.job"),
+      };
+    case "decide":
+      return {
+        name: t("web.home.catalog.templates.decide.name"),
+        job: t("web.home.catalog.templates.decide.job"),
+      };
+    case "lead":
+      return {
+        name: t("web.home.catalog.templates.lead.name"),
+        job: t("web.home.catalog.templates.lead.job"),
+      };
+    case "run":
+      return {
+        name: t("web.home.catalog.templates.run.name"),
+        job: t("web.home.catalog.templates.run.job"),
+      };
+    case "follow":
+      return {
+        name: t("web.home.catalog.templates.follow.name"),
+        job: t("web.home.catalog.templates.follow.job"),
+      };
+  }
+}
+
+export function templates(t: Translate): readonly TemplateOption[] {
+  return templateItems.map(({ id, items }) => ({
+    id,
+    ...templateCopy(t, id),
+    items,
+  }));
+}
