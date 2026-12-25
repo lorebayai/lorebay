@@ -59,6 +59,9 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
+    /// Says who may make a member change that an agent's person may not.
+    #[error("Only {who} of {space} can make this change.")]
+    MemberRoleRequired { space: String, who: &'static str },
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
@@ -93,6 +96,7 @@ impl SpaceAccessError {
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
             | Self::LayoutRoleRequired { .. }
+            | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
@@ -135,6 +139,7 @@ impl SpaceAccessError {
             | Self::GoalRoleRequired { .. }
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
+            | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::SponsorRemoved(_) => self.to_string().into(),
         }

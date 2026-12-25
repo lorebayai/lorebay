@@ -668,6 +668,7 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Space(error) => error.into(),
+            PersonRequestError::Member(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
             error @ (PersonRequestError::TooManyCharacters { .. }
@@ -813,16 +814,11 @@ fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> Api
 }
 
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
-    let mut items = vec![
-        PreviewItem::Line(
-            format!(
-                "{} loses access to {} now.",
-                preview.person_name, preview.space_name
-            )
-            .into(),
-        ),
-        PreviewItem::Line(format!("{}'s work stays marked as theirs.", preview.person_name).into()),
-    ];
+    let mut items: Vec<_> = preview
+        .departure_lines()
+        .into_iter()
+        .map(|line| PreviewItem::Line(line.into()))
+        .collect();
     items.extend(render_member_effects(preview));
     items
 }

@@ -660,6 +660,14 @@ mod writes;
 mod control_changes;
 
 #[expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on missing public outcomes"
+)]
+mod member_changes;
+
+#[expect(
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]

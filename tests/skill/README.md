@@ -49,6 +49,10 @@ renewal. Homes and remote work survive the run; temporary projects are removed
 afterward. Before a set of real sessions, reset each harness home while keeping
 its authorization and model sign-in; after a wipe, external scripts restore it.
 
+A scenario with a person's click prints `WAITING` and the request's link, then
+waits up to `timeout` for the person to approve or decline it, as the line says,
+in their own signed-in browser.
+
 Every expectation prints pass or fail. Sessions compare tools with the server's
 paginated catalog and record the installed skill path and SHA-256. A successful
 read or Claude Skill invocation proves loading; installation alone does not.
@@ -81,7 +85,7 @@ Claude Code's home names its server `lorebay-<slug>`, Codex homes `lorebay`.
 | --- | --- |
 | `origin`, `namespace`, `authority` | Running origin, the org's slug and trusted PEM authority; HTTP may use `null` authority |
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
-| `scenarios`, `harnesses` | Scenario numbers 1 to 19; `claude` and/or `codex` |
+| `scenarios`, `harnesses` | Scenario numbers 1 to 24; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
 | `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |

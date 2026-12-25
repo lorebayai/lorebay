@@ -8,11 +8,11 @@ use axum::{
 use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
     AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
-    NotMeRequestInput, PersonRequest, PersonRequestError, PersonRequestTarget, RequestAnswer,
-    RequestApproval, RequestDecline, TargetKind, Write, WriteCall, WriteOperation, Written,
-    answer_request, answer_request_in_namespace, approve_request, approve_request_in_namespace,
-    ask_control_operation, ask_question, control_wait, decline_request,
-    decline_request_in_namespace, read_person_request, read_person_request_by_id,
+    NotMeRequestInput, PersonRequest, PersonRequestError, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write, WriteCall, WriteOperation,
+    Written, answer_request, answer_request_in_namespace, approve_request,
+    approve_request_in_namespace, ask_control_operation, ask_question, control_wait,
+    decline_request, decline_request_in_namespace, read_person_request, read_person_request_by_id,
     read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
@@ -661,7 +661,10 @@ async fn approve_outcome(
         error => ApproveExit::Problem(error.into()),
     })?;
     match outcome {
-        ApproveRequestOutcome::Done(decided) => Ok(*decided),
+        // The write commits; `finish_action` answers the refusal after it.
+        ApproveRequestOutcome::Done(decided) | ApproveRequestOutcome::Withdrawn(decided) => {
+            Ok(*decided)
+        }
         ApproveRequestOutcome::Waiting(wait) => Err(ApproveExit::Waiting(wait)),
     }
 }
@@ -726,8 +729,14 @@ async fn perform<S: WebApiState>(
         let result = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
+        // An approval that only withdrew its request commits, and answers a conflict.
+        let answered = if withdrawn_by(operation, &result.0) {
+            StatusCode::CONFLICT
+        } else {
+            status
+        };
         let outcome = RecordedOutcome {
-            status: status.as_u16(),
+            status: answered.as_u16(),
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
             erasure_entry_id: None,
         };
@@ -735,6 +744,12 @@ async fn perform<S: WebApiState>(
     })
     .await;
     finish_action(state, caller, (status, operation), written).await
+}
+
+/// A withdrawn request refuses an approval, so only this one can have withdrawn it.
+fn withdrawn_by(operation: WriteOperation, request: &PersonRequest) -> bool {
+    operation == WriteOperation::ApproveRequest
+        && request.details.status == PersonRequestStatus::Withdrawn
 }
 
 async fn finish_action<S: WebApiState>(
@@ -769,6 +784,10 @@ async fn finish_action<S: WebApiState>(
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
+    if withdrawn_by(operation, &request) {
+        let reason = request.details.reason.unwrap_or_default();
+        return Err(PersonRequestError::Withdrawn(reason).into());
+    }
     if status == StatusCode::ACCEPTED {
         let wait = control_wait(state.library(), caller, &request).await?;
         let waiting = WaitingApprovalResponse::raised(wait, request.try_into()?, removed);

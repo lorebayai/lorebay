@@ -424,6 +424,7 @@ impl From<PersonRequestError> for ToolError {
             }
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Space(error) => error.into(),
+            PersonRequestError::Member(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::validation_field("proposal_id", "invalid", &error.to_string())
             }
@@ -454,6 +455,14 @@ impl From<SpaceMemberError> for ToolError {
             SpaceMemberError::NotFound => Self::from_operation("space.not_found", &error),
             SpaceMemberError::LastOwner => Self::from_operation("space.last_owner", &error),
             SpaceMemberError::UserNotFound => Self::from_operation("member.not_in_tenant", &error),
+            SpaceMemberError::RemovedByLead { .. } => {
+                Self::from_operation("access.role_not_allowed", &error)
+            }
+            SpaceMemberError::InvalidInput {
+                field,
+                code,
+                detail,
+            } => Self::validation_field(field, code, detail),
             error => Self::unexpected(&error),
         }
     }

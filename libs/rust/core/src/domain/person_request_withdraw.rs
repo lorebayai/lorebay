@@ -86,7 +86,7 @@ pub async fn withdraw_host_request(
             "Request is already stale.".into(),
         ));
     }
-    apply_host_withdrawal(write, tenant, row, (reason.code, &words), now).await?;
+    apply_withdrawal(write, tenant, row, (reason.code, &words, None), now).await?;
     person_request_result(
         tenant,
         None,
@@ -146,13 +146,14 @@ async fn prepare_host_withdrawal(
     Ok((words, row))
 }
 
-async fn apply_host_withdrawal(
+/// Withdraws a request Lorebay ends itself, and gives the stored row.
+pub(super) async fn apply_withdrawal(
     write: &mut Write<'_>,
     tenant: &str,
     row: request::Model,
-    (code, words): (&str, &str),
+    (code, words, actor): (&str, &str, Option<Uuid>),
     now: chrono::DateTime<Utc>,
-) -> Result<(), PersonRequestError> {
+) -> Result<request::Model, PersonRequestError> {
     let prior_waits_on = row.waits_on;
     let fixed_now = now.fixed_offset();
     let mut updated = row.clone().into_active_model();
@@ -161,13 +162,14 @@ async fn apply_host_withdrawal(
     updated.reason = Set(Some(words.into()));
     updated.open_task_id = Set(None);
     updated.waits_on = Set(None);
-    updated.decided_by = Set(None);
+    updated.decided_by = Set(actor);
     updated.decided_at = Set(Some(fixed_now));
-    let mut row = PersonRequestRepository::builder()
+    let stored = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .update(updated)
         .await?;
+    let mut row = stored.clone();
     row.waits_on = prior_waits_on;
     let (refs, mut metadata) = event_parts(&row, "pending");
     metadata.insert("cause".into(), json!(code));
@@ -193,7 +195,8 @@ async fn apply_host_withdrawal(
     if attached_members.is_empty() {
         queue_withdrawal(write, &row, fixed_now);
     }
-    admit_unblocked_members(write, tenant, &attached_members).await
+    admit_unblocked_members(write, tenant, &attached_members).await?;
+    Ok(stored)
 }
 
 pub(crate) fn valid_host_reason_code(code: &str) -> bool {
