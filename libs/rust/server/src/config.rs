@@ -69,6 +69,10 @@ pub struct ServerConfig {
     pub core: lorebay_core::Config,
     pub http: lorebay_http::Config,
     pub jobs: lorebay_jobs::Config,
+    /// How long tasks and goals wait, and how many are shown.
+    pub tasks: lorebay_core::TasksConfig,
+    /// How long requests wait, and how many are shown.
+    pub requests: lorebay_core::RequestsConfig,
     pub timers: Timers,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
@@ -162,9 +166,10 @@ impl ServerConfig {
         let mut identity = self.identity.check(&mut group.group("identity"));
         let replay = self.live.check(&mut group.group("live"));
         let mut core = self.core.check(&mut group.group("core"));
+        core.tasks = self.tasks.check(&mut group.group("tasks"));
+        core.requests = self.requests.check(&mut group.group("requests"));
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
-        self.timers.core().check(&mut timers, &mut core);
         let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
         let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));

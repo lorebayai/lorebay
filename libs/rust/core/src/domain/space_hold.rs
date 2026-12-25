@@ -203,7 +203,7 @@ async fn save_hold(
             active.ended_at = Set(Some(now));
             active.db_ended_at = Set(Some(db_now));
             active.restart_lease_ms = Set(Some(
-                i64::try_from(write.task_timers().claim_lease.as_millis())
+                i64::try_from(write.task_settings().claim_lease.as_millis())
                     .map_err(anyhow::Error::from)?,
             ));
             active.updated_at = Set(now);

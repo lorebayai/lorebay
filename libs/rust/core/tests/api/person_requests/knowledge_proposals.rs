@@ -2,7 +2,7 @@ use lorebay_core::{
     Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
     NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestSource, SpaceRole,
-    SubmittedPersonRequest, TaskTimers, TaskTitle, TenantKind, VersionedKnowledgeTarget,
+    SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
     change_knowledge_entry, change_lapsed_claims, claim_task, create_knowledge_entry,
     delete_knowledge_entry, delete_tenant, list_knowledge_proposals, plan_task,
     read_knowledge_entry, submit_person_request, submit_person_requests,
@@ -142,11 +142,12 @@ async fn two_agents_propose(
     let clock = Arc::new(StepClock::at(SystemTime::now()));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(TaskTimers {
+        task_timers: Some(TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
             quiet: Duration::from_secs(2),
             quiet_early: Duration::from_secs(2),
+            ..Default::default()
         }),
         ..Gates::default()
     });

@@ -16,16 +16,16 @@ export const serverAdmin = "server-admin";
 
 /** Core timers in milliseconds for every server the journey target starts. */
 export const journeyTimers = {
-  claim_lease: 10_000,
-  quiet_early: 120_000,
-  quiet: 180_000,
-  request_reminder: 180_000,
-  lapse: 180_000,
-  digest: 60_000,
-  sign_in_unused: 300_000,
-  sign_in_disconnect: 600_000,
-  sign_in_retention: 600_000,
-  oauth_client_unused: 300_000,
+  "tasks.claim_lease": 10_000,
+  "tasks.advanced.quiet_early": 120_000,
+  "tasks.quiet": 180_000,
+  "requests.remind_after": 180_000,
+  "tasks.lapse": 180_000,
+  "timers.digest": 60_000,
+  "timers.sign_in_unused": 300_000,
+  "timers.sign_in_disconnect": 600_000,
+  "timers.sign_in_retention": 600_000,
+  "timers.oauth_client_unused": 300_000,
 } as const satisfies Record<CoreTimer, number>;
 
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
@@ -321,6 +321,21 @@ export interface Server {
   stop(): Promise<void>;
 }
 
+type Group = Record<string, unknown>;
+
+/** The journey timers as server config's groups hold them. */
+function timerGroups(): Group {
+  const root: Group = {};
+  for (const [path, ms] of Object.entries(journeyTimers)) {
+    const groups = path.split(".");
+    const key = groups.pop() ?? path;
+    let group = root;
+    for (const name of groups) group = (group[name] ??= {}) as Group;
+    group[key] = `${String(ms / 1_000)}s`;
+  }
+  return root;
+}
+
 function serverConfig(
   options: ServerOptions,
   org: ServerOptions["org"],
@@ -350,12 +365,7 @@ function serverConfig(
     },
     audit: true,
     telemetry: { log_format: "json" },
-    timers: Object.fromEntries(
-      Object.entries(journeyTimers).map(([key, ms]) => [
-        key,
-        `${String(ms / 1_000)}s`,
-      ]),
-    ),
+    ...timerGroups(),
     identity: {
       hash_key: hashKey,
       // Every journey signs its people in from one address.

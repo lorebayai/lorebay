@@ -1,5 +1,7 @@
+use std::time::Duration;
+
 use anyhow::Context;
-use chrono::{DateTime, Duration, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use sea_orm::Set;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -65,7 +67,11 @@ impl HealthRule {
     }
 }
 
-pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc>) -> Derived {
+pub(super) fn derive(
+    facts: HealthFacts<'_>,
+    today: NaiveDate,
+    (now, stalled_after): (DateTime<Utc>, Duration),
+) -> Derived {
     let mut rules = Vec::new();
     let mut pending = Vec::new();
     if facts.state == "active" {
@@ -90,7 +96,7 @@ pub(super) fn derive(facts: HealthFacts<'_>, today: NaiveDate, now: DateTime<Utc
             }
         }
         if let Some(since) = facts.unpursued_since {
-            let due = since + Duration::hours(24);
+            let due = since + stalled_after;
             if now >= due {
                 rules.push(HealthRule::NoPursuer);
             } else {
@@ -110,7 +116,7 @@ pub(super) fn for_goal(
     terms: &space_goal_terms::Model,
     (latest, waiting): (Option<&space_goal_pursuit::Model>, bool),
     standings: &[CheckStanding],
-    now: DateTime<Utc>,
+    (now, stalled_after): (DateTime<Utc>, Duration),
 ) -> Derived {
     let active_since = row.active_since.with_timezone(&Utc);
     let unpursued_since = match latest {
@@ -131,7 +137,7 @@ pub(super) fn for_goal(
             standings,
         },
         now.date_naive(),
-        now,
+        (now, stalled_after),
     )
 }
 

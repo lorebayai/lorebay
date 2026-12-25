@@ -23,9 +23,6 @@ use crate::{FactName, LibraryState, Write};
 pub const REQUEST_REMINDERS_LEASE: LeaseKey = LeaseKey::new(16);
 const REQUEST_REMINDERS_TICK: Duration = Duration::from_secs(15);
 const REQUEST_REMINDERS_STEP_BUDGET: Duration = Duration::from_secs(20);
-const TYPICAL_WAIT_WINDOW_DAYS: i64 = 90;
-const TYPICAL_WAIT_MIN_SAMPLES: i64 = 10;
-const TYPICAL_WAIT_FALLBACK: Duration = Duration::from_secs(7_200);
 
 /// Periodic Core job that records at most one `request.reminder_due` event per waiting request.
 pub struct RequestRemindersJob;
@@ -60,7 +57,7 @@ pub async fn add_request_reminders(
     write.begin_server_operation_as(crate::WriteOperation::AddRequestReminders)?;
     let now_ms = write.now_millis()?;
     let now = stored_time(now_ms)?.with_timezone(&Utc);
-    let cutoff = now - chrono::Duration::from_std(write.request_reminder_floor())?;
+    let cutoff = now - chrono::Duration::from_std(write.request_settings().remind_after)?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
@@ -137,13 +134,14 @@ async fn is_reminder_due(
     row: &space_person_request::Model,
     (now_ms, now): (i64, DateTime<Utc>),
 ) -> anyhow::Result<bool> {
-    let since = now - chrono::Duration::days(TYPICAL_WAIT_WINDOW_DAYS);
+    let settings = write.request_settings();
+    let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo
-        .typical_wait_ms(row, since, TYPICAL_WAIT_MIN_SAMPLES)
+        .typical_wait_ms(row, since, i64::from(settings.typical_wait_samples))
         .await?
-        .unwrap_or(TYPICAL_WAIT_FALLBACK.as_millis() as f64);
-    let floor_ms = write.request_reminder_floor().as_millis() as f64;
-    let threshold_ms = (2.0 * typical_wait_ms).max(floor_ms);
+        .unwrap_or(settings.typical_wait_until_known.as_millis() as f64);
+    let floor_ms = settings.remind_after.as_millis() as f64;
+    let threshold_ms = (f64::from(settings.reminder_factor) * typical_wait_ms).max(floor_ms);
     let episodes = request_hold_episodes(write.transaction(), row).await?;
     let elapsed_ms = episodes.active_elapsed(wire_time(row.created_at), now_ms) as f64;
     Ok(elapsed_ms > threshold_ms)

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
@@ -125,6 +125,20 @@ fn assert_claim_stopped(after: &Value, before: &Value) {
                 == rfc3339_millis(&before["claim"]["lapses_at"]),
         "{after}"
     );
+}
+
+#[tokio::test]
+async fn claim_lasts_the_configured_lapse_when_its_lease_is_unset() {
+    let server = Server::configured(|config| config["tasks"]["lapse"] = json!("20m")).await;
+    let (person, space, agent) = setup_pair(&server).await;
+    let callers = (&server, &person, &agent.tokens);
+    let space_id = space["id"].as_str().unwrap();
+
+    let task = create_held(callers, space_id, "Short lapse", "sess-1").await;
+
+    let left = rfc3339_millis(&task["claim"]["lapses_at"]) - Utc::now().timestamp_millis();
+    assert!((19 * 60_000..=20 * 60_000).contains(&left), "{task}");
+    server.stop().await;
 }
 
 #[tokio::test]
