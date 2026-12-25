@@ -1,3 +1,4 @@
+use lorebay_messages::Message;
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -31,6 +32,14 @@ pub enum AgentFileTextError {
     TooManyCharacters(usize),
     #[error("Must list at most {0} people.")]
     TooManyPeople(usize),
+}
+
+impl AgentFileTextError {
+    // TODO(#1779): replace this placeholder bridge with catalog messages.
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        self.to_string().into()
+    }
 }
 
 #[derive(Clone, Debug)]

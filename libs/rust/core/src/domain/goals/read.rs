@@ -4,6 +4,7 @@ use std::iter;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -30,6 +31,7 @@ use crate::domain::task_list;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
 };
+use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -485,7 +487,7 @@ async fn no_agent(
 
 fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
     page.validate()
-        .map_err(|error| invalid("limit", error.to_string()))?;
+        .map_err(|error| invalid("limit", error.message()))?;
     for (field, value, allowed) in [
         (
             "view",
@@ -512,7 +514,10 @@ fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError
         ("order", query.order.as_deref(), &["health", "deadline"][..]),
     ] {
         if value.is_some_and(|value| !allowed.contains(&value)) {
-            return Err(invalid(field, "Choose a supported value."));
+            return Err(invalid(
+                field,
+                message!(messages, "core-validation-failed-goal-supported-value"),
+            ));
         }
     }
     Ok(())
@@ -650,7 +655,12 @@ async fn pursuer_filter(
             .join(", ");
         return Err(GoalError::Validation {
             field: "pursuer".into(),
-            detail: format!("Several agents match {pursuer}: {list}. Use the agent's ID."),
+            detail: message!(
+                messages,
+                "core-validation-failed-goal-pursuer-ambiguous",
+                pursuer = MessageValue::Text(pursuer.to_owned()),
+                list = MessageValue::Text(list)
+            ),
         });
     }
     Ok(Some(matches.into_iter().map(|(id, _)| id).collect()))
@@ -859,14 +869,21 @@ fn position(
     decode_keyset(
         binding,
         cursor,
-        invalid("cursor", "Send a cursor this list returned."),
+        invalid("cursor", message!(lorebay_http, "validation-failed-cursor")),
     )?
     .map(|position| {
         let SortKey::Text(value) = position.sort_key else {
-            return Err(invalid("cursor", "Invalid goal cursor."));
+            return Err(invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            ));
         };
-        let (sort, number): (String, i64) =
-            serde_json::from_str(&value).map_err(|_| invalid("cursor", "Invalid goal cursor."))?;
+        let (sort, number): (String, i64) = serde_json::from_str(&value).map_err(|_| {
+            invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            )
+        })?;
         Ok((sort, number, position.id))
     })
     .transpose()

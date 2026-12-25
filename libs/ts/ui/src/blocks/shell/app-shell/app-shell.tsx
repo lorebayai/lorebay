@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { LucideIcon } from "lucide-react";
 import {
   useLayoutEffect,
@@ -11,6 +12,7 @@ import {
   type ReactNode,
   type UIEvent,
 } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { Badge } from "../../../primitives/badge";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -80,6 +82,7 @@ function NavigationItem({
   item: AppShellItem;
   phone?: boolean;
 }) {
+  const formats = useFormats();
   const {
     label,
     description,
@@ -116,7 +119,7 @@ function NavigationItem({
       <span>
         {label}
         {count != null && Number.isInteger(count) && count > 0 && (
-          <VisuallyHidden> {count}</VisuallyHidden>
+          <VisuallyHidden> {formats.number(count)}</VisuallyHidden>
         )}
       </span>
     </>
@@ -213,8 +216,8 @@ export function AppShellBleed({ className, ...props }: ComponentProps<"div">) {
 export function AppShell({
   areas,
   phoneTabs,
-  areasLabel = "Areas",
-  phoneTabsLabel = "Sections",
+  areasLabel,
+  phoneTabsLabel,
   sidebar,
   namespaceMenu,
   account,
@@ -231,6 +234,7 @@ export function AppShell({
   phoneWorkspaceFooter,
   phonePage,
 }: AppShellProps) {
+  const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const tabRow = useScrollRow<HTMLDivElement>(
@@ -266,7 +270,11 @@ export function AppShell({
         data-scroll-phone-workspace={scrollPhoneWorkspace || undefined}
         data-scroll-desktop-navigation={scrollDesktopNavigation || undefined}
       >
-        <nav className={styles.rail} aria-label={areasLabel}>
+        <nav
+          className={styles.rail}
+          data-shell-nav="areas"
+          aria-label={areasLabel ?? t("ui.blocks.appShell.areas")}
+        >
           {!compact && namespaceMenu != null && (
             <div className={styles.namespaceMenu}>{namespaceMenu}</div>
           )}
@@ -310,7 +318,11 @@ export function AppShell({
             </aside>
           )}
         </div>
-        <nav className={styles.dock} aria-label={phoneTabsLabel}>
+        <nav
+          className={styles.dock}
+          data-shell-nav="sections"
+          aria-label={phoneTabsLabel ?? t("ui.blocks.appShell.sections")}
+        >
           <div {...tabRow} className={styles.tabs}>
             <div className={styles.tabList}>
               {phoneTabs.map((item) => (

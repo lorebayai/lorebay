@@ -8,6 +8,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { useId, useRef, useState } from "react";
+import { useFormats } from "../../../format";
 import { partClassName } from "../../../styles/part-class-name";
 import {
   resolveStatusLabel,
@@ -33,26 +34,40 @@ export type HaloProps = Omit<PartProps<"div">, "children"> & {
 };
 
 function describeChange(t: Translate, change: HaloChange) {
-  const summary =
-    "status" in change
-      ? [
-          resolveStatusLabel(t, change.status)?.label,
-          `was ${change.previousStatus}`,
-        ]
-          .filter(Boolean)
-          .join(", ")
-      : change.text;
-  return `${summary}, ${change.actor}, ${change.time}.`;
+  if ("status" in change) {
+    const status = resolveStatusLabel(t, change.status)?.label;
+    return status
+      ? t("ui.shared.halo.statusChanged", {
+          status,
+          previous: change.previousStatus,
+          actor: change.actor,
+          time: change.time,
+        })
+      : t("ui.shared.halo.statusWas", {
+          previous: change.previousStatus,
+          actor: change.actor,
+          time: change.time,
+        });
+  }
+  return t("ui.shared.halo.textChange", {
+    text: change.text,
+    actor: change.actor,
+    time: change.time,
+  });
 }
 
 function ChangeLine({ change }: { change: HaloChange }) {
+  const t = useTranslations();
   return (
     <span className={styles.line}>
       {"status" in change ? (
         <>
           <StatusLabel {...change.status} />
           <span>
-            was <strong>{change.previousStatus}</strong>
+            {t.rich("ui.shared.halo.was", {
+              status: change.previousStatus,
+              strong: (chunks) => <strong>{chunks}</strong>,
+            })}
           </span>
         </>
       ) : (
@@ -75,6 +90,7 @@ export function Halo({
   ...props
 }: HaloProps) {
   const t = useTranslations();
+  const formats = useFormats();
   const id = useId();
   const more = useRef<HTMLButtonElement>(null);
   const seen = useRef<ReadonlySet<string>>(new Set());
@@ -102,7 +118,17 @@ export function Halo({
     onSeen?.(ids);
   }
 
-  const moreLabel = expanded ? "Fewer" : `${String(rest.length)} more`;
+  const restCount = formats.number(rest.length);
+  const moreLabel = expanded
+    ? t("ui.shared.halo.fewer")
+    : t("ui.shared.halo.more", { number: rest.length, count: restCount });
+  const moreAriaLabel = expanded
+    ? t("ui.shared.halo.fewerFor", { name })
+    : t("ui.shared.halo.moreFor", {
+        number: rest.length,
+        count: restCount,
+        name,
+      });
   const own = {
     className: partClassName(styles.row, className),
     "data-seen": first ? undefined : "",
@@ -113,7 +139,7 @@ export function Halo({
             ref={more}
             type="button"
             className={styles.more}
-            aria-label={`${moreLabel} · ${name}`}
+            aria-label={moreAriaLabel}
             aria-expanded={expanded}
             aria-controls={`${id}-more`}
             onClick={() => {

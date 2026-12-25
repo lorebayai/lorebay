@@ -2,7 +2,7 @@
   --app-shell-phone-height: var(--qr-code-story-phone-height);
 }
 
-.phone :has(> nav[aria-label="Sections"]) {
+.phone :has(> nav[data-shell-nav="sections"]) {
   block-size: var(--qr-code-story-phone-height);
 }
 
