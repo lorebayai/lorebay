@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::iter::once;
 
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, QueryFilter, QuerySelect};
 use uuid::Uuid;
@@ -36,7 +37,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, KnowledgeTarget, LibraryState, PersonRequestError, TaskError,
-    Write, lock_tenant_for_write,
+    Write, lock_tenant_for_write, messages,
 };
 
 pub(super) struct OpenRecord {
@@ -44,7 +45,7 @@ pub(super) struct OpenRecord {
     pub space: AuthorizedSpace,
     pub outer_id: Uuid,
     pub record: CommentRecordIds,
-    pub label: String,
+    pub label: Message,
     pub record_key: String,
     pub request_key: Option<String>,
     pub pending_proposal_rule_change: Option<bool>,
@@ -58,7 +59,7 @@ struct Record {
     outer_id: Uuid,
     id: Uuid,
     wire: CommentRecordIds,
-    label: String,
+    label: Message,
     record_key: String,
     request_key: Option<String>,
     pending_proposal_rule_change: Option<bool>,
@@ -408,6 +409,8 @@ async fn open_file(
             .ok_or(CommentError::NotFound)?;
         vec![latest]
     };
+    #[expect(clippy::disallowed_methods, reason = "file display name")]
+    let label = Message::verbatim(file_display_name(&file));
     Ok(Record {
         outer_id: task.id,
         id: file.id,
@@ -415,7 +418,7 @@ async fn open_file(
             kind: CommentRecordKind::File,
             id: file.id.to_string(),
         },
-        label: file_display_name(&file),
+        label,
         record_key: format_key(KeyKind::File, file.number),
         request_key: None,
         pending_proposal_rule_change: None,
@@ -452,7 +455,11 @@ async fn open_result(
             kind: CommentRecordKind::Result,
             id: encode_task_id(task.random_id),
         },
-        label: format!("{}'s result", format_key(KeyKind::Task, task.number)),
+        label: message!(
+            messages,
+            "comment-label-result",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+        ),
         record_key: format_key(KeyKind::Task, task.number),
         request_key: None,
         pending_proposal_rule_change: None,
@@ -492,6 +499,8 @@ async fn open_entry(
     {
         versions.retain(|(_, number)| *number == latest);
     }
+    #[expect(clippy::disallowed_methods, reason = "Knowledge entry key")]
+    let label = Message::verbatim(format_key(KeyKind::Knowledge, entry.number));
     Ok(Record {
         outer_id: entry.id,
         id: entry.id,
@@ -499,7 +508,7 @@ async fn open_entry(
             kind: CommentRecordKind::Entry,
             id: entry.id.to_string(),
         },
-        label: format_key(KeyKind::Knowledge, entry.number),
+        label,
         record_key: format_key(KeyKind::Knowledge, entry.number),
         request_key: None,
         pending_proposal_rule_change: None,
@@ -566,7 +575,11 @@ async fn open_proposal(
             kind: CommentRecordKind::Proposal,
             id: child_id,
         },
-        label: format!("the change to {key}"),
+        label: message!(
+            messages,
+            "comment-label-proposal",
+            key = Value::Text(key.to_owned()),
+        ),
         record_key: key.to_owned(),
         request_key: request.details.key.clone(),
         pending_proposal_rule_change,

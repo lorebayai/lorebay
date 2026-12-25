@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
@@ -175,15 +175,19 @@ impl PassingGoalPreview {
 impl CommentError {
     /// The common comment refusal document. Database failures use the host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         let problem = match self {
             Self::Access(error) => return error.problem(),
             Self::Blank => join_validation("body", "required", detail),
             Self::ConfirmRequired { number, label } => {
                 let mut problem = join_validation("confirm", "required", detail);
-                problem.preview = Some(vec![PreviewItem::Line(format!(
-                    "The text of comment {number} on {label} will be removed, and can't be brought back."
-                ).into())]);
+                let preview = message!(
+                    messages,
+                    "core-validation-failed-comment-confirm-preview",
+                    number = MessageValue::Count(*number),
+                    label = MessageValue::Message(label.clone()),
+                );
+                problem.preview = Some(vec![PreviewItem::Line(preview)]);
                 problem
             }
             Self::TextRemoved { .. } => Problem::builder()
@@ -195,7 +199,7 @@ impl CommentError {
             Self::InvalidCursor => join_validation(
                 "cursor",
                 "invalid",
-                "Send a cursor this list returned.".to_owned(),
+                message!(messages, "core-validation-failed-cursor"),
             ),
             Self::NotAuthor { .. } => {
                 refusal("comment.not_author", 403, "Comment author only", 1, detail)

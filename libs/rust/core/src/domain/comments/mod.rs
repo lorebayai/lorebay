@@ -1,4 +1,5 @@
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value, message};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -7,7 +8,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, is_key_shaped};
 use super::space_access::SpaceAccessError;
-use crate::{Caller, CallerError, LibraryState, WriteOperation};
+use crate::{Caller, CallerError, LibraryState, WriteOperation, messages};
 
 pub use purge::comment_purge_functions;
 pub use read::list_comments;
@@ -188,38 +189,84 @@ pub struct CommentRemoval {
 pub enum CommentError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("Write a comment.")]
+    #[error("{}", self.message().english())]
     Blank,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("Confirm that this comment's text can't be brought back.")]
-    ConfirmRequired { number: i64, label: String },
+    #[error("{}", self.message().english())]
+    ConfirmRequired { number: i64, label: Message },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("The comment cursor is invalid.")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("Comment {number} on {label} is {author}'s; only {author} can change it.")]
+    #[error("{}", self.message().english())]
     NotAuthor {
         author: String,
-        label: String,
+        label: Message,
         number: i64,
     },
-    #[error("Not found.")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Comments go on files, Knowledge entries and proposals, and task results.")]
+    #[error("{}", self.message().english())]
     NotOffered,
-    #[error("A comment cannot contain a NUL character.")]
+    #[error("{}", self.message().english())]
     Nul,
-    #[error("An Owner removed the text of comment {number} on {label}, so it can't be edited.")]
-    TextRemoved { number: i64, label: String },
-    #[error("A comment holds up to 5,000 characters; yours has {}.", super::format_count(*actual))]
+    #[error("{}", self.message().english())]
+    TextRemoved { number: i64, label: Message },
+    #[error("{}", self.message().english())]
     TooLong { actual: usize },
-    #[error("This server does not offer comments.")]
+    #[error("{}", self.message().english())]
     Unsupported,
-    #[error("Viewers in {space} can read comments but not write them.")]
+    #[error("{}", self.message().english())]
     ViewerWrite { space: String },
+}
+
+impl CommentError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Blank => message!(messages, "core-validation-failed-comment-blank"),
+            Self::Caller(error) => error.message(),
+            Self::ConfirmRequired { .. } => {
+                message!(messages, "core-validation-failed-comment-confirm")
+            }
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidCursor => message!(messages, "core-validation-failed-comment-cursor"),
+            Self::NotAuthor {
+                author,
+                label,
+                number,
+            } => message!(
+                messages,
+                "comment-not-author",
+                author = Value::Text(author.clone()),
+                label = Value::Message(label.clone()),
+                number = Value::Count(*number),
+            ),
+            Self::NotFound => message!(messages, "core-not-found-generic-comment"),
+            Self::NotOffered => message!(messages, "comment-not-offered"),
+            Self::Nul => message!(messages, "core-validation-failed-comment-nul"),
+            Self::TextRemoved { number, label } => message!(
+                messages,
+                "comment-text-removed-detail",
+                number = Value::Count(*number),
+                label = Value::Message(label.clone()),
+            ),
+            Self::TooLong { actual } => message!(
+                messages,
+                "comment-too-long",
+                actual = Value::Number(i64::try_from(*actual).unwrap_or(i64::MAX)),
+            ),
+            Self::Unsupported => message!(messages, "core-server-feature-unsupported-comments"),
+            Self::ViewerWrite { space } => message!(
+                messages,
+                "core-access-role-not-allowed-comment-viewer",
+                space = Value::Text(space.clone()),
+            ),
+        }
+    }
 }
 
 impl CommentRecordKind {
