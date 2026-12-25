@@ -1,8 +1,9 @@
-use lorebay_types::{hidden_chars, is_unseen, is_visible};
+use lorebay_types::is_visible;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use super::join_prompt_connect::PLUGIN_REPOSITORY;
+use crate::text_safety::shown_characters;
 
 /// The one tool Lorebay suggests its plugin for, as `get_join_prompt` names it.
 pub const PLUGIN_TOOL: &str = "claude-code";
@@ -48,16 +49,7 @@ fn plugin_command(source_ref: &str) -> String {
 }
 
 fn quotable(name: &str) -> String {
-    let mut kept: String = name
-        .chars()
-        .filter(|&character| !is_unseen(character) && !is_quote(character))
-        .collect();
-    // Judged after the removals, which can leave a joiner with nothing to join.
-    let hidden: Vec<_> = hidden_chars(&kept).map(|(range, _)| range).collect();
-    for range in hidden.into_iter().rev() {
-        kept.replace_range(range, "");
-    }
-    kept
+    shown_characters(name.chars().filter(|&character| !is_quote(character)))
 }
 
 /// Double and angle quotation marks and backticks; the apostrophe stays, as names hold it.

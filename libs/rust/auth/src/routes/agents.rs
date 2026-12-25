@@ -14,7 +14,7 @@ use lorebay_core::{
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
-    PageOptions, SessionRule, SpaceError, decode_task_id,
+    PageOptions, SessionRule, SpaceError, SpaceNews, decode_task_id,
     resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::WriteOutcome;
@@ -405,6 +405,9 @@ pub struct NamedStartResponse {
     personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    news: Option<SpaceNews>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -1402,6 +1405,7 @@ pub(crate) struct SessionQuery {
     check: Option<bool>,
     session_id: Option<String>,
     space: Option<String>,
+    news: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1413,7 +1417,8 @@ pub(crate) struct SessionQuery {
         ("agent_id"=Option<String>,Query),
         ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
-        ("space"=Option<String>,Query)
+        ("space"=Option<String>,Query),
+        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space")
     ),
     responses(
         (status=200,body=SessionStartResponse),
@@ -1454,14 +1459,8 @@ pub(crate) async fn session_start(
         )
         .await
     } else {
-        crate::get_session_start(
-            &state,
-            &caller.library_caller(),
-            query.agent_id.as_deref(),
-            query.session_id.as_deref(),
-            query.space.as_deref(),
-        )
-        .await
+        let agent = query.agent_id.as_deref();
+        read_session_start(&state, &caller.library_caller(), agent, &query).await
     };
     let response = value.map_err(named_problem).and_then(session_response)?;
     Ok((
@@ -1472,12 +1471,29 @@ pub(crate) async fn session_start(
         .into_response())
 }
 
+async fn read_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    agent: Option<&str>,
+    query: &SessionQuery,
+) -> Result<Value, NamedAgentError> {
+    let session = query.session_id.as_deref();
+    let space = query.space.as_deref();
+    if query.news.unwrap_or(false) {
+        crate::get_session_start_with_news(state, caller, agent, session, space).await
+    } else {
+        crate::get_session_start(state, caller, agent, session, space).await
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ArrivalsQuery {
     session_id: Option<String>,
     seen: Option<String>,
+    /// `true` to hear others' work in the session's space.
+    news: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1504,17 +1520,15 @@ pub(crate) async fn agent_arrivals(
     Query(query): Query<ArrivalsQuery>,
 ) -> Result<Json<ArrivalsList>, AuthProblem> {
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    Ok(Json(
-        crate::list_agent_arrivals(
-            &state,
-            &caller.library_caller(),
-            &path.agent,
-            query.session_id.as_deref(),
-            query.seen.as_deref(),
-        )
-        .await
-        .map_err(named_problem)?,
-    ))
+    let caller = caller.library_caller();
+    let (agent, session) = (path.agent.as_str(), query.session_id.as_deref());
+    let seen = query.seen.as_deref();
+    let arrivals = if query.news.unwrap_or(false) {
+        crate::list_agent_arrivals_with_news(&state, &caller, agent, session, seen).await
+    } else {
+        crate::list_agent_arrivals(&state, &caller, agent, session, seen).await
+    };
+    Ok(Json(arrivals.map_err(named_problem)?))
 }
 
 #[utoipa::path(
@@ -1525,7 +1539,8 @@ pub(crate) async fn agent_arrivals(
         ("namespace"=String,Path,description="The namespace's slug or ID"),
         ("agent"=String,Path),
         ("session_id"=Option<String>,Query),
-        ("space"=Option<String>,Query)
+        ("space"=Option<String>,Query),
+        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space")
     ),
     responses(
         (status=200,body=SessionStartResponse),
@@ -1557,16 +1572,11 @@ pub(crate) async fn agent_session_start(
         )
             .into_response());
     }
-    let response = crate::get_session_start(
-        &state,
-        &caller.library_caller(),
-        Some(&path.agent),
-        query.session_id.as_deref(),
-        query.space.as_deref(),
-    )
-    .await
-    .map_err(named_problem)
-    .and_then(session_response)?;
+    let agent = Some(path.agent.as_str());
+    let response = read_session_start(&state, &caller.library_caller(), agent, &query)
+        .await
+        .map_err(named_problem)
+        .and_then(session_response)?;
     Ok((
         StatusCode::OK,
         [(header::CACHE_CONTROL, "private, no-store")],

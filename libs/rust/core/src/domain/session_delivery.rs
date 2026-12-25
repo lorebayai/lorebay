@@ -23,6 +23,7 @@ use super::personal_context::{
 };
 use super::request_arrivals::{record_session_start_floor, record_session_start_floor_in};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space_unlocked, refuse_membership};
+use super::space_news::{SpaceNews, start_space_news};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::{Space, SpaceError, SpaceIdentity, read_agent_session_start_spaces_in};
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -69,6 +70,9 @@ pub struct DeliveryRequest {
     pub selection: DeliveryAgentSource,
     #[builder(default = None)]
     pub session: Option<String>,
+    /// Whether a session start tells of others' work.
+    #[builder(default = false)]
+    pub news: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -119,7 +123,14 @@ pub struct SessionStart {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub personal_context: Option<PersonalContextDelivery>,
     pub map: KnowledgeMap,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub news: Option<SpaceNews>,
     pub text: Secret<String>,
+    /// The length in bytes of the space's own part, which ends `text`.
+    #[serde(skip)]
+    #[builder(default = 0)]
+    space_text_len: usize,
     #[serde(skip)]
     #[builder(default = 0)]
     pub arrival_floor_seq: i64,
@@ -305,7 +316,7 @@ pub async fn deliver_session(
     let Some(snapshot) = snapshot else {
         return Ok(None);
     };
-    let plan = match snapshot {
+    let mut delivery = match snapshot {
         SnapshotOutcome::FastPath(delivery) => {
             if let Some(SessionDelivery::Start(ref start)) = delivery {
                 record_session_start_floor(
@@ -316,11 +327,48 @@ pub async fn deliver_session(
                 )
                 .await?;
             }
-            return Ok(delivery);
+            delivery
         }
-        SnapshotOutcome::NeedsWrite(plan) => plan,
+        SnapshotOutcome::NeedsWrite(plan) => {
+            let keys = (&request, ids, tagged_key.as_str());
+            run_delivery_write(state, &selected_caller, keys, plan).await?
+        }
     };
-    run_delivery_write(state, &selected_caller, (&request, ids, &tagged_key), plan).await
+    if request.news
+        && let Some(SessionDelivery::Start(start)) = &mut delivery
+    {
+        // Boxed, or callers' futures grow past the default test stack.
+        Box::pin(add_space_news(state, &selected_caller, start)).await;
+    }
+    Ok(delivery)
+}
+
+/// Adds others' work to a committed start, ahead of the space's own part.
+async fn add_space_news(state: &LibraryState, caller: &Caller, start: &mut SessionStart) {
+    let Some(space_id) = stored_id(&start.space_id) else {
+        return;
+    };
+    let caller = Caller {
+        agent: Some(start.agent.clone()),
+        ..caller.clone()
+    };
+    let Some(news) = start_space_news(state, &caller, space_id).await else {
+        return;
+    };
+    // Only the opening changes after assembly, so the space's part still ends the text.
+    let text = start.text.expose();
+    let (before, space_text) = text.split_at(text.len() - start.space_text_len);
+    let before = before.strip_suffix("\n\n").unwrap_or(before);
+    start.text = Secret::from(join_parts([before, &news.text(), space_text]));
+    start.news = Some(news);
+}
+
+fn join_parts(parts: [&str; 3]) -> String {
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 async fn add_first_goal_ask(
@@ -381,7 +429,7 @@ impl DeliveryAgentSource {
     }
 }
 
-fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
+pub(super) fn tagged_session_key(session: Option<&str>, sign_in_id: &str) -> String {
     match session {
         Some(plugin) => format!("p:{plugin}"),
         None => format!("s:{sign_in_id}"),
@@ -958,12 +1006,8 @@ async fn assemble_session_start_in(
         &waiting,
         part5.rules.len(),
     );
-    let text = [&opening, &part2.text, part5.text.expose()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let text = join_parts([&opening, &part2.text, part5.text.expose()]);
+    let space_text_len = part5.text.expose().len();
     Ok(SessionStart {
         agent: agent.clone(),
         namespace: session_namespace(handle.transaction(), caller).await?,
@@ -984,7 +1028,9 @@ async fn assemble_session_start_in(
         rules: part5.rules,
         personal_context: part5.personal_context,
         map: part5.map,
+        news: None,
         text: Secret::from(text),
+        space_text_len,
         arrival_floor_seq: waiting.arrival_floor_seq,
         sent_back_arrivals: part2.sent_back_arrivals,
     })
