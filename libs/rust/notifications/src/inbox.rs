@@ -21,8 +21,8 @@ pub(crate) use read::{
     inbox_counts, list_inbox_page, mark_inbox_read, parse_inbox_code, show_inbox_update,
 };
 pub(crate) use render::{
-    InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
-    InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
+    InboxActionResponse, InboxAgentResponse, InboxListItemResponse, InboxNamedResponse,
+    InboxPageResponse, InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
 
 /// Selects stored Inbox candidates for the account in one namespace.

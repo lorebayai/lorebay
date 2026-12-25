@@ -193,7 +193,7 @@ pub(super) fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Res
 }
 
 /// Prints the list, then asks unless `--yes`; a refusal in JSON carries the list.
-fn confirm_list(
+pub(super) fn confirm_list(
     preview: Value,
     (mode, yes): (OutputMode, bool),
     agent_verb: &str,

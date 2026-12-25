@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
@@ -19,7 +19,7 @@ use super::{
     TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, wire_time,
 };
 use crate::entity::space_person_request;
-use crate::repository::{RESULT_BATCH, TaskRepository, TaskSnapshot};
+use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
     RequestAudience, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
@@ -28,6 +28,14 @@ use crate::{
 mod work;
 
 pub(super) type Records = BTreeMap<Position, Content>;
+
+#[derive(Default)]
+pub(super) struct OutlineExtras {
+    pub children_meta: HashMap<Uuid, OutlineChildRow>,
+    pub shared_waiting_requests: Vec<(Uuid, i64, String)>,
+    pub draft_author: Option<(String, String)>,
+    pub is_shared_channel: bool,
+}
 
 struct ChapterRecords<'a> {
     chapters: &'a [Chapter],
@@ -73,6 +81,18 @@ impl OutlineRead<'_> {
         affected: Option<&BTreeSet<i64>>,
         changes: Option<&Changes>,
     ) -> Result<(Option<TaskOutlineHeader>, Records), TaskError> {
+        let (header, records, _) = self
+            .records_with_extras(chapters, affected, changes)
+            .await?;
+        Ok((header, records))
+    }
+
+    pub(super) async fn records_with_extras(
+        &self,
+        chapters: &[Chapter],
+        affected: Option<&BTreeSet<i64>>,
+        changes: Option<&Changes>,
+    ) -> Result<(Option<TaskOutlineHeader>, Records, OutlineExtras), TaskError> {
         let mut records = ChapterRecords {
             chapters,
             selected: self.chapter,
@@ -80,6 +100,7 @@ impl OutlineRead<'_> {
             changes,
             records: Records::new(),
         };
+        let mut extras = OutlineExtras::default();
         let latest = chapters.last().map(|chapter| chapter.heading.number);
         let db_now = super::super::live_database_now(self.handle.transaction()).await?;
         let mut audience = None;
@@ -96,7 +117,10 @@ impl OutlineRead<'_> {
                     .map_or_else(TaskError::Internal, TaskError::Caller)
             })?);
         }
-        let (summary, children) = self.task_summaries(&mut records, db_now, audience).await?;
+        extras.is_shared_channel = audience == Some(RequestAudience::SharedChannel);
+        let (summary, children) = self
+            .task_summaries(&mut records, &mut extras, db_now, audience)
+            .await?;
         let mut header = TaskOutlineHeader {
             summary,
             started_at: self.task.started_at.map(wire_time),
@@ -110,24 +134,30 @@ impl OutlineRead<'_> {
             request_links: Vec::new(),
         };
         if needs_records && let Some(audience) = audience {
-            self.request_records(&mut records, &mut header, db_now, audience)
+            self.request_records((&mut records, &mut header, &mut extras), db_now, audience)
                 .await?;
         }
         if needs_records {
-            self.work_records(&mut records, &mut header).await?;
+            self.work_records(&mut records, &mut header, &mut extras)
+                .await?;
         }
-        Ok((self.chapter.is_none().then_some(header), records.records))
+        Ok((
+            self.chapter.is_none().then_some(header),
+            records.records,
+            extras,
+        ))
     }
 
     async fn task_summaries(
         &self,
         records: &mut ChapterRecords<'_>,
+        extras: &mut OutlineExtras,
         db_now: DateTime<Utc>,
         audience: Option<RequestAudience>,
     ) -> Result<(TaskSummary, Vec<TaskSummary>), TaskError> {
         let tx = self.handle.transaction();
-        let timers = &self.state.settings().core.task_timers;
-        let mut ids = self.visible_children(records).await?;
+        let timers = &self.state.settings().core.tasks;
+        let mut ids = self.visible_children(records, extras).await?;
         ids.push(self.task.id);
         let snapshot = TaskSnapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
         let mut tasks = TaskRepository::builder()
@@ -187,19 +217,31 @@ impl OutlineRead<'_> {
         .await?)
     }
 
-    async fn visible_children(&self, records: &ChapterRecords<'_>) -> Result<Vec<Uuid>, TaskError> {
+    async fn visible_children(
+        &self,
+        records: &ChapterRecords<'_>,
+        extras: &mut OutlineExtras,
+    ) -> Result<Vec<Uuid>, TaskError> {
         if records.chapters.is_empty() {
             return Ok(Vec::new());
         }
-        let targets = self
-            .repo()
-            .children()
+        let children = self.repo().children().await?;
+        let targets = children
+            .iter()
+            .filter(|row| records.contains(wire_time(row.created_at)))
+            .map(|row| Target::Task(row.id, row.random_id));
+        let visible: BTreeSet<Uuid> = self
+            .visible(targets)
             .await?
             .into_iter()
-            .filter(|(_, _, at)| records.contains(wire_time(*at)))
-            .map(|(id, public, _)| Target::Task(id, public));
-        let visible = self.visible(targets).await?;
-        Ok(visible.into_iter().map(Target::id).collect())
+            .map(Target::id)
+            .collect();
+        for row in children {
+            if visible.contains(&row.id) {
+                extras.children_meta.insert(row.id, row);
+            }
+        }
+        Ok(visible.into_iter().collect())
     }
 
     async fn visible_summary_requests(
@@ -280,8 +322,11 @@ impl OutlineRead<'_> {
 
     async fn request_records(
         &self,
-        records: &mut ChapterRecords<'_>,
-        header: &mut TaskOutlineHeader,
+        (records, header, extras): (
+            &mut ChapterRecords<'_>,
+            &mut TaskOutlineHeader,
+            &mut OutlineExtras,
+        ),
         now: DateTime<Utc>,
         audience: RequestAudience,
     ) -> Result<(), TaskError> {
@@ -334,7 +379,7 @@ impl OutlineRead<'_> {
                 from_task_key: Some(format_key(KeyKind::Task, self.task.number)),
                 details: Box::new(details),
             };
-            add_request(records, header, row.id, request, audience);
+            add_request((records, header, extras), row.id, request, audience);
         }
         Ok(())
     }
@@ -406,8 +451,11 @@ fn linked_targets(details: &PersonRequestListItem) -> Result<Vec<Target>, TaskEr
 }
 
 fn add_request(
-    records: &mut ChapterRecords<'_>,
-    header: &mut TaskOutlineHeader,
+    (records, header, extras): (
+        &mut ChapterRecords<'_>,
+        &mut TaskOutlineHeader,
+        &mut OutlineExtras,
+    ),
     id: Uuid,
     mut request: PersonRequest,
     audience: RequestAudience,
@@ -418,6 +466,9 @@ fn add_request(
     let shelf = pending && records.shelves();
     if audience == RequestAudience::SharedChannel {
         if let Some(key) = request.details.key {
+            if pending {
+                extras.shared_waiting_requests.push((id, at, key.clone()));
+            }
             if shelf {
                 header.request_links.push(key.clone());
             }

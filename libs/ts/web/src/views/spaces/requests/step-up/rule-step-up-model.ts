@@ -36,6 +36,12 @@ export type RuleStepUpUnlistedOpenChange = {
   title: string;
 };
 
+export type RuleStepUpNotRuleChange = {
+  kind: "not_rule";
+  id: string;
+  title: string;
+};
+
 export type RuleStepUpDecidedChange = {
   kind: "decided";
   id: string;
@@ -48,7 +54,10 @@ export type RuleStepUpDecidedChange = {
 };
 
 export type RuleStepUpChange =
-  RuleStepUpOpenChange | RuleStepUpUnlistedOpenChange | RuleStepUpDecidedChange;
+  | RuleStepUpOpenChange
+  | RuleStepUpUnlistedOpenChange
+  | RuleStepUpNotRuleChange
+  | RuleStepUpDecidedChange;
 
 export type RuleStepUpHears =
   | { kind: "one"; name: string }
@@ -72,6 +81,11 @@ export type RuleStepUpModel = {
   inboxHref?: string;
   changes: RuleStepUpChange[];
   released: string[];
+  navigation: {
+    permissions: string[];
+    restrictedTo: readonly string[] | null;
+    spaces: { id: string; href: string; lead: boolean }[];
+  };
 };
 
 export type RuleStepUpRefusal = {

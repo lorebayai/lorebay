@@ -44,7 +44,10 @@ export function formatLines(
   );
 }
 
-export function formatBold(field: HTMLTextAreaElement | null) {
+export function formatBold(
+  field: HTMLTextAreaElement | null,
+  placeholder: string,
+) {
   if (!field) return;
   const { value, selectionStart: start, selectionEnd: end } = field;
   const selected = value.slice(start, end);
@@ -64,7 +67,7 @@ export function formatBold(field: HTMLTextAreaElement | null) {
     insertText(field, selected);
     field.setSelectionRange(start - 2, end - 2);
   } else {
-    const text = selected || "bold text";
+    const text = selected || placeholder;
     insertText(field, `**${text}**`);
     field.setSelectionRange(start + 2, start + 2 + text.length);
   }

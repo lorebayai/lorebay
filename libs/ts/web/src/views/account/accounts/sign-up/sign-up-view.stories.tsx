@@ -487,6 +487,21 @@ export const UsernameTakenPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const UsernameFromNameScripts: Story = {
+  name: "Username suggested from any script while signing up",
+  render: () => <SignUpStateStory usernameChoice={{}} />,
+  play: async ({ canvas, userEvent }) => {
+    const nameInput = canvas.getByRole("textbox", { name: "Name" });
+    const usernameInput = canvas.getByRole("textbox", { name: "Username" });
+    await userEvent.type(nameInput, "Großbäckerei");
+    await expect(usernameInput).toHaveValue("grossbackerei");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "東京チーム");
+    await expect(usernameInput).toHaveValue("person");
+    await expect(usernameInput).toBeEnabled();
+  },
+};
+
 export const TimeZoneRefused: Story = {
   name: "Time zone the server can’t use",
   render: () => (

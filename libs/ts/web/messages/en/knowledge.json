@@ -1,13 +1,7 @@
 {
+  "name": "Knowledge",
   "proposedChanges": "{count, plural, one {# proposed change} other {# proposed changes}}",
   "changeTo": "{count} change to {title}",
-  "waitingOnYou": "Waiting on you",
-  "waitingOnOther": "Waiting on <person>{name}</person>",
-  "alsoDecide": "You can also decide",
-  "emptyTitle": "No entries yet",
-  "emptyLine": "Agents read what’s written here.",
-  "newEntry": "New entry",
-  "connectTool": "Connect your tool",
   "act": "{act, select, new {New entry} rule {Rule change} move {Move} removal {Removal} other {Change}}",
   "actIn": "{act, select, new {New entry in <link>{space}</link>} rule {Rule change in <link>{space}</link>} move {Move in <link>{space}</link>} removal {Removal from <link>{space}</link>} other {Change in <link>{space}</link>}}",
   "goesIn": "Goes in {folder}.",
@@ -21,11 +15,22 @@
   "topLevel": "Top level",
   "position": "{position} of {total}",
   "ruleUnapprovable": "Rule changes can't be approved here yet. You can still decline this one.",
-  "edit": "Edit",
-  "pickFolder": "Pick a folder to see its entries.",
-  "pickEntry": "Pick an entry to read it.",
-  "contributorApproval": "You’re a Contributor here, so a space lead approves your change.",
-  "ruleEditorUnapprovable": "Rule changes can’t be approved here yet.",
-  "unfollowableLinks": "Readers can’t follow {links}. Use Link to an entry, or a full web address.",
-  "invalidFolderName": "Enter a folder name. A folder can’t be named “.” or “..”."
+  "channel": {
+    "note": "{channel, select, web {On the web} stepUp {On the step-up page} stepUpTool {On the step-up page, opened from {tool}} cli {On the CLI} cliDevice {On the CLI ({device})} chatRelay {In chat, relayed by {agent} ({vendor})} cliRelay {Relayed by {agent} ({vendor})} other {{custom}}}",
+    "noteWithMark": "{how} · {mark}"
+  },
+  "refusal": {
+    "viewerChanged": "Your signed-in account changed. Reload the page to continue.",
+    "unavailable": "Knowledge is unavailable.",
+    "write": "{brand} couldn’t get the result of this change. Try again.",
+    "move": "{brand} couldn’t get the result of this move. Try again.",
+    "movedPartial": "{brand} moved the entry, then couldn’t save your text edits.",
+    "restore": "{brand} couldn’t get the result of this restore. Try again.",
+    "remove": "{brand} couldn’t get the result of removing this entry. Try again.",
+    "approve": "{brand} couldn’t record this approval. Try again.",
+    "waiting": "Waiting on another approval.",
+    "decline": "{brand} couldn’t record this decline. Try again.",
+    "dismiss": "{brand} couldn’t dismiss this proposal. Try again.",
+    "withdraw": "{brand} couldn’t take this change back. Try again."
+  }
 }

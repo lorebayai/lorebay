@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
@@ -28,10 +29,13 @@ import {
   attempt,
   emptyData,
   homeContext,
+  readLostAccessNotice,
   readPersonalUpdates,
 } from "./home-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("home");
 
 async function readLayout(namespace: string) {
   const home = await call(getHomeLayout, { namespace });
@@ -140,14 +144,19 @@ async function readPage(address: string) {
     mode === "no-space" ||
     (mode === "ready" && !viewer) ||
     (mode === "personal" && isReleased("personal_spaces", frame.released));
-  const [{ layout, setupLine, templates, firstVisit }, banner, read] =
-    await Promise.all([
-      // A first Home takes its template from the person's spaces, so none is made without one.
-      mode === "ready" ? readLayout(namespace.slug) : noLayout,
-      // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
-      attempt(address, true, async () => host.slots.inboxBanner?.(ctx)),
-      offersCard ? readStart(address, namespace, ctx, spaces) : undefined,
-    ]);
+  const [
+    { layout, setupLine, templates, firstVisit },
+    banner,
+    read,
+    lostAccess,
+  ] = await Promise.all([
+    // A first Home takes its template from the person's spaces, so none is made without one.
+    mode === "ready" ? readLayout(namespace.slug) : noLayout,
+    // A Host's banner may resolve to nothing, so only the resolved value says whether one shows.
+    attempt(address, true, async () => host.slots.inboxBanner?.(ctx)),
+    offersCard ? readStart(address, namespace, ctx, spaces) : undefined,
+    readLostAccessNotice(address, namespace, frame.released),
+  ]);
   const inboxBanner =
     banner.ok && filled(banner.value) ? banner.value : undefined;
   // An unread banner may hold an invitation, which the card alone would pass over.
@@ -184,6 +193,7 @@ async function readPage(address: string) {
       directory.length > 0 && isReleased("namespace_page", frame.released),
     owner,
     inboxBanner,
+    lostAccess,
     homeEmpty: homeEmpty.ok ? homeEmpty.value : undefined,
     ...start,
   };
@@ -225,15 +235,14 @@ async function HomePage() {
 
 export default withAreas(
   [
-    "account",
-    "agents",
-    "comments",
-    "files",
-    "goals",
-    "home",
-    "knowledge",
+    "ui.agents",
+    "web.comments",
+    "ui.files",
+    "ui.goals",
+    "web.home",
+    "web.knowledge",
     "requests",
-    "widgets",
+    "ui.widgets",
   ],
   HomePage,
 );

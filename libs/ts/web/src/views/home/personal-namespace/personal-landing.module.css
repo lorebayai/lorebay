@@ -1,4 +1,6 @@
 .landing {
+  --lost-access-parent-gap: var(--space-lg);
+
   container: personal-landing / inline-size;
   display: grid;
   align-content: start;

@@ -322,7 +322,7 @@ async fn refer_addition(
     let asked: AskedAdd = parse(ask.arguments.clone())?;
     let person = reference("person", &asked.person)?;
     let space = ask.space.to_string();
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role).await?;
     // The person approves the role they read, whatever the space's default becomes.
     let stored = StoredMember {
@@ -581,7 +581,7 @@ async fn require_adder(
     space: &str,
     role: Option<SpaceRole>,
 ) -> Result<(), PersonRequestError> {
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     match check_adder(handle, approver, space, role).await {
         Err(SpaceMemberError::Access(SpaceAccessError::PermissionRequired)) => {
             let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;

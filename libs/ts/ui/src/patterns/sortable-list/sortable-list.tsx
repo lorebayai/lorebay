@@ -17,6 +17,8 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { IconButton } from "../../primitives/icon-button";
 import {
@@ -190,18 +192,6 @@ export interface SortableListLabels {
   putBack: (item: string, position: string) => string;
 }
 
-const defaultListLabels: SortableListLabels = {
-  instructions:
-    "Press Space to pick up, arrow keys to move, Space to drop, Escape to cancel.",
-  reorder: (item) => `Reorder ${item}`,
-  position: (position, count, zone) =>
-    `${String(position)} of ${String(count)}${zone ? ` in ${zone}` : ""}`,
-  pickedUp: (item, position) => `Picked up ${item}. Position ${position}.`,
-  moved: (position) => `Moved to position ${position}.`,
-  dropped: (item, position) => `Dropped ${item} in position ${position}.`,
-  putBack: (item, position) => `Put ${item} back in position ${position}.`,
-};
-
 export interface SortableListProps {
   label: string;
   zones: readonly SortableListZone[];
@@ -223,7 +213,41 @@ export function SortableList({
   zoneHeadingLevel = 3,
   labels: customLabels,
 }: SortableListProps) {
-  const labels = { ...defaultListLabels, ...customLabels };
+  const t = useTranslations();
+  const { number } = useFormats();
+  const labels: SortableListLabels = {
+    instructions: t("ui.patterns.sortableList.instructions"),
+    reorder: (item) =>
+      t("ui.patterns.sortableList.reorder", { item: `\u2068${item}\u2069` }),
+    position: (pos, count, zone) =>
+      zone
+        ? t("ui.patterns.sortableList.positionIn", {
+            position: number(pos, { useGrouping: false }),
+            count: number(count, { useGrouping: false }),
+            zone,
+          })
+        : t("ui.patterns.sortableList.position", {
+            position: number(pos, { useGrouping: false }),
+            count: number(count, { useGrouping: false }),
+          }),
+    pickedUp: (item, pos) =>
+      t("ui.patterns.sortableList.pickedUp", {
+        item: `\u2068${item}\u2069`,
+        position: pos,
+      }),
+    moved: (pos) => t("ui.patterns.sortableList.moved", { position: pos }),
+    dropped: (item, pos) =>
+      t("ui.patterns.sortableList.dropped", {
+        item: `\u2068${item}\u2069`,
+        position: pos,
+      }),
+    putBack: (item, pos) =>
+      t("ui.patterns.sortableList.putBack", {
+        item: `\u2068${item}\u2069`,
+        position: pos,
+      }),
+    ...customLabels,
+  };
   const root = useRef<HTMLDivElement>(null);
   const prepare = useRowMotion(root);
   const help = useId();
@@ -637,19 +661,6 @@ export interface SortableMoveListLabels {
   saved: string;
 }
 
-const defaultMoveLabels: SortableMoveListLabels = {
-  move: (item) => `Move ${item}`,
-  moveUp: "Move up",
-  moveDown: "Move down",
-  moveToTop: "Move to top",
-  alreadyFirst: "Already first",
-  alreadyLast: "Already last",
-  moved: (item, direction, position, count) =>
-    `Moved ${item} ${direction}. Position ${String(position)} of ${String(count)}.`,
-  movedToTop: (item) => `Moved ${item} to the top.`,
-  saved: "Layout saved",
-};
-
 export interface SortableMoveListProps {
   label: string;
   items: readonly SortableListItem[];
@@ -669,14 +680,41 @@ export function SortableMoveList({
   onSave,
   labels: customLabels,
 }: SortableMoveListProps) {
-  const labels = { ...defaultMoveLabels, ...customLabels };
+  const t = useTranslations();
+  const { number } = useFormats();
+  const labels: SortableMoveListLabels = {
+    move: (item) =>
+      t("ui.patterns.sortableList.move", { item: `\u2068${item}\u2069` }),
+    moveUp: t("ui.patterns.sortableList.moveUp"),
+    moveDown: t("ui.patterns.sortableList.moveDown"),
+    moveToTop: t("ui.patterns.sortableList.moveToTop"),
+    alreadyFirst: t("ui.patterns.sortableList.alreadyFirst"),
+    alreadyLast: t("ui.patterns.sortableList.alreadyLast"),
+    moved: (item, direction, pos, count) =>
+      t(
+        direction === "up"
+          ? "ui.patterns.sortableList.movedUp"
+          : "ui.patterns.sortableList.movedDown",
+        {
+          item: `\u2068${item}\u2069`,
+          position: number(pos, { useGrouping: false }),
+          count: number(count, { useGrouping: false }),
+        },
+      ),
+    movedToTop: (item) =>
+      t("ui.patterns.sortableList.movedToTop", {
+        item: `\u2068${item}\u2069`,
+      }),
+    saved: t("ui.patterns.sortableList.saved"),
+    ...customLabels,
+  };
   const root = useRef<HTMLDivElement>(null);
   const prepare = useRowMotion(root);
   const [status, setStatus] = useState<Status>({ text: "" });
   const options = [
-    { label: labels.moveUp, offset: -1, direction: "up" },
-    { label: labels.moveDown, offset: 1, direction: "down" },
-    { label: labels.moveToTop, offset: null, direction: null },
+    { value: "up", label: labels.moveUp, offset: -1, direction: "up" },
+    { value: "down", label: labels.moveDown, offset: 1, direction: "down" },
+    { value: "top", label: labels.moveToTop, offset: null, direction: null },
   ] as const;
 
   function save() {
@@ -734,8 +772,8 @@ export function SortableMoveList({
                   const disabled = to < 0 || to >= items.length || to === index;
                   return (
                     <MenuItem
-                      key={option.label}
-                      value={option.label}
+                      key={option.value}
+                      value={option.value}
                       disabled={disabled}
                       onSelect={() => {
                         move(item, to, option.direction);

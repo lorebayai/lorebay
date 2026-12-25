@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import {
   Accordion,
   AccordionHeader,
@@ -70,6 +72,8 @@ export function WaitingList({
   pick: (id: string, section: "queue" | "resolved", keyboard: boolean) => void;
   receipt: (activity: Activity) => Receipt;
 }) {
+  const t = useTranslations();
+  const fmt = useFormats();
   const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
     view;
 
@@ -84,11 +88,11 @@ export function WaitingList({
         phone={phone}
         actor={requestActor(row, actors)}
         when={row.age}
-        words={requestWords(row, viewed[row.id]?.length)}
+        words={requestWords(t, row, viewed[row.id]?.length)}
         detail={
           error ??
           (outcome
-            ? quietOutcome(outcome)
+            ? quietOutcome(t, outcome)
             : (unavailable?.[row.id]?.words ?? otherwise))
         }
         detailError={!!error}
@@ -138,7 +142,9 @@ export function WaitingList({
             return (
               <section className={css.group} key={String(blocking)}>
                 <h2 data-queue-heading>
-                  {blocking ? "Blocking" : "Other requests"}
+                  {blocking
+                    ? t("web.catchUp.inbox.blocking")
+                    : t("web.catchUp.inbox.otherRequests")}
                 </h2>
                 <div className={css.groupRows}>
                   {group.map((row) =>
@@ -146,7 +152,15 @@ export function WaitingList({
                       row,
                       <RequestByline
                         request={row}
-                        note={notes?.[row.id] ?? row.note}
+                        note={
+                          [
+                            row.taskFinished &&
+                              t("web.catchUp.inbox.taskFinished"),
+                            notes?.[row.id] ?? row.note,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || undefined
+                        }
                       />,
                     ),
                   )}
@@ -167,10 +181,10 @@ export function WaitingList({
           {also.length > 0 &&
             band(
               "also",
-              "You can also decide",
+              t("web.catchUp.inbox.alsoDecide"),
               view.head?.alsoDecide === undefined
                 ? undefined
-                : countLabel(view.head.alsoDecide),
+                : countLabel(t, fmt, view.head.alsoDecide),
               also.map((request) =>
                 queueRow(
                   request,
@@ -185,10 +199,12 @@ export function WaitingList({
           {resolved.length > 0 &&
             band(
               "resolved",
-              "Resolved",
+              t("web.catchUp.inbox.resolved"),
               view.head?.resolved === undefined
                 ? undefined
-                : `${countLabel(view.head.resolved)} today`,
+                : t("web.catchUp.inbox.resolvedToday", {
+                    count: countLabel(t, fmt, view.head.resolved),
+                  }),
               resolved.flatMap((item) => {
                 const request = item.request;
                 if (!request) return [];
@@ -201,17 +217,19 @@ export function WaitingList({
                     phone={phone}
                     actor={requestActor(request, actors)}
                     when={snapshot.when}
-                    words={requestWords(request, viewed[item.id]?.length)}
+                    words={requestWords(t, request, viewed[item.id]?.length)}
                     detail={
                       takenBack === item.id ? (
-                        "Taken back"
+                        t("web.catchUp.inbox.takenBack")
                       ) : (
                         <DotValues
                           leads
                           values={[
                             snapshot.words,
-                            item.receipt?.channel &&
-                              lowerInitial(item.receipt.channel),
+                            item.receipt?.channelCode === "web"
+                              ? t("web.catchUp.inbox.onTheWeb")
+                              : item.receipt?.channel &&
+                                lowerInitial(item.receipt.channel),
                           ]}
                         />
                       )

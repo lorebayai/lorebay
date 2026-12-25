@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { ConsequenceList } from "@lorebay/ui/consequence-list";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -25,19 +26,20 @@ export function TakeBackDialog({
   onConfirm: () => void;
   onClose: () => void;
 }): ReactNode {
+  const t = useTranslations();
   const occurrences = new Map<string, number>();
   return (
     <ConfirmDialog
       open={open}
       presentation={phone ? "sheet" : "dialog"}
-      title="Take back your decision?"
+      title={t("web.catchUp.inbox.takeBackTitle")}
       description={effects.length > 1 ? undefined : effects[0]}
       consequences={
         effects.length > 1 && (
           <ConsequenceList
             variant="counts"
             className={css.effects}
-            summary="Taking it back:"
+            summary={t("web.catchUp.inbox.takeBackSummary")}
             items={effects.map((content) => {
               const occurrence = (occurrences.get(content) ?? 0) + 1;
               occurrences.set(content, occurrence);
@@ -48,12 +50,12 @@ export function TakeBackDialog({
       }
       confirmLabel={
         pending
-          ? "Taking it back…"
+          ? t("web.catchUp.inbox.takingItBack")
           : outcome?.kind === "failed"
-            ? "Try again"
-            : "Take it back"
+            ? t("web.catchUp.inbox.tryAgain")
+            : t("web.catchUp.inbox.takeItBack")
       }
-      cancelLabel="Cancel"
+      cancelLabel={t("web.catchUp.inbox.cancel")}
       confirmLoading={pending}
       onOpenChange={(next, details) => {
         if (next) return;

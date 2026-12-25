@@ -1,3 +1,4 @@
+import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
@@ -12,6 +13,18 @@ import { isReleased } from "../../../../capabilities";
 
 type FileGroup = "review" | "support" | "links";
 type FileMark = "Checked" | "Returned" | "Accepted";
+const fileMarkTones: Readonly<Record<FileMark, FileStatusTone>> = {
+  Checked: "checked",
+  Returned: "returned",
+  Accepted: "accepted",
+};
+
+export function fileMarkTone(
+  mark: FileMark | undefined,
+): FileStatusTone | undefined {
+  return mark && fileMarkTones[mark];
+}
+
 export type FileRecord = {
   id: string;
   spaceId: string;

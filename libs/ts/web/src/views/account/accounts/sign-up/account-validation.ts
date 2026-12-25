@@ -4,7 +4,7 @@ import type { Host } from "../../../../host";
 
 export const passwordRule = "Use at least 12 characters.";
 export const usernameRule =
-  "Use 3 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
+  "Use 1 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
 
 export const emailInput = z
   .string()

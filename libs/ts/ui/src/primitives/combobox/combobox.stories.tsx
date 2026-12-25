@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fireEvent, within } from "storybook/test";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { Combobox } from "./index";
 import {
   filterOwner,
@@ -72,4 +72,42 @@ export const OpenOnPhone: Story = {
   globals: phoneGlobals,
   render: () => <OwnerExample phone />,
   play: openOwner,
+};
+export const MultilingualFilter: Story = {
+  render: () => (
+    <OwnerExample
+      candidates={[
+        { kind: "person", id: "jose", name: "José" },
+        { kind: "person", id: "tokyo", name: "東京" },
+        { kind: "person", id: "lodz", name: "Łódź" },
+        { kind: "person", id: "ga", name: "がっこう" },
+        { kind: "person", id: "ka", name: "かっこう" },
+      ]}
+    />
+  ),
+  play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    await filterOwner(canvasElement, "jose");
+    const canvas = within(canvasElement);
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: "José" })).toBeVisible(),
+    );
+    const input = canvas.getByRole("combobox", { name: "Owner" });
+    await fireEvent.change(input, { target: { value: "京" } });
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: "東京" })).toBeVisible(),
+    );
+    await fireEvent.change(input, { target: { value: "lodz" } });
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: "Łódź" })).toBeVisible(),
+    );
+    await fireEvent.change(input, { target: { value: "か" } });
+    await waitFor(() =>
+      expect(canvas.getByRole("option", { name: "かっこう" })).toBeVisible(),
+    );
+    await expect(canvas.queryByRole("option", { name: "がっこう" })).toBeNull();
+    await fireEvent.change(input, { target: { value: "\u0640" } });
+    for (const name of ["José", "東京", "Łódź", "がっこう", "かっこう"]) {
+      await expect(canvas.queryByRole("option", { name })).toBeNull();
+    }
+  },
 };

@@ -2,7 +2,31 @@
   "archive": {
     "goalsAndTasks": "{goals, plural, one {# goal} other {# goals}} and {tasks, plural, one {# task} other {# tasks}}",
     "knowledgeEntries": "{count, plural, one {# Knowledge entry} other {# Knowledge entries}}",
-    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}"
+    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}",
+    "agentsDisconnected": "{count, plural, one {# agent disconnects} other {# agents disconnect}}",
+    "tasksCanceled": "{count, plural, one {# working task is canceled} other {# working tasks are canceled}}",
+    "plannedTasksReturned": "{count, plural, one {# planned task returns to Planned} other {# planned tasks return to Planned}}",
+    "requestsWithdrawn": "{count, plural, one {# open request is withdrawn} other {# open requests are withdrawn}}",
+    "goalsFrozen": "{count, plural, one {# active goal freezes as it stands.} other {# active goals freeze as they stand.}}",
+    "notified": "Members and the people who run its agents are told.",
+    "rowLabel": "Archive",
+    "rowValue": "Makes the space read-only and hides it from the switcher.",
+    "button": "Archive…",
+    "confirmTitle": "Archive {space}?",
+    "descriptionPersonal": "The space becomes read-only and leaves your space switcher.",
+    "descriptionOrg": "The space becomes read-only and leaves everyone’s space switcher.",
+    "confirmLabel": "Archive the space",
+    "cancelLabel": "Keep the space",
+    "confirmLoadingLabel": "Archiving…",
+    "archivedReceipt": "{space} was archived.",
+    "restoredReceipt": "{space} was restored."
+  },
+  "leave": {
+    "loadError": "{brand} couldn’t load the leave details.",
+    "confirmError": "{brand} couldn’t leave this space.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
+    "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
   "role": {
     "owner": "Owner",
@@ -17,14 +41,120 @@
     "seeAllInFeed": "See all in Feed"
   },
   "joinSpace": {
-    "offer": "You can join this space."
+    "offer": "You can join this space.",
+    "joinLabel": "Join {name}",
+    "join": "Join",
+    "joined": "You joined {name}.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again."
+  },
+  "spacePanel": {
+    "fileLabel": "File {name}",
+    "fileFallback": "File",
+    "taskLabel": "Task {key}",
+    "recordFallback": "Record"
+  },
+  "spaceNotice": {
+    "offline": "You’re offline. This is the last saved copy.",
+    "moved": "This space moved."
+  },
+  "activity": {
+    "backToSpaces": "Back to Spaces"
+  },
+  "layoutEditor": {
+    "resetToTemplate": "Reset to template",
+    "versions": "Versions"
+  },
+  "spaceRecord": {
+    "openSpace": "Open space",
+    "joinAsOwnerTrigger": "Join as Space owner…",
+    "join": "Join",
+    "restore": "Restore",
+    "readOnly": "This space is read-only.",
+    "privateTeaser": "Private · Only its members and anyone with reach into every space can find it",
+    "privateLabel": "Private",
+    "ownerJoinTitle": "Join <name>{space}</name> as Space owner?",
+    "ownerJoinConfirm": "Join as Space owner",
+    "cancel": "Cancel",
+    "ownerJoinBody": "You’ll be able to read and decide in this space. Its Owners and Admins will be told, and <org>{organization}</org>’s audit log will record your join."
+  },
+  "createSpace": {
+    "title": "Create a space",
+    "submit": "Create space",
+    "cancel": "Cancel",
+    "nameLabel": "Name",
+    "nameRequired": "Enter a space name.",
+    "addressLabel": "Address",
+    "editAddress": "Edit address",
+    "visibilityLabel": "Who can find it?",
+    "visibilityOpen": "Open",
+    "visibilityPrivate": "Private"
+  },
+  "spaceFront": {
+    "backToOverview": "Back to Overview"
+  },
+  "spaceLayout": {
+    "unavailableOnServer": "This isn’t available on this server.",
+    "layoutChanged": "Somebody else changed the layout.",
+    "saveFailed": "Couldn't save the layout. Try again.",
+    "showGetStartedFailed": "Couldn't show Get started. Try again.",
+    "hideGetStartedFailed": "Couldn't hide Get started. Try again."
   },
   "unpin": {
     "stillPinned": "{name} is still pinned. {reason}",
     "notRestored": "{name} wasn’t pinned again. {reason}",
-    "undoFailed": "Couldn’t pin it again. Try again."
+    "undoFailed": "Couldn’t pin it again. Try again.",
+    "failed": "Couldn't unpin. Try again.",
+    "kindEntry": "Entry",
+    "kindFile": "File",
+    "kindGoal": "Goal",
+    "kindLink": "Link",
+    "kindLiveView": "Live view"
   },
   "personalUpdates": {
     "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+  },
+  "spaceExport": {
+    "label": "Export",
+    "idle": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
+    "action": "Export…",
+    "download": "Download",
+    "dialogTitle": "Export {name}?",
+    "dialogDescription": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
+    "dialogNote": "You may be asked to sign in again to start the export. Follow its progress here, and sign in again to download it when it’s ready.",
+    "dialogConfirm": "Start the export",
+    "dialogCancel": "Cancel",
+    "running": "Preparing the export…",
+    "runningProgress": "Preparing the export… {done} of {total}",
+    "runningHint": "You can leave this page and come back when it’s ready.",
+    "progressLabel": "Export progress",
+    "refreshError": "Couldn’t refresh progress. Trying again…",
+    "ready": "Ready",
+    "readyWithSize": "Ready · {size}",
+    "readyUntil": "Ready · Until {expires}",
+    "readyWithSizeUntil": "Ready · {size} · Until {expires}",
+    "readyHint": "You may be asked to sign in again to download it.",
+    "expired": "The last export has expired.",
+    "expiredHint": "Start a new one for a fresh copy.",
+    "failed": "The last export didn’t finish.",
+    "failedHint": "Start a new one to try again.",
+    "voided": "Content was removed since the last export was made.",
+    "voidedHint": "Start a new one for a fresh copy.",
+    "conflictFallback": "Another export of this space is already running.",
+    "conflictHint": "Try again once it finishes.",
+    "differentAccount": "You signed in as a different account. Start the export again from this account.",
+    "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
+    "unavailable": "{brand} couldn’t get the result of this export. Try again.",
+    "settingsUnavailable": "This space’s settings are unavailable."
+  },
+  "address": {
+    "reserved": "{organization}’s settings use this address. Choose another.",
+    "taken": "Taken in {organization}. Try {suggestion}.",
+    "trySuggestion": "Try <value></value>",
+    "invalid": "Use 1 to 63 lowercase letters (a–z), numbers or hyphens, starting and ending with a letter or number.",
+    "createFailed": "Lorebay couldn’t create this space.",
+    "unavailable": "Lorebay couldn’t get the result of this change. Try again."
+  },
+  "settings": {
+    "nameChanged": "Another change renamed this space. Showing the saved name."
   }
 }

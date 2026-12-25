@@ -116,6 +116,16 @@ export interface ReviewProposal {
   withdrawal?: ProposalWithdrawal;
 }
 
+/** The translated name of the root Knowledge library. */
+export function knowledgeRootName(t: Translate) {
+  return t("web.knowledge.name");
+}
+
+/** The translated count of proposed Knowledge changes. */
+export function proposedChangesText(t: Translate, count: number) {
+  return t("web.knowledge.proposedChanges", { count });
+}
+
 /** Names what is left to decide: a batch's own title counts its decided changes too. */
 export function leftToDecide(
   t: Translate,

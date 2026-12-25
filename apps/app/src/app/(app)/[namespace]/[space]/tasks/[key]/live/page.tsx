@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/task-live";
+export { default, generateMetadata } from "@lorebay/web/next/pages/task-live";

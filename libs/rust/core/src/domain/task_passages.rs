@@ -249,7 +249,7 @@ async fn can_lookup_passages(
         .await?
         .remove(&task.space_id)
         .unwrap_or_default();
-    let grace = state.settings().core.task_timers.lapse;
+    let grace = state.settings().core.tasks.lapse;
     let claim = task_claim(task, now, &episodes, grace)?;
     Ok(!claim.is_some_and(|c| {
         c.grace_ends_at

@@ -174,6 +174,50 @@ export const EditingNamePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ExportIdle: Story = {
+  name: "Export · none running",
+  args: { state: "export-idle" },
+};
+
+export const ExportIdlePhone: Story = {
+  name: "Export · none running on a phone",
+  args: { initialPhoneSection: "danger", state: "export-idle", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ExportRunning: Story = {
+  name: "Export · running",
+  args: { state: "export-running" },
+};
+
+export const ExportRunningPhone: Story = {
+  name: "Export · running on a phone",
+  args: { initialPhoneSection: "danger", state: "export-running", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ExportReady: Story = {
+  name: "Export · ready",
+  args: { state: "export-ready" },
+};
+
+export const ExportReadyPhone: Story = {
+  name: "Export · ready on a phone",
+  args: { initialPhoneSection: "danger", state: "export-ready", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ExportOther: Story = {
+  name: "Export · started by someone else",
+  args: { state: "export-other" },
+};
+
+export const ExportOtherPhone: Story = {
+  name: "Export · started by someone else on a phone",
+  args: { initialPhoneSection: "danger", state: "export-other", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Loading: Story = { name: "Loading", args: { state: "loading" } };
 
 export const LoadingPhone: Story = {

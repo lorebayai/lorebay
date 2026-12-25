@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
@@ -112,10 +113,8 @@ function matchesQuery(
       ...problem.codes,
       problem.detail ?? "",
     ]),
-  ]
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(query);
+  ].join(" ");
+  return matchesFoldedText(haystack, query);
 }
 
 function authLabelKey(auth: ApiAuth) {
@@ -550,19 +549,16 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
 
-  const normalizedQuery = query.trim().toLowerCase();
   const groups: readonly ApiReferenceGroup[] = useMemo(() => {
     if (props.state !== "ready") return [];
-    if (!normalizedQuery) return props.document.groups;
+    if (!query.trim()) return props.document.groups;
     return props.document.groups
       .map((group) => ({
         ...group,
-        operations: group.operations.filter((op) =>
-          matchesQuery(op, normalizedQuery),
-        ),
+        operations: group.operations.filter((op) => matchesQuery(op, query)),
       }))
       .filter((group) => group.operations.length > 0);
-  }, [normalizedQuery, props]);
+  }, [query, props]);
 
   const focusSearch = () => {
     const desktop = searchRef.current;
@@ -598,7 +594,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
         )
       : 0;
   const types =
-    props.state === "ready" && (!normalizedQuery || groups.length > 0)
+    props.state === "ready" && (!query.trim() || groups.length > 0)
       ? props.document.types
       : [];
   const firstOperationId = groups[0]?.operations[0]?.id;
@@ -819,8 +815,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                           key={operation.id}
                           operation={operation}
                           defaultOpen={
-                            !normalizedQuery &&
-                            operation.id === firstOperationId
+                            !query.trim() && operation.id === firstOperationId
                           }
                         />
                       ))}

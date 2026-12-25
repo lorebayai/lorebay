@@ -713,6 +713,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("list_tasks", true),
     ("get_task", true),
     ("get_task_history", true),
+    ("get_task_outline", true),
     ("add_checkpoint", false),
     ("claim_task", false),
     ("verify_task", false),
@@ -733,6 +734,8 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("release_goal", false),
     ("add_finding", false),
     ("add_round", false),
+    ("confirm_goal", false),
+    ("not_yet_goal", false),
     ("get_knowledge", true),
     ("propose_knowledge", false),
     ("list_requests", true),
@@ -749,6 +752,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("set_personal_context", false),
     ("propose_personal_context", false),
     ("list_arrivals", true),
+    ("get_link", true),
 ];
 
 async fn assert_tools(version: &str, response: Response) {

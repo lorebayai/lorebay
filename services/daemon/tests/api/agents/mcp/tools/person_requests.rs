@@ -201,7 +201,10 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
     .await;
     assert_eq!(working["state"], "working");
     assert_eq!(working["holder"], waiting["holder"]);
-    assert_eq!(working["waiting_requests"], json!([]));
+    let open = working["waiting_requests"].as_array().unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], ordinary["id"]);
+    assert_eq!(open[0]["blocking"], false);
     for (name, mut bad, field, value) in [
         (
             "ask_question",

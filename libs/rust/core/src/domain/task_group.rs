@@ -1,12 +1,11 @@
+use std::time::Duration;
+
 use lorebay_messages::{Message, message};
 use serde::Serialize;
 use thiserror::Error;
 
 use super::TaskState;
 use crate::messages;
-
-/// How long a Done task stays in Done, in milliseconds.
-pub const DONE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// A task's group, by whose move it is; list order is TaskGroup::ORDER.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -77,11 +76,19 @@ impl TaskGroup {
         }
     }
 
-    /// None for a task Done longer than the Done window.
-    pub const fn of(state: TaskState, state_changed_at: i64, now: i64) -> Option<Self> {
+    /// None for a task Done longer than `done_shown_for`.
+    pub const fn of(
+        state: TaskState,
+        state_changed_at: i64,
+        now: i64,
+        done_shown_for: Duration,
+    ) -> Option<Self> {
         Some(match state {
             TaskState::Canceled => Self::Canceled,
-            TaskState::Done if state_changed_at < now.saturating_sub(DONE_WINDOW_MS) => {
+            TaskState::Done
+                if now.saturating_sub(state_changed_at) as i128
+                    > done_shown_for.as_millis() as i128 =>
+            {
                 return None;
             }
             TaskState::Done => Self::Done,

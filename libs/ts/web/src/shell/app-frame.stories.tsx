@@ -56,7 +56,7 @@ import {
   type AppFrameProps,
 } from "./app-frame";
 import { basedRouteHref } from "./route-navigation";
-import { PageListState } from "./state-view";
+import { DeletedBanner, PageListState } from "./state-view";
 
 type FrameStoryProps = Omit<
   AppFrameProps,
@@ -1078,5 +1078,40 @@ export const SearchNoMatchLongName: Story = {
 export const SearchNoMatchLongNamePhone: Story = {
   name: "Search, no match in a long namespace name on a phone",
   args: { ...SearchNoMatchLongName.args, phone: true },
+  globals: phone,
+};
+
+const [deletedSpace] = world.archivedSpaces;
+if (!deletedSpace)
+  throw new Error("An archived space is missing from the Rowanfield cast.");
+
+export const AfterDeletion: Story = {
+  name: "After a deletion",
+  args: {
+    ...sharedFrame,
+    area: "spaces",
+    spaceId: undefined,
+    section: undefined,
+    breadcrumb: undefined,
+    children: (
+      <>
+        <DeletedBanner name={deletedSpace.name} />
+        <PageHeader title="All spaces" />
+      </>
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const notice = canvasElement.querySelector(
+      '[data-deleted-notice] [role="status"]',
+    );
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveTextContent(`${deletedSpace.name} is deleted.`);
+  },
+};
+
+export const AfterDeletionPhone: Story = {
+  ...AfterDeletion,
+  name: "After a deletion on a phone",
+  args: { ...AfterDeletion.args, phone: true },
   globals: phone,
 };

@@ -2,6 +2,7 @@
 
 import { Ellipsis } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Delayed } from "../../primitives/delayed";
 import { IconButton } from "../../primitives/icon-button";
 import { Menu, MenuContent, MenuTrigger } from "../../primitives/menu";
@@ -32,7 +33,7 @@ export function DetailPage({
   variant = "side-facts",
   breadcrumb,
   loading = false,
-  loadingLabel = "Loading the entry",
+  loadingLabel,
   title,
   tag,
   status,
@@ -45,6 +46,7 @@ export function DetailPage({
   children,
   className,
 }: DetailPageProps) {
+  const t = useTranslations();
   const sideFacts = variant === "side-facts";
 
   return (
@@ -54,7 +56,10 @@ export function DetailPage({
       )}
       <div className={styles.body}>
         {loading ? (
-          <div role="status" aria-label={loadingLabel}>
+          <div
+            role="status"
+            aria-label={loadingLabel ?? t("ui.patterns.detailPage.loading")}
+          >
             <Delayed>
               <div className={styles.loading}>
                 <Skeleton className={styles.loadingTitle} />
@@ -111,8 +116,9 @@ export function DetailPageActions({
   inline,
   compactItems,
   overflowItems,
-  overflowLabel = "More actions",
+  overflowLabel,
 }: DetailPageActionsProps) {
+  const t = useTranslations();
   const actions = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const hasCompactItems = compactItems != null;
@@ -149,7 +155,12 @@ export function DetailPageActions({
       )}
       <Menu presentation="popover">
         <MenuTrigger
-          render={<IconButton icon={Ellipsis} label={overflowLabel} />}
+          render={
+            <IconButton
+              icon={Ellipsis}
+              label={overflowLabel ?? t("ui.patterns.detailPage.moreActions")}
+            />
+          }
         />
         <MenuContent>
           {compact ? compactItems : null}

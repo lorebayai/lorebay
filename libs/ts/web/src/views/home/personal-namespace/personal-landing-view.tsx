@@ -118,7 +118,11 @@ function PersonalContent(props: PersonalLandingProps) {
                 <Button
                   size={phone ? "touch" : "lg"}
                   // The banner holds the view's one primary action.
-                  variant={props.inboxBanner ? "secondary" : "primary"}
+                  variant={
+                    (props.hasBanner ?? Boolean(props.inboxBanner))
+                      ? "secondary"
+                      : "primary"
+                  }
                   disabled={offline}
                   onClick={props.onCreateSpace}
                 >

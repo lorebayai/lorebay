@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Notice } from "@lorebay/ui/notice";
@@ -43,6 +44,21 @@ export function PageListState({
   );
 }
 
+export function DeletedBanner({ name }: { name: string }) {
+  const t = useTranslations();
+  return (
+    <Banner
+      tone="neutral"
+      titleElement="span"
+      title={t.rich("web.shell.stateView.deleted", {
+        name,
+        v: (value) => <bdi>{value}</bdi>,
+      })}
+      data-deleted-notice=""
+    />
+  );
+}
+
 export function OfflineNotice({
   onRetry,
   children,
@@ -74,10 +90,20 @@ export function SignOutFailedNotice({
         {t("web.shell.stateView.signOutFailed")}
       </Notice>
       <div className={css.actions}>
-        <Button variant="secondary" size="sm" onClick={onRetry}>
+        <Button
+          className={css.offlineRetry}
+          variant="secondary"
+          size="sm"
+          onClick={onRetry}
+        >
           {t("web.shell.stateView.tryAgain")}
         </Button>
-        <Button variant="ghost" size="sm" onClick={onDismiss}>
+        <Button
+          className={css.offlineRetry}
+          variant="ghost"
+          size="sm"
+          onClick={onDismiss}
+        >
           {t("web.shell.stateView.dismiss")}
         </Button>
       </div>

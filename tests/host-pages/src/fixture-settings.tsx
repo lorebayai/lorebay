@@ -19,7 +19,8 @@ export function FixtureSettings({
     <SettingsSection
       title={section === "directory" ? "Directory" : "Language and region"}
       frameOverrides={{
-        phoneNotificationsSummary: "Waiting on you · daily digest at 8:00 AM",
+        phoneNotificationsSummary:
+          "Waiting on you · daily summary email at 8:00 AM",
         viewer: {
           name: "Elena Ortiz",
           initial: "EO",

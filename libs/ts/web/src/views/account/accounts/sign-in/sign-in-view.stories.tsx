@@ -16,7 +16,11 @@ import {
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
 import { WaysInStory } from "../../../../sample/ways-in-story";
 import type { AuthChallenge } from "../sign-up/account-parts";
-import { SignInView, type SignInViewProps } from "./sign-in-view";
+import {
+  DownloadStartedView,
+  SignInView,
+  type SignInViewProps,
+} from "./sign-in-view";
 
 const meta = {
   title: "Account/Accounts/Sign in/Sign in",
@@ -212,7 +216,14 @@ function SignInMethodsStory({
   ...props
 }: Pick<
   SignInViewProps,
-  "providers" | "methods" | "emailOnly" | "forExport"
+  | "providers"
+  | "methods"
+  | "emailOnly"
+  | "forExport"
+  | "fresh"
+  | "ended"
+  | "entry"
+  | "refusal"
 > & {
   recovery?: boolean;
 }) {
@@ -257,6 +268,61 @@ export const ForExportPhone: Story = {
   globals: { viewport: phone },
 };
 
+export const FreshAction: Story = {
+  name: "Sign in again to do this",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      fresh
+      entry={{
+        returnTo: routePath("namespace", { namespace: world.org.slug }),
+      }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", { name: "Sign in again to do this." }),
+    ).toBeVisible();
+  },
+};
+export const FreshActionPhone: Story = {
+  ...FreshAction,
+  name: "Sign in again to do this on a phone",
+  globals: { viewport: phone },
+};
+
+export const EndedLink: Story = {
+  name: "Sign-in ended from a link",
+  render: () => (
+    <SignInMethodsStory
+      providers={[accountProviders.google]}
+      methods={passwordOnly}
+      ended
+      refusal={{ kind: "ended" }}
+      entry={{
+        returnTo: routePath("namespace", { namespace: world.org.slug }),
+      }}
+    />
+  ),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", { name: "Sign in to Lorebay" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("heading", { name: "Sign in to open this link" }),
+    ).toBeNull();
+    await expect(
+      canvas.getByText("This browser's sign-in ended. Sign in again."),
+    ).toBeVisible();
+  },
+};
+export const EndedLinkPhone: Story = {
+  ...EndedLink,
+  name: "Sign-in ended from a link on a phone",
+  globals: { viewport: phone },
+};
+
 export const ForDownload: Story = {
   name: "Sign in to download an export",
   render: () => (
@@ -270,6 +336,18 @@ export const ForDownload: Story = {
 export const ForDownloadPhone: Story = {
   ...ForDownload,
   name: "Sign in to download an export on a phone",
+  globals: { viewport: phone },
+};
+
+export const DownloadStarted: Story = {
+  name: "Export download started",
+  render: () => (
+    <DownloadStartedView downloadHref="#download" continueHref="#app" />
+  ),
+};
+export const DownloadStartedPhone: Story = {
+  ...DownloadStarted,
+  name: "Export download started on a phone",
   globals: { viewport: phone },
 };
 

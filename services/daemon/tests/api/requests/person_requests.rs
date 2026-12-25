@@ -114,7 +114,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     assert_eq!(result["from_task_key"], task["key"]);
     assert_eq!(
         result["task"],
-        json!({"task_id":task["task_id"],"key":task["key"]})
+        json!({"task_id":task["task_id"],"key":task["key"],"state":"working"})
     );
     assert_eq!(result["requester_agent_name"], "Writer");
     assert_eq!(result["requested_by"], "alice");

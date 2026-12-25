@@ -9,6 +9,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../messages";
+import { useFormats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { Card } from "../../primitives/card";
 import { IconButton } from "../../primitives/icon-button";
@@ -49,18 +52,33 @@ export interface DiffViewProps {
   className?: string;
 }
 
-function changeCount(rows: readonly DiffRow[]) {
+function changeCount(
+  rows: readonly DiffRow[],
+  t: Translate,
+  number: Formats["number"],
+) {
   const counts = { changed: 0, added: 0, removed: 0 };
   for (const row of rows) {
     if (row.kind !== "unchanged") counts[row.kind]++;
   }
+  const messages = {
+    changed: "ui.patterns.diffView.changed",
+    added: "ui.patterns.diffView.added",
+    removed: "ui.patterns.diffView.removed",
+  } as const;
   return (Object.keys(counts) as (keyof typeof counts)[])
     .filter((kind) => counts[kind] > 0)
-    .map((kind) => `${String(counts[kind])} ${kind}`)
+    .map((kind) =>
+      t(messages[kind], {
+        count: counts[kind],
+        formatted: number(counts[kind], { useGrouping: false }),
+      }),
+    )
     .join(" · ");
 }
 
 function FieldValue({ before, after, ltr }: FieldRevision) {
+  const t = useTranslations();
   const samePrefix =
     before.length > 0 &&
     after.startsWith(before) &&
@@ -69,19 +87,21 @@ function FieldValue({ before, after, ltr }: FieldRevision) {
   const value = (text: string) => <bdi dir={ltr ? "ltr" : "auto"}>{text}</bdi>;
   if (!before) return <DiffMark kind="addition">{value(after)}</DiffMark>;
   if (!after) return <DiffMark kind="removal">{value(before)}</DiffMark>;
-  return (
-    <>
-      {value(before)}{" "}
+  return t.rich("ui.patterns.diffView.becomes", {
+    before: () => value(before),
+    arrow: (chunks) => (
       <span className={styles.arrow} aria-hidden="true">
-        →
+        {chunks}
       </span>
-      <VisuallyHidden> becomes </VisuallyHidden>{" "}
+    ),
+    sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+    after: () => (
       <bdi dir={ltr ? "ltr" : "auto"}>
         {samePrefix && `${before} `}
         <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
       </bdi>
-    </>
-  );
+    ),
+  });
 }
 
 function Fields({
@@ -91,6 +111,7 @@ function Fields({
   fields: readonly FieldRevision[];
   showBodyState: boolean;
 }) {
+  const t = useTranslations();
   return (
     <dl className={styles.fields}>
       {fields.map((field) => (
@@ -103,8 +124,10 @@ function Fields({
       ))}
       {showBodyState && (
         <>
-          <dt>Body</dt>
-          <dd className={styles.unchanged}>Unchanged</dd>
+          <dt>{t("ui.patterns.diffView.body")}</dt>
+          <dd className={styles.unchanged}>
+            {t("ui.patterns.diffView.unchanged")}
+          </dd>
         </>
       )}
     </dl>
@@ -127,6 +150,8 @@ export function DiffView({
   header = "full",
   className,
 }: DiffViewProps) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const [distanceFromLatest, setDistance] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const earlier = useRef<HTMLButtonElement>(null);
@@ -148,12 +173,19 @@ export function DiffView({
   const canStepLater = index + 1 < changes.length;
   const fields = [
     ...(change.fields ?? []),
-    ...(summary ? [{ label: "Summary", ...summary }] : []),
+    ...(summary
+      ? [{ label: t("ui.patterns.diffView.summary"), ...summary }]
+      : []),
   ].filter((field) => field.before !== field.after);
   const count =
-    [...fields.map(({ label }) => `${label} changed`), changeCount(rows)]
+    [
+      ...fields.map(({ label }) =>
+        t("ui.patterns.diffView.fieldChanged", { label }),
+      ),
+      changeCount(rows, t, number),
+    ]
       .filter(Boolean)
-      .join(" · ") || "No changes";
+      .join(" · ") || t("ui.patterns.diffView.noChanges");
   const Heading = headings[headingLevel - 1] ?? "h1";
 
   useLayoutEffect(() => {
@@ -171,8 +203,14 @@ export function DiffView({
       pendingFocus.current = "earlier";
     setAnnouncement(
       target.version
-        ? `${target.version.before} to ${target.version.after}`
-        : `Change ${String(next + 1)} of ${String(changes.length)}`,
+        ? t("ui.patterns.diffView.versionStep", {
+            before: target.version.before,
+            after: target.version.after,
+          })
+        : t("ui.patterns.diffView.changeStep", {
+            position: number(next + 1, { useGrouping: false }),
+            total: number(changes.length, { useGrouping: false }),
+          }),
     );
     setDistance(changes.length - 1 - next);
   }
@@ -185,8 +223,12 @@ export function DiffView({
         <div className={styles.top} data-variant={header}>
           {header === "full" && <p className={styles.path}>{path}</p>}
           <span className={styles.legend} aria-hidden="true">
-            <span className={styles.addition}>Added</span>
-            <span className={styles.removal}>Removed</span>
+            <span className={styles.addition}>
+              {t("ui.patterns.diffView.addedLabel")}
+            </span>
+            <span className={styles.removal}>
+              {t("ui.patterns.diffView.removedLabel")}
+            </span>
           </span>
         </div>
         {header === "full" && (
@@ -201,14 +243,14 @@ export function DiffView({
                 <div
                   className={styles.stepper}
                   role="group"
-                  aria-label="Versions"
+                  aria-label={t("ui.patterns.diffView.versions")}
                 >
                   <IconButton
                     ref={earlier}
                     className={styles.step}
                     size="sm"
                     icon={ChevronLeft}
-                    label="Earlier change"
+                    label={t("ui.patterns.diffView.earlierChange")}
                     disabled={!canStepEarlier}
                     onClick={() => {
                       step(-1);
@@ -217,14 +259,14 @@ export function DiffView({
                   <span>
                     {version
                       ? `${version.before} → ${version.after}`
-                      : `${String(index + 1)} / ${String(changes.length)}`}
+                      : `${number(index + 1, { useGrouping: false })} / ${number(changes.length, { useGrouping: false })}`}
                   </span>
                   <IconButton
                     ref={later}
                     className={styles.step}
                     size="sm"
                     icon={ChevronRight}
-                    label="Later change"
+                    label={t("ui.patterns.diffView.laterChange")}
                     disabled={!canStepLater}
                     onClick={() => {
                       step(1);

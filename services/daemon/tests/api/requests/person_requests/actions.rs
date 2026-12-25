@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use reqwest::{Method, StatusCode};
 use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::{Value, json};
@@ -784,6 +785,39 @@ pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[tokio::test]
+async fn ask_says_no_agent_brings_it_when_persons_sign_in_expired() {
+    let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let off = |config: &mut Value| config["release"]["inbox"] = json!(false);
+    let server = Server::configured_with_users(&users, off).await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let asker = authorize_for(&server, &alice, "Asker").await;
+    let client = server.register_client("Poster").await;
+    // A tool that posts still brings its person's notices.
+    let poster = authorize_for_client_with(&server, &client, &bob, REDIRECT_URI, Some(true)).await;
+    let to = person_id(&server, &bob, "bob").await;
+    let question = json!({"to":to,"question":"Which region?"});
+    let asked = ask_words(&server, &asker, "ask", question).await;
+    let say = asked["say"].as_str().unwrap();
+    assert!(say.contains("bob's agent brings it"), "{say}");
+
+    server
+        .set_timestamp_by_hash(
+            ("agent_sign_in", "refresh_token_hash", "refresh_expires_at"),
+            poster.tokens["refresh_token"].as_str().unwrap(),
+            DateTime::UNIX_EPOCH.fixed_offset(),
+        )
+        .await;
+    let question = json!({"to":to,"question":"Which day?"});
+    let asked = ask_words(&server, &asker, "ask", question).await;
+    let say = asked["say"].as_str().unwrap();
+    assert!(say.contains("no agent of bob's here brings it"), "{say}");
+    server.stop().await;
 }
 
 #[tokio::test]

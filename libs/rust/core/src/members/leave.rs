@@ -1,0 +1,303 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
+
+use sea_orm::DatabaseTransaction;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::rules::{
+    READ_ROLES, RemovalPreviewPlan, Remover, apply_member_removal, check_role, lock_member_person,
+    removal_preview_with_targets,
+};
+use super::{SpaceMemberError, parse_role};
+use crate::domain::key::KeyKind;
+use crate::domain::key::parse_key;
+use crate::domain::space_state::space_hold_at;
+use crate::domain::tenant_space;
+use crate::entity::{member, space_goal, space_person};
+use crate::repository::{GoalRepository, MemberRepository, PersonRepository};
+use crate::{
+    AgentMembershipEffect, CallTarget, Caller, LibraryState, RemovalConfirmation, SpaceAccessError,
+    SpaceEntry, SpaceReference, Write, WriteOperation, lock_tenant_for_write, open_space,
+};
+
+/// Optional recipients for a leaving person's goals and open requests.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LeaveRecipients {
+    #[builder(default = BTreeMap::new())]
+    pub goals: BTreeMap<String, String>,
+    #[builder(default = None)]
+    pub requests: Option<String>,
+}
+
+struct ResolvedRecipients {
+    goals: BTreeMap<Uuid, Uuid>,
+    requests: Option<Uuid>,
+}
+
+/// Resolves a space by ID or slug in the caller's tenant for keyed self-departure replays.
+pub async fn resolve_leave_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<String, SpaceMemberError> {
+    caller.person()?;
+    state
+        .run_read(
+            caller,
+            WriteOperation::LeaveSpace,
+            CallTarget::Space(space),
+            async |handle| {
+                let (found, _) = tenant_space(handle.transaction(), caller, space).await?;
+                let row = MemberRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .any_by_space_and_account(&found.id.to_string(), caller.person_id())
+                    .await?;
+                let visible = row.is_some_and(|member| {
+                    member.state == "active"
+                        || (member.state == "removed" && member.removed_cause.is_none())
+                });
+                if !visible {
+                    return Err(SpaceAccessError::NotFound.into());
+                }
+                Ok(found.id.to_string())
+            },
+        )
+        .await
+}
+
+/// Leaves a space as the caller, previewing effects unless `confirmation` is confirmed.
+pub async fn leave_space(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
+    state
+        .run_retrying_write(async |write| {
+            leave_space_in(write, caller, space, recipients, confirmation).await
+        })
+        .await
+}
+
+/// Leaves a space in the current write transaction.
+pub async fn leave_space_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
+    caller.person()?;
+    write
+        .begin_operation(caller, WriteOperation::LeaveSpace, CallTarget::Space(space))
+        .await??;
+    let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
+    let resolved = resolve_recipients(write.transaction(), caller, &target, recipients).await?;
+    if confirmation == RemovalConfirmation::Preview {
+        let preview = removal_preview_with_targets(
+            write,
+            caller,
+            &target,
+            (account.name, space_name),
+            RemovalPreviewPlan {
+                membership: AgentMembershipEffect::Remove,
+                request_target: resolved.requests,
+                goal_default: None,
+                goal_targets: &resolved.goals,
+            },
+        )
+        .await?;
+        return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
+    }
+    let remover = Remover::Themself {
+        operation: WriteOperation::LeaveSpace,
+        goals: resolved.goals,
+        requests: resolved.requests,
+    };
+    apply_member_removal(write, &caller.tenant_id, target, remover).await
+}
+
+async fn lock_leave_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    slug: &str,
+) -> Result<(member::Model, space_person::Model, String), SpaceMemberError> {
+    let transaction = write.transaction();
+    lock_tenant_for_write(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let person = lock_member_person(
+        transaction,
+        caller,
+        (caller.person_id(), caller_id(caller)?),
+    )
+    .await?;
+    let (found, _) = tenant_space(transaction, caller, slug).await?;
+    let space_name = found.name;
+    let space_ref = SpaceReference {
+        id: found.id.to_string(),
+    };
+    let members = MemberRepository::builder().connection(transaction).build();
+    members.lock_space(&space_ref.id).await?;
+    let authorized = check_role(write.handle(), caller, space_ref, READ_ROLES).await?;
+    let account = person.ok_or(SpaceAccessError::NotFound)?;
+    let target = members
+        .by_space_and_account(&authorized.space.id, &account.id.to_string())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let space = open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
+    if let Some(hold) = space_hold_at(transaction, &space).await? {
+        return Err(hold.refusal().into());
+    }
+    super::keep_an_owner(transaction, &caller.tenant_id, &target, None).await?;
+    Ok((target, account, space_name))
+}
+
+fn caller_id(caller: &Caller) -> Result<Option<Uuid>, SpaceMemberError> {
+    Ok(Some(
+        Uuid::parse_str(caller.person_id()).map_err(anyhow::Error::from)?,
+    ))
+}
+
+async fn resolve_recipients(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    recipients: &LeaveRecipients,
+) -> Result<ResolvedRecipients, SpaceMemberError> {
+    if recipients.goals.is_empty() && recipients.requests.is_none() {
+        return Ok(ResolvedRecipients {
+            goals: BTreeMap::new(),
+            requests: None,
+        });
+    }
+    let roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
+        .await?;
+    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    let requests = recipients
+        .requests
+        .as_deref()
+        .map(|person| find_recipient(&eligible, person, "requests"))
+        .transpose()?;
+    let goals = resolve_goal_targets(transaction, target, &recipients.goals, &eligible).await?;
+    Ok(ResolvedRecipients { goals, requests })
+}
+
+struct EligibleRecipient {
+    id: Uuid,
+    username: String,
+}
+
+async fn eligible_recipients(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    roster: &[member::Model],
+    departing: &member::Model,
+) -> Result<Vec<EligibleRecipient>, SpaceMemberError> {
+    let mut ids = BTreeSet::new();
+    for row in roster {
+        if row.account_id == departing.account_id {
+            continue;
+        }
+        if parse_role(&row.role)?.as_str() == "viewer" {
+            continue;
+        }
+        ids.insert(row.account_id.to_string());
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let id_list: Vec<String> = ids.into_iter().collect();
+    let people = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &id_list)
+        .await?;
+    Ok(people
+        .into_iter()
+        .filter(|person| person.removed_at.is_none())
+        .map(|person| EligibleRecipient {
+            id: person.id,
+            username: person.username,
+        })
+        .collect())
+}
+
+fn find_recipient(
+    eligible: &[EligibleRecipient],
+    reference: &str,
+    field: &'static str,
+) -> Result<Uuid, SpaceMemberError> {
+    let trimmed = reference.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err(invalid_recipient(field));
+    }
+    let by_id = Uuid::parse_str(trimmed).ok();
+    eligible
+        .iter()
+        .find(|person| by_id == Some(person.id) || person.username == trimmed)
+        .map(|person| person.id)
+        .ok_or_else(|| invalid_recipient(field))
+}
+
+async fn resolve_goal_targets(
+    transaction: &DatabaseTransaction,
+    target: &member::Model,
+    raw: &BTreeMap<String, String>,
+    eligible: &[EligibleRecipient],
+) -> Result<BTreeMap<Uuid, Uuid>, SpaceMemberError> {
+    if raw.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces(&[target.space_id], from_ref(&target.account_id))
+        .await?;
+    let mut resolved = BTreeMap::new();
+    for (goal_ref, person_ref) in raw {
+        let goal = find_goal(&goals, goal_ref)?;
+        let recipient = find_recipient(eligible, person_ref, "goals")?;
+        if let Some(existing) = resolved.insert(goal.id, recipient)
+            && existing != recipient
+        {
+            return Err(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "conflict",
+                detail: "A goal was named twice with different recipients.",
+            });
+        }
+    }
+    Ok(resolved)
+}
+
+fn find_goal<'a>(
+    goals: &'a [space_goal::Model],
+    reference: &str,
+) -> Result<&'a space_goal::Model, SpaceMemberError> {
+    let by_id = Uuid::parse_str(reference).ok();
+    let by_key = parse_key(KeyKind::Goal, reference);
+    goals
+        .iter()
+        .find(|goal| by_id == Some(goal.id) || by_key == Some(goal.number))
+        .ok_or(SpaceMemberError::InvalidInput {
+            field: "goals",
+            code: "invalid",
+            detail: "Name only your goals in this space.",
+        })
+}
+
+fn invalid_recipient(field: &'static str) -> SpaceMemberError {
+    SpaceMemberError::InvalidInput {
+        field,
+        code: "invalid",
+        detail: "Choose an active member of this space who isn't a Viewer.",
+    }
+}

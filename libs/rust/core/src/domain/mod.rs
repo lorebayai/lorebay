@@ -22,6 +22,7 @@ pub use comment_notification_reads::*;
 mod comment_notification_reads;
 mod control_members;
 mod control_operations;
+mod decision_channel;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -75,10 +76,15 @@ pub use personal_context_erasure::*;
 mod goals;
 mod home;
 pub use goals::*;
-pub(crate) use goals::{goal_successor, pass_ineligible_goals, preview_passing_goals};
+pub(crate) use goals::{
+    goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    preview_passing_goals, preview_passing_goals_with_targets,
+};
 pub use home::*;
 pub use space_layout::*;
 pub use space_news::*;
+mod view_choice;
+pub use view_choice::*;
 mod previews;
 mod turned_down;
 pub use previews::*;
@@ -116,7 +122,9 @@ pub use space_access::{
     AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
     SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
-pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
+pub(crate) use space_access::{
+    check_active_person, require_active_person, role_in_space, tenant_space,
+};
 pub use space_archive::*;
 pub use space_delete::*;
 pub use space_files::*;
@@ -141,7 +149,8 @@ pub use task_history::*;
 pub use task_holds::*;
 pub use task_input::*;
 pub use task_leases::*;
-pub use task_links::{BRIEF_MAX_CHARACTERS, TASK_LINKS_MAX, TaskKnowledgeLink, TaskLink};
+pub(crate) use task_links::PERSON_SUBTASKS_MAX;
+pub use task_links::{BRIEF_MAX_CHARACTERS, TaskKnowledgeLink, TaskLink};
 pub use task_list::*;
 pub use task_outline::*;
 pub use task_passages::{TaskPassageError, resolve_result_passages};

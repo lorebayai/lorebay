@@ -1,1 +1,1 @@
-export { default } from "@lorebay/web/next/pages/files";
+export { default, generateMetadata } from "@lorebay/web/next/pages/files";

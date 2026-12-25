@@ -1,4 +1,6 @@
-use lorebay_types::{is_reserved, parse_file_version};
+use lorebay_types::{
+    SPACE_LINK_SECTIONS, canonical_link_key, is_reserved, parse_file_version, positive_link_number,
+};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -343,26 +345,13 @@ const REQUEST_QUERY: &str = "request";
 const REQUESTS: &str = "requests";
 const REVISION_QUERY: &str = "r";
 const SETTINGS: &str = "settings";
-const SPACE_SECTIONS: [&str; 7] = [
-    "feed",
-    "files",
-    "goals",
-    "knowledge",
-    "members",
-    "settings",
-    "tasks",
-];
 const TASK_ID_ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
 const TASK_ID_CHARS: usize = 26;
 const TASKS: &str = "tasks";
 const VERSION_QUERY: &str = "v";
 
 pub(super) fn canonical_key(text: &str, letter: char) -> Option<String> {
-    let (prefix, number) = text.split_once('-')?;
-    let matches = prefix.len() == 1 && prefix.eq_ignore_ascii_case(&letter.to_string());
-    positive(number)
-        .filter(|_| matches)
-        .map(|number| format!("{letter}-{number}"))
+    canonical_link_key(text, letter)
 }
 
 fn key_or_uuid(text: &str, letter: char) -> Result<String> {
@@ -372,11 +361,7 @@ fn key_or_uuid(text: &str, letter: char) -> Result<String> {
 }
 
 pub(super) fn positive(text: &str) -> Option<i64> {
-    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    if !digits || text.starts_with('0') {
-        return None;
-    }
-    text.parse().ok()
+    positive_link_number(text)
 }
 
 fn query_value<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -427,7 +412,7 @@ pub(super) fn revision(query: &[(String, String)]) -> Result<Option<i64>> {
 pub(super) fn target(rest: &[&str]) -> Result<Target> {
     Ok(match rest {
         [] => Target::Space,
-        [section] if SPACE_SECTIONS.contains(section) => Target::SpaceSection,
+        [section] if SPACE_LINK_SECTIONS.contains(section) => Target::SpaceSection,
         [GOALS, goal] | [GOALS, goal, LIVE] => Target::Goal(key_or_uuid(goal, 'G')?),
         [GOALS, goal, HISTORY] => {
             key_or_uuid(goal, 'G')?;

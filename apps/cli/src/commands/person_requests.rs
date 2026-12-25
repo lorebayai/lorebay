@@ -32,8 +32,8 @@ use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
-    Listing, api_path, content, display_field, display_time, display_value, list_page, namespaces,
-    next_page, page_outcome, read_page,
+    Listing, api_path, content, display_field, display_time, display_value, format_age, list_page,
+    namespaces, next_page, page_outcome, read_page,
 };
 
 const RULE_APPROVAL_UNAVAILABLE: &str =
@@ -694,14 +694,7 @@ fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
             .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
             .ok_or_else(invalid_response)
     };
-    let age = time(now)? - time(asked_at)?;
-    Ok(if age.num_days() > 0 {
-        format!("{} d", age.num_days())
-    } else if age.num_hours() > 0 {
-        format!("{} h", age.num_hours())
-    } else {
-        format!("{} min", age.num_minutes().max(1))
-    })
+    Ok(format_age(time(now)? - time(asked_at)?))
 }
 
 fn waiting_field(request: &Value, field: &str) -> String {
@@ -1354,6 +1347,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
         Some("decline_agent") => "declined",
+        Some("decline_request") if body["kind"] == "question" => "dismissed",
         _ => match action {
             "answer" => "answered",
             "approve" => "approved",
@@ -1370,7 +1364,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             resolution["channel"].as_str(),
             resolution["outcome"]
                 .as_str()
-                .filter(|text| action == "answer" || *text != "Declined"),
+                .filter(|text| action == "answer" || (*text != "Declined" && *text != "Dismissed")),
         )
     } else {
         (

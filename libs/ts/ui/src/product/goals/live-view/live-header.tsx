@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { SegmentedControlIndicator as UiSegmentedControlIndicator } from "@ui-sdk/react/segmented-control";
 import { Button } from "../../../primitives/button";
 import { Icon } from "../../../icon";
@@ -51,7 +52,6 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { count } from "./records";
 import type { PlanRevision } from "./records";
 import local from "./live-header.module.css";
 import {
@@ -179,6 +179,31 @@ function SegmentedControlIndicator({
   );
 }
 
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+
+type TaskLiveStatus =
+  | "Planned"
+  | "Working"
+  | "Waiting on a person"
+  | "To review"
+  | "Done"
+  | "Failed"
+  | "Canceled"
+  | "Returned"
+  | "Declined";
+
+const taskStatusKeys = {
+  Planned: "ui.goals.liveHeader.statusPlanned",
+  Working: "ui.goals.liveHeader.statusWorking",
+  "Waiting on a person": "ui.goals.liveHeader.statusWaiting",
+  "To review": "ui.goals.liveHeader.statusToReview",
+  Done: "ui.goals.liveHeader.statusDone",
+  Failed: "ui.goals.liveHeader.statusFailed",
+  Canceled: "ui.goals.liveHeader.statusCanceled",
+  Returned: "ui.goals.liveHeader.statusReturned",
+  Declined: "ui.goals.liveHeader.statusDeclined",
+} as const satisfies Record<TaskLiveStatus, string>;
+
 function LiveViewSwitch({
   phone,
   grid,
@@ -187,6 +212,7 @@ function LiveViewSwitch({
 }: Pick<LiveHeaderProps, "grid" | "outlined" | "setOutlined"> & {
   phone?: boolean;
 }) {
+  const t = useTranslations();
   const indicator = useRef<HTMLSpanElement>(null);
   const [pointerRequest, setPointerRequest] = useState<{
     from: string;
@@ -214,7 +240,7 @@ function LiveViewSwitch({
       data-phone-switch={phone && grid ? "" : undefined}
       data-slide={slide ? "" : undefined}
       size="page-action"
-      aria-label="Show as"
+      aria-label={t("ui.goals.liveHeader.showAs")}
       value={selected}
       onValueChange={(value, details) => {
         const pointer = ["mouse", "touch", "pen"].includes(details.source);
@@ -237,9 +263,17 @@ function LiveViewSwitch({
       }}
     >
       {grid && <SegmentedControlIndicator ref={indicator} />}
-      <SegmentedControlItem value="canvas">Canvas</SegmentedControlItem>
-      <SegmentedControlItem value="outline">Outline</SegmentedControlItem>
-      {grid && <SegmentedControlItem value="grid">Grid</SegmentedControlItem>}
+      <SegmentedControlItem value="canvas">
+        {t("ui.goals.liveHeader.canvas")}
+      </SegmentedControlItem>
+      <SegmentedControlItem value="outline">
+        {t("ui.goals.liveHeader.outline")}
+      </SegmentedControlItem>
+      {grid && (
+        <SegmentedControlItem value="grid">
+          {t("ui.goals.liveHeader.grid")}
+        </SegmentedControlItem>
+      )}
     </SegmentedControl>
   );
 }
@@ -265,14 +299,16 @@ function LiveHeaderTools({
   setPaused?: (paused: boolean) => void;
   onHistory: () => void;
   onCopyLink: (href: string) => void;
-  extraAction?: { label: string; run: () => void; icon?: LucideIcon };
+  extraAction?: { label: ReactNode; run: () => void; icon?: LucideIcon };
 }) {
+  const t = useTranslations();
   const desktopPin = !phone && pin;
   const trigger = (
     <IconButton
       size={phone ? "page-action" : "md"}
       icon={Ellipsis}
       label={menuLabel}
+      data-live-menu=""
     />
   );
   const copyLink = () => {
@@ -283,7 +319,9 @@ function LiveHeaderTools({
     (() => {
       setPaused(!paused);
     });
-  const pauseLabel = paused ? "Resume live view" : "Pause live view";
+  const pauseLabel = t(
+    paused ? "ui.goals.liveHeader.resume" : "ui.goals.liveHeader.pause",
+  );
   return (
     <div className={local.viewTools} data-pin={desktopPin ? "" : undefined}>
       {viewSwitch}
@@ -295,9 +333,11 @@ function LiveHeaderTools({
           actions={
             <>
               <PhoneSheetAction icon={Copy} onClick={copyLink}>
-                Copy link
+                {t("ui.goals.liveHeader.copyLink")}
               </PhoneSheetAction>
-              <PhoneSheetAction onClick={onHistory}>History</PhoneSheetAction>
+              <PhoneSheetAction onClick={onHistory}>
+                {t("ui.goals.liveHeader.history")}
+              </PhoneSheetAction>
               {togglePaused && (
                 <PhoneSheetAction onClick={togglePaused}>
                   {pauseLabel}
@@ -308,7 +348,7 @@ function LiveHeaderTools({
                   icon={extraAction.icon}
                   onClick={extraAction.run}
                 >
-                  {extraAction.label}
+                  <span>{extraAction.label}</span>
                 </PhoneSheetAction>
               )}
             </>
@@ -318,15 +358,19 @@ function LiveHeaderTools({
         <Menu>
           <MenuTrigger render={trigger} />
           <MenuContent align="end">
-            <MenuItem onClick={onHistory}>History</MenuItem>
-            <MenuItem onClick={copyLink}>Copy link</MenuItem>
+            <MenuItem onClick={onHistory}>
+              {t("ui.goals.liveHeader.history")}
+            </MenuItem>
+            <MenuItem onClick={copyLink}>
+              {t("ui.goals.liveHeader.copyLink")}
+            </MenuItem>
             {togglePaused && (
               <MenuItem onClick={togglePaused}>{pauseLabel}</MenuItem>
             )}
             {extraAction && (
               <MenuItem onClick={extraAction.run}>
-                {extraAction.icon && <Icon icon={extraAction.icon} />}{" "}
-                {extraAction.label}
+                {extraAction.icon && <Icon icon={extraAction.icon} />}
+                <span>{extraAction.label}</span>
               </MenuItem>
             )}
           </MenuContent>
@@ -355,6 +399,7 @@ function GoalHeading({
   onCopyLink,
   notice,
 }: LiveHeaderProps) {
+  const t = useTranslations();
   const [pursuitOpen, setPursuitOpen] = useState(false);
   const handoff = scene.pursuit === "unassigned" && !!scene.pursuitPrompt;
   const showControls = !loading && !handoff;
@@ -377,7 +422,7 @@ function GoalHeading({
       tools={
         (showControls || scene.reopened) && (
           <LiveHeaderTools
-            menuLabel="More for this live view"
+            menuLabel={t("ui.goals.liveHeader.goalMenu")}
             phone={phone}
             pin={showControls && scene.liveHref ? pin : undefined}
             viewSwitch={switchBelowTitle ? undefined : viewSwitch}
@@ -388,7 +433,13 @@ function GoalHeading({
             onCopyLink={onCopyLink}
             extraAction={
               !scene.ended && scene.pursuit !== "unassigned"
-                ? { label: `How to stop ${scene.agent}`, run: onStop }
+                ? {
+                    label: t.rich("ui.goals.liveHeader.howToStop", {
+                      agent: scene.agent,
+                      v: bdi,
+                    }),
+                    run: onStop,
+                  }
                 : undefined
             }
           />
@@ -417,12 +468,13 @@ function GoalHeading({
               }}
             >
               <summary>
-                Pursuit and plan <Icon icon={ChevronDown} />
+                {t("ui.goals.liveHeader.pursuitAndPlan")}{" "}
+                <Icon icon={ChevronDown} />
               </summary>
               {pursuitOpen && (
                 <div className={local.pursuitBody}>
                   {scene.pursuit === "unassigned" ? (
-                    <p>No agent pursues this goal yet.</p>
+                    <p>{t("ui.goals.liveHeader.noAgent")}</p>
                   ) : (
                     <>
                       <p>
@@ -431,17 +483,30 @@ function GoalHeading({
                           size={24}
                         />{" "}
                         <span>
-                          <strong>{scene.agent}</strong>{" "}
-                          <RecordHarness actor={actorByName(scene.agent)} /> has
-                          pursued this goal since {scene.since}
+                          {t.rich("ui.goals.liveHeader.pursues", {
+                            agent: scene.agent,
+                            since: scene.since,
+                            strong: (chunks) => <strong>{chunks}</strong>,
+                            v: bdi,
+                            harness: () => (
+                              <RecordHarness actor={actorByName(scene.agent)} />
+                            ),
+                          })}
                         </span>
                       </p>
                       <p>
                         <RecordMark actor={actorByName(scene.sponsor)} />{" "}
                         <span>
-                          {scene.sponsor}{" "}
-                          <RecordHarness actor={actorByName(scene.sponsor)} />{" "}
-                          sponsors {scene.agent}
+                          {t.rich("ui.goals.liveHeader.sponsors", {
+                            sponsor: scene.sponsor,
+                            agent: scene.agent,
+                            v: bdi,
+                            harness: () => (
+                              <RecordHarness
+                                actor={actorByName(scene.sponsor)}
+                              />
+                            ),
+                          })}
                         </span>
                       </p>
                     </>
@@ -451,23 +516,46 @@ function GoalHeading({
                       actor={actorByName(scene.owner ?? scene.reader)}
                     />{" "}
                     <span>
-                      Owned by {scene.owner ?? scene.reader}{" "}
-                      <RecordHarness
-                        actor={actorByName(scene.owner ?? scene.reader)}
-                      />{" "}
-                      {scene.readerPresence && "· " + scene.readerPresence}
+                      {scene.readerPresence
+                        ? t.rich("ui.goals.liveHeader.ownedByPresence", {
+                            owner: scene.owner ?? scene.reader,
+                            presence: scene.readerPresence,
+                            v: bdi,
+                            harness: () => (
+                              <RecordHarness
+                                actor={actorByName(scene.owner ?? scene.reader)}
+                              />
+                            ),
+                          })
+                        : t.rich("ui.goals.liveHeader.ownedBy", {
+                            owner: scene.owner ?? scene.reader,
+                            v: bdi,
+                            harness: () => (
+                              <RecordHarness
+                                actor={actorByName(scene.owner ?? scene.reader)}
+                              />
+                            ),
+                          })}
                     </span>
                   </p>
                   {scene.round && (
                     <p>
-                      Round {scene.round.number}
-                      {scene.round.cap &&
-                        " of " +
-                          String(scene.round.cap) +
-                          " (" +
-                          scene.agent +
-                          "’s cap)"}{" "}
-                      · {scene.round.age} · Update due {scene.round.nextUpdate}
+                      <span>
+                        {scene.round.cap
+                          ? t.rich("ui.goals.liveHeader.roundCapped", {
+                              round: String(scene.round.number),
+                              cap: String(scene.round.cap),
+                              agent: scene.agent,
+                              age: scene.round.age,
+                              due: scene.round.nextUpdate,
+                              v: bdi,
+                            })
+                          : t("ui.goals.liveHeader.round", {
+                              round: String(scene.round.number),
+                              age: scene.round.age,
+                              due: scene.round.nextUpdate,
+                            })}
+                      </span>
                     </p>
                   )}
                   {scene.plan && (
@@ -481,22 +569,25 @@ function GoalHeading({
                             onPlan();
                           }}
                         >
-                          Plan rev {scene.plan.number} · {scene.plan.done} of{" "}
-                          {scene.plan.total} items done ·{" "}
-                          {scene.plan.discovered} discovered
-                          {scene.plan.discoveredSince &&
-                            ` since rev ${String(scene.plan.discoveredSince)}`}
+                          {t("ui.goals.liveHeader.planSummary", {
+                            rev: String(scene.plan.number),
+                            done: scene.plan.done,
+                            total: scene.plan.total,
+                            discovered: scene.plan.discovered,
+                            hasSince: scene.plan.discoveredSince ? "yes" : "no",
+                            since: scene.plan.discoveredSince
+                              ? String(scene.plan.discoveredSince)
+                              : "",
+                          })}
                         </Link>
                       </p>
                       <div
                         className={local.planProgress}
                         role="img"
-                        aria-label={
-                          String(scene.plan.done) +
-                          " of " +
-                          String(scene.plan.total) +
-                          " items done"
-                        }
+                        aria-label={t("ui.goals.liveHeader.planBarLabel", {
+                          done: scene.plan.done,
+                          total: scene.plan.total,
+                        })}
                       >
                         <span
                           style={{
@@ -511,12 +602,12 @@ function GoalHeading({
                       </div>
                       {scene.plan.progress && (
                         <p>
-                          {scene.plan.progress.underWay} under way ·{" "}
-                          {scene.plan.progress.planned} planned
-                          {scene.plan.progress.failed > 0 &&
-                            ` · ${String(scene.plan.progress.failed)} failed`}
-                          {scene.plan.progress.canceled > 0 &&
-                            ` · ${String(scene.plan.progress.canceled)} canceled`}
+                          {t("ui.goals.liveHeader.planProgress", {
+                            underWay: scene.plan.progress.underWay,
+                            planned: scene.plan.progress.planned,
+                            failed: scene.plan.progress.failed,
+                            canceled: scene.plan.progress.canceled,
+                          })}
                         </p>
                       )}
                       {scene.plan.liveExceptions
@@ -526,13 +617,16 @@ function GoalHeading({
                         ))}
                       {scene.asks.length > 0 && (
                         <p>
-                          Waiting on you · {count(scene.asks.length, "request")}
+                          {t("ui.goals.liveHeader.waitingOnYou", {
+                            count: scene.asks.length,
+                          })}
                         </p>
                       )}
                       {scene.otherAsks?.length ? (
                         <p>
-                          {count(scene.otherAsks.length, "request")} waiting on
-                          someone else
+                          {t("ui.goals.liveHeader.waitingOnOthers", {
+                            count: scene.otherAsks.length,
+                          })}
                         </p>
                       ) : null}
                     </div>
@@ -548,7 +642,11 @@ function GoalHeading({
                   setOutlined(!outlined);
                 }}
               >
-                {outlined ? "Canvas" : "Outline"}
+                {t(
+                  outlined
+                    ? "ui.goals.liveHeader.canvas"
+                    : "ui.goals.liveHeader.outline",
+                )}
               </Button>
             )}
           </div>
@@ -568,12 +666,26 @@ function GoalHeading({
         ))}
       {!loading && standingRhythm && (
         <p className={local.rhythm}>
-          <strong>Rhythm</strong>{" "}
+          <strong>{t("ui.goals.liveHeader.rhythm")}</strong>{" "}
           {[
-            `held ${String(standingRhythm.held)} of ${count(standingRhythm.periods, "period")}`,
-            ...standingRhythm.exceptions.map(
-              ({ period, state, detail }) =>
-                `${period} ${state === "failed" ? "failed" : "update missing"}${detail ? `, ${detail}` : ""}`,
+            t("ui.goals.liveHeader.rhythmHeld", {
+              held: standingRhythm.held,
+              periods: standingRhythm.periods,
+            }),
+            ...standingRhythm.exceptions.map(({ period, state, detail }) =>
+              state === "failed"
+                ? detail
+                  ? t("ui.goals.liveHeader.rhythmFailedDetail", {
+                      period,
+                      detail,
+                    })
+                  : t("ui.goals.liveHeader.rhythmFailed", { period })
+                : detail
+                  ? t("ui.goals.liveHeader.rhythmMissingDetail", {
+                      period,
+                      detail,
+                    })
+                  : t("ui.goals.liveHeader.rhythmMissing", { period }),
             ),
             standingRhythm.pace,
           ].join(" · ")}
@@ -586,7 +698,7 @@ function GoalHeading({
 export interface TaskLiveHeaderProps {
   task: {
     title: string;
-    status: string;
+    status: TaskLiveStatus;
     elapsed: string;
     attempt: number;
     terminal?: "done" | "failed" | "canceled";
@@ -623,6 +735,7 @@ function TaskHeading({
   notice,
   summary,
 }: TaskLiveHeaderProps) {
+  const t = useTranslations();
   return (
     <LiveHeaderFrame
       phone={phone}
@@ -632,7 +745,7 @@ function TaskHeading({
       tools={
         !loading && (
           <LiveHeaderTools
-            menuLabel="Live view options"
+            menuLabel={t("ui.goals.liveHeader.taskMenu")}
             phone={phone}
             pin={task.liveHref ? pin : undefined}
             viewSwitch={
@@ -647,7 +760,11 @@ function TaskHeading({
             onCopyLink={onCopyLink}
             extraAction={
               onFullScreen && !phone
-                ? { label: "Full screen", run: onFullScreen, icon: Maximize }
+                ? {
+                    label: t("ui.goals.liveHeader.fullScreen"),
+                    run: onFullScreen,
+                    icon: Maximize,
+                  }
                 : undefined
             }
           />
@@ -668,20 +785,28 @@ function TaskHeading({
                       : Clock
               }
             />
-            <strong>{task.status}</strong>
+            <strong>{t(taskStatusKeys[task.status])}</strong>
             <span>{task.elapsed}</span>
-            {task.attempt >= 2 && <span>Attempt {task.attempt}</span>}
+            {task.attempt >= 2 && (
+              <span>
+                {t("ui.goals.liveHeader.attempt", {
+                  attempt: String(task.attempt),
+                })}
+              </span>
+            )}
           </p>
           <details className={local.pursuit}>
             <summary>
-              Task details <Icon icon={ChevronDown} />
+              {t("ui.goals.liveHeader.taskDetails")} <Icon icon={ChevronDown} />
             </summary>
             <div className={local.pursuitBody}>{task.detail}</div>
           </details>
           {Boolean(task.presence?.length) && (
             <AvatarStack
               people={task.presence ?? []}
-              label={`${count(task.presence?.length ?? 0, "person", "people")} looking`}
+              label={t("ui.goals.liveHeader.looking", {
+                number: task.presence?.length ?? 0,
+              })}
             />
           )}
         </div>
@@ -705,16 +830,17 @@ function LiveViewNotice({
   resume: () => void;
   history: () => void;
 }) {
-  const words = paused ? "Live view paused" : scene.availability;
+  const t = useTranslations();
+  const words = paused ? t("ui.goals.liveHeader.paused") : scene.availability;
   if (!words) return null;
 
   const destination = paused ? undefined : scene.availabilityAction;
   const historyAvailable =
     scene.surface === "archived" || scene.surface === "removed";
   const action = paused
-    ? { label: "Resume live view", run: resume }
+    ? { label: t("ui.goals.liveHeader.resume"), run: resume }
     : historyAvailable
-      ? { label: "View history", run: history }
+      ? { label: t("ui.goals.liveHeader.viewHistory"), run: history }
       : undefined;
   return (
     <div

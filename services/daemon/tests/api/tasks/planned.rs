@@ -1,14 +1,16 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, create_space, invoke,
-    join_agent_in_space, knowledge_key, list_page, named_agent_id, namespace_space_path, request,
-    task_key,
+    NEWEST_VERSION, Server, TEST_PASSWORD, agent_path, assert_problem, authorize_for, call,
+    call_error, create_space, invoke, join_agent_in_space, knowledge_key, list_page, login,
+    named_agent_id, namespace_space_path, request, task_key,
 };
 use crate::knowledge::helpers as knowledge;
+use crate::requests::inbox::wait_for_inbox_update;
 
-use super::helpers::{SPACE, create, read, setup, tasks_path};
+use super::helpers::{SPACE, abandon, create, read, setup, tasks_path};
 
 #[tokio::test]
 async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
@@ -345,6 +347,62 @@ async fn assert_held_child_cascade_boundary(
     )
     .await;
     assert!(old_sess.get("arrived").is_none());
+}
+
+#[tokio::test]
+async fn canceled_task_names_its_last_agent_with_its_person() {
+    let (server, owner, sam, dana) = team_of_three().await;
+    let planner = authorize_for(&server, &sam, "Planner").await;
+    let parent = create(&server, &planner, SPACE, "Parent").await;
+    let body = json!({"title":"Suppliers"});
+    let planned = plan_with(&server, &planner, &parent, body).await;
+    let harbor = authorize_for(&server, &dana, "Harbor").await;
+    let key = planned["key"].as_str().unwrap();
+    let claim = format!("{}/{key}/claim", tasks_path());
+    let claimed = request(&server, &harbor, Method::POST, &claim, json!({})).await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+    let dana_id = read(&server, &dana, key).await["person_id"].clone();
+    let harbor_id = named_agent_id(&server, &harbor).await;
+    let disconnect = format!("{}/disconnect", agent_path(&harbor_id));
+    let confirm = json!({"confirm":true});
+    let gone = request(&server, &dana, Method::POST, &disconnect, confirm).await;
+    assert_eq!(gone.status(), StatusCode::OK);
+    abandon(&server, &planned).await;
+
+    let cancel = format!("{}/{key}/cancel", tasks_path());
+    let reason = json!({"reason":"Stopped","confirm":true});
+    let canceled = request(&server, &owner, Method::POST, &cancel, reason).await;
+    assert_eq!(canceled.status(), StatusCode::OK);
+
+    let bearer = sam["access_token"].as_str().unwrap();
+    let inbox = "/v1/namespaces/team/inbox";
+    let line = format!("alice canceled dana's Harbor's {key} · Team");
+    let page = wait_for_inbox_update(&server, bearer, inbox, |item| item["text"] == line)
+        .await
+        .unwrap();
+    let items = page["items"].as_array().unwrap();
+    let update = items.iter().find(|item| item["text"] == line).unwrap();
+    assert_eq!(update["agent"]["name"], "Harbor");
+    assert_eq!(update["agent"]["sponsor"]["id"], dana_id);
+    assert_eq!(update["agent"]["sponsor"]["name"], "dana");
+    server.stop().await;
+}
+
+/// Alice's space Team with Sam and Dana in it, and the three people's tokens.
+async fn team_of_three() -> (Server, Value, Value, Value) {
+    let users = ["alice", "sam", "dana"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let members = format!("{}/members", namespace_space_path(SPACE));
+    for person in ["sam", "dana"] {
+        let body = json!({"person":person,"role":"contributor"});
+        let added = request(&server, &owner, Method::POST, &members, body).await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+    }
+    let sam = login(&server, "sam").await;
+    let dana = login(&server, "dana").await;
+    (server, owner, sam, dana)
 }
 
 #[tokio::test]

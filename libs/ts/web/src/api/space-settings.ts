@@ -69,6 +69,7 @@ export const changeSpace = endpoint({
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: agentRole.optional(),
+    expected_name: z.string().optional(),
     ...spaceAccessPatch,
   }),
   answer: z.object({
@@ -90,6 +91,26 @@ export const changeSpace = endpoint({
 
 export type ChangeSpaceInput = z.input<typeof changeSpace.input>;
 export type ChangedSpace = z.infer<typeof changeSpace.answer>;
+
+export const archiveSpace = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/archive",
+  input: scope.extend({
+    confirm: z.boolean(),
+  }),
+  answer: changeSpace.answer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const restoreSpace = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/restore",
+  input: scope,
+  answer: changeSpace.answer,
+  surface: "web_api",
+  caller: "web_session",
+});
 
 export const deleteSpace = endpoint({
   method: "DELETE",

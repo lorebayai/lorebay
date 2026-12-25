@@ -1,4 +1,6 @@
+import { useTranslations } from "#translator";
 import { coverColors } from "@lorebay/ui/cover";
+import { useFormats } from "@lorebay/ui/format";
 import type { ReactNode } from "react";
 import { filled } from "../../../../slots";
 import { mostRead, type Entry, type Folder } from "./model";
@@ -13,15 +15,18 @@ export function ReadMost({
   hue: Folder["hue"];
   onEntry: (id: string) => void;
 }) {
-  const top = mostRead(entries);
+  const t = useTranslations();
+  const format = useFormats();
+  const top = mostRead(entries, format.compare);
   const max = top[0]?.count;
   if (!max) return null;
+  const heading = t("web.library.folderPane.readMost");
   return (
     <section
       className={[styles.most, coverColors(hue)].join(" ")}
-      aria-label="Agents read most, last 14 days"
+      aria-label={heading}
     >
-      <h3>Agents read most, last 14 days</h3>
+      <h3>{heading}</h3>
       <ul>
         {top.map(({ entry, count }) => (
           <li key={entry.id}>
@@ -36,7 +41,7 @@ export function ReadMost({
                 aria-hidden="true"
                 style={{ inlineSize: `${String((count / max) * 100)}%` }}
               />
-              <small>{count}</small>
+              <small>{format.number(count)}</small>
             </button>
           </li>
         ))}
@@ -60,27 +65,33 @@ export function RulesLimit({
   phone?: boolean;
   end?: ReactNode;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <div className={styles.limit} data-phone={phone || undefined}>
       <p>
-        {count} {count === 1 ? "Rule" : "Rules"}
-        {percent !== undefined && ` · ${String(percent)}% of the Rules limit`} ·
-        set by {setBy}
+        {t.rich("web.library.folderPane.rulesLimitSummary", {
+          count,
+          hasPercent: percent !== undefined ? "yes" : "no",
+          percent: percent !== undefined ? format.number(percent) : "",
+          setBy,
+          person: (chunks) => <bdi>{chunks}</bdi>,
+        })}
         {filled(end) && " "}
         {end}
       </p>
-      <p>
-        Agents read these first. Lorebay can’t force an agent to follow them.
-      </p>
+      <p>{t("web.library.folderPane.rulesLimitNote", { brand: t("brand") })}</p>
       {attempt ? (
         <p>
-          This change needs {String(attempt.required)}% of the Rules limit.{" "}
-          {String(attempt.remaining)}% is left.
+          {t("web.library.folderPane.rulesLimitAttempt", {
+            required: format.number(attempt.required),
+            remaining: format.number(attempt.remaining),
+          })}
         </p>
       ) : percent !== undefined && percent >= 100 ? (
-        <p>At the limit, you can’t add more Rules.</p>
+        <p>{t("web.library.folderPane.rulesLimitAt")}</p>
       ) : percent !== undefined && percent >= 80 ? (
-        <p>You’re near the Rules limit.</p>
+        <p>{t("web.library.folderPane.rulesLimitNear")}</p>
       ) : null}
     </div>
   );

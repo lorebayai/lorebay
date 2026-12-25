@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
@@ -10,7 +11,6 @@ import { useId, useState, type ReactNode } from "react";
 import { ActionDialog, Choice } from "../../../../shell/dialog-parts";
 import { AccountTextField } from "../sign-up/account-parts";
 import {
-  accessLabel,
   tokenDraftPolicy,
   type TokenDialog,
   type TokenDraft,
@@ -40,10 +40,6 @@ function Actions({
   );
 }
 
-const allSpaces = "All your spaces";
-const reviewPolicy =
-  "The rules for this token changed. Review its namespace, space, access, and expiry.";
-
 export function TokenForm({
   dialog,
   namespaces,
@@ -57,6 +53,7 @@ export function TokenForm({
   onClose: () => void;
   onSubmit: (draft: TokenDraft) => void;
 }) {
+  const t = useTranslations();
   const formId = useId();
   const scopeId = useId();
   const [draft, setDraft] = useState(dialog.draft);
@@ -65,15 +62,18 @@ export function TokenForm({
     draft,
     namespaces,
   );
-  const message = dialog.error ?? (allowed ? undefined : reviewPolicy);
+  const allSpaces = t("web.account.tokens.form.allSpaces");
+  const message =
+    dialog.error ??
+    (allowed ? undefined : t("web.account.tokens.form.reviewPolicy"));
   const update = (patch: Partial<TokenDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
   };
   return (
     <ActionDialog
-      backLabel="Back to Tokens"
+      backLabel={t("web.account.tokens.form.backLabel")}
       appearance="form"
-      title="New token"
+      title={t("web.account.tokens.newToken")}
       phone={phone}
       full
       onClose={onClose}
@@ -89,12 +89,16 @@ export function TokenForm({
               loading={dialog.busy}
               disabled={!allowed}
             >
-              {dialog.needsFreshSignIn ? "Continue to sign in" : "Create token"}
+              {t(
+                dialog.needsFreshSignIn
+                  ? "web.account.tokens.form.continueToSignIn"
+                  : "web.account.tokens.form.createToken",
+              )}
             </Button>
           }
           cancel={
             <Button size="page-action" variant="ghost" onClick={onClose}>
-              Cancel
+              {t("web.account.tokens.form.cancel")}
             </Button>
           }
         />
@@ -120,10 +124,10 @@ export function TokenForm({
           </Notice>
         )}
         <Field invalid={nameMissing}>
-          <FieldLabel>Name</FieldLabel>
+          <FieldLabel>{t("web.account.tokens.facts.name")}</FieldLabel>
           <Input
             required
-            placeholder="weekly-report"
+            placeholder={t("web.account.tokens.form.namePlaceholder")}
             autoComplete="off"
             value={draft.name}
             onValueChange={(name) => {
@@ -132,13 +136,15 @@ export function TokenForm({
             }}
           />
           {nameMissing && (
-            <FieldError match>Enter a name for this token.</FieldError>
+            <FieldError match>
+              {t("web.account.tokens.form.nameMissing")}
+            </FieldError>
           )}
         </Field>
         <Field>
-          <FieldLabel>Acts in</FieldLabel>
+          <FieldLabel>{t("web.account.tokens.facts.actsIn")}</FieldLabel>
           <Choice
-            label="Acts in"
+            label={t("web.account.tokens.facts.actsIn")}
             value={draft.namespace}
             choices={namespaces.map(({ id, name }) => ({
               value: id,
@@ -163,9 +169,9 @@ export function TokenForm({
         {namespace && (
           <>
             <Field>
-              <FieldLabel>Space</FieldLabel>
+              <FieldLabel>{t("web.account.tokens.facts.space")}</FieldLabel>
               <Choice
-                label="Space"
+                label={t("web.account.tokens.facts.space")}
                 value={draft.space}
                 choices={[
                   { value: "", label: allSpaces },
@@ -187,7 +193,7 @@ export function TokenForm({
             </Field>
             <Field>
               <FieldLabel id={scopeId} render={<span />}>
-                Can
+                {t("web.account.tokens.facts.can")}
               </FieldLabel>
               <RadioGroup
                 aria-labelledby={scopeId}
@@ -200,25 +206,26 @@ export function TokenForm({
               >
                 <RadioOption
                   value="read"
-                  label="Read"
+                  label={t("web.account.tokens.access.read")}
                   description={
-                    restriction ??
-                    "Read what you can in the chosen space or account."
+                    restriction ?? t("web.account.tokens.form.readDescription")
                   }
                 />
                 {!restriction && (
                   <RadioOption
                     value="write"
-                    label="Read and write"
-                    description="Also do the work, make decisions and comment as you can."
+                    label={t("web.account.tokens.access.write")}
+                    description={t("web.account.tokens.form.writeDescription")}
                   />
                 )}
               </RadioGroup>
             </Field>
             <Field>
-              <FieldLabel>Expires after</FieldLabel>
+              <FieldLabel>
+                {t("web.account.tokens.form.expiresAfter")}
+              </FieldLabel>
               <Choice
-                label="Expires after"
+                label={t("web.account.tokens.form.expiresAfter")}
                 value={draft.expiry}
                 choices={namespace.expiries.map(({ id, label }) => ({
                   value: id,
@@ -231,7 +238,9 @@ export function TokenForm({
             </Field>
             {namespace.requiresApproval && (
               <p className={styles.context}>
-                This token will wait for a {namespace.name} admin’s OK.
+                {t.rich("web.account.tokens.form.requiresApproval", {
+                  name: () => <bdi>{namespace.name}</bdi>,
+                })}
               </p>
             )}
           </>
@@ -254,6 +263,7 @@ export function TokenFreshSignIn({
   onClose: () => void;
   onContinue: (draft: TokenDraft, code?: string) => void;
 }) {
+  const t = useTranslations();
   const { draft } = dialog;
   const { namespace, space, expiry, allowed } = tokenDraftPolicy(
     draft,
@@ -265,29 +275,49 @@ export function TokenFreshSignIn({
   const blocked =
     !allowed || (verify && (code.trim().length === 0 || dialog.busy));
   const formId = useId();
+  const unavailable = t("web.account.tokens.fresh.unavailable");
   const facts = [
-    { label: "Name", value: draft.name },
-    { label: "Acts in", value: namespace?.name ?? "Unavailable" },
+    { label: t("web.account.tokens.facts.name"), value: draft.name },
     {
-      label: "Space",
-      value: draft.space ? (space?.name ?? "Unavailable") : allSpaces,
+      label: t("web.account.tokens.facts.actsIn"),
+      value: namespace?.name ?? unavailable,
     },
-    { label: "Can", value: accessLabel(draft.scope) },
-    { label: "Expires", value: expiry?.dateLabel ?? "Unavailable" },
+    {
+      label: t("web.account.tokens.facts.space"),
+      value: draft.space
+        ? (space?.name ?? unavailable)
+        : t("web.account.tokens.form.allSpaces"),
+    },
+    {
+      label: t("web.account.tokens.facts.can"),
+      value: t(
+        draft.scope === "read"
+          ? "web.account.tokens.access.read"
+          : "web.account.tokens.access.write",
+      ),
+    },
+    {
+      label: t("web.account.tokens.facts.expires"),
+      value: expiry?.dateLabel ?? unavailable,
+    },
   ];
 
   return (
     <ActionDialog
-      backLabel="Back to Tokens"
+      backLabel={t("web.account.tokens.form.backLabel")}
       appearance="form"
       phone={phone}
       full
-      title={verify ? "Verify your sign-in" : "Sign in again"}
-      description={
+      title={t(
         verify
-          ? "Enter the code from your authenticator app to create this token."
-          : "Confirm it’s you before creating this token."
-      }
+          ? "web.account.tokens.fresh.verifyTitle"
+          : "web.account.tokens.fresh.title",
+      )}
+      description={t(
+        verify
+          ? "web.account.tokens.fresh.verifyDescription"
+          : "web.account.tokens.fresh.description",
+      )}
       onClose={onClose}
       actions={
         <Actions
@@ -300,16 +330,18 @@ export function TokenFreshSignIn({
               variant="primary"
               disabled={blocked}
             >
-              {verify
-                ? "Verify and create token"
-                : dialog.needsSecondStep
-                  ? "Continue to second step"
-                  : "Sign in and create token"}
+              {t(
+                verify
+                  ? "web.account.tokens.fresh.verifySubmit"
+                  : dialog.needsSecondStep
+                    ? "web.account.tokens.fresh.secondStepSubmit"
+                    : "web.account.tokens.fresh.submit",
+              )}
             </Button>
           }
           cancel={
             <Button size="page-action" variant="ghost" onClick={onClose}>
-              Back to new token
+              {t("web.account.tokens.fresh.backToForm")}
             </Button>
           }
         />
@@ -327,7 +359,7 @@ export function TokenFreshSignIn({
       >
         {!allowed && (
           <Notice tone="warning" role="alert">
-            {reviewPolicy}
+            {t("web.account.tokens.form.reviewPolicy")}
           </Notice>
         )}
         <FactList facts={facts} variant="credential" valueStyle="plain" />
@@ -335,7 +367,7 @@ export function TokenFreshSignIn({
           <div className={styles.verificationField}>
             <AccountTextField
               name="code"
-              label="Authenticator code"
+              label={t("web.account.tokens.fresh.codeLabel")}
               value={code}
               autoComplete="one-time-code"
               readOnly={dialog.busy}
@@ -359,37 +391,36 @@ export function TokenReference({
   phone: boolean;
   onClose: () => void;
 }) {
+  const t = useTranslations();
   return (
     <ActionDialog
-      backLabel="Back to Tokens"
+      backLabel={t("web.account.tokens.form.backLabel")}
       appearance="form"
-      title="What a token can read and write"
+      title={t("web.account.tokens.reference.link")}
       phone={phone}
       onClose={onClose}
     >
       <div className={styles.form}>
-        <p>
-          A token acts in one org, your own or one you’ve joined. You can limit
-          it to one space you’re in.
-        </p>
+        <p>{t("web.account.tokens.reference.intro")}</p>
         <FactList
           variant="credential"
           valueStyle="plain"
           facts={[
-            { label: "Read", value: "Read what you can where the token acts." },
             {
-              label: "Read and write",
-              value: "Also do the work, make decisions and comment as you can.",
+              label: t("web.account.tokens.access.read"),
+              value: t("web.account.tokens.reference.read"),
+            },
+            {
+              label: t("web.account.tokens.access.write"),
+              value: t("web.account.tokens.reference.write"),
             },
           ]}
         />
+        <p>{t("web.account.tokens.reference.limit")}</p>
         <p>
-          To change members, settings, agents, tokens or webhooks, or to export,
-          use your own sign-in.
-        </p>
-        <p>
-          Each write and decision names you and the token, for example{" "}
-          <strong>{actorExample}</strong>.
+          {t.rich("web.account.tokens.reference.example", {
+            example: () => <strong>{actorExample}</strong>,
+          })}
         </p>
       </div>
     </ActionDialog>

@@ -1,5 +1,5 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, Order};
+use sea_orm::sea_query::{Expr, ExprTrait, Order, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, Set,
@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::device::{ActiveModel, Column, Entity, Model};
+use crate::entity::session;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -93,9 +94,25 @@ impl<C: ConnectionTrait> DeviceRepository<'_, C> {
             after,
             limit,
         } = page;
+        let live_session = Query::select()
+            .expr(Expr::value(1))
+            .from(session::Entity)
+            .and_where(Expr::col((session::Entity, session::Column::AccountId)).eq(account_id))
+            .and_where(
+                Expr::col((session::Entity, session::Column::DeviceHash))
+                    .eq(Expr::col((Entity, Column::DeviceHash))),
+            )
+            .and_where(Expr::col((session::Entity, session::Column::EndedAt)).is_null())
+            .and_where(Expr::col((session::Entity, session::Column::LastUsedAt)).gt(cutoff))
+            .to_owned();
         let mut query = Entity::find()
             .filter(Column::AccountId.eq(account_id))
-            .filter(Column::LastSignedInAt.gt(cutoff));
+            .filter(Column::LastSignedInAt.gt(cutoff))
+            .filter(
+                Condition::any()
+                    .add(Column::DeviceHash.eq(current))
+                    .add(Expr::exists(live_session)),
+            );
         if let Some((was_current, time, hash)) = after {
             let later = Condition::any().add(Column::LastSignedInAt.lt(*time)).add(
                 Condition::all()

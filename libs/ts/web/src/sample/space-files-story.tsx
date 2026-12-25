@@ -1062,6 +1062,14 @@ function SpaceFilesStory({
         .filter(Boolean)
         .join(" · "),
       mark: mark ?? exactMark,
+      markTone:
+        mark || copy?.deleted
+          ? undefined
+          : exactState === "accepted" ||
+              exactState === "returned" ||
+              exactState === "to-review"
+            ? exactState
+            : undefined,
       warning: !!file.access || exactState === "to-review",
       onOpen: () => {
         const href = external?.pin.tile?.href ?? file.attachmentHref;
@@ -1242,7 +1250,7 @@ function SpaceFilesStory({
       href: scopedFileHref(file),
       kind: existing?.kind ?? fileType[file.kind],
       description: file.description,
-      role: file.role ? "Supporting" : "Requested",
+      role: file.role ? "Supporting" : undefined,
       task: file.task
         ? {
             key: file.task,
@@ -1779,6 +1787,13 @@ function SpaceFilesStory({
           ? "Accepted"
           : copy?.verdict === "to review" && !withdrawnReview(file, copy)
             ? "To review"
+            : undefined,
+      stateTone: copy?.deleted
+        ? undefined
+        : submittedVerdict(file, copy)?.verdict === "accepted"
+          ? "accepted"
+          : copy?.verdict === "to review" && !withdrawnReview(file, copy)
+            ? "to-review"
             : undefined,
       note:
         file.pinned && file.pinned < file.version

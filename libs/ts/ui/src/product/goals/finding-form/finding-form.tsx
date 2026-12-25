@@ -530,7 +530,7 @@ function FindingFormForCheck({
           })),
         ],
         lines: [
-          ...saved.map((each) => datedReadingWords(each)).reverse(),
+          ...saved.map((each) => datedReadingWords(t, formats, each)).reverse(),
           ...target.lines,
         ],
       },

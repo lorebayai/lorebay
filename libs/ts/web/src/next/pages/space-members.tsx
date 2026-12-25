@@ -1,5 +1,6 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import type { Person } from "../../api/people";
 import { listSpaceRequests } from "../../api/space-members";
@@ -32,6 +33,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("space_members");
 
 type Params = { namespace: string; space: string };
 
@@ -208,6 +211,8 @@ async function SpaceMembersPage({
           id: space.id,
           slug: space.slug,
           name: space.name,
+          held: space.held ?? false,
+          holdSentence: space.hold?.sentence,
           visibility:
             space.visibility === "private"
               ? "Private"

@@ -46,7 +46,50 @@
     "allSpaces": "All spaces",
     "otherSpaces": "Archived or left spaces",
     "spacesFor": "Spaces for {widget}",
-    "remove": "Remove {widget}"
+    "remove": "Remove {widget}",
+    "columnSizeSmall": "S, small",
+    "columnSizeMedium": "M, medium",
+    "columnSizeLarge": "L, large",
+    "scopeMore": "{first}, +{count}",
+    "scopeMoreRich": "<v>{first}</v>, +{count}",
+    "spaces": "Spaces",
+    "spacesWithScope": "Spaces, {scope}",
+    "spacesForLabel": "{label}: {scope}",
+    "clearSpaceFilter": "Clear space filter {space} from {widget}",
+    "dragMovedTo": "{widget}, moved to {position} of {count}",
+    "dragCanceledAt": "Move canceled. {widget} is back at {position} of {count}",
+    "dragDroppedAt": "{widget}, dropped at {position} of {count}",
+    "dragLifted": "{widget}, lifted, {position} of {count}. Arrow keys move it, Space drops it, Escape cancels.",
+    "columnPosition": "{widget}, position {position} of {count}.",
+    "columnCanceled": "Move canceled. {widget} is back in place.",
+    "columnMovedTo": "{widget} moved to {position} of {count}.",
+    "columnLifted": "{widget} lifted. Position {position} of {count}.",
+    "editingAnnouncement": "{count, plural, one {Editing the layout. {formatted} widget. Space on a handle lifts a widget.} other {Editing the layout. {formatted} widgets. Space on a handle lifts a widget.}}",
+    "homeSaved": "Home saved.",
+    "savedForSpace": "Saved. Everyone in {space} sees this layout.",
+    "savedForThisSpace": "Saved. Everyone in this space sees this layout.",
+    "addedAt": "{widget} added, {position} of {count}",
+    "templateApplied": "{context, select, home {Home is set to {template}. Save to keep it.} other {The Overview is set to {template}. Save to keep it.}}",
+    "removedWithUndo": "{widget} removed. Undo is in the message at the bottom.",
+    "restored": "{widget} is back",
+    "resized": "{widget}, size {size}",
+    "showsScope": "{widget} shows {scope}",
+    "everySpace": "every space",
+    "changesDiscarded": "Changes discarded.",
+    "reorderInstructions": "Space lifts it. Arrow keys move it. Space drops it. Escape cancels.",
+    "columnInstructions": "Press Space or Enter to lift, then use arrows to move. Press Space or Enter to drop, or Escape to cancel.",
+    "phoneInstructions": "Press Space or Enter to lift. Use the arrow keys to move. Press Space or Enter to drop, or Escape to cancel.",
+    "closeGallery": "Close the gallery",
+    "templates": "Templates",
+    "closeTemplates": "Close templates",
+    "phoneOrder": "Phone order",
+    "onAPhone": "On a phone",
+    "done": "Done",
+    "conflictDescription": "Choose which layout everyone will see.",
+    "seeTheirs": "See theirs",
+    "back": "Back",
+    "noWidgets": "No widgets. Add one from the gallery.",
+    "widgets": "Widgets"
   },
   "ageHistogram": {
     "todayTick": "today",
@@ -58,6 +101,7 @@
     "olderTick": "older",
     "olderRange": "Waiting longer than 7 days",
     "oldest": "oldest {age}",
+    "bucketCount": "{tick} {value, number}",
     "caption": "By how long they have waited",
     "periodColumn": "Waiting",
     "valueColumn": "Items"
@@ -66,7 +110,11 @@
     "now": "Now",
     "before": "Before",
     "nameColumn": "Name",
-    "valueColumn": "Value"
+    "valueColumn": "Value",
+    "count": "{value, number, integer}",
+    "money": "{value, number, ::currency/USD}",
+    "gb": "{value, number, ::measure-unit/digital-gigabyte unit-width-short .#}",
+    "previous": "{label}: {value}"
   },
   "barSeries": {
     "today": "today",
@@ -75,14 +123,141 @@
     "incomplete": "{period} · incomplete",
     "latest": "{period} · {latest}",
     "latestSoFar": "{period} · {latest}, so far",
-    "latestIncomplete": "{period} · {latest} · incomplete"
+    "latestIncomplete": "{period} · {latest} · incomplete",
+    "amount": "{value, number, ::.#}",
+    "money": "{value, number, ::currency/USD}",
+    "gb": "{value, number, ::measure-unit/digital-gigabyte unit-width-short .#}",
+    "average": "avg {value}",
+    "empty": "{name}: nothing yet"
+  },
+  "dotStrip": {
+    "legend": "Legend",
+    "weekColumn": "Week",
+    "caption": "One row per cell",
+    "stateColumn": "State"
+  },
+  "figure": {
+    "showTable": "Show as table",
+    "hideTable": "Hide table",
+    "loading": "Loading {title}",
+    "loaded": "{title} loaded.",
+    "failed": "Couldn't load {title}.",
+    "retry": "Retry",
+    "retrying": "Retrying",
+    "empty": "Nothing yet",
+    "updated": "Updated {age} ago",
+    "markLabel": "{label}: {detail}"
   },
   "lineChart": {
     "today": "Today",
+    "todayLower": "today",
     "dayColumn": "Day",
     "valueColumn": "Value",
     "paceColumn": "Pace",
-    "projected": "{period} · projected"
+    "projected": "{period} · projected",
+    "number": "{value, number, ::.##}",
+    "empty": "{name}: nothing yet",
+    "withPace": "{date} · pace {pace}",
+    "pace": "pace {pace}",
+    "meterLabel": "<strong>{current}</strong> of {limit}",
+    "meterValue": "{current} of {limit}",
+    "meterValueOverride": "{current} {of}",
+    "nameWithValue": "{name}: {value}",
+    "nameWithValueAndLabel": "{name}: {value} {label}",
+    "nowPace": "{label}'s pace {pace}",
+    "paceLabel": "Pace {pace}"
+  },
+  "mapGraph": {
+    "loose": "Not tied to a check",
+    "noChecks": "No checks yet",
+    "more": "+ {count, number, ::group-off} more",
+    "fewer": "Show fewer",
+    "caption": "Each check and its tasks",
+    "checkColumn": "Check",
+    "stateColumn": "State",
+    "tasksColumn": "Tasks",
+    "noTasks": "None yet",
+    "treeCaption": "Each node and its links",
+    "nameColumn": "Name",
+    "detailColumn": "Detail",
+    "linksColumn": "Links",
+    "taskWithState": "{task}: {state}",
+    "taskJoin": "{first}; {second}"
+  },
+  "periodGrid": {
+    "checkPassed": "Passed",
+    "checkSays": "Claimed pass",
+    "checkFailed": "Failed",
+    "checkUnchecked": "Not checked",
+    "checkMissing": "Update missing",
+    "weekHeld": "Held",
+    "weekFailed": "Failed",
+    "weekOpen": "Open",
+    "weekMissing": "Update missing",
+    "week": "Week of {week}",
+    "checkInWeek": "{check} · week of {week}",
+    "passed": "{passed, number, ::group-off} of {total, number, ::group-off} checks",
+    "passedSoFar": "{passed, number, ::group-off} of {total, number, ::group-off} checks so far",
+    "noUpdate": "No update from {agent}",
+    "noUpdateAgent": "No update from the agent",
+    "current": "This week",
+    "showEarlier": "{weeks, plural, one {Show {weeks, number, ::group-off} earlier week} other {Show {weeks, number, ::group-off} earlier weeks}}",
+    "hideEarlier": "Show fewer",
+    "caption": "Each week and its checks",
+    "weekColumn": "Week",
+    "stateColumn": "State",
+    "checkState": "{label}: {state}",
+    "empty": "No periods yet."
+  },
+  "stackedBar": {
+    "empty": "{name}: nothing yet",
+    "lessThanOnePercent": "<{percent}"
+  },
+  "statFigure": {
+    "dayColumn": "Day"
+  },
+  "widgetFrame": {
+    "clearScope": "Clear scope: {label}",
+    "options": "{title} options",
+    "order": "Order",
+    "addToHome": "Add to my Home",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "first": "First",
+    "last": "Last",
+    "size": "Size",
+    "sizeSmall": "S, a third of a row",
+    "sizeMedium": "M, two thirds of a row",
+    "sizeLarge": "L, a full row"
+  },
+  "widgetGallery": {
+    "suggested": "Suggested widget",
+    "question": "Add {widget}?",
+    "add": "Add",
+    "dismiss": "Dismiss",
+    "inUse": "In use",
+    "reset": "Reset",
+    "switch": "Switch",
+    "cancel": "Cancel",
+    "templates": "Templates",
+    "confirmTitle": "{action, select, reset {{context, select, home {Reset Home to {template}?} files {Reset the Files page to {template}?} other {Reset the Overview to {template}?}}} other {{context, select, home {Switch Home to {template}?} files {Switch the Files page to {template}?} other {Switch the Overview to {template}?}}}}",
+    "confirmDescription": "{changes, plural, one {Your {changes, number, ::group-off} change goes away.} other {Your {changes, number, ::group-off} changes go away.}}",
+    "destination": "{context, select, home {Home} files {the Files page} other {the Overview}}",
+    "title": "Add a widget",
+    "close": "Close the gallery",
+    "show": "Show",
+    "spaces": "Spaces",
+    "allSpaces": "All spaces",
+    "onBoard": "{context, select, home {On Home} files {On Files} other {On Overview}}",
+    "added": "Added",
+    "addTo": "{context, select, home {Add {widget} to Home} files {Add {widget} to the Files page} other {Add {widget} to the Overview}}",
+    "addedName": "{widget} added",
+    "alreadyUses": "{context, select, home {Home already uses {template}} files {The Files page already uses {template}} other {The Overview already uses {template}}}",
+    "showingSpaceOnly": "Showing {space} only. Add limits a widget to {space}.",
+    "showingEverySpace": "Showing every space",
+    "allInLayout": "All widgets are in this layout.",
+    "widgetGroups": "Widget groups",
+    "suggestionDismissed": "{widget} won't be suggested again"
   },
   "timelineChart": {
     "dueToday": "today",
@@ -117,6 +292,194 @@
     "atRisk": "{period} at risk",
     "offTrack": "{period} off track",
     "notSet": "{period} not set yet",
-    "todayBy": "today by {time}"
+    "todayBy": "today by {time}",
+    "itemDetail": "{label}: {detail}",
+    "itemWithState": "{label}<sr>, {state}</sr>"
+  },
+  "banner": {
+    "dismiss": "Dismiss",
+    "dismissed": "Banner dismissed"
+  },
+  "breadcrumb": {
+    "label": "Breadcrumb",
+    "overflow": "Show more folders"
+  },
+  "bulkActionBar": {
+    "selected": "{count, plural, one {<value></value> selected} other {<value></value> selected}}",
+    "cleared": "Selection cleared",
+    "cancel": "Cancel",
+    "selectItems": "Select items",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "actions": "Selection actions"
+  },
+  "confirmDialog": {
+    "close": "Close"
+  },
+  "copyField": {
+    "copyFailed": "Select and copy",
+    "copyItem": "Copy the {label}",
+    "copied": "{label} copied"
+  },
+  "dangerZone": {
+    "error": "The change couldn't be made. Try again.",
+    "matches": "Matches",
+    "typeToContinue": "Type <v>{text}</v> to continue",
+    "useLowercase": "Use lowercase: <v>{text}</v>",
+    "matchCapitalization": "Match capitalization: <v>{text}</v>",
+    "typeToConfirm": "Type <code><v>{text}</v></code> to confirm"
+  },
+  "detailPage": {
+    "loading": "Loading the entry",
+    "moreActions": "More actions"
+  },
+  "diffView": {
+    "changed": "{count, plural, one {{formatted} changed} other {{formatted} changed}}",
+    "added": "{count, plural, one {{formatted} added} other {{formatted} added}}",
+    "removed": "{count, plural, one {{formatted} removed} other {{formatted} removed}}",
+    "becomes": "<before></before> <arrow>→</arrow><sr> becomes </sr> <after></after>",
+    "body": "Body",
+    "unchanged": "Unchanged",
+    "summary": "Summary",
+    "fieldChanged": "{label} changed",
+    "noChanges": "No changes",
+    "versionStep": "{before} to {after}",
+    "changeStep": "Change {position} of {total}",
+    "addedLabel": "Added",
+    "removedLabel": "Removed",
+    "versions": "Versions",
+    "earlierChange": "Earlier change",
+    "laterChange": "Later change",
+    "addedPrefix": "added:",
+    "removedPrefix": "removed:",
+    "codeBlock": "Code block",
+    "tableSource": "Table source",
+    "unchangedLinesShown": "{count, plural, one {{formatted} unchanged line shown} other {{formatted} unchanged lines shown}}",
+    "unchangedLines": "{count, plural, one {{formatted} unchanged line} other {{formatted} unchanged lines}}",
+    "beforeAndAfter": "Before and after",
+    "before": "Before",
+    "after": "After",
+    "notInEarlier": "Not in the earlier version",
+    "removedInThis": "Removed in this version",
+    "blankLine": "blank line"
+  },
+  "filterBar": {
+    "filters": "Filters",
+    "results": "{count, plural, one {{formatted} result} other {{formatted} results}}",
+    "shown": "{results} shown",
+    "changed": "Filters changed",
+    "cleared": "Filters cleared",
+    "clearAll": "Clear all",
+    "removeField": "Remove {field} filter",
+    "removeSelection": "Remove {caption}",
+    "selected": "Selected",
+    "show": "Show {results}",
+    "apply": "Apply filters",
+    "noMatches": "No results match",
+    "labelValue": "{label}: <v>{value}</v>",
+    "labelValueMore": "{label}: <v>{value}</v> +{count}",
+    "labelValueText": "{label}: {value}",
+    "tryAgain": "Try again"
+  },
+  "groupedList": {
+    "more": "{count, plural, one {+ {formatted} more, oldest first} other {+ {formatted} more, oldest first}}",
+    "moreShown": "{count, plural, one {{formatted} more shown, oldest first} other {{formatted} more shown, oldest first}}",
+    "showAll": "Show all",
+    "showFewer": "Show fewer"
+  },
+  "linePicker": {
+    "chooseFirst": "Choose the first line.",
+    "lineSelected": "Line {line} selected. Choose the last line to add more.",
+    "rangeSelected": "Lines {first} to {last} selected.",
+    "blankLine": "Blank line"
+  },
+  "listPage": {
+    "range": "{from}–{to}"
+  },
+  "loadMore": {
+    "end": "End of list.",
+    "tryAgain": "Try again"
+  },
+  "markdownEditor": {
+    "body": "Body",
+    "hint": "Markdown works here",
+    "mode": "Mode",
+    "write": "Write",
+    "preview": "Preview",
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "boldTitle": "Bold (⌘B)",
+    "bold": "Bold",
+    "list": "List",
+    "linkEntry": "Link to an entry",
+    "linked": "Linked {name}",
+    "emptyPreview": "Nothing to preview yet.",
+    "boldPlaceholder": "bold text",
+    "findEntry": "Find an entry",
+    "noEntryNamed": "No entry named “<v>{query}</v>”",
+    "noEntries": "No entries to link.",
+    "entries": "Entries"
+  },
+  "markdownView": {
+    "linkBroken": "link broken",
+    "opensInNewTab": "(opens in a new tab)",
+    "tableScroll": "Table, scrolls sideways",
+    "codeBlock": "Code block",
+    "showLess": "Show less",
+    "showAll": "Show all"
+  },
+  "newItemsPill": {
+    "new": "{count, plural, one {{formatted} new} other {{formatted} new}}"
+  },
+  "outcomeLine": {
+    "refused": "The change was refused.",
+    "failed": "Couldn't load this.",
+    "unknown": "No answer came back. Reload to see if it saved.",
+    "tryAgain": "Try again"
+  },
+  "pageHeader": {
+    "loading": "Loading the page header"
+  },
+  "reasonField": {
+    "optional": "(optional)"
+  },
+  "settingsOrganizationIndex": {
+    "requestsWaiting": "Requests waiting on you"
+  },
+  "settingsRow": {
+    "saved": "Saved",
+    "saving": "Saving"
+  },
+  "sidePanel": {
+    "expand": "Expand",
+    "close": "Close the panel",
+    "back": "Back"
+  },
+  "sortControl": {
+    "label": "Sort",
+    "triggerLabel": "Sort: {option}"
+  },
+  "sortableList": {
+    "instructions": "Press Space to pick up, arrow keys to move, Space to drop, Escape to cancel.",
+    "reorder": "Reorder {item}",
+    "position": "{position} of {count}",
+    "positionIn": "{position} of {count} in {zone}",
+    "pickedUp": "Picked up {item}. Position {position}.",
+    "moved": "Moved to position {position}.",
+    "dropped": "Dropped {item} in position {position}.",
+    "putBack": "Put {item} back in position {position}.",
+    "move": "Move {item}",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "moveToTop": "Move to top",
+    "alreadyFirst": "Already first",
+    "alreadyLast": "Already last",
+    "movedUp": "Moved {item} up. Position {position} of {count}.",
+    "movedDown": "Moved {item} down. Position {position} of {count}.",
+    "movedToTop": "Moved {item} to the top.",
+    "saved": "Layout saved"
+  },
+  "steps": {
+    "done": "Done"
   }
 }
