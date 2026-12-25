@@ -673,14 +673,14 @@ impl crate::GoalError {
             Self::Caller(error) => error.problem(),
             Self::Tenant(TenantError::Caller(error)) => error.problem(),
             Self::NotFound | Self::Tenant(TenantError::NotFound) => {
-                refusal("not_found.generic", 404, "Not found", 4, self.to_string())
+                refusal("not_found.generic", 404, "Not found", 4, self.message())
             }
             Self::DropPreview { preview, .. } => {
                 let mut problem = lorebay_http::validation_failed(vec![
                     InvalidField::builder()
                         .field("confirm")
                         .code("required")
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 ]);
                 problem.preview = Some(preview.iter().map(preview_line).collect());
@@ -694,13 +694,13 @@ impl crate::GoalError {
                     .build(),
             ]),
             Self::ConfirmPreview { preview, .. } => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
+                let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
                 problem
             }
             Self::ChecksChanged { preview, .. } => {
                 let (code, status, title) = self.conflict()?;
-                let mut problem = refusal(code, status, title, 1, self.to_string());
+                let mut problem = refusal(code, status, title, 1, self.message());
                 problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
                 problem
             }
@@ -719,7 +719,7 @@ impl crate::GoalError {
             }
             _ => {
                 let (code, status, title) = self.conflict()?;
-                refusal(code, status, title, 1, self.to_string())
+                refusal(code, status, title, 1, self.message())
             }
         })
     }

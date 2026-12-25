@@ -1,7 +1,9 @@
+use lorebay_messages::{Message, message};
 use serde::Serialize;
 use thiserror::Error;
 
 use super::TaskState;
+use crate::messages;
 
 /// How long a Done task stays in Done, in milliseconds.
 pub const DONE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -21,9 +23,7 @@ pub enum TaskGroup {
 }
 
 #[derive(Debug, Error)]
-#[error(
-    "Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled."
-)]
+#[error("{}", self.message().english())]
 pub struct TaskGroupError;
 
 impl TaskGroupError {
@@ -32,6 +32,11 @@ impl TaskGroupError {
 
     pub const fn field(&self) -> &'static str {
         Self::FIELD
+    }
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-group")
     }
 }
 

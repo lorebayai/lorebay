@@ -897,6 +897,7 @@ async fn load_agent_vendor_marks(
                     .vendor_name(agent.vendor_name)
                     .vendor_code(agent.vendor_code)
                     .strength(strengths.get(&agent.id).copied())
+                    .sponsor_id(agent.sponsor_person_id)
                     .build(),
             )
         })

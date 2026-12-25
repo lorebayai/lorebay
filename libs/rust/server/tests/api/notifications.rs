@@ -541,6 +541,48 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
 }
 
 #[tokio::test]
+async fn digest_names_asking_agent_with_its_person_for_another_recipient() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    configure_security_email(&mut fixture.config, &stub)?;
+    configure_digest_email(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let (builder, received) = capture_auth(users_file_builder(fixture.config.clone()));
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let public = public.context("no public listener")?;
+    let bob = browser_session(internal, "bob").await;
+    let (agent, space) = agent_in_space((public, internal), &bob, "Team").await?;
+    let members = "/v1/namespaces/team/spaces/team/members";
+    let added = json!({"person":"alice","role":"contributor"});
+    json_call(internal, ("POST", members), &bob, added, 201).await;
+    let path = "/v1/namespaces/team/people";
+    let people = json_call(internal, ("GET", path), &bob, Value::Null, 200).await;
+    let mut people = people["items"].as_array().into_iter().flatten();
+    let alice = people.find(|person| person["username"] == "alice");
+    let alice = &alice.context("no alice")?["id"];
+    let question = json!({"space_id":space,"to":alice,"question":"Which color?"});
+    tool(public, &agent, "ask_question", question).await?;
+    send_digests_to(&received.recv()?, "alice", (8, Duration::from_secs(1))).await?;
+
+    let mail = wait_for(|| async {
+        let mut digests = stub.messages().into_iter().filter_map(|mail| mail.text);
+        Ok(digests.find(|text| text.contains("Waiting on you (1)")))
+    })
+    .await?;
+    ensure!(
+        mail.contains("bob's Planner asks: \"Which color?\""),
+        "{mail}"
+    );
+
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
     let goals = AchievementDigest::open().await?;
     let mail = goals.send().await?;

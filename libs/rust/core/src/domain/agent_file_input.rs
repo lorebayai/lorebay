@@ -28,6 +28,7 @@ pub enum AgentFileTextError {
 }
 
 impl AgentFileTextError {
+    /// The field refusal's words.
     pub fn message(&self) -> Message {
         let count = |value: usize| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
