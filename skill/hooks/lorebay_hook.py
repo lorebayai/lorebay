@@ -232,7 +232,7 @@ _CANONICAL_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 def extract_namespace(mcp_url: str) -> McpNamespace | None:
     parts = urllib.parse.urlsplit(mcp_url)
-    if parts.query or parts.fragment:
+    if parts.query or parts.fragment or "//" in parts.path.rstrip("/"):
         return None
     segments = [seg for seg in parts.path.rstrip("/").split("/") if seg]
     if len(segments) < 2:

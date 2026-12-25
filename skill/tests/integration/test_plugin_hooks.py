@@ -5625,6 +5625,15 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         self.assertEqual((pre.returncode, pre.stdout), (0, ""))
                     self.assertIn("No valid Lorebay MCP server is configured.", status_out)
 
+    def test_status_counts_no_connection_when_address_has_an_empty_segment(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp), f"http://127.0.0.1:1/mcp//{ACME_ID}")
+
+            res = _run_hook("user-prompt-submit", {"session_id": "s-gap", "cwd": tmp, "prompt": "/lorebay:status"}, env)
+
+            status_out = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("No valid Lorebay MCP server is configured.", status_out)
+
     def test_user_prompt_submit_prints_others_work_after_arrived_or_alone(self):
         arr_mode: dict = {"items": [], "news": None}
         arr_responder = lambda _p, _q, _a, _c: (200, {"items": list(arr_mode["items"]), **({"news": arr_mode["news"]} if arr_mode["news"] is not None else {})})
