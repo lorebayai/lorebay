@@ -59,7 +59,7 @@ function interceptedRecord(t: Translate, segments: readonly string[]) {
   return {
     key: `task:${key}`,
     contentKey: key,
-    label: t("web.spaces.spacePanel.taskLabel", { key: `\u2068${key}\u2069` }),
+    label: t("web.spaces.spacePanel.taskLabel", { key }),
     kept: key,
   };
 }

@@ -88,7 +88,8 @@ export function UnpinList({
     // The row keeps its Undo only where trying again can help.
     const refuse = (reason: string, final = false) => {
       change({ ...row, until: final ? undefined : row.until, error: reason });
-      if (closed.current) say(t(said, { name: row.pin.title, reason }));
+      if (closed.current)
+        say(t(said, { name: `\u2068${row.pin.title}\u2069`, reason }));
     };
     const result = await networkResult(write).catch((thrown: unknown) => {
       refuse(unanswered);

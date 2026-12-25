@@ -22,9 +22,9 @@
     "restoredReceipt": "{space} was restored."
   },
   "leave": {
-    "loadError": "Lorebay couldn’t load the leave details.",
-    "confirmError": "Lorebay couldn’t leave this space.",
-    "unavailable": "Lorebay couldn’t get the result of this change. Try again.",
+    "loadError": "{brand} couldn’t load the leave details.",
+    "confirmError": "{brand} couldn’t leave this space.",
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
     "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
     "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
@@ -45,7 +45,7 @@
     "joinLabel": "Join {name}",
     "join": "Join",
     "joined": "You joined {name}.",
-    "unavailable": "Lorebay couldn’t get the result of this change. Try again."
+    "unavailable": "{brand} couldn’t get the result of this change. Try again."
   },
   "spacePanel": {
     "fileLabel": "File {name}",
@@ -86,7 +86,7 @@
     "addressLabel": "Address",
     "editAddress": "Edit address",
     "addressReserved": "That address is used by <org>{organization}</org>.",
-    "addressTaken": "Taken in <org>{organization}</org>. Try <slug>{suggestion}</slug>.",
+    "addressTaken": "Taken in <org>{organization}</org>. Try <slug>{suggestion}.</slug>",
     "addressInvalid": "Enter an address with lowercase letters, numbers and hyphens.",
     "visibilityLabel": "Who can find it?",
     "visibilityOpen": "Open",
@@ -146,7 +146,7 @@
     "conflictHint": "Try again once it finishes.",
     "differentAccount": "You signed in as a different account. Start the export again from this account.",
     "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
-    "unavailable": "Lorebay couldn’t get the result of this export. Try again.",
+    "unavailable": "{brand} couldn’t get the result of this export. Try again.",
     "settingsUnavailable": "This space’s settings are unavailable."
   }
 }

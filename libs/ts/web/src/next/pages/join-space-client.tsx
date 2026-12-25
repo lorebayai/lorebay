@@ -62,7 +62,7 @@ export function JoinSpaceClient({
       pending.current = false;
       setOutcome({
         kind: "unknown",
-        message: t("web.spaces.joinSpace.unavailable"),
+        message: t("web.spaces.joinSpace.unavailable", { brand: t("brand") }),
       });
       throw error;
     }
