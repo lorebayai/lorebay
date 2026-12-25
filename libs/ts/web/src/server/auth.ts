@@ -131,6 +131,7 @@ export type AuthRefusal = {
   sentence: string;
   field?: string;
   suggestion?: string;
+  retryAt?: string;
   changes?: CookieChanges;
 };
 
@@ -328,6 +329,7 @@ export const ossAuth: WebAuth = {
             code: error.code,
             sentence: error.detail ?? "Sign-in failed.",
             suggestion: error.suggestion,
+            retryAt: error.retryAt,
           };
         }
         throw error;

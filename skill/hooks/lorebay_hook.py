@@ -4020,7 +4020,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
 
 
 _STATUS_REACHED_RE = re.compile(
-    r"has not reached Lorebay yet|reached Lorebay (?:at (?:\d{1,2}:\d{2} [AP]M|\d{2}:\d{2})|\d{4}-\d{2}-\d{2} (?:\d{1,2}:\d{2} [AP]M|\d{2}:\d{2}))"
+    r"has not reached Lorebay yet|reached Lorebay (?:at \d{1,2}:\d{2} [AP]M|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)"
 )
 _CLAUDE_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>", re.IGNORECASE)
 _CODEX_TOOL_RESPONSE_TYPES = frozenset(

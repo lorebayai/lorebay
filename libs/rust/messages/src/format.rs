@@ -221,6 +221,17 @@ fn date(local: &ZonedDateTime, part: DatePart, locale: Locale) -> Option<String>
     })
 }
 
+/// Rounds `at` up to the next whole minute so a "try again at" clock time is never too early.
+pub fn ceil_minute(at: DateTime<Utc>) -> DateTime<Utc> {
+    let millis = at.timestamp_millis();
+    let rem = millis.rem_euclid(60_000);
+    if rem == 0 {
+        at
+    } else {
+        DateTime::from_timestamp_millis(millis + (60_000 - rem)).unwrap_or(at)
+    }
+}
+
 /// A time of day in English 12-hour shape, such as `7:37 PM` or `12:05 AM`.
 pub fn english_clock(at: impl Timelike) -> String {
     let (is_pm, hour) = at.hour12();
@@ -291,8 +302,9 @@ fn zone_name(local: &ZonedDateTime, locale: Locale) -> Option<ZoneName> {
 mod tests {
     use jiff::tz::TimeZone;
 
-    use super::TimeStyle;
+    use super::{TimeStyle, ceil_minute};
     use crate::{Locale, Value};
+    use chrono::SecondsFormat;
 
     const CHINESE: Locale = Locale("zh-CN");
 
@@ -329,6 +341,16 @@ mod tests {
             let words = friday_morning(zone, style).render(&Locale::ENGLISH);
             assert_eq!(words.as_deref(), Some(expected), "{zone:?} {style:?}");
         }
+        assert_eq!(
+            ceil_minute("2026-12-04T09:02:00.000Z".parse().unwrap())
+                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            "2026-12-04T09:02:00.000Z"
+        );
+        assert_eq!(
+            ceil_minute("2026-12-04T09:02:00.001Z".parse().unwrap())
+                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            "2026-12-04T09:03:00.000Z"
+        );
     }
 
     #[test]
