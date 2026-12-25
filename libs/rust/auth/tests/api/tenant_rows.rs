@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -17,7 +17,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Root, Scope, ScopeKind,
     erase, jobs as storage_jobs, journal_entry,
 };
-use lorebay_types::Parts;
+use lorebay_types::{Clock, Parts};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -155,7 +155,7 @@ async fn expired_personal_agent_token_stays_unauthorized_while_account_deletion_
         account_job.stop().await;
         harness
             .clock
-            .set(SystemTime::now() + Duration::from_secs(17 * 60));
+            .set(harness.clock.now() + Duration::from_secs(17 * 60));
         assert!(resolve_agent(&parts, token(&agent)?).await?.is_none());
         Ok(())
     })
