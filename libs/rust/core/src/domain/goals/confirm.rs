@@ -496,7 +496,7 @@ async fn withdrawn(
         .await
         .map_err(anyhow::Error::from)?;
     Ok(match refusal {
-        PersonRequestError::Withdrawn(detail) => GoalError::RequestWithdrawn(detail),
+        PersonRequestError::Withdrawn(detail) => GoalError::RequestWithdrawn(detail.english()),
         other => anyhow::Error::from(other).into(),
     })
 }
@@ -753,14 +753,14 @@ fn goal_relay_error(error: PersonRequestError) -> GoalError {
         PersonRequestError::Caller(error) => GoalError::Caller(error),
         PersonRequestError::Database(error) => GoalError::Database(error),
         PersonRequestError::NotFound => GoalError::NotFound,
-        PersonRequestError::RelayNotAllowed(detail) => GoalError::RelayNotAllowed(detail),
+        PersonRequestError::RelayNotAllowed(detail) => GoalError::RelayNotAllowed(detail.english()),
         PersonRequestError::Validation { field, detail } => GoalError::Validation {
             field: field.to_owned(),
-            detail: detail.into(),
+            detail,
         },
         PersonRequestError::TooManyCharacters { field, .. } => GoalError::Validation {
             field: field.to_owned(),
-            detail: error.to_string().into(),
+            detail: error.message(),
         },
         other => GoalError::Internal(anyhow::anyhow!(other)),
     }
@@ -772,7 +772,7 @@ fn repeat_relay_error(error: PersonRequestError) -> SpaceError {
         PersonRequestError::Database(error) => SpaceError::Database(error),
         PersonRequestError::NotFound => SpaceAccessError::NotFound.into(),
         PersonRequestError::RelayNotAllowed(detail) => {
-            SpaceAccessError::RelayNotAllowed(detail).into()
+            SpaceAccessError::RelayNotAllowed(detail.english()).into()
         }
         other => SpaceError::Internal(anyhow::anyhow!(other)),
     }

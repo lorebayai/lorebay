@@ -485,6 +485,15 @@ pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerErr
     Ok(())
 }
 
+/// A sentence only an agent reads, which stays English.
+pub(super) fn agent_only(sentence: impl Into<String>) -> Message {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    Message::verbatim(sentence.into())
+}
+
 pub(super) fn format_count(count: usize) -> String {
     let digits = count.to_string();
     let mut formatted = String::new();

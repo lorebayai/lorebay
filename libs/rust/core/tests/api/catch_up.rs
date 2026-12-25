@@ -28,6 +28,7 @@ use lorebay_database::Database;
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RetentionJob, RunnerSettings,
 };
+use lorebay_messages::Message;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeFunction, PurgeRequest,
     Scope as ErasureScope, ScopeKind, erase, purge_functions,
@@ -3194,7 +3195,9 @@ async fn void_relayed_decision(
         .await
         .unwrap_err();
     let preview = match err {
-        PersonRequestError::ConfirmRequired { preview, .. } => Some(preview),
+        PersonRequestError::ConfirmRequired { preview, .. } => {
+            Some(preview.iter().map(Message::english).collect())
+        }
         _ => None,
     }
     .unwrap();

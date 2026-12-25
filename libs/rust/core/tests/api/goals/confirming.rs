@@ -17,6 +17,7 @@ use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RequestDigest, RouteCall,
 };
+use lorebay_messages::Message;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
@@ -787,7 +788,9 @@ async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) -> Vec<Str
         .run_write(async |w| not_me_request(w, &r.sam, target, ask).await)
         .await
     {
-        Err(PersonRequestError::ConfirmRequired { preview, .. }) => Some(preview),
+        Err(PersonRequestError::ConfirmRequired { preview, .. }) => {
+            Some(preview.iter().map(Message::english).collect::<Vec<_>>())
+        }
         _ => None,
     }
     .unwrap();

@@ -39,15 +39,15 @@ pub async fn approve_host_request(
         // Only the server's own approval resolves such a request with no decider.
         ("resolved", None) => write.finish_without_record(),
         ("resolved", Some(_)) => {
-            let detail = message!(messages, "core-request-already-decided").english();
+            let detail = message!(messages, "core-request-already-decided");
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
         ("withdrawn", _) => {
-            let detail = message!(messages, "core-request-already-withdrawn").english();
+            let detail = message!(messages, "core-request-already-withdrawn");
             return Err(PersonRequestError::Withdrawn(detail));
         }
         _ => {
-            let detail = message!(messages, "core-request-already-stale").english();
+            let detail = message!(messages, "core-request-already-stale");
             return Err(PersonRequestError::AlreadyStale(detail));
         }
     }
