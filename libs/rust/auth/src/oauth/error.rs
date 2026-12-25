@@ -16,7 +16,6 @@ use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::oauth_token::TokenError;
 use crate::domain::person_sign_in::LoginError;
-use crate::domain::resource::ResourceError;
 use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
@@ -121,18 +120,6 @@ impl From<TokenError> for OAuthError {
             TokenError::TooManySignIns(detail) => Self::TooManySignIns(detail),
             TokenError::WrongVendor(detail) => Self::WrongVendor(detail),
             error => Self::internal(&error, "OAuth token operation failed"),
-        }
-    }
-}
-
-impl From<ResourceError> for OAuthError {
-    fn from(error: ResourceError) -> Self {
-        match error {
-            ResourceError::Database(error) => Self::internal(&error, "OAuth resource check failed"),
-            ResourceError::Internal(error) => {
-                Self::internal(error.as_ref(), "OAuth resource check failed")
-            }
-            ResourceError::InvalidTarget => Self::InvalidTarget,
         }
     }
 }

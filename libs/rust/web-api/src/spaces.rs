@@ -487,6 +487,7 @@ fn agent_role(value: Option<&str>) -> Result<Option<SpaceRole>, ApiProblem> {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinPromptResponse {
+    namespace: NamespaceIdentity,
     space: TaskSpaceResponse,
     join_code: String,
     mcp_address: String,
@@ -502,6 +503,7 @@ pub(crate) struct JoinPromptResponse {
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
     fn from(prompt: lorebay_core::SpaceJoinPrompt) -> Self {
         Self {
+            namespace: prompt.namespace,
             space: prompt.space.into(),
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,

@@ -21,7 +21,7 @@ from configuration import ConfigurationError, RunInterrupted, load_configuration
 from harness import Harness, sanitize, scrub
 from server import managed_server, mcp_address
 
-from callers import home_leases, prepare_callers
+from callers import PersistentClients, home_leases, prepare_callers
 from checks import Checks, expand, server_tools
 from clients import require
 from leases import HomeInUse
@@ -894,6 +894,13 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
 
 def run(config):
     with home_leases(config) as locks:
+        with tempfile.TemporaryDirectory(prefix="skill-discovery-") as directory:
+            owner_clients = PersistentClients(config, directory, locks)
+            namespace = owner_clients.cli("namespace", "show", config["namespace"])
+        config["mcp"] = mcp_address(
+            config["origin"], config["namespace"], namespace["id"], config["authority"],
+        )
+
         def configured_callers(options, directory):
             return prepare_callers(options, directory, locks)
 
@@ -988,7 +995,6 @@ def main():
             print("FAIL Invalid configuration value or format")
             return 1
         with managed_server(options, config["origin"], config["authority"]):
-            config["mcp"] = mcp_address(config["origin"], config["namespace"], config["authority"])
             return run(config)
     except HomeInUse as error:
         print("FAIL " + str(error))

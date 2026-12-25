@@ -238,6 +238,7 @@ export async function connectTool(
   page: Page,
   bases: { readonly api: string; readonly mcp: string },
   namespace: string,
+  namespaceId: string,
   tool: string,
   posting: PostingChoice = "only_to_you",
 ): Promise<Agent> {
@@ -263,7 +264,7 @@ export async function connectTool(
       "Client registration",
     )) as { client_id: string };
 
-    const resource = at(bases.mcp, namespace).href;
+    const resource = at(bases.mcp, `${namespace}/${namespaceId}`).href;
     const verifier = randomBytes(32).toString("base64url");
     const state = randomUUID();
     const authorize = new URL(metadata.authorization_endpoint);

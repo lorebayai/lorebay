@@ -47,6 +47,6 @@ pub fn oauth(path: &str) -> String {
     format!("{base}/oauth{path}")
 }
 
-pub fn mcp_path() -> String {
-    format!("/mcp/{NAMESPACE}")
+pub fn mcp_path_for(slug: &str, id: &str) -> String {
+    format!("/mcp/{slug}/{id}")
 }
