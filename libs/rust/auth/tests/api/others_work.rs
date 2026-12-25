@@ -12,11 +12,11 @@ use lorebay_core::{
     AllowAll, Allowance, AskQuestion, CallContext, CallTarget, Caller, CallerPolicy,
     DeliveryAgentSource, DeliveryMode, DeliveryRequest, LinkAddress, NewAgentFileLink, NewGoal,
     NewGoalCheck, NewSpace, NewTask, Refusal, RefusalKind, RequestAnswer, SessionDelivery,
-    Settings, SpaceNews, TargetKind, TaskChanges, TaskEnding, TaskFinishInput, TaskResultDraft,
-    TaskResultInput, TaskTarget, TaskTitle, answer_request, ask_question, change_task,
-    create_space_as_owner, create_task, decode_task_id, deliver_ordinary_arrivals_with_news,
-    deliver_session, finish_task, get_space_join_prompt, link_agent_file, list_arrivals_with_news,
-    remove_agent, set_goal,
+    Settings, SpaceNews, SpaceRole, TargetKind, TaskChanges, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, add_space_member, answer_request,
+    ask_question, change_task, claim_task, create_space_as_owner, create_task, decode_task_id,
+    deliver_ordinary_arrivals_with_news, deliver_session, finish_task, get_space_join_prompt,
+    link_agent_file, list_arrivals_with_news, plan_task, remove_agent, set_goal,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -116,6 +116,59 @@ fn refused() -> Allowance {
             .sentence("This Host hides it.")
             .build(),
     )
+}
+
+/// The team's server under a Host's policy that errors on every task.
+fn failing_on_tasks(pair: &Pair) -> Result<AuthState> {
+    let policy = Arc::new(ByTarget(|target: CallTarget<'_>| match target {
+        CallTarget::Object(TargetKind::Task, _) => bail!("the task policy is down"),
+        _ => Ok(Allowance::Allowed),
+    }));
+    pair.team.harness.with_policy(&pair.team.auth, policy)
+}
+
+/// The team's server with one read of others' work looking at ten tasks.
+fn reading_ten(pair: &Pair) -> Result<AuthState> {
+    let mut core = Settings::default();
+    core.news_tasks_read = NonZeroUsize::new(10).context("limit")?;
+    pair.team.harness.with_core_settings(&pair.team.auth, core)
+}
+
+/// Switches the reader's Session to a space where the writer worked, and names both.
+async fn switch_to_others_work(pair: &Pair) -> Result<(String, String)> {
+    let team = &pair.team;
+    let events = team.space("Events").await?;
+    seed_joined_agent(&team.auth, &events, &pair.reader.tool, "Reader").await?;
+    seed_joined_agent(&team.auth, &events, &pair.writer.tool, "Writer").await?;
+    let space = events.space.id;
+    let there = task(&team.auth, &pair.writer.caller, &space, "Hire cups").await?;
+    pair.checkpoint(&there, "Sixty cups").await?;
+    let request = DeliveryRequest::builder()
+        .mode(DeliveryMode::Ordinary)
+        .selection(DeliveryAgentSource::Implicit)
+        .build();
+    let target = CallTarget::Space(&space);
+    deliver_session(&team.auth.library, &pair.reader.caller, target, request).await?;
+    Ok((space, there))
+}
+
+/// The writer's new task under `parent`, claimed by `holder`.
+async fn claimed_child(pair: &Pair, parent: &str, title: &str, holder: &Caller) -> Result<String> {
+    let library = &pair.team.auth.library;
+    let (writer, space) = (&pair.writer.caller, &pair.space);
+    let title = TaskTitle::try_from(title.to_owned())?;
+    let planned = library
+        .run_write(async |write| plan_task(write, writer, space, parent, title).await)
+        .await?;
+    let task = planned.task_id.expose().clone();
+    let target = TaskTarget {
+        path_space: None,
+        task_id: &task,
+    };
+    library
+        .run_write(async |write| claim_task(write, holder, target).await)
+        .await?;
+    Ok(task)
 }
 
 /// Leaves what a journal replay leaves on a restored backup: a tombstone beside the live task.
@@ -322,30 +375,13 @@ async fn session_start_tells_others_work_again_at_each_start() -> Result<()> {
 async fn tool_answer_tells_others_work_of_space_switched_to() -> Result<()> {
     with_database(async |db| {
         let pair = Pair::new(db).await?;
-        let team = &pair.team;
-        let events = team.space("Events").await?;
-        seed_joined_agent(&team.auth, &events, &pair.reader.tool, "Reader").await?;
-        seed_joined_agent(&team.auth, &events, &pair.writer.tool, "Writer").await?;
-        let there = task(
-            &team.auth,
-            &pair.writer.caller,
-            &events.space.id,
-            "Hire cups",
-        )
-        .await?;
-        pair.checkpoint(&there, "Sixty cups").await?;
         pair.start().await?;
-        let request = DeliveryRequest::builder()
-            .mode(DeliveryMode::Ordinary)
-            .selection(DeliveryAgentSource::Implicit)
-            .build();
-        let target = CallTarget::Space(&events.space.id);
-        deliver_session(&team.auth.library, &pair.reader.caller, target, request).await?;
+        let (space, there) = switch_to_others_work(&pair).await?;
 
-        let news = answer(&team.auth, &pair.reader.caller).await?;
+        let news = answer(&pair.team.auth, &pair.reader.caller).await?;
 
         assert_eq!(named(news.as_ref()), [&there]);
-        assert_eq!(news.context("news")?.space_id, events.space.id);
+        assert_eq!(news.context("news")?.space_id, space);
         Ok(())
     })
     .await
@@ -620,9 +656,7 @@ async fn list_arrivals_tells_nothing_of_refused_space_or_erased_task() -> Result
             Ok(if hides { refused() } else { Allowance::Allowed })
         }));
         let refusing = harness.with_policy(auth, policy)?;
-        let mut core = Settings::default();
-        core.news_tasks_read = NonZeroUsize::new(10).context("limit")?;
-        let reading_ten = harness.with_core_settings(auth, core)?;
+        let reading_ten = reading_ten(&pair)?;
 
         let under_refusal = fetch(&refusing, &pair.reader.caller).await?;
         for task in &newer {
@@ -646,11 +680,7 @@ async fn list_arrivals_delivers_arrivals_when_others_work_read_fails() -> Result
         pair.start().await?;
         pair.others_task(OTHERS_TITLE).await?;
         ask_and_answer(&pair).await?;
-        let policy = Arc::new(ByTarget(|target: CallTarget<'_>| match target {
-            CallTarget::Object(TargetKind::Task, _) => bail!("the task policy is down"),
-            _ => Ok(Allowance::Allowed),
-        }));
-        let broken = pair.team.harness.with_policy(&pair.team.auth, policy)?;
+        let broken = failing_on_tasks(&pair)?;
 
         let caller = &pair.reader.caller;
         let arrivals = list_arrivals_with_news(&broken.library, caller, None).await?;
@@ -658,6 +688,115 @@ async fn list_arrivals_delivers_arrivals_when_others_work_read_fails() -> Result
         let kinds: Vec<_> = arrivals.items.iter().map(|item| &item.kind).collect();
         assert_eq!(kinds, ["answer"]);
         assert!(arrivals.news.is_none(), "{:?}", arrivals.news);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn tool_answer_leaves_failed_read_of_others_work_to_next_prompt() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        let auth = &pair.team.auth;
+        pair.start().await?;
+        let (_, there) = switch_to_others_work(&pair).await?;
+        let broken = failing_on_tasks(&pair)?;
+        pair.clock(15);
+        let failed = answer(&broken, &pair.reader.caller).await?;
+        pair.clock(16);
+
+        let next = answer(auth, &pair.reader.caller).await?;
+        let prompt = fetch(auth, &pair.reader.caller).await?;
+
+        assert!(failed.is_none(), "{failed:?}");
+        assert!(next.is_none(), "{next:?}");
+        assert_eq!(named(prompt.as_ref()), [&there]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_says_more_than_when_space_holds_more_tasks_than_one_read() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        for number in 0..=10 {
+            pair.others_task(&format!("Job {number}")).await?;
+        }
+        let limited = reading_ten(&pair)?;
+
+        let news = session_start(&limited, &pair.reader.caller, &pair.space).await?;
+
+        let more = news.and_then(|news| news.more_line);
+        let expected = "Others worked on more than 5 more tasks · list_tasks";
+        assert_eq!(more.as_deref(), Some(expected));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_counts_tasks_that_do_not_fit_2000_characters() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        let long = "x".repeat(200);
+        for _ in 0..5 {
+            let task = task(&pair.team.auth, &pair.writer.caller, &pair.space, &long).await?;
+            pair.checkpoint(&task, &long).await?;
+        }
+
+        let news = pair.start().await?.context("news")?;
+
+        let length = news.text().chars().count();
+        assert!(length <= 2_000, "{length}");
+        let left = 5 - news.items.len();
+        let more = news.more_line.context("more line")?;
+        let expected = format!("Others worked on {left} more ");
+        assert!(left > 0 && more.starts_with(&expected), "{more}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn session_start_names_another_persons_agent_after_them() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db, &["alice", "dana"]).await?;
+        let (library, space) = (&team.auth.library, &team.prompt.space.id);
+        let owner = token_caller(&team.auth, token(&team.alice)?, "org-a").await?;
+        add_space_member(library, &owner, space, "dana", SpaceRole::Contributor).await?;
+        let dana = cli_sign_in(&team.auth, "dana").await?;
+        let reader = team.chat(&team.alice, &team.prompt, "Reader").await?;
+        let writer = team.chat(&dana, &team.prompt, "Harbor").await?;
+        let other = task(&team.auth, &writer.caller, space, OTHERS_TITLE).await?;
+        add_task_checkpoint(library, &writer.caller, &other, "Booked").await?;
+
+        let news = session_start(&team.auth, &reader.caller, space).await?;
+
+        let line = &news.context("news")?.items[0].line;
+        assert!(line.starts_with("- \"dana's Harbor\" · "), "{line}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn tool_answer_names_task_under_same_parent_as_held_one() -> Result<()> {
+    with_database(async |db| {
+        let pair = Pair::new(db).await?;
+        let (auth, writer) = (&pair.team.auth, &pair.writer.caller);
+        let parent = task(auth, writer, &pair.space, "Run the supper").await?;
+        claimed_child(&pair, &parent, "Book the hall", &pair.reader.caller).await?;
+        let sibling = claimed_child(&pair, &parent, OTHERS_TITLE, writer).await?;
+        let unlinked = task(auth, writer, &pair.space, "Count the chairs").await?;
+        pair.start().await?;
+        pair.clock(1);
+        pair.checkpoint(&sibling, "Van booked for 14:00").await?;
+        pair.checkpoint(&unlinked, "Forty chairs").await?;
+
+        let news = answer(auth, &pair.reader.caller).await?;
+
+        assert_eq!(named(news.as_ref()), [&sibling]);
         Ok(())
     })
     .await

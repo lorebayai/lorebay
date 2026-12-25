@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::iter::once;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -36,8 +37,9 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 const NEWS_OVERLAP_MILLIS: i64 = 60_000;
 // The tools that print a session start cut it at about 10,000 characters in all.
 const NEWS_CHARACTERS: usize = 2_000;
-// Read once the arrivals or the start committed, so it may hold them back no longer than a write.
-const NEWS_READ_BOUND: Duration = WRITE_BOUND;
+// Others' work is read, and its mark saved, after the arrivals or the start committed, so each of
+// the two may hold them back no longer than a write.
+const NEWS_BOUND: Duration = WRITE_BOUND;
 const FORMER_AGENT: &str = "A former agent";
 
 /// What other tasks of one space did, as an agent reads it.
@@ -79,6 +81,15 @@ pub(super) enum NewsMoment {
     Fetch,
 }
 
+/// The mark one read of a space leaves, its time in Unix milliseconds.
+#[derive(Clone, Copy)]
+pub(super) enum NewsMark {
+    /// The space's whole work was read at this time.
+    Heard(Uuid, i64),
+    /// The read failed. Only a space the mark doesn't name takes this time, which loses nothing.
+    Missed(Uuid, i64),
+}
+
 pub(super) enum SpaceNewsRead {
     /// The caller may not read the space's work, so it heard nothing of it.
     NoAccess,
@@ -99,6 +110,9 @@ struct Window<'a> {
 
 /// A checkpoint's task, agent, headline and time.
 type Headline = (Uuid, Uuid, String, DateTimeWithTimeZone);
+
+/// What a read found, and the space whose whole work it covered.
+type Found = (Option<SpaceNews>, Option<Uuid>);
 
 impl SpaceNews {
     /// The block a tool prints.
@@ -187,7 +201,22 @@ pub(super) async fn start_space_news(
     caller: &Caller,
     space_id: Uuid,
 ) -> Option<SpaceNews> {
-    or_no_news(read_start_news(state, caller, space_id).await)
+    let began = state
+        .now_millis()
+        .inspect_err(|error| tracing::warn!(%error, "Could not read others' work"))
+        .ok()?;
+    let since = began - millis(state.settings().core.news_at_start_covers);
+    let window = (space_id, NewsRead::Whole, since);
+    let read = state.run_server_read(async |handle| {
+        Ok(
+            match read_space_news(state, handle, caller, window).await? {
+                SpaceNewsRead::Read(news) => (news, Some(space_id)),
+                SpaceNewsRead::NoAccess => (None, None),
+            },
+        )
+    });
+    let read = bounded(read).await;
+    settle_news(state, caller, (read, Some(space_id)), (began, true)).await
 }
 
 /// Reads what one answer to a Session tells of the space it last worked in, once the answer's
@@ -199,71 +228,74 @@ pub(super) async fn answer_space_news(
     ack: &AckModel,
     (moment, began): (NewsMoment, i64),
 ) -> Option<SpaceNews> {
-    or_no_news(read_answer_news(state, caller, ack, (moment, began)).await)
+    // Kept outside the read, so that a failed read still knows the space it was of.
+    let current = OnceLock::new();
+    let read = state.run_server_read(async |handle| {
+        let Some(space_id) = current_space(handle.transaction(), caller).await? else {
+            return Ok((None, None));
+        };
+        let space_id = *current.get_or_init(|| space_id);
+        read_current_news(state, handle, caller, (ack, space_id, moment, began)).await
+    });
+    let read = bounded(read).await;
+    let pause = millis(state.settings().core.news_after_pause);
+    // Linked reads reach back from the saved call, so saving it later than the overlap repeats work.
+    let due = (pause / 10).min(NEWS_OVERLAP_MILLIS);
+    let called = began - wire_time(ack.called_at) >= due;
+    settle_news(
+        state,
+        caller,
+        (read, current.get().copied()),
+        (began, called),
+    )
+    .await
 }
 
-/// Others' work only adds to an answer, so failing to read it costs the answer nothing else.
-fn or_no_news(read: Result<Option<SpaceNews>, PersonRequestError>) -> Option<SpaceNews> {
-    read.unwrap_or_else(|error| {
-        tracing::warn!(%error, "Could not read others' work");
-        None
-    })
+/// Saves what one read of others' work leaves on the Session's row, and gives what it found.
+/// Others' work only adds to an answer, so neither a failed read nor a failed save fails it.
+async fn settle_news(
+    state: &LibraryState,
+    caller: &Caller,
+    (read, current): (Result<Found, PersonRequestError>, Option<Uuid>),
+    (began, called): (i64, bool),
+) -> Option<SpaceNews> {
+    let (news, mark, called) = match read {
+        Ok((news, read_whole)) => {
+            let mark = read_whole.map(|space_id| NewsMark::Heard(space_id, began));
+            (news, mark, called)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Could not read others' work");
+            // Saved as tried, so that the next answers don't wait on the same read.
+            let since = began - millis(state.settings().core.news_at_start_covers);
+            let mark = current.map(|space_id| NewsMark::Missed(space_id, since));
+            (None, mark, true)
+        }
+    };
+    let called = called.then_some(began);
+    if (mark.is_some() || called.is_some())
+        && let Err(error) = bounded(save_news_mark(state, caller, (mark, called))).await
+    {
+        tracing::warn!(%error, "Could not save what was heard of others' work");
+    }
+    news
 }
 
 async fn bounded<T>(
-    read: impl Future<Output = Result<T, PersonRequestError>>,
+    work: impl Future<Output = Result<T, PersonRequestError>>,
 ) -> Result<T, PersonRequestError> {
-    timeout(NEWS_READ_BOUND, read)
+    timeout(NEWS_BOUND, work)
         .await
         .map_err(anyhow::Error::from)?
 }
 
-async fn read_start_news(
-    state: &LibraryState,
-    caller: &Caller,
-    space_id: Uuid,
-) -> Result<Option<SpaceNews>, PersonRequestError> {
-    let began = state.now_millis()?;
-    let since = began - millis(state.settings().core.news_at_start_covers);
-    let window = (space_id, NewsRead::Whole, since);
-    let read =
-        state.run_server_read(async |handle| read_space_news(state, handle, caller, window).await);
-    let SpaceNewsRead::Read(news) = bounded(read).await? else {
-        return Ok(None);
-    };
-    save_news_mark(state, caller, (Some((space_id, began)), Some(began))).await?;
-    Ok(news)
-}
-
-async fn read_answer_news(
-    state: &LibraryState,
-    caller: &Caller,
-    ack: &AckModel,
-    (moment, began): (NewsMoment, i64),
-) -> Result<Option<SpaceNews>, PersonRequestError> {
-    let read = state.run_server_read(async |handle| {
-        read_current_news(state, handle, caller, (ack, moment, began)).await
-    });
-    let (news, marked) = bounded(read).await?;
-    let mark = marked.map(|space_id| (space_id, began));
-    let pause = millis(state.settings().core.news_after_pause);
-    let called = (began - wire_time(ack.called_at) >= pause / 10).then_some(began);
-    if mark.is_some() || called.is_some() {
-        save_news_mark(state, caller, (mark, called)).await?;
-    }
-    Ok(news)
-}
-
-/// Others' work in the Session's current space, and that space where this read moves its mark.
+/// Others' work in the Session's current space, and that space where this read covered it whole.
 async fn read_current_news(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
-    (ack, moment, began): (&AckModel, NewsMoment, i64),
-) -> Result<(Option<SpaceNews>, Option<Uuid>), PersonRequestError> {
-    let Some(space_id) = current_space(handle.transaction(), caller).await? else {
-        return Ok((None, None));
-    };
+    (ack, space_id, moment, began): (&AckModel, Uuid, NewsMoment, i64),
+) -> Result<Found, PersonRequestError> {
     let settings = &state.settings().core;
     let called_at = wire_time(ack.called_at);
     let (read, since) = if ack.news_space_id != Some(space_id) {
@@ -281,8 +313,8 @@ async fn read_current_news(
     Ok(
         match read_space_news(state, handle, caller, window).await? {
             SpaceNewsRead::Read(news) => {
-                let marked = matches!(read, NewsRead::Whole).then_some(space_id);
-                (news, marked)
+                let read_whole = matches!(read, NewsRead::Whole).then_some(space_id);
+                (news, read_whole)
             }
             SpaceNewsRead::NoAccess => (None, None),
         },
@@ -343,7 +375,7 @@ async fn find_tasks(
         .build()
         .with_news_since(query)
         .await?;
-    // Checked before counting, so no hidden task shows even as a count.
+    // Counted after the checks, so "more than" may go unsaid: saying it would hint at hidden tasks.
     let readable = readable_live_tasks(state, tx, Some(caller), &tasks).await?;
     tasks.retain(|task| readable.contains(&task.id));
     let partial = tasks.len() > most;

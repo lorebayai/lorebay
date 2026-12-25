@@ -44,7 +44,7 @@ use super::request_arrivals_format::{
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
-use super::space_news::{NewsMoment, answer_space_news};
+use super::space_news::{NewsMark, NewsMoment, answer_space_news};
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceNews};
 
 /// The arrival kind that names a finding in `source_id`.
@@ -594,7 +594,7 @@ async fn read_session_arrivals(
 pub(super) async fn save_news_mark(
     state: &LibraryState,
     caller: &Caller,
-    (read, called): (Option<(Uuid, i64)>, Option<i64>),
+    (mark, called): (Option<NewsMark>, Option<i64>),
 ) -> Result<(), PersonRequestError> {
     let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
     state
@@ -604,9 +604,13 @@ pub(super) async fn save_news_mark(
                 .connection(write.transaction())
                 .build();
             let ack = required_ack(&repo, key).await?;
-            let read = read
-                .map(|(space_id, at)| Ok::<_, DbErr>((space_id, stored_time(at)?)))
-                .transpose()?;
+            let read = match mark {
+                Some(NewsMark::Heard(space_id, at)) => Some((space_id, stored_time(at)?)),
+                Some(NewsMark::Missed(space_id, at)) if ack.news_space_id != Some(space_id) => {
+                    Some((space_id, stored_time(at)?))
+                }
+                Some(NewsMark::Missed(..)) | None => None,
+            };
             repo.save_news(ack, read, called.map(stored_time).transpose()?)
                 .await?;
             write.finish_without_record();
