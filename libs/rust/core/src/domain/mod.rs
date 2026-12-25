@@ -297,7 +297,7 @@ impl CallerError {
                 retry_at = Value::Time {
                     at: retry_at.0,
                     zone: None,
-                    style: TimeStyle::Stamp,
+                    style: TimeStyle::Time,
                 }
             ),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {

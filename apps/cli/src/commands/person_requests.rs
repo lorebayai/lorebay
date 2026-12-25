@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -1140,7 +1140,7 @@ fn already_decided_detail(current: &Value) -> String {
     if let (Some(by), Some(channel), Some(at), Some(outcome)) = (
         resolution["by"]["name"].as_str(),
         resolution["channel"].as_str(),
-        resolution["resolved_at"].as_str().and_then(utc_hh_mm),
+        resolution["resolved_at"].as_str().and_then(utc_clock),
         resolution["outcome"].as_str(),
     ) {
         format!(
@@ -1362,7 +1362,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             body["proposals"][0]["reject_reason"].as_str(),
         )
     };
-    if let (Some(by), Some(at)) = (by, at.and_then(utc_hh_mm)) {
+    if let (Some(by), Some(at)) = (by, at.and_then(utc_clock)) {
         line.push_str(&format!(" by {by}"));
         if let Some(channel) = channel.filter(|text| !text.is_empty()) {
             line.push_str(&format!(" · {channel}"));
@@ -1387,7 +1387,7 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
     if let (Some(by), Some(at)) = (change["decided_by"].as_str(), change["decided_at"].as_str())
-        && let Some(time) = utc_hh_mm(at)
+        && let Some(time) = utc_clock(at)
     {
         line.push_str(&format!(" by {by}"));
         // API times have one fixed width, so their text order is their time order.
@@ -1412,8 +1412,10 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     line
 }
 
-fn utc_hh_mm(timestamp: &str) -> Option<&str> {
-    timestamp.get(11..16)
+fn utc_clock(timestamp: &str) -> Option<String> {
+    DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p").to_string())
 }
 
 fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {

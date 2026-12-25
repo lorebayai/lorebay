@@ -270,7 +270,7 @@ const primaryQuestion: Question = {
   age: "25 min",
   why: "The current Help Center has one Plans section for both tiers.",
   meanwhile: "I’m checking links in the draft.",
-  fallback: "If I don’t hear by 3 pm, I’ll leave the draft unpublished.",
+  fallback: "If I don’t hear by 3:00 PM, I’ll leave the draft unpublished.",
   chat: true,
   options: [
     { id: "together", label: "Publish together", recommended: true },

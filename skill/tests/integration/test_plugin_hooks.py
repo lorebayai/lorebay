@@ -3530,12 +3530,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(root / "home", mcp_url)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     cp_ts = int(time.time()) - 120
-                    hh_mm = _format_clock(time.localtime(cp_ts))
+                    clock = _format_clock(time.localtime(cp_ts))
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-41"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "checkpoint": {"at": cp_ts * 1000}}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
                     res1 = _run_hook("stop", _stop_payload("s1", workdir, False), env)
-                    self.assertEqual((res1.returncode, json.loads(res1.stdout)), (0, {"decision": "block", "reason": f"T-41 has no checkpoint since {hh_mm}."}))
+                    self.assertEqual((res1.returncode, json.loads(res1.stdout)), (0, {"decision": "block", "reason": f"T-41 has no checkpoint since {clock}."}))
                     res2 = _run_hook("stop", _stop_payload("s1", workdir, True), env)
                     self.assertEqual((res2.returncode, res2.stdout), (0, ""))
                     _run_hook("session-start", {"session_id": "s2", "cwd": str(workdir), "source": "startup"}, env)
@@ -3571,12 +3571,12 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(root / "home", mcp_url)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     started_ts = int(time.time()) - 120
-                    hh_mm = _format_clock(time.localtime(started_ts))
+                    clock = _format_clock(time.localtime(started_ts))
                     _run_hook("post-tool-use", _post_tool("s0", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-41", "key": "T-41", "state": "working", "started_at": started_ts * 1000}), env)
                     _run_hook("post-tool-use", _post_tool("s0", workdir, local_tool), env)
                     res_s0 = _run_hook("stop", _stop_payload("s0", workdir), env)
                     self.assertTrue(res_s0.stdout, "expected stop block output after start_task + local tool")
-                    self.assertEqual((res_s0.returncode, json.loads(res_s0.stdout)), (0, {"decision": "block", "reason": f"T-41 has no checkpoint since {hh_mm}."}))
+                    self.assertEqual((res_s0.returncode, json.loads(res_s0.stdout)), (0, {"decision": "block", "reason": f"T-41 has no checkpoint since {clock}."}))
                     _run_hook("post-tool-use", _post_tool("s0", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-41", "key": "T-41", "state": "working"}), env)
                     self.assertTrue(json.loads(sessions_path.read_text(encoding="utf-8"))["sessions"]["s0"]["tasks"]["t-41"]["needs_checkpoint"])
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-1", "key": "T-1"}), env)
@@ -4455,8 +4455,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 before_reqs = (len(server.state["requests"]), len(server.state["namespace_requests"]), len(server.state["arrivals_requests"]))
                 res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
                 ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
-                hh_mm = _format_clock(time.localtime(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["last_reached"][mcp_url]))
-                self.assertIn(f"Lorebay status: Harbor · Annual plans · Acme · 127.0.0.1:{server.server_address[1]} · saved for ~/acme/refunds · reached Lorebay at {hh_mm}", ctx)
+                clock = _format_clock(time.localtime(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["last_reached"][mcp_url]))
+                self.assertIn(f"Lorebay status: Harbor · Annual plans · Acme · 127.0.0.1:{server.server_address[1]} · saved for ~/acme/refunds · reached Lorebay at {clock}", ctx)
                 self.assertIn("Repeat that single line verbatim and make no tool calls.", ctx)
                 bad = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status extra"}, env)
                 self.assertIn(f"Usage: {prefix}lorebay:status", json.loads(bad.stdout)["hookSpecificOutput"]["additionalContext"])
@@ -5481,7 +5481,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             again = _antigravity_stop(env, sid, root)
 
             self.assertEqual(held.get("decision"), "continue")
-            self.assertRegex(held["reason"], r"^T-1 has no checkpoint since \d\d:\d\d\.$")
+            self.assertRegex(held["reason"], r"^T-1 has no checkpoint since \d{1,2}:\d{2} [AP]M\.$")
             self.assertEqual(again, {})
 
     def test_antigravity_without_folder_saves_nothing(self):
