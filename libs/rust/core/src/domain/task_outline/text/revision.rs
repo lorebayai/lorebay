@@ -165,6 +165,7 @@ async fn analyze_events(
     let mut batch = BatchCheck::default();
     let mut other = BTreeSet::new();
     let mut planned = BTreeSet::new();
+    let mut changed_child_titles = BTreeSet::new();
     for event in &events {
         let Some(record) = &event.refs.record else {
             continue;
@@ -183,6 +184,8 @@ async fn analyze_events(
                 other.insert(task_id);
                 if event.kind == TASK_PLANNED.name {
                     planned.insert(task_id);
+                } else if event.kind == TASK_CHANGED.name && event.operation == "ChangeTask" {
+                    changed_child_titles.insert(task_id);
                 }
             }
             None => {}
@@ -191,6 +194,8 @@ async fn analyze_events(
     for id in changed_children(read, other, &planned).await? {
         if planned.contains(&id) {
             rebuilt.dropped_children.insert(id);
+        } else if changed_child_titles.contains(&id) {
+            return Err(reset_revision());
         } else {
             rebuilt.has_existing_child_change = true;
         }

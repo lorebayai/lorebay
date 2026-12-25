@@ -1263,6 +1263,56 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn read_task_outline_text_resets_revision_when_closed_chapter_child_renamed() {
+    with_postgres(async |fixture| assert_closed_chapter_child_rename(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_closed_chapter_child_rename(fixture).await).await;
+}
+
+async fn assert_closed_chapter_child_rename(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = create_claimed_task(fixture, &fixture.agent, "Parent with child").await;
+    save_checkpoint(
+        fixture,
+        &fixture.agent,
+        &parent,
+        "Near cap",
+        Some(&"x".repeat(3_650)),
+    )
+    .await;
+    let child = plan_child_task(fixture, &parent, &"A".repeat(180)).await;
+    let q_id = ask_on_task(fixture, &parent, &"q".repeat(3_650), true).await;
+    let answer = RequestAnswer::builder().text(Some("Ok".to_owned())).build();
+    fixture
+        .state
+        .run_write(async |w| answer_request(w, &fixture.person, SPACE, &q_id, answer).await)
+        .await
+        .unwrap();
+    save_checkpoint(fixture, &fixture.agent, &parent, "Closed ch2", None).await;
+    wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
+    let initial = read_parts_as(fixture, &fixture.agent, &parent, (Some(2), None)).await;
+    assert_eq!(initial.len(), 2, "{}", initial[0].text.chars().count());
+
+    let ch2_p2 = TaskOutlineTextInput::builder()
+        .chapter(PageArgument::Text("2".to_owned()))
+        .part(PageArgument::Text("2".to_owned()))
+        .revision(PageArgument::Text(initial[0].revision.clone()))
+        .build();
+    save_checkpoint(fixture, &fixture.agent, &child, "Child progress", None).await;
+    wait_kind(fixture, 3, TASK_CHECKPOINT_ADDED.name).await;
+    let after_work = read_text(fixture, &fixture.agent, &parent, ch2_p2.clone())
+        .await
+        .unwrap();
+    assert_eq!(after_work.text, initial[1].text);
+
+    rename_task(fixture, &child, "Short").await;
+    wait_kind(fixture, 3, TASK_CHANGED.name).await;
+    let err = read_text(fixture, &fixture.agent, &parent, ch2_p2)
+        .await
+        .unwrap_err();
+    assert_revision_reset(err);
+}
+
+#[tokio::test]
 async fn read_task_outline_text_catches_late_commits_in_space_and_cross_space_rename() {
     with_postgres(async |fixture| {
         tokio::time::timeout(
