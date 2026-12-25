@@ -30,3 +30,11 @@
 .refusalBody p {
   margin: 0;
 }
+
+@media (width <= 640px) {
+  /* Keep the programmatic focus ring inside the phone viewport where FocusedPage removes card padding. */
+  .refreshNotice {
+    padding: var(--space-2xs);
+    outline-offset: calc(-1 * var(--space-focus-ring));
+  }
+}

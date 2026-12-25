@@ -1,1 +1,81 @@
-{}
+{
+  "ageLine": {
+    "label": "Age of open changes"
+  },
+  "byline": {
+    "provenanceRow": "{label} \u2068{actor}\u2069{hasSponsor, select, yes { for \u2068{sponsor}\u2069} other {}}{hasNote, select, yes {, \u2068{note}\u2069} other {}}, {date}",
+    "readsSummary": "{number, plural, one {{count} read, last 14 days} other {{count} reads, last 14 days}}",
+    "readsInTasksSummary": "{number, plural, one {{count} read in {taskNumber, plural, one {{taskCount} task} other {{taskCount} tasks}}, last 14 days} other {{count} reads in {taskNumber, plural, one {{taskCount} task} other {{taskCount} tasks}}, last 14 days}}",
+    "readsCount": "{number, plural, one {<strong>{count}</strong> <small>read</small>} other {<strong>{count}</strong> <small>reads</small>}}",
+    "agentReadsCount": "{number, plural, one {<strong>{count}</strong> <small>agent read</small>} other {<strong>{count}</strong> <small>agent reads</small>}}",
+    "proposedAgo": "Proposed {age} ago",
+    "approvedOn": "Approved {date}",
+    "provenanceTitle": "Provenance",
+    "closeProvenance": "Close provenance",
+    "forSponsor": "for <actor></actor>"
+  },
+  "column": {
+    "proposedEntry": "Proposed entry",
+    "previous": "Previous",
+    "previousPage": "Previous page of entries",
+    "next": "Next",
+    "nextPage": "Next page of entries",
+    "page": "Entries page {page}",
+    "range": "<range></range> of <total></total>",
+    "knowledgeFolders": "Knowledge folders",
+    "folderPages": "\u2068{name}\u2069 pages"
+  },
+  "coverNumbers": {
+    "entries": "Entries",
+    "new": "New",
+    "agentReads": "Agent reads",
+    "agentReads14Days": "Agent reads, 14 days"
+  },
+  "entryRow": {
+    "writtenBy": "written by <v>{name}</v>",
+    "writtenByWithHarness": "written by <v>{name}</v> · {harness}",
+    "approvedBy": "approved by <v>{name}</v>"
+  },
+  "reading": {
+    "contents": "Contents",
+    "beginning": "Beginning",
+    "continueReading": "Continue reading",
+    "end": "End",
+    "moreFor": "More for \u2068{name}\u2069",
+    "copyLink": "Copy link",
+    "history": "History",
+    "editEntry": "Edit entry",
+    "agentReads": "Agent reads",
+    "linksGroupBroken": "{label} · {count} broken",
+    "linkBroken": "Link broken",
+    "ruleInSpace": "Agents read this in full at the start of every session in <v>{space}</v>.",
+    "ruleThisSpace": "Agents read this in full at the start of every session in this space.",
+    "changeWaiting": "A change is waiting for review. Agents read this version.",
+    "attachments": "Attachments",
+    "attachedByLine": "<label>attached by</label> <author><face></face><name>{by}</name></author> <when>{date}</when>",
+    "links": "Links",
+    "linksBroken": "Links · {count} broken",
+    "connectedEntries": "Connected entries",
+    "linkedFrom": "Linked from",
+    "linksTo": "Links to",
+    "entriesInFolder": "Entries in this folder",
+    "previousEntry": "Previous · <v>{name}</v>",
+    "nextEntry": "Next · <v>{name}</v>"
+  },
+  "rowMark": {
+    "reviewLabel": "Review",
+    "reviewTitle": "{number, plural, one {{count} change to review} other {{count} changes to review}}",
+    "fixLabel": "Fix",
+    "fixTitle": "{number, plural, one {{count} entry to fix} other {{count} entries to fix}}",
+    "newLabel": "New",
+    "newTitle": "{number, plural, one {{count} new since you looked} other {{count} new since you looked}}"
+  },
+  "scanNotice": {
+    "notScanned": "Not scanned for secrets",
+    "whyNotScanned": "Why isn't it scanned?"
+  },
+  "spine": {
+    "backTo": "Back to \u2068{name}\u2069",
+    "foldersAbove": "Folders above"
+  }
+}

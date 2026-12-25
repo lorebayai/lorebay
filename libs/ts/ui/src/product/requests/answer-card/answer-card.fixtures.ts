@@ -59,6 +59,7 @@ if (!goalCheckKey || !goalCheckTitle.length) {
 const questionOptions = question.original.options.map((label, index) => ({
   id: String(index + 1),
   label,
+  ...(label === "Write my own answer" ? { own: true as const } : {}),
 }));
 
 const questionFrame: Frame = {
@@ -232,7 +233,11 @@ export const frames = {
         "Hold Überweisung an Müller GmbH",
         "請求書の確認",
         "Write my own answer",
-      ].map((label, index) => ({ id: String(index + 1), label })),
+      ].map((label, index) => ({
+        id: String(index + 1),
+        label,
+        ...(label === "Write my own answer" ? { own: true as const } : {}),
+      })),
     },
   },
 } satisfies Record<string, Frame>;

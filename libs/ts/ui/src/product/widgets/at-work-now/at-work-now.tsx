@@ -3,6 +3,8 @@
 import { useTranslations } from "#translator";
 import { Activity, FileText } from "lucide-react";
 import { useState } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
   WidgetFrame,
@@ -16,14 +18,37 @@ import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
 
-const groups = [
-  { id: "waiting", label: "Waiting on people" },
-  { id: "working", label: "Working" },
-  { id: "review", label: "To review" },
-  { id: "failed-or-quiet", label: "Failed or quiet" },
-] as const;
+const groupIds = ["waiting", "working", "review", "failed-or-quiet"] as const;
 
-export type AtWorkNowGroup = (typeof groups)[number]["id"];
+export type AtWorkNowGroup = (typeof groupIds)[number];
+
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
+function groupLabel(t: Translate, id: AtWorkNowGroup) {
+  switch (id) {
+    case "waiting":
+      return t("ui.widgets.atWorkNow.groupWaiting");
+    case "working":
+      return t("ui.widgets.atWorkNow.groupWorking");
+    case "review":
+      return t("ui.widgets.atWorkNow.groupReview");
+    case "failed-or-quiet":
+      return t("ui.widgets.atWorkNow.groupFailedOrQuiet");
+  }
+}
+
+function groupStripLabel(t: Translate, id: AtWorkNowGroup) {
+  switch (id) {
+    case "waiting":
+      return t("ui.widgets.atWorkNow.stripWaiting");
+    case "working":
+      return t("ui.widgets.atWorkNow.stripWorking");
+    case "review":
+      return t("ui.widgets.atWorkNow.stripReview");
+    case "failed-or-quiet":
+      return t("ui.widgets.atWorkNow.stripFailedOrQuiet");
+  }
+}
 type Person = { id: string; name: string };
 type Space = { id: string; name: string };
 type Age = { minutes: number; label: string };
@@ -86,14 +111,9 @@ export type AtWorkNowProps = Omit<
   atLeast?: boolean;
 };
 
-const orderOptions = [
-  { value: "group", label: "By group" },
-  { value: "goal", label: "By goal" },
-] as const;
+const orderValues = ["group", "goal"] as const;
 
 const limits = { S: 3, M: 5, L: 8, phone: 1 };
-const count = new Intl.NumberFormat("en-US");
-const alphabetic = new Intl.Collator("en-US");
 
 function groupOf(state: AtWorkNowRecord["state"]): AtWorkNowGroup {
   return state === "failed" || state === "quiet" ? "failed-or-quiet" : state;
@@ -108,29 +128,28 @@ function waitingOnViewer(record: AtWorkNowRecord, viewer?: Person) {
   return recipient !== undefined && recipient.id === viewer?.id;
 }
 
-function goalOf(record: AtWorkNowRecord) {
-  return record.goal ?? "Unfiled";
+function goalOf(record: AtWorkNowRecord, t: Translate) {
+  return record.goal ?? t("ui.widgets.atWorkNow.unfiled");
 }
 
-function compareAgents(a: AtWorkNowRecord, b: AtWorkNowRecord) {
+function compareAgents(
+  a: AtWorkNowRecord,
+  b: AtWorkNowRecord,
+  format: Formats,
+) {
   return (
-    alphabetic.compare(a.agent.name, b.agent.name) ||
+    format.compare(a.agent.name, b.agent.name) ||
     a.age.minutes - b.age.minutes ||
-    alphabetic.compare(a.id, b.id)
+    format.compare(a.id, b.id)
   );
 }
 
-function sponsorOf(agent: AtWorkNowAgent, viewer?: Person) {
+function sponsorOf(agent: AtWorkNowAgent, t: Translate, viewer?: Person) {
   if (!agent.sponsor) return null;
   return agent.sponsor.id === viewer?.id
-    ? "you"
+    ? t("ui.widgets.atWorkNow.you")
     : agent.sponsor.name.split(/\s+/u)[0];
 }
-
-const emptyState = {
-  kind: "empty",
-  content: <QuietAgents message="No agents joined yet" />,
-} as const;
 
 function WorkStatus({
   record,
@@ -183,6 +202,7 @@ function WorkRow({
   viewer: AtWorkNowProps["viewer"];
   onOpen: AtWorkNowProps["onOpen"];
 }) {
+  const t = useTranslations();
   const { agent } = record;
   const status = <WorkStatus record={record} viewer={viewer} />;
   const update =
@@ -192,7 +212,10 @@ function WorkRow({
       </Tag>
     ) : record.headline ? (
       <span className={styles.quote} dir="auto">
-        “{record.headline}”
+        {t.rich("ui.widgets.atWorkNow.quoted", {
+          text: record.headline,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </span>
     ) : null;
   const contents = (
@@ -219,7 +242,9 @@ function WorkRow({
                 size="xs"
                 className={styles.sponsor}
                 role="img"
-                aria-label={`Sponsored by ${agent.sponsor.name}`}
+                aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
+                  name: isolate(agent.sponsor.name),
+                })}
                 title={agent.sponsor.name}
               >
                 <AvatarFallback>
@@ -229,7 +254,7 @@ function WorkRow({
             )}
           </span>
           {!compact && namesGoal && (
-            <span className={styles.goal}>{goalOf(record)}</span>
+            <span className={styles.goal}>{goalOf(record, t)}</span>
           )}
         </span>
         {update ? (
@@ -272,8 +297,9 @@ function JoinedRow({
   entry: Extract<AtWorkNowPresence, { state: "joined" }>;
   viewer?: Person;
 }) {
+  const t = useTranslations();
   const { agent } = entry;
-  const sponsor = sponsorOf(agent, viewer);
+  const sponsor = sponsorOf(agent, t, viewer);
   return (
     <li className={styles.row} data-compact>
       <Tile
@@ -283,13 +309,25 @@ function JoinedRow({
         size="sm"
       />
       <div className={styles.rowText}>
-        <p className={styles.update}>{agent.name} joined · no task yet</p>
+        <p className={styles.update}>
+          {t.rich("ui.widgets.atWorkNow.joinedNoTask", {
+            name: agent.name,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
         {(agent.harness || sponsor) && (
           <div className={styles.byline}>
             {agent.harness && (
               <HarnessLogo harness={agent.harness} namedBy={agent.name} />
             )}
-            {sponsor && <span className={styles.goal}>for {sponsor}</span>}
+            {sponsor && (
+              <span className={styles.goal}>
+                {t.rich("ui.widgets.atWorkNow.forSponsor", {
+                  sponsor,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -331,7 +369,12 @@ export function AtWorkNow({
   ...frameProps
 }: AtWorkNowProps) {
   const t = useTranslations();
+  const format = useFormats();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
+  const orderOptions = [
+    { value: orderValues[0], label: t("ui.widgets.atWorkNow.orderGroup") },
+    { value: orderValues[1], label: t("ui.widgets.atWorkNow.orderGoal") },
+  ] as const;
   const options = orderOptions.filter(
     ({ value }) => orders?.includes(value) ?? true,
   );
@@ -356,16 +399,17 @@ export function AtWorkNow({
   );
   const spaceName =
     spaces.size === 1 ? spaces.values().next().value : undefined;
-  const grouped = groups.map(({ id, label }) => ({
+  const grouped = groupIds.map((id) => ({
     id,
-    label,
+    label: groupLabel(t, id),
+    stripLabel: groupStripLabel(t, id),
     records: scopedRecords
       .filter(({ state }) => groupOf(state) === id)
       .sort(
         (a, b) =>
           (activeOrder === "goal"
-            ? alphabetic.compare(goalOf(a), goalOf(b))
-            : 0) || compareAgents(a, b),
+            ? format.compare(goalOf(a, t), goalOf(b, t))
+            : 0) || compareAgents(a, b, format),
       ),
   }));
   const compact = size === "S" || size === "phone";
@@ -390,6 +434,10 @@ export function AtWorkNow({
   ];
   const history =
     size === "L" ? days.filter(({ spaceId }) => inScope(spaceId)) : [];
+  const emptyState = {
+    kind: "empty" as const,
+    content: <QuietAgents message={t("ui.widgets.atWorkNow.noAgentsJoined")} />,
+  };
   const displayState =
     (state == null || state.kind === "ready") &&
     !agentCount &&
@@ -397,30 +445,38 @@ export function AtWorkNow({
     !history.length
       ? emptyState
       : state;
+  const lead = spaceName
+    ? t.rich(
+        atLeast
+          ? "ui.widgets.atWorkNow.leadAtLeastInSpace"
+          : "ui.widgets.atWorkNow.leadInSpace",
+        {
+          count: agentCount,
+          space: spaceName,
+          s: (chunks) => <span>{chunks}</span>,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        },
+      )
+    : t(
+        atLeast
+          ? "ui.widgets.atWorkNow.leadAtLeast"
+          : "ui.widgets.atWorkNow.lead",
+        { count: agentCount },
+      );
   const body = (
     <div className={styles.content}>
       <div className={styles.main}>
         {agentCount > 0 && (
           <div className={styles.summary}>
             <p className={styles.lead} dir="auto">
-              {atLeast && "At least "}
-              {count.format(agentCount)} {agentCount === 1 ? "agent" : "agents"}{" "}
-              at work
-              {spaceName ? (
-                <>
-                  {" "}
-                  <span>in {spaceName}.</span>
-                </>
-              ) : (
-                "."
-              )}
+              {lead}
             </p>
             <CountStrip
-              name="At work now by group"
+              name={t("ui.widgets.atWorkNow.byGroupName")}
               variant={size === "phone" ? "words" : "thin"}
-              items={grouped.map(({ id, label, records: rows }) => ({
+              items={grouped.map(({ id, stripLabel, records: rows }) => ({
                 id,
-                label: label.toLowerCase(),
+                label: stripLabel,
                 count: counts?.[id] ?? rows.length,
               }))}
             />
@@ -445,7 +501,10 @@ export function AtWorkNow({
               return rows.length ? (
                 <div key={id}>
                   <p className={styles.groupLabel}>
-                    {label} · {count.format(counts?.[id] ?? all.length)}
+                    {t("ui.widgets.atWorkNow.groupCount", {
+                      label,
+                      count: format.number(counts?.[id] ?? all.length),
+                    })}
                   </p>
                   <ul className={styles.rows} role="list" aria-label={label}>
                     {rows.map(workRow)}
@@ -458,10 +517,15 @@ export function AtWorkNow({
         {!agentCount &&
           !joins.length &&
           !quiet.length &&
-          history.length > 0 && <QuietAgents message="No current agents" />}
+          history.length > 0 && (
+            <QuietAgents message={t("ui.widgets.atWorkNow.noCurrentAgents")} />
+          )}
         {!agentCount && !joins.length && quiet.length > 0 && (
           <QuietAgents
-            message={`${count.format(quiet.length)} idle ${quiet.length === 1 ? "agent" : "agents"} · ${quiet.join(", ")}`}
+            message={t("ui.widgets.atWorkNow.idleAgents", {
+              count: quiet.length,
+              names: format.list(quiet.map(isolate), "comma"),
+            })}
           />
         )}
       </div>
@@ -472,7 +536,7 @@ export function AtWorkNow({
   return (
     <WidgetFrame
       {...frameProps}
-      title="At work now"
+      title={t("ui.widgets.atWorkNow.title")}
       icon={Activity}
       size={size}
       state={

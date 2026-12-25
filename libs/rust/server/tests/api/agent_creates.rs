@@ -351,7 +351,8 @@ async fn create_space_without_agent_name_uses_tool_base_name() {
 
     let second = oauth_agent_connection((public, internal), &alice, &prompt, client).await;
     let clash = mcp_tool_call(public, &second, "create_space", json!({"name": "More"})).await;
-    assert!(clash.contains("agent.name_taken"), "{clash}");
+    assert!(clash.contains(r#""outcome":"waiting""#), "{clash}");
+    assert!(clash.contains("/c/"), "{clash}");
 
     serving.abort();
     let _ = serving.await;

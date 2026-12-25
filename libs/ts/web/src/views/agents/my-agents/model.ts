@@ -6,10 +6,10 @@ import type { PluginTool } from "../join-prompt/join-view";
 
 export const groups = [
   { key: "Waiting on you", statuses: ["Waiting on you"] },
-  { key: "Quiet", statuses: ["Quiet"] },
+  { key: "Failed or quiet", statuses: ["Failed", "Quiet"] },
   {
     key: "Working",
-    statuses: ["Waiting on another person", "Working"],
+    statuses: ["Waiting on another person", "Blocked by a task", "Working"],
   },
   { key: "Idle", statuses: ["Idle"] },
 ] as const;

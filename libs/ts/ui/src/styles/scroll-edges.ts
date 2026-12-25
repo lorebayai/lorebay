@@ -43,10 +43,11 @@ export function revealItem(
   viewport: HTMLElement,
   element: Element,
   smooth = false,
+  minInset = 28,
 ): void {
   const row = viewport.getBoundingClientRect();
   const item = element.getBoundingClientRect();
-  const inset = Math.min(28, Math.max(0, (row.width - item.width) / 2));
+  const inset = Math.min(minInset, Math.max(0, (row.width - item.width) / 2));
   const dx =
     item.left < row.left + inset
       ? item.left - row.left - inset

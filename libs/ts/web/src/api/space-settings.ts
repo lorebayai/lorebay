@@ -69,6 +69,7 @@ export const changeSpace = endpoint({
     slug: z.string().optional(),
     agent_ok: z.boolean().optional(),
     agent_role: agentRole.optional(),
+    expected_name: z.string().optional(),
     ...spaceAccessPatch,
   }),
   answer: z.object({

@@ -2,6 +2,7 @@
 
 import { announce } from "@ui-sdk/core";
 import { useEffect, useRef } from "react";
+import { useTranslations } from "#translator";
 import { Notice, type NoticeProps } from "../../primitives/notice";
 
 export type WriteOutcome = {
@@ -28,12 +29,6 @@ const tones = {
   pending: "stale",
 } as const;
 
-const defaults = {
-  refused: "The change was refused.",
-  failed: "Couldn't load this.",
-  unknown: "No answer came back. Reload to see if it saved.",
-};
-
 /** Says how a write or read ended, inside the form or dialog it answers. */
 export function OutcomeLine({
   outcome,
@@ -41,10 +36,17 @@ export function OutcomeLine({
   action,
   ...props
 }: OutcomeLineProps) {
+  const t = useTranslations();
   const kind = outcome?.kind;
   const text =
     outcome?.message ||
-    (kind && kind !== "pending" ? defaults[kind] : undefined);
+    (kind === "refused"
+      ? t("ui.patterns.outcomeLine.refused")
+      : kind === "failed"
+        ? t("ui.patterns.outcomeLine.failed")
+        : kind === "unknown"
+          ? t("ui.patterns.outcomeLine.unknown")
+          : undefined);
   const said = useRef<string | undefined>(undefined);
   useEffect(() => {
     const key = kind && text ? `${kind}:${text}` : undefined;
@@ -66,7 +68,7 @@ export function OutcomeLine({
       action={
         action ??
         (kind === "failed" && onRetry
-          ? { label: "Try again", onClick: onRetry }
+          ? { label: t("ui.patterns.outcomeLine.tryAgain"), onClick: onRetry }
           : undefined)
       }
     >

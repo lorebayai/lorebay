@@ -62,8 +62,9 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
       expect(names.filter(isSessionCookie)).toEqual([]);
       expect(names).not.toContain(tenantCookie);
       expect(names).toContain(deviceCookie);
-      await inboxTab.goto(inbox.href);
-      await inboxTab.waitForURL((url) => isSignInFor(url, web, inbox));
+      const signedOutTab = await context.newPage();
+      await signedOutTab.goto(inbox.href);
+      await signedOutTab.waitForURL((url) => isSignInFor(url, web, inbox));
     });
 
   if (codePageNeeds) {

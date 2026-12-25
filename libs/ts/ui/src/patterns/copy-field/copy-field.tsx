@@ -1,6 +1,8 @@
 "use client";
 
 import { useId, useRef, type ReactNode } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { CopyButton, type CopyButtonState } from "../../primitives/copy-button";
 import { Input } from "../../primitives/input";
 import { cx } from "../../styles/cx";
@@ -51,23 +53,19 @@ const headLength = 18;
 const tailLength = 6;
 
 export function CopyField(props: CopyFieldProps) {
+  const t = useTranslations();
+  const { locale } = useFormats();
   const id = useId();
   const descriptionId = useId();
   const field = useRef<HTMLInputElement>(null);
   const prompt = useRef<HTMLPreElement>(null);
   const fact = useRef<HTMLSpanElement>(null);
   const { ref: measureWell, ...wellOverflow } = useOverflowProps("inline");
-  const {
-    value,
-    className,
-    disabled,
-    defaultState,
-    copyFailedLabel = "Select and copy",
-  } = props;
+  const { value, className, disabled, defaultState, copyFailedLabel } = props;
   const copy = {
     text: value,
     label: props.copyLabel,
-    failedLabel: copyFailedLabel,
+    failedLabel: copyFailedLabel ?? t("ui.patterns.copyField.copyFailed"),
     defaultState,
     disabled,
   };
@@ -113,9 +111,16 @@ export function CopyField(props: CopyFieldProps) {
           <CopyButton
             {...copy}
             idleAccessibleLabel={
-              props.copyLabel ?? `Copy the ${props.label.toLowerCase()}`
+              props.copyLabel ??
+              t("ui.patterns.copyField.copyItem", {
+                label: locale.startsWith("en")
+                  ? props.label.toLowerCase()
+                  : props.label,
+              })
             }
-            copiedAnnouncement={`${props.label} copied`}
+            copiedAnnouncement={t("ui.patterns.copyField.copied", {
+              label: props.label,
+            })}
             size="lg"
             variant={props.primary ? "primary" : "secondary"}
             selectionRef={fact}

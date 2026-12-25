@@ -16,7 +16,7 @@ import {
   type Space,
 } from "../flows";
 import { SignInPage } from "../pages/sign-in";
-import type { Org, Person } from "../target";
+import { loginOf, type Org, type Person } from "../target";
 
 interface RequestSummary {
   readonly id: string;
@@ -108,7 +108,7 @@ async function openShortLinkSignedOut(
 ): Promise<void> {
   const signIn = new SignInPage(page, web);
   await signIn.expectRedirectFrom(new URL(shortLink, web));
-  await signIn.submit(person.username, person.password);
+  await signIn.submit(loginOf(person), person.password);
   await page.waitForURL((url) => !url.pathname.endsWith("/sign-in"));
 }
 
@@ -204,7 +204,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       const page = await ctx.newPage();
       const signInPage = new SignInPage(page, web);
       await signInPage.expectRedirectFrom(new URL(cliRun.url));
-      await signInPage.submit(lead.username, lead.password);
+      await signInPage.submit(loginOf(lead), lead.password);
       await page.waitForURL((url) => !url.pathname.endsWith("/sign-in"));
       await page.getByRole("button", { name: "Continue to approval" }).click();
       await page.getByRole("button", { name: "Approve Rule" }).click();
@@ -261,7 +261,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       await session.page.goto(new URL(proposed.short_link ?? "", web).href);
       await expect(
         session.page.getByText("Rule changes can't be approved here yet."),
-      ).toBeVisible();
+      ).toHaveCount(2);
       return;
     }
     const page = session.page;

@@ -23,3 +23,5 @@ Its states, in [the wireframes](wireframes.md):
 - [Rule step-up: revised](wireframes.md#rule-step-up-revised)
 - [Rule step-up: out of date](wireframes.md#rule-step-up-out-of-date)
 - [Rule step-up: read only](wireframes.md#rule-step-up-read-only)
+- [Rule step-up: no longer a Rule](wireframes.md#rule-step-up-no-longer-a-rule)
+- [Rule step-up: recorded, not refreshed](wireframes.md#rule-step-up-recorded-not-refreshed)
