@@ -78,12 +78,14 @@ export const DisconnectPrivateGoal: Story = {
   name: "Disconnect with a goal in a private space",
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByText("What stops", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      await page.findByText("1 goal in a private space loses its agent."),
-    ).toBeVisible();
+    const heading = await page.findByText("What stops", { exact: true });
+    const goal = await page.findByText(
+      "1 goal in a private space loses its agent.",
+    );
+    await waitFor(async () => {
+      await expect(heading).toBeVisible();
+      await expect(goal).toBeVisible();
+    });
   },
 };
 
