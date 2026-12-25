@@ -47,8 +47,6 @@
     "invalidFilters": "The Feed filters are invalid.",
     "spaceArchived": "This space is archived.",
     "spaceReadOnly": "This space is read-only.",
-    "answered": "Answered",
-    "recorded": "Recorded",
     "verdictAccepted": "Accepted",
     "verdictDeclined": "Declined",
     "verdictReturned": "Returned",
