@@ -50,5 +50,38 @@
   },
   "personalUpdates": {
     "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+  },
+  "spaceExport": {
+    "label": "Export",
+    "idle": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
+    "action": "Export…",
+    "download": "Download",
+    "dialogTitle": "Export {name}?",
+    "dialogDescription": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
+    "dialogNote": "You may be asked to sign in again to start the export. Follow its progress here, and sign in again to download it when it’s ready.",
+    "dialogConfirm": "Start the export",
+    "dialogCancel": "Cancel",
+    "running": "Preparing the export…",
+    "runningProgress": "Preparing the export… {done} of {total}",
+    "runningHint": "You can leave this page and come back when it’s ready.",
+    "progressLabel": "Export progress",
+    "refreshError": "Couldn’t refresh progress. Trying again…",
+    "ready": "Ready",
+    "readyWithSize": "Ready · {size}",
+    "readyUntil": "Ready · Until {expires}",
+    "readyWithSizeUntil": "Ready · {size} · Until {expires}",
+    "readyHint": "You may be asked to sign in again to download it.",
+    "expired": "The last export has expired.",
+    "expiredHint": "Start a new one for a fresh copy.",
+    "failed": "The last export didn’t finish.",
+    "failedHint": "Start a new one to try again.",
+    "voided": "Content was removed since the last export was made.",
+    "voidedHint": "Start a new one for a fresh copy.",
+    "conflictFallback": "Another export of this space is already running.",
+    "conflictHint": "Try again once it finishes.",
+    "differentAccount": "You signed in as a different account. Start the export again from this account.",
+    "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
+    "unavailable": "Lorebay couldn’t get the result of this export. Try again.",
+    "settingsUnavailable": "This space’s settings are unavailable."
   }
 }

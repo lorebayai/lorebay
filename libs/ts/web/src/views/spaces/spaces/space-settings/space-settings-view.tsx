@@ -25,6 +25,7 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
+import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import {
@@ -39,6 +40,7 @@ import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import { Spinner } from "@lorebay/ui/spinner";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VendorMark } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -148,10 +150,48 @@ type SpaceSettingsSection = {
   rows: readonly SpaceSetting[];
   reset?: { label: string; onReset?: () => void };
 };
+export function SpaceExportProgress({
+  done,
+  total,
+  label,
+  meterLabel,
+}: {
+  done?: number;
+  total?: number;
+  label: string;
+  meterLabel: string;
+}) {
+  const counted = total !== undefined && total > 0 && done !== undefined;
+  const current = counted ? Math.min(Math.max(done, 0), total) : 0;
+  return (
+    <div className={css.exportProgress}>
+      <span className={css.exportStatus}>
+        {!counted && <Spinner aria-hidden="true" />}
+        <span>{label}</span>
+      </span>
+      {counted && (
+        <Meter
+          value={current}
+          min={0}
+          max={total}
+          presentation="compact"
+          aria-label={meterLabel}
+          className={css.exportMeter}
+        >
+          <MeterTrack>
+            <MeterIndicator />
+          </MeterTrack>
+        </Meter>
+      )}
+    </div>
+  );
+}
+
 export type SpaceSettingsConfirmation =
   | { kind: "danger"; dialog: ConfirmDialogProps; dialogKey?: number }
   | ((
-      { kind: "action" } | { kind: "visibility"; value: "Open" | "Private" }
+      | { kind: "action"; intent?: "export" }
+      | { kind: "visibility"; value: "Open" | "Private" }
     ) & {
       title: string;
       description: ReactNode;
@@ -676,6 +716,7 @@ function Section({
               ref={row.id === "visibility" ? visibilityRow : undefined}
               tabIndex={row.id === "visibility" ? -1 : undefined}
               variant="profile"
+              stackValue={row.id === "export"}
               label={row.label}
               value={row.value}
               hint={
@@ -872,13 +913,13 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
       />
     );
   }
+  const ready = props.state === "ready" && !props.notice;
   const readyToWrite =
-    props.state === "ready" &&
-    !props.notice &&
-    Boolean(navigation.permissions?.has("write_content"));
+    ready && Boolean(navigation.permissions?.has("write_content"));
   const mayChangeArchive = readyToWrite && !props.held;
   const mayArchive = readyToWrite && !props.archive;
   const mayDelete = readyToWrite && Boolean(props.archive);
+  const mayExport = ready;
   const editable = mayChangeArchive && !props.archive;
   const mayOpenHeld =
     readyToWrite &&
@@ -890,6 +931,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     editable ||
     ((mayArchive || mayChangeArchive || mayDelete) &&
       props.confirmation?.kind === "danger") ||
+    (mayExport &&
+      props.confirmation?.kind === "action" &&
+      props.confirmation.intent === "export") ||
     (mayOpenHeld &&
       props.confirmation?.kind === "visibility" &&
       props.confirmation.value === "Open")
@@ -915,7 +959,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         ? mayDelete
         : row.id === "archive"
           ? mayArchive
-          : mayChangeArchive
+          : row.id === "export"
+            ? mayExport
+            : mayChangeArchive
     )
       ? row
       : { ...row, action: undefined, edit: undefined, reset: undefined },
@@ -981,7 +1027,9 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         icon: Archive,
         rows: dangerRows,
       },
-      editable: readyToWrite,
+      editable:
+        readyToWrite ||
+        (mayExport && dangerRows.some((row) => row.id === "export")),
     },
   ];
   if (props.state === "loading") {
