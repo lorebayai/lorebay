@@ -1,6 +1,5 @@
 "use client";
 
-import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -15,7 +14,6 @@ import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
-import { TakeBackDialog } from "../../views/spaces/requests/take-back-dialog";
 import { notMeRequestAction } from "../actions/request";
 import type {
   DecisionDetails,
@@ -33,6 +31,7 @@ import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
   clientHold,
+  clientNotMeHold,
   decisionIntent,
   holdDelay,
   holdFromResult,
@@ -174,19 +173,7 @@ export function FocusedRequestClient({
   );
   const [notMeHold, setNotMeHold] = useState<
     { decisionId: string; until: number } | undefined
-  >(() =>
-    model?.notMeHold
-      ? {
-          decisionId: model.notMeHold.decisionId,
-          until: Date.now() + model.notMeHold.remainingMs,
-        }
-      : undefined,
-  );
-  const [notMePreview, setNotMePreview] = useState<{
-    items: unknown[];
-    changed?: boolean;
-  }>();
-  const [notMeDialogOutcome, setNotMeDialogOutcome] = useState<WriteOutcome>();
+  >(() => clientNotMeHold(model?.notMeHold));
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     Outcome | undefined
   >();
@@ -205,20 +192,11 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setFailedWrite(undefined);
       setSettled({});
-      setNotMePreview(undefined);
-      setNotMeDialogOutcome(undefined);
     } else if (model?.status !== "pending") {
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
-    setNotMeHold(
-      model?.notMeHold
-        ? {
-            decisionId: model.notMeHold.decisionId,
-            until: Date.now() + model.notMeHold.remainingMs,
-          }
-        : undefined,
-    );
+    setNotMeHold(clientNotMeHold(model?.notMeHold));
     setOptimisticOutcome(undefined);
   }
 
@@ -425,60 +403,34 @@ export function FocusedRequestClient({
     if (intent) submitIntent(intent);
   }
 
-  async function runNotMe(
-    decisionId: string,
-    phase: "preview" | "confirm" | "hold" | "undo",
-    preview?: unknown[],
-  ) {
-    const space = currentModel.spaceSlug;
+  async function runNotMe(decisionId: string, phase: "hold" | "undo") {
+    const space = currentModel.writeTarget.space;
     if (!space || busy) return;
     setBusy(true);
     setError(undefined);
     setErrorCode(undefined);
-    setNotMeDialogOutcome(undefined);
     try {
       const result = await notMeRequestAction({
-        namespace: currentModel.namespace,
+        namespace: currentModel.writeTarget.namespace,
         space,
-        request: currentModel.id,
+        request: currentModel.writeTarget.request,
         decision: decisionId,
         phase,
-        preview,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!result.ok) {
-        const message =
+        setErrorCode(result.code);
+        setError(
           result.detail ??
-          t("web.requests.notMe.unavailable", { brand: t("brand") });
-        if (phase === "confirm") {
-          setNotMeDialogOutcome({ kind: "failed", message });
-        } else {
-          setErrorCode(result.code);
-          setError(message);
-        }
+            t("web.requests.notMe.unavailable", { brand: t("brand") }),
+        );
         if (refreshErrorCodes.has(result.code)) {
           if (phase === "undo") setNotMeHold(undefined);
           refresh();
         }
         return;
       }
-      if (result.value.kind === "preview") {
-        setNotMePreview({ items: result.value.items });
-        return;
-      }
-      if (result.value.kind === "preview-changed") {
-        if (result.value.items) {
-          setNotMePreview({ items: result.value.items, changed: true });
-          setNotMeDialogOutcome({
-            kind: "refused",
-            message: t("web.requests.notMe.previewChanged"),
-          });
-        } else {
-          setNotMePreview(undefined);
-          void runNotMe(decisionId, "preview");
-        }
-        return;
-      }
+      if (result.value.kind !== "write") return;
       const held = result.value.value.hold;
       if (
         phase === "hold" &&
@@ -495,19 +447,9 @@ export function FocusedRequestClient({
       if (phase === "undo") {
         setNotMeHold(undefined);
         refresh();
-        return;
       }
-      setNotMePreview(undefined);
-      refresh();
     } catch {
-      const message = t("web.requests.notMe.unavailable", {
-        brand: t("brand"),
-      });
-      if (phase === "confirm") {
-        setNotMeDialogOutcome({ kind: "failed", message });
-      } else {
-        setError(message);
-      }
+      setError(t("web.requests.notMe.unavailable", { brand: t("brand") }));
     } finally {
       setBusy(false);
     }
@@ -597,14 +539,14 @@ export function FocusedRequestClient({
           },
         },
       }
-    : currentModel.receipt && currentModel.notMe
+    : currentModel.receipt && currentModel.notMe?.mode === "hold"
       ? {
           ...currentModel.receipt,
           action: {
             label: t("web.requests.notMe.notMe"),
             run: () => {
               const target = currentModel.notMe;
-              if (target) void runNotMe(target.decisionId, target.mode);
+              if (target) void runNotMe(target.decisionId, "hold");
             },
           },
         }
@@ -658,25 +600,6 @@ export function FocusedRequestClient({
         />
       )}
       {view}
-      {notMePreview && currentModel.notMe && (
-        <TakeBackDialog
-          effects={notMePreview.items.filter(
-            (item): item is string => typeof item === "string",
-          )}
-          phone={phone}
-          pending={busy}
-          outcome={notMeDialogOutcome}
-          onConfirm={() => {
-            const target = currentModel.notMe;
-            if (target)
-              void runNotMe(target.decisionId, "confirm", notMePreview.items);
-          }}
-          onClose={() => {
-            setNotMePreview(undefined);
-            setNotMeDialogOutcome(undefined);
-          }}
-        />
-      )}
     </>
   );
 }

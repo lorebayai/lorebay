@@ -188,6 +188,7 @@ export interface CompletedReviewProjection {
     | "face"
     | "why"
     | "statusBy"
+    | "standingVerdictId"
     | "verdictChannel"
     | "verdictRelayQuote"
     | "verdictRelayBy"
@@ -327,6 +328,7 @@ export function projectCompletedReview(
           ? `${standing.words} · ${day(standing.at, clock)}`
           : (reviewWords ?? `Accepted on ${on}`),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
@@ -368,6 +370,7 @@ export function projectCompletedReview(
               .join(" · ")
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,
@@ -400,6 +403,7 @@ export function projectCompletedReview(
           : (reviewWords ??
             [declineLabel, `Declined on ${on}`].filter(Boolean).join(" · ")),
         statusBy: standing?.by.name,
+        standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
         verdictRelayQuote: standing?.relay?.quote ?? undefined,
         verdictRelayBy: standing?.relay?.sponsor.name,

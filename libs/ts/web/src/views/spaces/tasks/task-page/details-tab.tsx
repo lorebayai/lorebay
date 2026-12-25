@@ -93,13 +93,29 @@ function EarlierVerdictsStatus({
 }
 
 export function DetailsTab({ view }: { view: TaskView }) {
-  const [open, setOpen] = useState<string | null>(null);
   const { voidedVerdict, resultsPage } = view;
   const returns = orderedUniqueVerdicts(
     view.earlierVerdicts,
     view.version,
     voidedVerdict,
   );
+  const matchingNotMe = Boolean(
+    view.canTakeBackVerdict &&
+    view.takeBackVerdictId &&
+    returns.some(
+      (entry) => !entry.voidedBy && entry.id === view.takeBackVerdictId,
+    ),
+  );
+  const [open, setOpen] = useState<string | null>(
+    matchingNotMe ? "earlier" : null,
+  );
+  const [openedForNotMe, setOpenedForNotMe] = useState<string | undefined>(
+    matchingNotMe ? view.takeBackVerdictId : undefined,
+  );
+  if (matchingNotMe && openedForNotMe !== view.takeBackVerdictId) {
+    setOpenedForNotMe(view.takeBackVerdictId);
+    setOpen("earlier");
+  }
   const [latestReturn] = returns;
   const latestRecord = voidedVerdict ?? latestReturn;
   const sameVersionHistory =
@@ -228,8 +244,8 @@ export function DetailsTab({ view }: { view: TaskView }) {
                     onNotMe={
                       view.canTakeBackVerdict &&
                       !entry.voidedBy &&
-                      entry.version === view.version &&
-                      entry.channel === view.scene.verdictChannel
+                      entry.id !== undefined &&
+                      entry.id === view.takeBackVerdictId
                         ? view.takeBackVerdict
                         : undefined
                     }

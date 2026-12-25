@@ -75,7 +75,6 @@ export function PriorVerdict({
                   name={record.who}
                   label={subject}
                   channel={record.channel}
-                  version={record.version}
                   onNotMe={allowNotMe}
                 />
                 {record.words.slice(subject.length)}
@@ -107,7 +106,6 @@ export function PriorVerdict({
               <VerdictName
                 name={record.who}
                 channel={record.channel}
-                version={record.version}
                 onNotMe={allowNotMe}
               />
               {metaParts.length > 0 && ` · ${metaParts.join(" · ")}`}

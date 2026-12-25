@@ -270,6 +270,7 @@ export interface Scene {
   face?: string;
   why: string;
   statusBy?: string;
+  standingVerdictId?: string;
   verdictChannel?: string;
   verdictRelayQuote?: string;
   verdictRelayBy?: string;

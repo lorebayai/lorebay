@@ -444,6 +444,11 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
+/** Whether a server-formatted outcome already records who took it back. */
+export function hasTakenBackText(outcome: string, name: string): boolean {
+  return outcome.toLowerCase().includes(`taken back by ${name.toLowerCase()}`);
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -457,9 +462,7 @@ export function requestRowActivity(
   const target = row.resolution.not_me;
   const alreadyTakenBack =
     target?.state === "voided" &&
-    row.resolution.outcome
-      .toLowerCase()
-      .includes(`taken back by ${target.voided_by.name.toLowerCase()}`);
+    hasTakenBackText(row.resolution.outcome, target.voided_by.name);
   const taken =
     target?.state === "voided" && !alreadyTakenBack
       ? t("web.catchUp.inbox.takenBackBy", {

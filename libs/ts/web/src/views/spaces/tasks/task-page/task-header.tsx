@@ -86,7 +86,13 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         ? first
         : undefined;
   const relayBy = scene.verdictRelayBy ?? statusName;
-  const notMe = view.canTakeBackVerdict ? view.takeBackVerdict : undefined;
+  const notMe =
+    view.canTakeBackVerdict &&
+    view.takeBackVerdict &&
+    scene.standingVerdictId !== undefined &&
+    scene.standingVerdictId === view.takeBackVerdictId
+      ? view.takeBackVerdict
+      : undefined;
   const verdict =
     scene.verdictChannel && statusName ? (
       <>
@@ -94,8 +100,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           name={statusName}
           label={leadingName}
           channel={scene.verdictChannel}
-          version={view.version}
-          onNotMe={notMe}
         />
         {leadingName ? (
           <>

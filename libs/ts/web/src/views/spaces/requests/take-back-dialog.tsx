@@ -8,6 +8,15 @@ import type { ReactNode } from "react";
 import type { ConfirmationPresence } from "../../../shell/confirm-dialog-presence";
 import css from "./take-back-dialog.module.css";
 
+/** Shared Not me messages for callers outside the requests area. */
+export function useNotMeMessages() {
+  const t = useTranslations();
+  return {
+    previewChanged: t("web.requests.notMe.previewChanged"),
+    unavailable: t("web.requests.notMe.unavailable", { brand: t("brand") }),
+  };
+}
+
 export function TakeBackDialog({
   effects,
   phone,

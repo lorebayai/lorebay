@@ -28,7 +28,11 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import { activityTime, verbForRequest } from "./inbox-projection";
+import {
+  activityTime,
+  hasTakenBackText,
+  verbForRequest,
+} from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -51,7 +55,7 @@ export type FocusedRequestNotMeHold = {
 
 export type FocusedRequestNotMe = {
   decisionId: string;
-  mode: "hold" | "preview";
+  mode: "hold";
 };
 
 export type FocusedRequestModel = {
@@ -314,9 +318,7 @@ function buildResolvedState(
   const target = res.not_me;
   const alreadyTakenBack =
     target?.state === "voided" &&
-    res.outcome
-      .toLowerCase()
-      .includes(`taken back by ${target.voided_by.name.toLowerCase()}`);
+    hasTakenBackText(res.outcome, target.voided_by.name);
   const detail = [
     t("web.requests.channel.words", where),
     target?.state === "voided" &&
@@ -337,7 +339,8 @@ function buildResolvedState(
   const notMe =
     req.space !== null &&
     target?.operation === "not_me_request" &&
-    target.state === "available"
+    target.state === "available" &&
+    target.mode === "hold"
       ? { decisionId: target.decision, mode: target.mode }
       : undefined;
   const notMeHold =

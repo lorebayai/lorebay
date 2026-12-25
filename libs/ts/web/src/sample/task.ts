@@ -268,6 +268,7 @@ const baseVariants = {
     ...returning,
     viewer: "Elena Ortiz",
     statusBy: "Elena Ortiz",
+    standingVerdictId: "verdict-relayed-standing",
     why: "Link the plan sheet from answer 9, so support can show where it says Fleet only.",
     verdictChannel: "in chat, relayed by Lark (ChatGPT)",
     verdictRelayBy: "Elena Ortiz",
@@ -1142,6 +1143,8 @@ function baseTaskSample(
     stale: state === "stale" && !versionSeen,
     stepUp: state === "gate-step-up",
     canTakeBackVerdict: state === "relayed-verdict",
+    takeBackVerdictId:
+      state === "relayed-verdict" ? "verdict-relayed-standing" : undefined,
     historyLocations:
       scene.kind === "result" && !noFiles
         ? {
@@ -1275,6 +1278,7 @@ function baseTaskSample(
                 ...secondReturn,
                 id: "verdict-relayed-voided",
                 sequence: 2,
+                at: "2026-11-20T13:02:00+01:00",
                 review: "changes_requested" as const,
                 words: `returned v${String(secondReturn.version)} by ${secondReturn.who} · taken back by ${secondReturn.who} (Not me)`,
                 channel: "in chat, relayed by Lark (ChatGPT)",

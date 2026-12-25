@@ -72,7 +72,6 @@ export function VerdictName({
   name: string;
   label?: string;
   channel: string;
-  version?: number;
   onNotMe?: () => void;
 }) {
   if (!channel) return <>{label}</>;
