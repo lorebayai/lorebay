@@ -487,7 +487,7 @@ pub(super) async fn settle_due_achievement_hold(
 ) -> Result<bool, GoalError> {
     let before = row.status.clone();
     let now = super::health::now(write)?;
-    let settled = settle_or_take_back(write, row, now, HoldAction::Keep)
+    let settled = Box::pin(settle_or_take_back(write, row, now, HoldAction::Keep))
         .await
         .map_err(anyhow::Error::from)?;
     Ok(settled.is_some() && before != "pending" && row.status == "pending")

@@ -152,12 +152,12 @@ pub async fn confirm_goal(
         (input.request.as_deref(), answer),
     )
     .await?;
-    finish_confirmation(
+    Box::pin(finish_confirmation(
         write,
         caller,
         (&space, &row, request, (reopened, repeated)),
         (input, open),
-    )
+    ))
     .await
 }
 

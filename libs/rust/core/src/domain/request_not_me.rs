@@ -558,7 +558,13 @@ pub async fn not_me_request(
             .await;
     }
     if relay.operation == "confirm_goal" {
-        return super::goals::not_me_goal(write, caller, target, (&relay, step, input)).await;
+        return Box::pin(super::goals::not_me_goal(
+            write,
+            caller,
+            target,
+            (&relay, step, input),
+        ))
+        .await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
@@ -799,7 +805,7 @@ async fn not_me_decision(
     let at = write.now_millis()?;
     let before = row.clone();
     let parent = if row.kind == "achievement" {
-        super::goals::reopen_achievement(write, row, relay.person_id).await?
+        Box::pin(super::goals::reopen_achievement(write, row, relay.person_id)).await?
     } else {
         reopen_request(write, row, relay.person_id).await?
     };
@@ -951,7 +957,12 @@ pub(super) async fn settle_void(
         )
         .await?
     } else if before.kind == "achievement" {
-        super::goals::reopen_achievement(write, before.clone(), relay.person_id).await?
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            before.clone(),
+            relay.person_id,
+        ))
+        .await?
     } else {
         reopen_request(write, before.clone(), relay.person_id).await?
     };
