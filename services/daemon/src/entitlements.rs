@@ -26,14 +26,23 @@ impl DaemonEntitlements {
         connection: &C,
         ask: &WriteAsk<'_>,
     ) -> Result<Option<Refusal>> {
+        // A server that isn't set up names no Server admin.
+        if self.server_admins.is_empty() {
+            return Ok(None);
+        }
         let Some(account_id) = ended_account(connection, ask).await? else {
             return Ok(None);
         };
         // By account, so a changed username keeps the protection.
+        let names: Vec<_> = self
+            .server_admins
+            .iter()
+            .map(|admin| admin.username.as_str())
+            .collect();
         let accounts = UsersFileAccountRepository::builder()
             .connection(connection)
             .build()
-            .all()
+            .account_ids_by_names(&names)
             .await?;
         Ok(self
             .server_admins
