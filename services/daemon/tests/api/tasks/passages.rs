@@ -431,7 +431,7 @@ async fn change_task_refuses_ambiguous_passage_quote_without_writing() {
 }
 
 #[tokio::test]
-async fn change_task_refuses_same_line_repeated_quote_with_singular_line() {
+async fn change_task_accepts_same_line_repeated_quote() {
     let (server, _person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Same line repeat").await;
     let file = upload_deliverable(
@@ -441,14 +441,13 @@ async fn change_task_refuses_same_line_repeated_quote_with_singular_line() {
         ("requested", "dup.md", "ab ab\ncd\n"),
     )
     .await;
-    let problem = call_error(
+    let changed = change(
         &server,
         &agent,
-        "change_task",
+        &task,
         json!({
-            "task_id": task["task_id"],
             "result": {
-                "headline": "Should not save",
+                "headline": "Repeated on one line",
                 "open": [{
                     "kind": "note",
                     "text": "Repeated on one line",
@@ -458,9 +457,50 @@ async fn change_task_refuses_same_line_repeated_quote_with_singular_line() {
         }),
     )
     .await;
-    assert_eq!(problem["code"], "task.passage_ambiguous");
-    let detail = problem["detail"].as_str().unwrap();
-    assert!(detail.contains("(line 1)"), "{detail}");
+    assert_eq!(
+        changed["result"]["open"][0]["passage"]["lines"],
+        json!({"start": 1, "end": 1})
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_task_resolves_same_quote_in_two_notes_to_same_line() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Shared quote").await;
+    let file = upload_deliverable(
+        &server,
+        &agent,
+        &task,
+        ("requested", "shared.md", "intro\ntarget line\noutro\n"),
+    )
+    .await;
+    let changed = change(
+        &server,
+        &agent,
+        &task,
+        json!({
+            "result": {
+                "headline": "Two notes one quote",
+                "open": [
+                    {
+                        "kind": "note",
+                        "text": "First",
+                        "passage": {"file": file["id"], "quote": "target line"}
+                    },
+                    {
+                        "kind": "note",
+                        "text": "Second",
+                        "passage": {"file": file["id"], "quote": "target line"}
+                    }
+                ]
+            }
+        }),
+    )
+    .await;
+    let expected = json!({"start": 2, "end": 2});
+    assert_eq!(changed["result"]["open"][0]["passage"]["lines"], expected);
+    assert_eq!(changed["result"]["open"][1]["passage"]["lines"], expected);
     server.stop().await;
 }
 
@@ -674,7 +714,7 @@ async fn change_task_caps_listed_passage_lines_and_counts_remainder() {
     assert_eq!(problem["code"], "task.passage_ambiguous");
     let detail = problem["detail"].as_str().unwrap();
     assert!(
-        detail.contains("12 times")
+        detail.contains("is on 12 lines of")
             && detail.contains("lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more"),
         "{detail}"
     );
@@ -682,9 +722,9 @@ async fn change_task_caps_listed_passage_lines_and_counts_remainder() {
 }
 
 #[tokio::test]
-async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
+async fn change_task_keyed_repeat_after_file_change_returns_first_answer() {
     let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Keyed finish replay").await;
+    let task = create(&server, &agent, SPACE, "Keyed change replay").await;
     let file = upload_deliverable(
         &server,
         &agent,
@@ -695,7 +735,6 @@ async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
     let key = Uuid::now_v7().to_string();
     let args = json!({
         "task_id": task["task_id"],
-        "state": "done",
         "idempotency_key": key,
         "result": {
             "headline": "Quote resolved",
@@ -706,7 +745,7 @@ async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
             }]
         }
     });
-    let first = call(&server, &agent, "finish_task", args.clone()).await;
+    let first = call(&server, &agent, "change_task", args.clone()).await;
     let detail = list_page(
         &server,
         &person,
@@ -715,7 +754,7 @@ async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
     )
     .await;
     erase_version(&server, detail["versions"][0]["id"].as_str().unwrap()).await;
-    let repeat = call(&server, &agent, "finish_task", args).await;
+    let repeat = call(&server, &agent, "change_task", args).await;
     // Replay returns the first write's result without re-running quote lookup against the changed file;
     // deleting v1 still redacts the erased file's passage on read.
     assert_eq!(repeat["outcome"], "done");
@@ -723,10 +762,7 @@ async fn finish_task_keyed_repeat_after_file_change_returns_first_answer() {
     assert_eq!(repeat["result_version"], first["result_version"]);
     assert_eq!(repeat["state_changed_at"], first["state_changed_at"]);
     assert_eq!(repeat["result"]["headline"], first["result"]["headline"]);
-    assert_eq!(
-        repeat["result"]["deliverables"][0]["tombstone"],
-        "File version deleted."
-    );
+    assert_eq!(repeat["files"], json!([]));
     assert!(repeat["result"]["open"][0]["passage"].is_null());
     server.stop().await;
 }
