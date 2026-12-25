@@ -24,10 +24,11 @@ import type {
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { webAddress } from "./address";
 import { call } from "./caller";
-import { readReleasedSurfaces } from "./discovery";
+import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { readFrameTimeZone } from "./frame";
+import { frameAvailability, spaceModeEntries } from "./frame-counts";
 import { namesOf } from "./knowledge-review";
-import { pageNamespace } from "./namespace";
+import { pageNamespace, type PageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
 export type { RuleStepUpModel } from "../views/spaces/requests/step-up/rule-step-up-model";
@@ -38,22 +39,28 @@ const hasOp = (ops: readonly { operation: string }[], name: string) =>
 function latestDecidedProposalId(
   proposals: readonly RequestKnowledgeProposal[],
 ): string | undefined {
-  let latestMs = -Infinity;
+  let latestPersonMs = -Infinity;
+  let latestOtherMs = -Infinity;
   let winner: string | undefined;
   let tied = false;
   for (const proposal of proposals) {
     if (!proposal.decided_at) continue;
     const ms = Date.parse(proposal.decided_at);
     if (!Number.isFinite(ms)) continue;
-    if (ms > latestMs) {
-      latestMs = ms;
+    // A later stale/withdrawn close leaves request.resolution.channel unset, which reads as CLI.
+    if (proposal.status === "stale" || proposal.status === "withdrawn") {
+      if (ms > latestOtherMs) latestOtherMs = ms;
+      continue;
+    }
+    if (ms > latestPersonMs) {
+      latestPersonMs = ms;
       winner = proposal.id;
       tied = false;
-    } else if (ms === latestMs) {
+    } else if (ms === latestPersonMs) {
       tied = true;
     }
   }
-  return tied ? undefined : winner;
+  return tied || latestOtherMs > latestPersonMs ? undefined : winner;
 }
 
 function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
@@ -147,7 +154,7 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
 
 export async function readRuleStepUp(
   token: string,
-  options: { allowClosed?: boolean } = {},
+  options: { allowClosed?: boolean; shown?: readonly string[] } = {},
 ): Promise<RuleStepUpModel | undefined> {
   const [namespace, resolved, released, locale, timeZone] = await Promise.all([
     pageNamespace(),
@@ -166,18 +173,47 @@ export async function readRuleStepUp(
 
   if (!options.allowClosed && !request.step_up) return undefined;
 
+  const shown = new Set(options.shown);
   const ruleProposals = request.proposals.filter((item) => item.rule_change);
   if (!options.allowClosed && ruleProposals.length === 0) return undefined;
 
   const hasPendingRules = ruleProposals.some(
     (item) => item.status === "pending",
   );
-  const viewerPersonId =
+  const displayedProposals = request.proposals.filter(
+    (item) => item.rule_change || shown.has(item.id),
+  );
+  const record: PageNamespace =
     resolved.namespaceId === namespace.id
-      ? namespace.person_id
-      : (await call(getNamespace, { namespace: resolved.namespaceId }))
-          .person_id;
-  const space = await readSpace(resolved.namespaceId, resolved.spaceId);
+      ? namespace
+      : await call(getNamespace, { namespace: resolved.namespaceId }).then(
+          (found) => ({
+            ...found,
+            permissions: new Set(found.permissions),
+          }),
+        );
+  const viewerPersonId = record.person_id;
+  const [space, discovery] = await Promise.all([
+    readSpace(resolved.namespaceId, resolved.spaceId),
+    host.restrictedTo ? readDiscovery() : undefined,
+  ]);
+  const restrictedTo = discovery
+    ? (spaceModeEntries(
+        discovery,
+        { namespace: record, space, released, locale },
+        frameAvailability(discovery, record, locale).restrictedTo,
+      ) ?? null)
+    : null;
+  const spaces = [
+    {
+      id: space.id,
+      href: routePath("space", {
+        namespace: resolved.namespaceSlug,
+        space: space.slug,
+      }),
+      lead: space.role === "owner" || space.role === "admin",
+    },
+  ];
   const batch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
@@ -215,8 +251,15 @@ export async function readRuleStepUp(
     Math.floor((Date.now() - Date.parse(request.created_at)) / 60_000),
   );
 
-  const changes: RuleStepUpChange[] = ruleProposals.map((item) => {
+  const changes: RuleStepUpChange[] = displayedProposals.map((item) => {
     if (item.status === "pending") {
+      if (!item.rule_change) {
+        return {
+          kind: "not_rule",
+          id: item.id,
+          title: requestAsTitle(item),
+        };
+      }
       const review = openById.get(item.id);
       if (!review) {
         return {
@@ -232,6 +275,20 @@ export async function readRuleStepUp(
         review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
+      const proposal =
+        review.before && review.entry.path && !review.entry.short_link
+          ? {
+              ...review,
+              entry: {
+                ...review.entry,
+                short_link: routePath("knowledge", {
+                  namespace: resolved.namespaceSlug,
+                  space: space.slug,
+                  path: review.entry.path,
+                }),
+              },
+            }
+          : review;
       return {
         kind: "open",
         id: item.id,
@@ -243,7 +300,7 @@ export async function readRuleStepUp(
         isReversal,
         canApprove,
         canDecline,
-        proposal: review,
+        proposal,
       };
     }
 
@@ -309,5 +366,10 @@ export async function readRuleStepUp(
       : undefined,
     changes,
     released: [...released],
+    navigation: {
+      permissions: [...record.permissions],
+      restrictedTo,
+      spaces,
+    },
   };
 }

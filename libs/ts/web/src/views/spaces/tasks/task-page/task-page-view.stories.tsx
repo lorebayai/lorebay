@@ -233,7 +233,9 @@ export const TestedEvidenceFile: Story = {
       await page.findByRole("button", { name: /plan-sheet-check\.csv/u }),
     );
     await expect(
-      await page.findByRole("region", { name: "File view · Plan sheet check" }),
+      await page.findByRole("region", {
+        name: "File view · \u2068Plan sheet check\u2069",
+      }),
     ).toBeVisible();
   },
 };
