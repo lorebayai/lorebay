@@ -437,14 +437,22 @@ function FindingFormForCheck({
     goal,
     v: (chunks) => <bdi>{chunks}</bdi>,
   });
-  const receiptText = currentFinding ? findingWords(currentFinding) : "";
   const receiptNode = currentFinding ? findingNode(currentFinding) : null;
 
-  function findingNode({ submission, receipt }: SavedFinding) {
+  function formatFinding<R>(
+    { submission, receipt }: SavedFinding,
+    format: (
+      key:
+        | "ui.goals.findingForm.readingSaved"
+        | "ui.goals.findingForm.evidenceOnlySaved"
+        | "ui.goals.findingForm.judgmentSaved"
+        | "ui.goals.findingForm.checkedSaved",
+      values: Record<string, string>,
+    ) => R,
+  ) {
     const { reviewer, date } = receipt;
-    const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
     if (target && submission.reading) {
-      return t.rich("ui.goals.findingForm.readingSavedRich", {
+      return format("ui.goals.findingForm.readingSaved", {
         value: formats.number(submission.reading.value, {
           maximumSignificantDigits: 15,
         }),
@@ -455,57 +463,40 @@ function FindingFormForCheck({
         }),
         reviewer,
         date,
-        v: bdi,
       });
     }
-    if (evidenceOnly)
-      return t.rich("ui.goals.findingForm.evidenceOnlySavedRich", {
+    if (evidenceOnly) {
+      return format("ui.goals.findingForm.evidenceOnlySaved", {
         reviewer,
         result: submission.result,
-        v: bdi,
       });
-    if (judgment)
-      return t.rich("ui.goals.findingForm.judgmentSavedRich", {
+    }
+    if (judgment) {
+      return format("ui.goals.findingForm.judgmentSaved", {
         reviewer,
         result: submission.result,
         date,
-        v: bdi,
       });
-    return t.rich("ui.goals.findingForm.checkedSavedRich", {
-      reviewer,
-      date,
-      v: bdi,
-    });
+    }
+    return format("ui.goals.findingForm.checkedSaved", { reviewer, date });
   }
 
-  function findingWords({ submission, receipt }: SavedFinding) {
-    const { reviewer, date } = receipt;
-    if (target && submission.reading) {
-      return t("ui.goals.findingForm.readingSaved", {
-        value: formats.number(submission.reading.value, {
-          maximumSignificantDigits: 15,
-        }),
-        unit: target.unit,
-        direction: target.direction,
-        target: formats.number(target.target, {
-          maximumSignificantDigits: 15,
-        }),
-        reviewer,
-        date,
-      });
-    }
-    if (evidenceOnly)
-      return t("ui.goals.findingForm.evidenceOnlySaved", {
-        reviewer,
-        result: submission.result,
-      });
-    if (judgment)
-      return t("ui.goals.findingForm.judgmentSaved", {
-        reviewer,
-        result: submission.result,
-        date,
-      });
-    return t("ui.goals.findingForm.checkedSaved", { reviewer, date });
+  function findingNode(saved: SavedFinding) {
+    return formatFinding(saved, (key, values) =>
+      t.rich(key, {
+        ...values,
+        v: (chunks: ReactNode) => <bdi>{chunks}</bdi>,
+      }),
+    );
+  }
+
+  function findingWords(saved: SavedFinding) {
+    return formatFinding(saved, (key, values) =>
+      t.markup(key, {
+        ...values,
+        v: (chunks: string) => `\u2068${chunks}\u2069`,
+      }),
+    );
   }
 
   function rowKind(): CheckRowProps["kind"] {
@@ -613,12 +604,14 @@ function FindingFormForCheck({
         {phase === "saving"
           ? t("ui.goals.findingForm.saving")
           : phase === "saved"
-            ? receiptText
+            ? receiptNode
             : editing && triedWithoutValue && reading === undefined
               ? missingResultReason
               : wordingChange
-                ? t("ui.goals.findingForm.wordingChangedAnnouncement", {
+                ? t.rich("ui.goals.findingForm.wordingChanged", {
                     checkKey: check.checkKey,
+                    strong: (chunks) => chunks,
+                    v: (chunks) => <bdi>{chunks}</bdi>,
                   })
                 : null}
       </VisuallyHidden>

@@ -156,17 +156,14 @@ export function CheckPips({
   const t = useTranslations();
   const formats = useFormats();
   const [announcement, setAnnouncement] = useState<{
-    key: string;
+    check: CheckPipItem;
     count: number;
   } | null>(null);
-  const announcedCheck = announcement
-    ? checks.find((check) => check.key === announcement.key)
-    : undefined;
-  const announcedText = announcedCheck
+  const announcedText = announcement
     ? t("ui.goals.checkPips.segmentLabel", {
-        key: announcedCheck.key,
-        text: announcedCheck.text,
-        status: checkPipWords(t, announcedCheck),
+        key: announcement.check.key,
+        text: announcement.check.text,
+        status: checkPipWords(t, announcement.check),
       })
     : "";
   const passed = checks.filter((check) => check.state === "passed").length;
@@ -205,7 +202,7 @@ export function CheckPips({
                   aria-label={accessibleName}
                   onClick={() => {
                     setAnnouncement((current) => ({
-                      key: check.key,
+                      check,
                       count: (current?.count ?? 0) + 1,
                     }));
                   }}
@@ -244,23 +241,14 @@ export function CheckPips({
             {" · "}
             {t.rich("ui.goals.checkPips.failed", {
               keys: () =>
-                formats
-                  .listParts(
-                    failures.map(({ key }) => key),
-                    "comma",
-                  )
-                  .map((part, index) =>
-                    part.type === "element" ? (
-                      <span
-                        key={`${String(index)}-${part.value}`}
-                        className={styles.key}
-                      >
-                        {part.value}
-                      </span>
-                    ) : (
-                      part.value
-                    ),
-                  ),
+                formats.list(
+                  failures.map(({ key }) => (
+                    <bdi key={key} className={styles.key}>
+                      {key}
+                    </bdi>
+                  )),
+                  "comma",
+                ),
             })}
           </>
         )}

@@ -3,7 +3,12 @@
 import { useTranslations } from "#translator";
 import type { PartProps } from "@ui-sdk/react/primitive";
 import { History } from "lucide-react";
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useFormats } from "../../../format";
 import { FoldRow } from "../../../patterns/fold-row";
 import { Card } from "../../../primitives/card";
@@ -18,7 +23,8 @@ import {
 import styles from "./span-strip.module.css";
 
 export type SpanStripSpend = {
-  amount: number;
+  amount: number | null;
+  unit?: string;
   soFar?: boolean;
 };
 
@@ -115,19 +121,35 @@ function ChecksBar({ checks: { passed, total } }: SpanStripPeriod) {
 function Spend({ value }: { value: SpanStripSpend }) {
   const t = useTranslations();
   const formats = useFormats();
+  if (value.amount === null) {
+    return <>{t("ui.goals.spanStrip.spendNothingReported")}</>;
+  }
+  const mono = (chunks: ReactNode) => (
+    <span className={styles.mono}>{chunks}</span>
+  );
+  const unit = value.unit?.trim();
+  if (unit && unit.toLowerCase() !== "usd") {
+    const amount = formats.number(value.amount, {
+      maximumSignificantDigits: 15,
+    });
+    const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+    return (
+      <>
+        {t.rich(
+          value.soFar
+            ? "ui.goals.spanStrip.spendUnitSoFar"
+            : "ui.goals.spanStrip.spendUnit",
+          { amount, unit, mono, v: bdi },
+        )}
+      </>
+    );
+  }
   const amount = formats.money(value.amount, {
     maximumFractionDigits: 2,
     minimumFractionDigits: 0,
   });
   if (!value.soFar) return <span className={styles.mono}>{amount}</span>;
-  return (
-    <>
-      {t.rich("ui.goals.spanStrip.spendSoFar", {
-        amount,
-        mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
-      })}
-    </>
-  );
+  return <>{t.rich("ui.goals.spanStrip.spendSoFar", { amount, mono })}</>;
 }
 
 function PeriodCell({

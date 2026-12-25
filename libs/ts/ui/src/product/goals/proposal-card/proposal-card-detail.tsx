@@ -96,6 +96,7 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
             del: (chunks) => <del>{chunks}</del>,
             ins: (chunks) => <ins>{chunks}</ins>,
             sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+            v: (chunks) => <bdi>{chunks}</bdi>,
           })}
         </span>
         <FieldImpact impact={change.deadline.impact} />
