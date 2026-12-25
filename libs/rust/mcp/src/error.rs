@@ -3,15 +3,15 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, AgentMembershipError, CheckpointStepsError, DeliveryError,
-    KnowledgeError, KnowledgeInputError, PersonError, PersonRequestError, PersonalContextError,
-    RemovedTextItem, SpaceAccessError, SpaceError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskTextError, TenantError,
+    KnowledgeError, KnowledgeInputError, LINK_NOT_FOUND_DETAIL, LinkReadError, PersonError,
+    PersonRequestError, PersonalContextError, RemovedTextItem, SpaceAccessError, SpaceError,
+    SpaceMemberError, TaskAccessError, TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, server_timeout,
-    validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_INTERNAL, SERVER_TIMEOUT,
+    server_timeout, validation_failed,
 };
 use lorebay_problem::{InvalidField, InvalidFieldDocument, PreviewItem, Problem};
 use lorebay_types::Surface;
@@ -134,6 +134,28 @@ impl ToolError {
             lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
         };
         Self::operation(NOT_FOUND_GENERIC.code, detail.to_owned())
+    }
+
+    pub fn link_not_found() -> Self {
+        Self::operation(NOT_FOUND_GENERIC.code, LINK_NOT_FOUND_DETAIL.to_owned())
+    }
+
+    pub fn link_error(code: &str, error: anyhow::Error) -> Self {
+        if code == SERVER_INTERNAL.code {
+            Self::link_internal(error)
+        } else {
+            Self::link_not_found()
+        }
+    }
+
+    pub(crate) fn link_internal(error: anyhow::Error) -> Self {
+        if is_database_timeout(error.as_ref()) {
+            tracing::warn!(%error, "MCP link read timed out");
+            Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned())
+        } else {
+            tracing::error!(error = ?error, "MCP link read failed");
+            Self::internal()
+        }
     }
 
     pub fn from_space_error(error: &SpaceAccessError) -> Self {
@@ -439,6 +461,15 @@ impl From<PersonRequestError> for ToolError {
     }
 }
 
+impl From<LinkReadError> for ToolError {
+    fn from(error: LinkReadError) -> Self {
+        match error {
+            LinkReadError::NotFound => Self::link_not_found(),
+            LinkReadError::Internal(error) => Self::link_internal(error),
+        }
+    }
+}
+
 impl From<SpaceError> for ToolError {
     fn from(error: SpaceError) -> Self {
         Self::from_space(&error)
@@ -450,6 +481,10 @@ impl From<SpaceMemberError> for ToolError {
         match error {
             SpaceMemberError::Caller(error) => Self::from_caller(&error),
             SpaceMemberError::Access(error) => Self::from_space_access(&error),
+            SpaceMemberError::NotFound => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "This member doesn't exist or you don't have access.".to_owned(),
+            ),
             SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
             SpaceMemberError::InvalidPageSize(_) => Self::invalid_limit(),
             SpaceMemberError::InvalidInput {
@@ -528,7 +563,9 @@ pub(super) fn timeout_response() -> Response {
 
 fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
     let object = match code {
-        "space.not_found" => "space",
+        "space.not_found" => {
+            return "This space doesn't exist or you don't have access. Call list_spaces for the IDs of spaces you can use.".to_owned();
+        }
         "task.not_found" => "task",
         "checkpoint.not_found" => "checkpoint",
         "verified_item.not_found" => "verified item",

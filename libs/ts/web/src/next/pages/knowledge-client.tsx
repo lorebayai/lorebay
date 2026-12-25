@@ -143,6 +143,7 @@ export interface KnowledgeClientProps {
 
 type EditorSession = {
   creating: boolean;
+  namesFolder?: boolean;
   recordId: string;
   recordKey?: string;
   version: number;
@@ -487,7 +488,7 @@ function KnowledgeWorkspace({
       )
     : undefined;
 
-  function openCreateEditor() {
+  function openCreateEditor(namesFolder = false) {
     if (!canWrite) return;
     const base: Draft = {
       folder: folderLabel(resolved.root, resolved.path),
@@ -501,6 +502,7 @@ function KnowledgeWorkspace({
     setDialog(undefined);
     setEditor({
       creating: true,
+      namesFolder,
       recordId: "new",
       version: 1,
       base,
@@ -629,7 +631,7 @@ function KnowledgeWorkspace({
 
   function handleAction(action: string) {
     if (action === "/new-entry" || action === "/new-folder") {
-      openCreateEditor();
+      openCreateEditor(action === "/new-folder");
       return;
     }
     if (action === "/edit") {
@@ -1204,18 +1206,18 @@ function KnowledgeWorkspace({
     </ConfirmDialogPresence>
   );
 
-  const hasBanner =
-    filled(hostBanner) ||
-    Boolean(
-      (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
-    );
+  const hasPageNotice = Boolean(
+    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+  );
+  const hasBanner = filled(hostBanner) || hasPageNotice;
   const spaceBanner = hasBanner ? (
     <>
       {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
-          Version {olderVersion.viewing}. Version {olderVersion.latest} is in
-          force.{" "}
+          Version {olderVersion.viewing}.{" "}
+          {olderVersion.removal ??
+            `Version ${String(olderVersion.latest)} is in force.`}{" "}
           <UiLink
             variant="prose"
             render={<Link href={entryHref} />}
@@ -1591,6 +1593,7 @@ function KnowledgeWorkspace({
         }
         spacePageLayout
         spaceBanner={spaceBanner}
+        pageNotice={hasPageNotice}
         entryEditor={
           editor ? (
             inlineConfirmation ? (
@@ -1602,6 +1605,7 @@ function KnowledgeWorkspace({
                 phone={phone}
                 formId={formId}
                 spaceName={spaceName}
+                namesFolder={editor.namesFolder}
                 // The phone editor covers the page's own banners.
                 spaceBanner={
                   phone ? (

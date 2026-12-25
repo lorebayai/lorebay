@@ -30,10 +30,12 @@ type State =
   | "organization"
   | "claude-code-steps"
   | "codex-steps"
+  | "antigravity-steps"
   | "claude-steps"
   | "other-steps"
   | "claude-code-connected"
   | "codex-connected"
+  | "antigravity-connected"
   | "other-connected"
   | "invited"
   | "invited-connected"
@@ -49,6 +51,7 @@ function toolOf(state: State): JoinTool | undefined {
   const id = {
     "claude-code-steps": "claude-code",
     "codex-steps": "codex",
+    "antigravity-steps": "antigravity",
     "claude-steps": "claude-app",
     "other-steps": "cursor",
   }[state as string];
@@ -136,6 +139,10 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
         message={firstSpace.message("Codex")}
         secondary={state === "invited-connected"}
       />
+    );
+  if (state === "antigravity-connected")
+    return (
+      <ConnectedNextCard {...ways} tool="antigravity" label="Antigravity" />
     );
   if (state === "other-connected")
     return (
@@ -245,6 +252,15 @@ export const CodexStepsPhone = scenario(
   "codex-steps",
   true,
 );
+export const AntigravitySteps = scenario(
+  "Antigravity steps",
+  "antigravity-steps",
+);
+export const AntigravityStepsPhone = scenario(
+  "Antigravity steps on a phone",
+  "antigravity-steps",
+  true,
+);
 export const ClaudeSteps = scenario("Claude steps", "claude-steps");
 export const ClaudeStepsPhone = scenario(
   "Claude steps on a phone",
@@ -270,6 +286,15 @@ export const CodexConnected = scenario("Codex connected", "codex-connected");
 export const CodexConnectedPhone = scenario(
   "Codex connected on a phone",
   "codex-connected",
+  true,
+);
+export const AntigravityConnected = scenario(
+  "Antigravity connected",
+  "antigravity-connected",
+);
+export const AntigravityConnectedPhone = scenario(
+  "Antigravity connected on a phone",
+  "antigravity-connected",
   true,
 );
 export const OtherConnected = scenario(

@@ -19,7 +19,7 @@ export const History: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await page.findByRole("button", { name: "Replay actions" });
     await expect(
-      page.queryByRole("region", { name: "File view · Crew FAQ" }),
+      page.queryByRole("region", { name: "File view · \u2068Crew FAQ\u2069" }),
     ).not.toBeInTheDocument();
   },
 };

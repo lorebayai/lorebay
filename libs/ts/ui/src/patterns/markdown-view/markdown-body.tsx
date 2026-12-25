@@ -1,5 +1,6 @@
 import { BookOpen } from "lucide-react";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { isolateValues } from "../../primitives/ltr-value";
@@ -32,6 +33,29 @@ function externalHref(href: string): string | undefined {
   }
 }
 
+/** A bare web address, without the punctuation that ends its sentence. */
+const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
+const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
+
+function BrokenLinkLabel() {
+  const t = useTranslations();
+  return (
+    <small className={styles.brokenLabel}>
+      {t("ui.patterns.markdownView.linkBroken")}
+    </small>
+  );
+}
+
+function NewTabNotice() {
+  const t = useTranslations();
+  return (
+    <VisuallyHidden>
+      {" "}
+      {t("ui.patterns.markdownView.opensInNewTab")}
+    </VisuallyHidden>
+  );
+}
+
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
     const slug = target.slice("entry:".length);
@@ -42,7 +66,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
       return (
         <>
           <s className={styles.broken}>{text}</s>
-          <small className={styles.brokenLabel}>link broken</small>
+          <BrokenLinkLabel />
         </>
       );
     }
@@ -64,7 +88,7 @@ function link(text: string, target: string, entries: Entries | undefined) {
       rel="noopener noreferrer"
     >
       {text}
-      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+      <NewTabNotice />
     </a>
   ) : (
     text
@@ -76,8 +100,10 @@ export function renderMarkdownInline(
   entries: Entries | undefined,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const marks =
-    /`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/g;
+  const marks = new RegExp(
+    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
+    "g",
+  );
   const linkDelimiter = /[)\s]/g;
   let delimiter = -1;
   let offset = 0;
@@ -92,6 +118,7 @@ export function renderMarkdownInline(
       label,
       starEmphasis,
       underscoreEmphasis,
+      bare,
     ] = match;
     const emphasis = starEmphasis ?? underscoreEmphasis;
     let end = marks.lastIndex;
@@ -125,6 +152,14 @@ export function renderMarkdownInline(
       ) : (
         <Fragment key={index}>{link(label, href, entries)}</Fragment>
       );
+    } else if (bare !== undefined) {
+      // Trimmed one by one: a `+$` pattern takes quadratic time on a long run.
+      let length = bare.length;
+      while (punctuation.test(bare.charAt(length - 1))) length--;
+      const url = bare.slice(0, length);
+      end = index + url.length;
+      marks.lastIndex = end;
+      node = <Fragment key={index}>{link(url, url, entries)}</Fragment>;
     } else if (emphasis !== undefined) {
       node = <em key={index}>{renderMarkdownInline(emphasis, entries)}</em>;
     }
@@ -146,12 +181,13 @@ function Table({
 }: Extract<MarkdownBlock, { kind: "table" }> & {
   entries: Entries | undefined;
 }) {
+  const t = useTranslations();
   return (
     <div
       className={styles.tableScroll}
       tabIndex={0}
       role="region"
-      aria-label="Table, scrolls sideways"
+      aria-label={t("ui.patterns.markdownView.tableScroll")}
     >
       <table>
         <thead>
@@ -201,6 +237,7 @@ export function MarkdownBody({
   entries,
   preserveListStart = false,
 }: MarkdownBodyProps) {
+  const t = useTranslations();
   const blocks = parseMarkdown(markdown);
   const top =
     topDepth === "first"
@@ -238,7 +275,7 @@ export function MarkdownBody({
         return (
           <pre
             role="region"
-            aria-label="Code block"
+            aria-label={t("ui.patterns.markdownView.codeBlock")}
             tabIndex={0}
             key={block.line}
             dir="ltr"

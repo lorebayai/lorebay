@@ -102,6 +102,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   pin?: RecordPinControls;
   readOnlyNotice?: React.ReactNode;
   spaceBanner?: React.ReactNode;
+  /** Whether the page shows one of its own notices (receipt, copy result, older version). */
+  pageNotice?: boolean;
   limitLineEnd?: React.ReactNode;
   /** Offered on the landing page, closed. Nothing here may tell whether the reader has any. */
   personalContext?: PersonalContextProps;
@@ -387,6 +389,20 @@ function KnowledgeLibrary(
 
   useLayoutEffect(focusRow, [pathKey, location.entryId, searching]);
 
+  const shownEntry = useRef<string>(undefined);
+  const noticed = props.pageNotice ?? Boolean(props.spaceBanner);
+  // On a phone an entry opens inside the list, often below the screen.
+  useLayoutEffect(() => {
+    const id = phone ? location.entryId : undefined;
+    if (shownEntry.current === id) return;
+    shownEntry.current = id;
+    // A page notice, such as a sent change's, stays on screen instead.
+    if (id && !noticed)
+      trailRef.current
+        ?.querySelector('[data-trail-row][aria-expanded="true"]')
+        ?.scrollIntoView({ block: "start" });
+  }, [phone, location.entryId, noticed]);
+
   const availableEntries = new Set(
     all
       .filter(({ removed, proposed }) => !removed && !proposed)
@@ -506,13 +522,8 @@ function KnowledgeLibrary(
       : undefined;
 
   function focusEntryMenu() {
-    return Array.from(
-      pageRef.current?.querySelectorAll<HTMLButtonElement>(
-        "button[aria-label]",
-      ) ?? [],
-    ).find(
-      (button) =>
-        button.getAttribute("aria-label") === `More for ${entry?.name ?? ""}`,
+    return pageRef.current?.querySelector<HTMLButtonElement>(
+      "button[data-entry-menu]",
     );
   }
 
@@ -1053,17 +1064,31 @@ function KnowledgeLibrary(
                       variant="entry"
                     >
                       {!entry.removed && !props.entryHistory && (
-                        <EntryMenu
-                          name={entry.name}
-                          proposed={entry.proposed}
-                          activity={activity}
-                          canEdit={canEdit && canWrite}
-                          disabled={!canWrite}
-                          actions={entryActions}
-                          pin={pin}
-                          onAction={handleEntryAction}
-                          cover
-                        />
+                        <div className={styles.coverTools}>
+                          {canEdit && canWrite && !entry.proposed && (
+                            <Button
+                              size="lg"
+                              variant="ghost"
+                              className={styles.coverEdit}
+                              onClick={() => {
+                                handleEntryAction("/edit");
+                              }}
+                            >
+                              {t("web.knowledge.edit")}
+                            </Button>
+                          )}
+                          <EntryMenu
+                            name={entry.name}
+                            proposed={entry.proposed}
+                            activity={activity}
+                            canEdit={canEdit && canWrite}
+                            disabled={!canWrite}
+                            actions={entryActions}
+                            pin={pin}
+                            onAction={handleEntryAction}
+                            cover
+                          />
+                        </div>
                       )}
                     </Cover>
                     {reading}
@@ -1083,9 +1108,15 @@ function KnowledgeLibrary(
                         onEntry={onEntry}
                       />
                     )}
-                    {!entryCount(at) && !at.folders.length && (
+                    {!entryCount(at) && !at.folders.length ? (
                       <p className={styles.note}>This folder is empty.</p>
-                    )}
+                    ) : !activity ? (
+                      <p className={styles.note}>
+                        {at.folders.length > 0
+                          ? t("web.knowledge.pickFolder")
+                          : t("web.knowledge.pickEntry")}
+                      </p>
+                    ) : null}
                   </>
                 )}
               </div>

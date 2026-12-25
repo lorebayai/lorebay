@@ -3,7 +3,7 @@ import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionSample,
@@ -141,6 +141,42 @@ export const ChangeTimeZone: Story = {
 export const ChangeTimeZonePhone: Story = {
   ...story("time-zone", true),
   name: "Change time zone on a phone",
+};
+async function openAndSearchTimeZone({
+  canvasElement,
+  userEvent,
+}: {
+  canvasElement: HTMLElement;
+  userEvent: {
+    click: (target: Element) => Promise<void>;
+    type: (target: Element, text: string) => Promise<void>;
+  };
+}) {
+  const trigger = within(canvasElement).getByRole("button", {
+    name: /Time zone/u,
+  });
+  await userEvent.click(trigger);
+  const body = within(canvasElement.ownerDocument.body);
+  const search = await body.findByRole("combobox", {
+    name: "Find a time zone",
+  });
+  await userEvent.type(search, "tokyo");
+  await expect(
+    await body.findByRole("option", { name: /Tokyo, Asia/u }),
+  ).toBeVisible();
+  await expect(
+    body.queryByRole("option", { name: /Berlin, Europe/u }),
+  ).toBeNull();
+}
+export const SearchTimeZone: Story = {
+  ...story("time-zone"),
+  name: "Search time zone",
+  play: openAndSearchTimeZone,
+};
+export const SearchTimeZonePhone: Story = {
+  ...story("time-zone", true),
+  name: "Search time zone on a phone",
+  play: openAndSearchTimeZone,
 };
 export const DeviceTimeZoneChanged: Story = {
   ...story("time-zone-offer"),

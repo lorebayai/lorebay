@@ -256,7 +256,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     );
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(first["state"], "in_force");
-    assert_eq!(deleted["state"], "in_force");
+    assert_eq!(deleted["state"], "removed");
     assert_eq!(deleted["kind"], "deletion");
     assert_eq!(
         list(
@@ -267,9 +267,12 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
         .await,
         json!([version_metadata(&deleted), version_metadata(&first)])
     );
+    let mut expected_first = first;
+    expected_first["state"] = json!("removed");
+    expected_first["removed"] = deleted["removed"].clone();
     assert_eq!(
         read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
-        first
+        expected_first
     );
     create_space(&server, &owner, "Private").await;
     for caller in [&bob, &agent] {
@@ -474,14 +477,20 @@ async fn read_knowledge_version_returns_deletion_version() {
     let deleted = delete(&server, &owner, &target).await;
     let prior = read(&server, &owner, &format!("{target}?r=2")).await;
     assert_eq!(first["state"], "in_force");
-    assert_eq!(deleted["state"], "in_force");
+    assert_eq!(deleted["state"], "removed");
     assert_eq!(prior, deleted);
     assert_eq!(prior["kind"], "deletion");
     assert_eq!(prior["provenance"]["written_by"]["person"]["name"], "alice");
     assert!(prior["provenance"]["at"].is_string());
     assert!(prior["summary"].is_null());
     assert!(prior["content"].is_null());
-    assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
+    let v1 = read(&server, &owner, &format!("{target}?r=1")).await;
+    let mut expected_first = first;
+    expected_first["state"] = json!("removed");
+    expected_first["removed"] = deleted["removed"].clone();
+    assert_eq!(v1, expected_first);
+    assert_eq!(v1["removed"]["by"]["name"], "alice");
+    assert_eq!(v1["removed"]["at"], deleted["provenance"]["at"]);
 }
 
 #[tokio::test]
@@ -759,10 +768,10 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
     assert_eq!(created["summary"], "password=[secret removed by Lorebay]");
     assert_eq!(created["content"], "Bearer [secret removed by Lorebay]");
     assert_eq!(
-        created["removed"],
+        created["removed_text"],
         json!(["3 secrets removed from Next; rotate them."])
     );
-    created.as_object_mut().unwrap().remove("removed");
+    created.as_object_mut().unwrap().remove("removed_text");
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(2))).await,
         created
@@ -1055,6 +1064,9 @@ async fn assert_contributor_restore_and_delete(
     let v5 = read(server, owner, entry_path).await;
     assert_eq!(v5["version"], 5);
     assert_eq!(v5["kind"], "deletion");
+    assert_eq!(v5["state"], "removed");
+    assert_eq!(v5["removed"]["by"]["name"], "alice");
+    assert_eq!(v5["removed"]["at"], v5["provenance"]["at"]);
 
     assert_contributor_deleted_restore(server, owner, bob, entry_path).await;
 }
@@ -1080,10 +1092,15 @@ async fn assert_contributor_deleted_restore(
     )
     .await;
     assert_eq!(deleted_restore["proposals"][0]["base_version"], 5);
+    let waiting = read(server, owner, entry_path).await;
+    assert_eq!(waiting["state"], "removed");
+    assert_eq!(waiting["removed"]["by"]["name"], "alice");
     request_helpers::approve(server, owner, deleted_restore["key"].as_str().unwrap()).await;
     let v6 = read(server, owner, entry_path).await;
     assert_eq!(v6["version"], 6);
     assert_eq!(v6["kind"], "content");
+    assert_eq!(v6["state"], "in_force");
+    assert_eq!(v6.get("removed"), Some(&Value::Null));
     assert_eq!(v6["content"], "password=[secret removed by Lorebay]");
 }
 
@@ -1629,7 +1646,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         let mut changed = change(&server, &owner, &path, json!({"content":input})).await;
         assert_eq!(changed["content"], expected);
         assert_eq!(
-            changed.as_object_mut().unwrap().remove("removed"),
+            changed.as_object_mut().unwrap().remove("removed_text"),
             (comments > 0).then(|| json!([format!(
                 "Hidden text removed from {}: {comments} HTML comments.",
                 "🚀".repeat(200)
@@ -1697,7 +1714,7 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
     assert_eq!(changed["content"], "[secret removed by Lorebay]");
     assert_eq!(changed["name"], "Pricing");
     assert_eq!(
-        changed.as_object_mut().unwrap().remove("removed"),
+        changed.as_object_mut().unwrap().remove("removed_text"),
         Some(json!([
             "1 secret removed from Guide; rotate it.",
             "Hidden text removed from Guide: 2 zero-width characters, 2 HTML comments."
@@ -1976,8 +1993,13 @@ async fn assert_deleted_rule_notice(server: &Server, owner: &Value, deleted: &Va
 #[tokio::test]
 async fn read_knowledge_entry_returns_deletion_when_person_reads_deleted_entry() {
     let (server, owner) = setup().await;
-    seed(&server, &owner, "Guide").await;
+    let live = seed(&server, &owner, "Guide").await;
+    assert_eq!(live.get("removed"), Some(&Value::Null));
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
+    assert_eq!(deleted["state"], "removed");
+    assert_eq!(deleted["removed"]["by"]["name"], "alice");
+    assert!(deleted["removed"]["by"]["id"].is_string());
+    assert_eq!(deleted["removed"]["at"], deleted["provenance"]["at"]);
     assert_eq!(
         deleted["provenance"]["written_by"]["person"]["name"],
         "alice"
@@ -2510,7 +2532,7 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
         StatusCode::OK,
     )
     .await;
-    first_patch.as_object_mut().unwrap().remove("removed");
+    first_patch.as_object_mut().unwrap().remove("removed_text");
     space_member(server, owner, Method::PATCH, "contributor").await;
     let replayed =
         idempotency::send(server, &bob, (Method::PATCH, &path, &key), body.clone()).await;

@@ -3,15 +3,16 @@ use std::collections::{BTreeSet, HashMap};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::Serialize;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_names::{agent_names, agent_names_for_caller, qualifies_for_caller};
+use super::decision_channel::DecisionChannel;
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
-use super::request_relays::relay_channel;
 use super::task_marks::{MarkSlot, add_agent_marks};
-use super::{KnowledgeError, KnowledgeProposalVendor, PersonRequestError, PersonRequestPerson};
+use super::{AgentMark, KnowledgeError, PersonRequestError, PersonRequestPerson};
 use crate::domain::stored::wire_time;
 use crate::entity::{
     space_knowledge_version as version, space_person_request as request, space_request_relay,
@@ -33,6 +34,9 @@ pub struct KnowledgeProvenance {
     pub at: i64,
     /// How the approval arrived, such as "on the web"; None when it isn't known or may not be told.
     pub channel: Option<String>,
+    /// Null, with no values, where `channel` is.
+    pub channel_code: Option<String>,
+    pub channel_values: Map<String, Value>,
     /// Says that the approver approved their own or their own agent's change.
     pub mark: Option<String>,
 }
@@ -52,7 +56,7 @@ pub struct KnowledgeWriterAgent {
     pub name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub mark: Option<Box<AgentMark>>,
 }
 
 /// What a version's row says about where it came from.
@@ -113,8 +117,11 @@ pub(super) async fn read_provenance(
         .collect::<Result<Vec<_>, _>>()?;
     // What an agent reads here it may post where others read, so no channel goes to it.
     if audience == RequestAudience::SharedChannel {
-        read.iter_mut()
-            .for_each(|provenance| provenance.channel = None);
+        for provenance in &mut read {
+            provenance.channel = None;
+            provenance.channel_code = None;
+            provenance.channel_values.clear();
+        }
     }
     let slots = read
         .iter_mut()
@@ -154,6 +161,8 @@ impl Lookups {
                 approved_by: None,
                 at,
                 channel: None,
+                channel_code: None,
+                channel_values: Map::new(),
                 mark: None,
             });
         };
@@ -170,11 +179,17 @@ impl Lookups {
             let by_agent = applied.iter().any(|row| row.requester_agent_id.is_some());
             own_party_approval_mark(&applied_by.name, by_agent)
         });
+        let (channel, decided) = self.channel(source, request).unzip();
         Ok(KnowledgeProvenance {
             written_by,
             approved_by: Some(applied_by),
             at,
-            channel: self.channel(source, request),
+            channel,
+            channel_code: decided.as_ref().map(|channel| channel.code().to_owned()),
+            channel_values: decided
+                .as_ref()
+                .map(DecisionChannel::values)
+                .unwrap_or_default(),
             mark,
         })
     }
@@ -235,7 +250,7 @@ impl Lookups {
                 self.agents.get(&id).map(|name| KnowledgeWriterAgent {
                     id: id.to_string(),
                     name: name.clone(),
-                    vendor: None,
+                    mark: None,
                 })
             });
         Ok(Some(KnowledgeWriter {
@@ -244,13 +259,17 @@ impl Lookups {
         }))
     }
 
-    fn channel(&self, source: &ProvenanceSource, request: &request::Model) -> Option<String> {
+    /// The words Knowledge says beside the channel they are about.
+    fn channel(
+        &self,
+        source: &ProvenanceSource,
+        request: &request::Model,
+    ) -> Option<(String, DecisionChannel)> {
+        let worded = |channel: DecisionChannel| (channel.message().english(), channel);
         if let Some(relay) = self.relay(source) {
             let agent = self.bare_agents.get(&relay.agent_id);
-            return Some(relay_channel(
-                relay,
-                agent.map_or("an agent", String::as_str),
-            ));
+            let agent = agent.map_or("an agent", String::as_str);
+            return Some(worded(DecisionChannel::relayed(relay, agent)));
         }
         // A request keeps only its last answer's channel, which speaks for a lone change.
         let changes = self
@@ -262,16 +281,19 @@ impl Lookups {
             return None;
         }
         match request.decided_channel.as_deref()? {
-            "web" => Some("on the web".to_owned()),
-            "cli" => Some("on the CLI".to_owned()),
-            "step_up" => Some(super::request_decide::decision_channel(request)),
+            "web" | "step_up" => Some(worded(DecisionChannel::of_request(request))),
+            // Knowledge names no computer.
+            "cli" => Some((
+                "on the CLI".to_owned(),
+                DecisionChannel::CliSignIn { device: None },
+            )),
             _ => None,
         }
     }
 }
 
 fn mark_slot(agent: &mut KnowledgeWriterAgent) -> MarkSlot<'_> {
-    (&agent.id, &mut agent.vendor)
+    (&agent.id, &mut agent.mark)
 }
 
 async fn read_lookups(

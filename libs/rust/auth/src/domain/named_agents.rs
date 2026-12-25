@@ -60,9 +60,6 @@ pub enum NamedAgentError {
     AgentsDisagree,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    /// A create asked for a name the person's other agent holds.
-    #[error("{0}")]
-    CreateNameHeld(String),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{sentence} {source}")]
@@ -84,10 +81,6 @@ pub enum NamedAgentError {
     Knowledge(#[from] lorebay_core::KnowledgeError),
     #[error(transparent)]
     Membership(#[from] lorebay_core::AgentMembershipError),
-    #[error(
-        "You already have {name} in {org}. To offer continuing as {name}, call join_space again with the same name (and a new idempotency_key, if you sent one). Give your person the confirmation link it answers and say in one sentence: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation in the browser; never confirm for them. Join under another name only if your person asks for a second agent, named for what it's for; never add a number."
-    )]
-    NameHeld { name: String, org: String },
     #[error("That name is already taken. Choose another name.")]
     NameTaken,
     #[error("The agent or consent request was not found.")]
@@ -240,6 +233,40 @@ impl From<DeliveryError> for NamedAgentError {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SecondSignInSource {
+    Create,
+    Join,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SecondSignInPrompt {
+    source: SecondSignInSource,
+    name: String,
+    org: String,
+    person: String,
+}
+
+impl SecondSignInPrompt {
+    fn render(&self, link: &str) -> String {
+        let Self {
+            source,
+            name,
+            org,
+            person,
+        } = self;
+        match source {
+            SecondSignInSource::Create => format!(
+                "Nothing was created. You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, read your spaces first and create a space only if {person} asked for one. Create under another name only if {person} asks for a second agent, named for what it's for; never add a number."
+            ),
+            SecondSignInSource::Join => format!(
+                "You already have {name} in {org}. Give {person} this link ({link}) and say: \"You already have {name} in {org}, so I'll continue as {name}. Please confirm in your browser.\" Wait for their confirmation; never confirm for them. After they confirm, call get_session_start. Join under another name only if {person} asks for a second agent, named for what it's for; never add a number."
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamedJoin {
@@ -247,12 +274,18 @@ pub struct NamedJoin {
     #[builder(default = false)]
     #[serde(skip)]
     pub first_agent: bool,
+    #[builder(default = None, setter(skip))]
+    #[serde(skip)]
+    second_sign_in_prompt: Option<SecondSignInPrompt>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     pub outcome: String,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -950,6 +983,17 @@ enum RoleRefreshStep {
 const CREATED_SPACE_STATUS: u16 = 200;
 const EXISTING_SPACE_STATUS: u16 = 208;
 
+/// Outcome of a space creation that may first need browser consent to continue as an existing agent.
+#[derive(Debug)]
+pub enum CreateSpaceOutcome {
+    Created {
+        space: Box<CreatedAgentSpace>,
+        caller: Box<Caller>,
+        notice: Option<String>,
+    },
+    Waiting(Box<NamedJoin>),
+}
+
 #[derive(Clone, Copy)]
 enum SpaceAnswer {
     Created,
@@ -959,6 +1003,7 @@ enum SpaceAnswer {
 enum CreateSpaceAttempt {
     Created(Box<(CreatedAgentSpace, Caller)>),
     Repeated(Box<(Uuid, Caller, SpaceAnswer)>),
+    Waiting(Box<NamedJoin>),
 }
 
 impl CreateSpaceAttempt {
@@ -1090,36 +1135,42 @@ pub async fn create_space_without_agent_name(
     caller: &Caller,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
+) -> Result<CreateSpaceOutcome, NamedAgentError> {
     check_create_target(state, caller, &input)?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
-    let (space, fresh_caller) =
-        create_for_sign_in(state, (caller, connection, None), input, keyed).await?;
-    Ok((space, fresh_caller, None))
+    create_for_sign_in(state, (caller, connection, None), input, keyed).await
 }
 
 /// Creates a space for a sign-in that names its agent.
 ///
 /// A sign-in with no agent is named `agent_name`, and the space created and joined, in one write.
-/// With no agent selected, also answers the named agent's departure notice, which a refusal carries
-/// instead; a selected agent's went with its selection.
+/// When the name belongs to another sign-in of the same tool, creates nothing and returns a
+/// consent link to continue as that agent. With no agent selected, also answers the named agent's
+/// departure notice, which a refusal carries instead; a selected agent's went with its selection.
 pub async fn create_space_as_named(
     state: &AuthState,
     caller: &Caller,
     agent_name: &str,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, Caller, Option<String>), NamedAgentError> {
+) -> Result<CreateSpaceOutcome, NamedAgentError> {
     check_create_target(state, caller, &input)?;
     validate_agent_name(agent_name)
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
     let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
     let who = (caller, connection, Some(agent_name));
-    let (space, fresh_caller) = create_for_sign_in(state, who, input, keyed)
+    let outcome = create_for_sign_in(state, who, input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
-    Ok((space, fresh_caller, notice.map(|notice| notice.sentence)))
+    Ok(match outcome {
+        CreateSpaceOutcome::Created { space, caller, .. } => CreateSpaceOutcome::Created {
+            space,
+            caller,
+            notice: notice.map(|notice| notice.sentence),
+        },
+        CreateSpaceOutcome::Waiting(waiting) => CreateSpaceOutcome::Waiting(waiting),
+    })
 }
 
 /// Takes the notice of the carried agent `name` is, exactly, before the write, so neither a refusal
@@ -1157,7 +1208,7 @@ async fn create_for_sign_in(
     (caller, mut connection, agent_name): (&Caller, AgentCaller, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
+) -> Result<CreateSpaceOutcome, NamedAgentError> {
     let mut current_caller = caller.clone();
     loop {
         match try_create_space_as_named(
@@ -1168,13 +1219,22 @@ async fn create_for_sign_in(
         )
         .await?
         {
+            Ok(CreateSpaceAttempt::Waiting(waiting)) => {
+                return Ok(CreateSpaceOutcome::Waiting(Box::new(present_join(
+                    state, *waiting,
+                )?)));
+            }
             Ok(attempt) => {
                 let (space, fresh_caller) = finish_created_space(state, attempt).await?;
                 if let Some(ref agent) = fresh_caller.agent {
                     let session = fresh_caller.agent_session_key.as_deref();
                     record_named_call(state, &connection, agent, session).await?;
                 }
-                return Ok((space, fresh_caller));
+                return Ok(CreateSpaceOutcome::Created {
+                    space: Box::new(space),
+                    caller: Box::new(fresh_caller),
+                    notice: None,
+                });
             }
             Err(role) => {
                 current_caller.org_role = role;
@@ -1214,6 +1274,9 @@ async fn finish_created_space(
             let (space_id, fresh_caller, answer) = *repeated;
             replay_created_space(state, fresh_caller, space_id, answer).await
         }
+        CreateSpaceAttempt::Waiting(_) => Err(NamedAgentError::Internal(anyhow::anyhow!(
+            "unexpected waiting hand-off in finish_created_space"
+        ))),
     }
 }
 
@@ -1365,8 +1428,18 @@ async fn run_create_space(
         let records = (run, vec![space_id]);
         return answer_existing(write, fresh_caller, space_id, records).await;
     }
-    let new_agent = carried_agent_is_new(write.transaction(), &fresh_caller).await?;
+    let existing = carried_agent_row(write.transaction(), &fresh_caller).await?;
+    let new_agent = agent_counts_as_new(
+        write.transaction(),
+        &fresh_caller.tenant_id,
+        existing.as_ref(),
+    )
+    .await?;
     let space = create_space_for_agent_in(write, &fresh_caller, input, new_agent).await?;
+    if let Some(agent) = existing.as_ref() {
+        let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+        reactivate_named_agent(write.transaction(), agent, now).await?;
+    }
     let ids = vec![require_stored_id(&space.space.id)?];
     record_create(write.transaction(), run, SpaceAnswer::Created, ids).await?;
     Ok(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
@@ -1427,23 +1500,24 @@ async fn run_named_create(
     // The Entitlements and the person's lock come before the agent's row, which refers to the person.
     let begun = lorebay_core::begin_agent_space(write, current_caller, input).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let (agent, new_agent) = match creator {
-        Some(agent) => {
-            let tenant = &connection.tenant_id;
-            let new_agent = agent_counts_as_new(write.transaction(), tenant, Some(&agent)).await?;
-            (agent, new_agent)
+    let (agent, new_agent) = match resolve_named_creator(
+        state,
+        write.transaction(),
+        (connection, &rows, creator),
+        (name, now),
+    )
+    .await?
+    {
+        FirstAgent::Ready(agent, new_agent) => (agent, new_agent),
+        FirstAgent::Waiting(existing) => {
+            return create_space_hand_off(write, connection, (&existing, now), run).await;
         }
-        None => match name {
-            Some(name) => {
-                name_first_agent(write.transaction(), connection, &rows, (name, now)).await?
-            }
-            None => name_default_agent(state, write.transaction(), connection, &rows, now).await?,
-        },
     };
     let fresh_caller = acting_as(current_caller, &agent);
     let (first, _) = confirm_connection_link(write.transaction(), connection, &agent, now).await?;
     let mut space =
         lorebay_core::create_begun_agent_space(write, &fresh_caller, begun, new_agent).await?;
+    reactivate_named_agent(write.transaction(), &agent, now).await?;
     space.first_agent = first;
     lorebay_core::open_session_cursor(write, &fresh_caller).await?;
     if first {
@@ -1452,6 +1526,23 @@ async fn run_named_create(
     let ids = vec![require_stored_id(&space.space.id)?, agent.id];
     record_create(write.transaction(), run, SpaceAnswer::Created, ids).await?;
     Ok(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
+}
+
+async fn resolve_named_creator(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (connection, rows, creator): (&AgentCaller, &[agent_sign_in::Model], Option<agent::Model>),
+    (name, now): (Option<&str>, i64),
+) -> Result<FirstAgent, NamedAgentError> {
+    if let Some(agent) = creator {
+        let new_agent =
+            agent_counts_as_new(transaction, &connection.tenant_id, Some(&agent)).await?;
+        return Ok(FirstAgent::Ready(agent, new_agent));
+    }
+    match name {
+        Some(name) => name_first_agent(transaction, connection, rows, (name, now)).await,
+        None => name_default_agent(state, transaction, connection, rows, now).await,
+    }
 }
 
 /// The answer a named create's key recorded: the space, as the agent that made it.
@@ -1474,6 +1565,35 @@ async fn replay_named_create(
     let fresh_caller = acting_as(current_caller, &agent);
     let answer = SpaceAnswer::of(outcome);
     Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller, answer))
+}
+
+async fn create_space_hand_off(
+    write: &mut Write<'_>,
+    connection: &AgentCaller,
+    (existing, now): (&agent::Model, i64),
+    run: Option<FreshRun>,
+) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
+    let token = insert_or_reuse_hand_off(
+        write.transaction(),
+        connection,
+        (Some(existing.id), &existing.name, "second_sign_in"),
+        None,
+        now,
+    )
+    .await?;
+    // Don't pin the key to a temporary link: repeats reuse/renew it, then record the real space.
+    if let Some(run) = run {
+        run.release(write.transaction()).await?;
+    }
+    write.finish_without_record();
+    let answer = waiting_second_sign_in(
+        write.transaction(),
+        connection,
+        (&existing.name, token),
+        SecondSignInSource::Create,
+    )
+    .await?;
+    Ok(CreateSpaceAttempt::Waiting(Box::new(answer)))
 }
 
 /// Answers the space the person already has, writing only the key's record.
@@ -1570,6 +1690,11 @@ fn no_creator(carried: &[agent::Model], name: Option<&str>) -> NamedAgentError {
     }
 }
 
+enum FirstAgent {
+    Ready(agent::Model, bool),
+    Waiting(agent::Model),
+}
+
 /// Picks the tool's name or a localized default name for a sign-in that omits `agent_name`.
 async fn name_default_agent(
     state: &AuthState,
@@ -1577,7 +1702,7 @@ async fn name_default_agent(
     connection: &AgentCaller,
     rows: &[agent_sign_in::Model],
     now: i64,
-) -> Result<(agent::Model, bool), NamedAgentError> {
+) -> Result<FirstAgent, NamedAgentError> {
     let tenant = require_stored_id(&connection.tenant_id)?;
     let sponsor = require_stored_id(&connection.person_id)?;
     let account = require_stored_id(&connection.account_id)?;
@@ -1627,25 +1752,22 @@ async fn name_default_agent(
     name_first_agent(transaction, connection, rows, (&chosen, now)).await
 }
 
-/// The agent a sign-in with none takes by `name`: a new one, or one refused before any sign-in
-/// carried it. Also says whether a join by it would count as a new agent's.
+/// The agent a sign-in with none takes by `name`: a new one, one refused before any sign-in
+/// carried it, or one held by another sign-in of the same tool that waits for consent.
 async fn name_first_agent(
     transaction: &DatabaseTransaction,
     connection: &AgentCaller,
     rows: &[agent_sign_in::Model],
     (name, now): (&str, i64),
-) -> Result<(agent::Model, bool), NamedAgentError> {
+) -> Result<FirstAgent, NamedAgentError> {
     let tenant = require_stored_id(&connection.tenant_id)?;
     let sponsor = require_stored_id(&connection.person_id)?;
     let sign_in = rows
         .iter()
         .find(|row| row.id.to_string() == connection.agent_sign_in_id)
         .ok_or(NamedAgentError::NotFound)?;
-    let named = AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_name(tenant, sponsor, &name.to_lowercase())
-        .await?;
+    let repo = AgentRepository::builder().connection(transaction).build();
+    let named = repo.by_name(tenant, sponsor, &name.to_lowercase()).await?;
     // Read before the agent is made or revived, as the server is asked about it as it stood.
     let new_agent = agent_counts_as_new(transaction, &connection.tenant_id, named.as_ref()).await?;
     let Some(named) = named else {
@@ -1655,9 +1777,16 @@ async fn name_first_agent(
         }
         return match create_named_agent(transaction, connection, sign_in, name, now).await {
             Err(NamedAgentError::NameTaken) => {
-                Err(create_name_held(transaction, connection, name).await?)
+                let Some(existing) = repo.by_name(tenant, sponsor, &name.to_lowercase()).await?
+                else {
+                    return Err(NamedAgentError::NameTaken);
+                };
+                if !same_vendor(&existing, sign_in) {
+                    return Err(NamedAgentError::VendorMismatch);
+                }
+                Ok(FirstAgent::Waiting(existing))
             }
-            minted => Ok((minted?, new_agent)),
+            minted => Ok(FirstAgent::Ready(minted?, new_agent)),
         };
     };
     if !same_vendor(&named, sign_in) {
@@ -1674,23 +1803,9 @@ async fn name_first_agent(
         || !history.is_empty()
         || !same_tool_name(&named, sign_in)
     {
-        return Err(create_name_held(transaction, connection, &named.name).await?);
+        return Ok(FirstAgent::Waiting(named));
     }
-    reactivate_named_agent(transaction, &named, now).await?;
-    Ok((named, new_agent))
-}
-
-async fn create_name_held(
-    transaction: &DatabaseTransaction,
-    connection: &AgentCaller,
-    name: &str,
-) -> Result<NamedAgentError, NamedAgentError> {
-    let tenant = &connection.tenant_id;
-    let id = stored_id(&connection.person_id);
-    let person = person_name(transaction, tenant, id, "Your person").await?;
-    Ok(NamedAgentError::CreateNameHeld(format!(
-        "{person} already has an agent named {name}. Never add a number. To continue as {name}, join as it first: ask {person} to copy a space's join prompt from Lorebay and paste it here. Then create the space again without agent_name. With no space to join, {person} can create one in Lorebay first. Only if {person} asks for a second agent, create it again with an agent_name that says what that agent is for."
-    )))
+    Ok(FirstAgent::Ready(named, new_agent))
 }
 
 pub async fn bind_agent_session(
@@ -2121,34 +2236,30 @@ async fn execute_hand_off(
         state,
         write,
         &mut agent_caller,
-        (&discovered, &join_input),
+        (&discovered, join_input.as_ref()),
         input.decision,
     )
     .await?;
     let run = finish_hand_off_claim(claim, input.decision, &allowance).await?;
+    check_space_less_allowance(input.decision, join_input.is_some(), &allowance)?;
     let locked = lock_checked_hand_off(
         state,
         write,
         &agent_caller,
         &discovered,
-        (&join_input, input.decision),
+        (join_input.as_ref(), input.decision),
     )
     .await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let attempt = complete_hand_off(
-        write,
-        &agent_caller,
-        locked,
-        JoinIntent {
-            graph_changed: false,
-            input: join_input,
-            allowance,
-            now,
-            web_base: state.library.settings().web_base.clone(),
-        },
-        input.decision,
-    )
-    .await?;
+    let intent = join_input.map(|input| JoinIntent {
+        graph_changed: false,
+        input,
+        allowance,
+        now,
+        web_base: state.library.settings().web_base.clone(),
+    });
+    let attempt =
+        complete_hand_off(write, &agent_caller, locked, (intent, now), input.decision).await?;
     if let (Some(run), JoinAttempt::Answer(answer)) = (run, &attempt) {
         let outcome = hand_off_outcome(discovered.agent_sign_in_id, answer, input.decision)?;
         run.record(write.transaction(), &outcome)
@@ -2163,7 +2274,7 @@ async fn lock_checked_hand_off(
     write: &Write<'_>,
     agent_caller: &AgentCaller,
     discovered: &consent_hand_off::Model,
-    (join_input, decision): (&NamedJoinInput, AuthorizationDecision),
+    (join_input, decision): (Option<&NamedJoinInput>, AuthorizationDecision),
 ) -> Result<consent_hand_off::Model, HandOffDecisionError> {
     locked_graph(
         state,
@@ -2173,7 +2284,9 @@ async fn lock_checked_hand_off(
     )
     .await?;
     let locked = lock_pending_hand_off(write.transaction(), discovered).await?;
-    if decision == AuthorizationDecision::Approve {
+    if decision == AuthorizationDecision::Approve
+        && let Some(join_input) = join_input
+    {
         lorebay_core::check_join_target(
             write,
             &VerifiedCaller::Agent(agent_caller.clone()).library_caller(),
@@ -2191,7 +2304,7 @@ async fn hand_off_allowance(
     state: &AuthState,
     write: &mut Write<'_>,
     agent_caller: &mut AgentCaller,
-    (discovered, join_input): (&consent_hand_off::Model, &NamedJoinInput),
+    (discovered, join_input): (&consent_hand_off::Model, Option<&NamedJoinInput>),
     decision: AuthorizationDecision,
 ) -> Result<Allowance, HandOffDecisionError> {
     if decision == AuthorizationDecision::Decline {
@@ -2200,9 +2313,16 @@ async fn hand_off_allowance(
             .map_err(NamedAgentError::from)?;
         return Ok(Allowance::Allowed);
     }
+    let Some(join_input) = join_input else {
+        let agent_id = discovered.agent_id.ok_or(NamedAgentError::NotFound)?;
+        return space_less_allowance(write, agent_caller, agent_id).await;
+    };
     lock_join_link(write, agent_caller).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
-    let space = discovered.space_id.to_string();
+    let space = discovered
+        .space_id
+        .ok_or(NamedAgentError::NotFound)?
+        .to_string();
     confirm_join_space(
         state,
         write,
@@ -2235,6 +2355,59 @@ async fn hand_off_allowance(
         .map_err(|error| NamedAgentError::from(error).into())
 }
 
+fn check_space_less_allowance(
+    decision: AuthorizationDecision,
+    has_space: bool,
+    allowance: &Allowance,
+) -> Result<(), HandOffDecisionError> {
+    if decision != AuthorizationDecision::Approve || has_space {
+        return Ok(());
+    }
+    match allowance {
+        Allowance::Allowed => Ok(()),
+        Allowance::Refused(refusal) => {
+            Err(NamedAgentError::Caller(CallerError::Refused(refusal.clone())).into())
+        }
+        Allowance::Hold(_) => {
+            let refusal = Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("agent.join_waiting")
+                .sentence(
+                    "Nothing was connected. A new agent needs an OK first, and only joining a space asks for it.",
+                )
+                .build();
+            Err(NamedAgentError::Caller(CallerError::Refused(refusal)).into())
+        }
+    }
+}
+
+async fn space_less_allowance(
+    write: &mut Write<'_>,
+    agent_caller: &mut AgentCaller,
+    agent_id: Uuid,
+) -> Result<Allowance, HandOffDecisionError> {
+    lock_join_link(write, agent_caller).await?;
+    let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
+    let tenant = require_stored_id(&library_caller.tenant_id).map_err(NamedAgentError::from)?;
+    let existing = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next();
+    let new_agent = agent_counts_as_new(
+        write.transaction(),
+        &library_caller.tenant_id,
+        existing.as_ref(),
+    )
+    .await?;
+    write
+        .begin_agent_sign_in_link(&library_caller, new_agent)
+        .await
+        .map_err(|error| NamedAgentError::from(error).into())
+}
+
 fn hand_off_outcome(
     sign_in_id: Uuid,
     answer: &NamedJoin,
@@ -2244,12 +2417,10 @@ fn hand_off_outcome(
         (200, vec![sign_in_id])
     } else {
         let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
-        let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
-        let result_ids = vec![
-            sign_in_id,
-            require_stored_id(&agent.id)?,
-            require_stored_id(&admission.space_id)?,
-        ];
+        let mut result_ids = vec![sign_in_id, require_stored_id(&agent.id)?];
+        if let Some(admission) = answer.admission.as_ref() {
+            result_ids.push(require_stored_id(&admission.space_id)?);
+        }
         (201, result_ids)
     };
     Ok(RecordedOutcome {
@@ -2338,6 +2509,11 @@ async fn replay_hand_off(
         write.finish_without_record();
         return Ok((sign_in_id, JoinAttempt::Answer(Box::new(canceled_join()))));
     }
+    if let [sign_in_id, agent_id] = recorded.result_ids.as_slice() {
+        let attempt =
+            replay_space_less_hand_off(write, person, fresh_role, (*sign_in_id, *agent_id)).await?;
+        return Ok((*sign_in_id, attempt));
+    }
     let [sign_in_id, agent_id, space_id] = recorded.result_ids.as_slice() else {
         return Err(NamedAgentError::NotFound.into());
     };
@@ -2354,6 +2530,41 @@ async fn replay_hand_off(
 
 fn canceled_join() -> NamedJoin {
     NamedJoin::builder().outcome("canceled").build()
+}
+
+async fn replay_space_less_hand_off(
+    write: &mut Write<'_>,
+    person: &PersonCaller,
+    fresh_role: Option<lorebay_core::OrgRole>,
+    (sign_in_id, agent_id): (Uuid, Uuid),
+) -> Result<JoinAttempt, HandOffDecisionError> {
+    let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
+    let named = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    let library_caller =
+        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
+            .library_caller();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
+    let allowance = write
+        .begin_agent_sign_in_link_repeat(&library_caller, new_agent)
+        .await
+        .map_err(NamedAgentError::from)?;
+    write.finish_without_record();
+    if let Allowance::Refused(refusal) = allowance {
+        return Ok(JoinAttempt::Refused(refusal));
+    }
+    let join = NamedJoin::builder()
+        .outcome("done")
+        .agent(Some(identity(&named)))
+        .build();
+    Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
 async fn replay_hand_off_connect(
@@ -2518,7 +2729,6 @@ struct JoinIntent {
 
 enum JoinAttempt {
     Answer(Box<NamedJoin>),
-    NameHeld { name: String, org: String },
     Refused(lorebay_core::Refusal),
 }
 
@@ -2531,7 +2741,6 @@ impl JoinAttempt {
     fn into_result(self) -> Result<NamedJoin, NamedAgentError> {
         match self {
             Self::Answer(answer) => Ok(*answer),
-            Self::NameHeld { name, org } => Err(NamedAgentError::NameHeld { name, org }),
             Self::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
         }
     }
@@ -2539,10 +2748,14 @@ impl JoinAttempt {
 
 fn present_join(state: &AuthState, mut answer: NamedJoin) -> Result<NamedJoin, NamedAgentError> {
     if let Some(token) = answer.short_link.take() {
-        answer.short_link = Some(format!(
+        let link = format!(
             "{}/c/{token}",
             state.bases.web.as_str().trim_end_matches('/')
-        ));
+        );
+        if let Some(prompt) = answer.second_sign_in_prompt.take() {
+            answer.message = Some(prompt.render(&link));
+        }
+        answer.short_link = Some(link);
     } else {
         // Set after recording: a recorded join reads any value here as a consent hand-off.
         answer.short_link = answer
@@ -2594,10 +2807,9 @@ async fn run_join(
         }
         return Box::pin(replay_join(
             write.transaction(),
-            (state.library.settings(), &input.name),
+            state.library.settings(),
             &caller,
             recorded,
-            now,
         ))
         .await
         .map(|answer| JoinExecution::Completed(answer, caller.org_role));
@@ -2650,15 +2862,19 @@ async fn agent_counts_as_new(
     Ok(!is_admitted_agent(transaction, tenant_id, row.id).await?)
 }
 
-async fn carried_agent_is_new(
+async fn carried_agent_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<bool, NamedAgentError> {
+) -> Result<Option<agent::Model>, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let agent = require_stored_id(caller.agent()?)?;
-    let repo = AgentRepository::builder().connection(transaction).build();
-    let existing = repo.by_ids(tenant, &[agent]).await?.into_iter().next();
-    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
+    Ok(AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent])
+        .await?
+        .into_iter()
+        .next())
 }
 
 async fn join_new_agent(
@@ -2800,34 +3016,28 @@ async fn record_join(
     answer: &JoinAttempt,
 ) -> Result<(), NamedAgentError> {
     let (status, result_ids) = match answer {
-        JoinAttempt::NameHeld { .. } => (409, Vec::new()),
         JoinAttempt::Refused(_) => {
             return Err(anyhow::anyhow!("a policy refusal must release its join claim").into());
         }
         JoinAttempt::Answer(answer) => {
-            if let Some(token) = &answer.short_link {
-                let request = ConsentHandOffRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .by_token(token)
-                    .await?
-                    .ok_or(NamedAgentError::NotFound)?;
-                (202, vec![request.id])
-            } else {
-                let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
-                let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
-                (
-                    if admission.state == "pending" {
-                        202
-                    } else {
-                        200
-                    },
-                    vec![
-                        require_stored_id(&agent.id)?,
-                        require_stored_id(&admission.space_id)?,
-                    ],
-                )
+            // Don't pin the key to a temporary link: repeats reuse/renew it, then record the join.
+            if answer.short_link.is_some() {
+                run.release(transaction).await?;
+                return Ok(());
             }
+            let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
+            let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
+            (
+                if admission.state == "pending" {
+                    202
+                } else {
+                    200
+                },
+                vec![
+                    require_stored_id(&agent.id)?,
+                    require_stored_id(&admission.space_id)?,
+                ],
+            )
         }
     };
     run.record(
@@ -2840,17 +3050,6 @@ async fn record_join(
     )
     .await?;
     Ok(())
-}
-
-async fn name_held(
-    transaction: &DatabaseTransaction,
-    caller: &AgentCaller,
-    name: &str,
-) -> Result<JoinAttempt, NamedAgentError> {
-    Ok(JoinAttempt::NameHeld {
-        name: name.to_owned(),
-        org: org_name(transaction, &caller.tenant_id, caller.tenant_kind).await?,
-    })
 }
 
 async fn org_name(
@@ -2894,37 +3093,12 @@ async fn name_org_in_refusal(
 
 async fn replay_join(
     transaction: &DatabaseTransaction,
-    (settings, name): (&LibrarySettings, &str),
+    settings: &LibrarySettings,
     caller: &AgentCaller,
     recorded: RecordedOutcome,
-    now: i64,
 ) -> Result<JoinAttempt, NamedAgentError> {
     match recorded.status {
-        409 => name_held(transaction, caller, name).await,
-        202 if recorded.result_ids.len() == 2 => {
-            replay_admission(transaction, settings, caller, &recorded.result_ids).await
-        }
-        202 => {
-            let id = recorded
-                .result_ids
-                .first()
-                .copied()
-                .ok_or(NamedAgentError::NotFound)?;
-            let row = ConsentHandOffRepository::builder()
-                .connection(transaction)
-                .build()
-                .by_id(id)
-                .await?
-                .filter(|row| {
-                    row.tenant_id.to_string() == caller.tenant_id
-                        && row.agent_sign_in_id.to_string() == caller.agent_sign_in_id
-                        && row.taken_at.is_none()
-                        && wire_time(row.expires_at) > now
-                })
-                .ok_or(NamedAgentError::NotFound)?;
-            waiting_hand_off(transaction, caller, row.token).await
-        }
-        200 => replay_admission(transaction, settings, caller, &recorded.result_ids).await,
+        200 | 202 => replay_admission(transaction, settings, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
     }
 }
@@ -3056,36 +3230,20 @@ async fn complete_hand_off(
     write: &mut Write<'_>,
     agent_caller: &AgentCaller,
     row: consent_hand_off::Model,
-    intent: JoinIntent,
+    (intent, now): (Option<JoinIntent>, i64),
     decision: AuthorizationDecision,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let JoinIntent {
-        input,
-        allowance,
-        now,
-        web_base,
-        ..
-    } = intent;
     if wire_time(row.expires_at) <= now {
         return Err(NamedAgentError::NotFound);
     }
-    let answer = match decision {
-        AuthorizationDecision::Approve => {
-            confirm_link(
-                write,
-                agent_caller,
-                &row,
-                JoinIntent {
-                    graph_changed: false,
-                    input,
-                    allowance,
-                    now,
-                    web_base,
-                },
-            )
-            .await?
+    let answer = match (decision, intent) {
+        (AuthorizationDecision::Approve, Some(intent)) => {
+            confirm_link(write, agent_caller, &row, intent).await?
         }
-        AuthorizationDecision::Decline => JoinAttempt::Answer(Box::new(canceled_join())),
+        (AuthorizationDecision::Approve, None) => {
+            confirm_sign_in_link(write, agent_caller, &row, now).await?
+        }
+        (AuthorizationDecision::Decline, _) => JoinAttempt::Answer(Box::new(canceled_join())),
     };
     consume_hand_off(write.transaction(), row, decision, now).await?;
     if decision == AuthorizationDecision::Decline {
@@ -3145,7 +3303,7 @@ async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
     discovered: &consent_hand_off::Model,
-) -> Result<(AgentCaller, NamedJoinInput), NamedAgentError> {
+) -> Result<(AgentCaller, Option<NamedJoinInput>), NamedAgentError> {
     let connection = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
@@ -3153,13 +3311,19 @@ async fn prepare_hand_off(
         .await?
         .ok_or(NamedAgentError::NotFound)?;
     let agent_caller = hand_off_agent_caller(person, connection.id, person.org_role);
-    let input = NamedJoinInput {
-        name: discovered.name.clone(),
-        join_code: discovered.join_code.clone(),
-        target_space: Some(discovered.space_id.to_string()),
-        rename_of: None,
-        new_agent: false,
-        session: None,
+    let input = match (discovered.space_id, discovered.join_code.as_ref()) {
+        (Some(space_id), Some(join_code)) => Some(NamedJoinInput {
+            name: discovered.name.clone(),
+            join_code: join_code.clone(),
+            target_space: Some(space_id.to_string()),
+            rename_of: None,
+            new_agent: false,
+            session: None,
+        }),
+        (None, None) if discovered.kind == "second_sign_in" && discovered.agent_id.is_some() => {
+            None
+        }
+        _ => return Err(NamedAgentError::NotFound),
     };
     Ok((agent_caller, input))
 }
@@ -3529,23 +3693,12 @@ async fn continue_named_join(
         ))
         .await;
     }
-    if connection.last_refused_name.as_deref() != Some(intent.input.name.as_str()) {
-        let held = name_held(write.transaction(), caller, &intent.input.name).await?;
-        let mut connection = connection.clone().into_active_model();
-        connection.last_refused_name = Set(Some(intent.input.name));
-        AgentSignInRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(connection)
-            .await?;
-        write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-        return Ok(held);
-    }
+    let display_name = named.name.clone();
     Box::pin(hand_off(
         write,
         caller,
         intent,
-        Some(named.id),
+        (Some(named.id), &display_name),
         "second_sign_in",
     ))
     .await
@@ -3559,7 +3712,15 @@ async fn hand_off_second_agent(
     carried: &[agent::Model],
 ) -> Result<JoinAttempt, NamedAgentError> {
     if intent.input.new_agent {
-        return hand_off(write, caller, intent, agent, "second_agent").await;
+        let display_name = intent.input.name.clone();
+        return hand_off(
+            write,
+            caller,
+            intent,
+            (agent, &display_name),
+            "second_agent",
+        )
+        .await;
     }
     let name = &intent.input.name;
     let detail = match carried {
@@ -3677,6 +3838,27 @@ async fn attach_and_admit(
     Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
+async fn reconnect_named_agent(
+    transaction: &DatabaseTransaction,
+    named: &agent::Model,
+    now: i64,
+) -> Result<(), NamedAgentError> {
+    if named.disconnected_at.is_none() {
+        return Ok(());
+    }
+    let mut model = named.clone().into_active_model();
+    model.disconnected_at = Set(None);
+    model.disconnected_by = Set(None);
+    model.disconnect_cause = Set(None);
+    model.updated_at = Set(stored_time(now)?);
+    AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .update(model)
+        .await?;
+    Ok(())
+}
+
 async fn reactivate_named_agent(
     transaction: &DatabaseTransaction,
     named: &agent::Model,
@@ -3778,7 +3960,7 @@ async fn hand_off(
     write: &mut Write<'_>,
     caller: &AgentCaller,
     intent: JoinIntent,
-    agent: Option<Uuid>,
+    (agent, display_name): (Option<Uuid>, &str),
     kind: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let JoinIntent { input, now, .. } = intent;
@@ -3790,17 +3972,60 @@ async fn hand_off(
         &input.name,
     )
     .await?;
-    let token = reserve_link_token(write.transaction(), LinkKind::ConsentHandOff).await?;
+    let space_id = require_stored_id(&space)?;
+    let token = insert_or_reuse_hand_off(
+        write.transaction(),
+        caller,
+        (agent, &input.name, kind),
+        Some((space_id, &input.join_code)),
+        now,
+    )
+    .await?;
+    write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
+    let answer = if kind == "second_sign_in" {
+        waiting_second_sign_in(
+            write.transaction(),
+            caller,
+            (display_name, token),
+            SecondSignInSource::Join,
+        )
+        .await?
+    } else {
+        waiting_hand_off(write.transaction(), caller, token, None).await?
+    };
+    Ok(JoinAttempt::Answer(Box::new(answer)))
+}
+
+async fn insert_or_reuse_hand_off(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    (agent, name, kind): (Option<Uuid>, &str, &str),
+    space: Option<(Uuid, &str)>,
+    now: i64,
+) -> Result<String, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sign_in = require_stored_id(&caller.agent_sign_in_id)?;
+    let repo = ConsentHandOffRepository::builder()
+        .connection(transaction)
+        .build();
+    if let Some(existing) = repo
+        .open_hand_off((tenant, sign_in), (agent, name, kind), space, now)
+        .await?
+    {
+        return Ok(existing.token);
+    }
+    let id = Uuid::now_v7();
+    let token = reserve_link_token(transaction, LinkKind::ConsentHandOff).await?;
     let model = consent_hand_off::ActiveModel {
-        id: Set(Uuid::now_v7()),
+        id: Set(id),
         token: Set(token.clone()),
         account_id: Set(require_stored_id(&caller.account_id)?),
-        tenant_id: Set(require_stored_id(&caller.tenant_id)?),
-        agent_sign_in_id: Set(require_stored_id(&caller.agent_sign_in_id)?),
+        tenant_id: Set(tenant),
+        agent_sign_in_id: Set(sign_in),
         agent_id: Set(agent),
-        name: Set(input.name.clone()),
-        space_id: Set(require_stored_id(&space)?),
-        join_code: Set(input.join_code.clone()),
+        name: Set(name.to_owned()),
+        space_id: Set(space.map(|(space_id, _)| space_id)),
+        join_code: Set(space.map(|(_, join_code)| join_code.to_owned())),
         kind: Set(kind.into()),
         decision: Set(None),
         created_at: Set(stored_time(now)?),
@@ -3808,29 +4033,97 @@ async fn hand_off(
         expires_at: Set(stored_time(now + HAND_OFF_LIFETIME_MILLIS)?),
         taken_at: Set(None),
     };
-    ConsentHandOffRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(model)
-        .await?;
-    write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-    waiting_hand_off(write.transaction(), caller, token).await
+    repo.insert(model).await?;
+    Ok(token)
+}
+
+async fn waiting_second_sign_in(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    (name, token): (&str, String),
+    source: SecondSignInSource,
+) -> Result<NamedJoin, NamedAgentError> {
+    let org = org_name(transaction, &caller.tenant_id, caller.tenant_kind).await?;
+    let person_id = require_stored_id(&caller.person_id)?;
+    let person = person_name(
+        transaction,
+        &caller.tenant_id,
+        Some(person_id),
+        "your person",
+    )
+    .await?;
+    let prompt = SecondSignInPrompt::builder()
+        .source(source)
+        .name(name)
+        .org(org)
+        .person(person)
+        .build();
+    waiting_hand_off(transaction, caller, token, Some(prompt)).await
 }
 
 async fn waiting_hand_off(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
     token: String,
-) -> Result<JoinAttempt, NamedAgentError> {
+    prompt: Option<SecondSignInPrompt>,
+) -> Result<NamedJoin, NamedAgentError> {
     let person = require_stored_id(&caller.person_id)?;
     let waiting_on =
         person_name(transaction, &caller.tenant_id, Some(person), "your sponsor").await?;
+    let is_create = matches!(
+        prompt.as_ref().map(|p| p.source),
+        Some(SecondSignInSource::Create)
+    );
+    let mut join = NamedJoin::builder()
+        .outcome("waiting")
+        .join((!is_create).then(|| "waiting".into()))
+        .short_link(Some(token))
+        .waiting_on(Some(waiting_on))
+        .build();
+    join.second_sign_in_prompt = prompt;
+    Ok(join)
+}
+
+async fn confirm_sign_in_link(
+    write: &mut Write<'_>,
+    caller: &AgentCaller,
+    request: &consent_hand_off::Model,
+    now: i64,
+) -> Result<JoinAttempt, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let connection = AgentSignInRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_by_id(request.agent_sign_in_id)
+        .await?
+        .filter(|row| row.ended_at.is_none())
+        .ok_or(NamedAgentError::Ended)?;
+    let carried = carried_agents(write.transaction(), tenant, connection.id).await?;
+    let agent_id = request.agent_id.ok_or(NamedAgentError::NotFound)?;
+    let named = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .filter(|row| row.sponsor_person_id.to_string() == caller.person_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    refuse_run_other_agent(&connection, &carried, Some(&named))?;
+    if !same_vendor(&named, &connection) {
+        return Err(NamedAgentError::VendorMismatch);
+    }
+    let (first, _) = confirm_connection_link(write.transaction(), caller, &named, now).await?;
+    reconnect_named_agent(write.transaction(), &named, now).await?;
+    if first {
+        super::agent_notices::new_connection(write, caller, &named, now).await?;
+    }
+    write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
     Ok(JoinAttempt::Answer(Box::new(
         NamedJoin::builder()
-            .outcome("waiting")
-            .join(Some("waiting".into()))
-            .short_link(Some(token))
-            .waiting_on(Some(waiting_on))
+            .outcome("done")
+            .agent(Some(identity(&named)))
+            .first_agent(first)
             .build(),
     )))
 }

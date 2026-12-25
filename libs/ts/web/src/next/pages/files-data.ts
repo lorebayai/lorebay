@@ -1,3 +1,5 @@
+import type { Translate } from "@lorebay/ui/messages";
+import type { Formats } from "@lorebay/ui/format";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 
@@ -80,8 +82,34 @@ const fileKindLabels: Readonly<Record<string, string>> = {
   link: "Link",
 };
 
+const fileKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
+  image: "web.files.filesData.kindImage",
+  svg: "web.files.filesData.kindSvg",
+  pdf: "web.files.filesData.kindPdf",
+  markdown: "web.files.filesData.kindMarkdown",
+  plain_text: "web.files.filesData.kindPlainText",
+  csv: "web.files.filesData.kindCsv",
+  json: "web.files.filesData.kindJson",
+  document: "web.files.filesData.kindDocument",
+  slides: "web.files.filesData.kindSlides",
+  spreadsheet: "web.files.filesData.kindSpreadsheet",
+  video: "web.files.filesData.kindVideo",
+  audio: "web.files.filesData.kindAudio",
+  page: "web.files.filesData.kindPage",
+  archive: "web.files.filesData.kindArchive",
+  code: "web.files.filesData.kindCode",
+  other: "web.files.filesData.kindOther",
+  link: "web.files.filesData.kindLink",
+};
+
+// TODO(#1424): remove once overview-data.ts switches to fileKindLabel.
 export function spaceFileKindLabel(kind: string): string {
   return fileKindLabels[kind] ?? "Document";
+}
+
+export function fileKindLabel(t: Translate, kind: string): string {
+  const key = fileKindKeys[kind];
+  return t(key ?? "web.files.filesData.kindDocument");
 }
 
 export function spaceActor(name: string): FileActor & {
@@ -148,19 +176,23 @@ export function fileVersionHref(href: string, version?: number): string {
   return version === undefined ? href : `${href}?v=${String(version)}`;
 }
 
-export function linkAudienceText(audience: LinkAudience | undefined): string {
+export function linkAudienceText(
+  t: Translate,
+  format: Formats,
+  audience: LinkAudience | undefined,
+): string {
   if (!audience) return "";
   switch (audience.kind) {
     case "space":
-      return "Space members";
+      return t("web.files.filesData.audienceSpace");
     case "org":
-      return "Anyone in the organization";
+      return t("web.files.filesData.audienceOrg");
     case "restricted":
-      return "Restricted";
+      return t("web.files.filesData.audienceRestricted");
     case "unknown":
-      return "Access unknown";
+      return t("web.files.filesData.audienceUnknown");
     case "people":
-      return audience.people.join(", ");
+      return format.list(audience.people, "comma");
   }
 }
 
@@ -250,6 +282,7 @@ export function spaceFileTargetPath(
 }
 
 export function countFileItems(
+  t: Translate,
   items: readonly { readonly link?: unknown }[],
 ): string {
   let files = 0;
@@ -260,36 +293,41 @@ export function countFileItems(
   }
   const parts: string[] = [];
   if (files > 0) {
-    parts.push(`${String(files)} ${files === 1 ? "file" : "files"}`);
+    parts.push(t("web.files.filesData.fileCount", { count: files }));
   }
   if (links > 0) {
-    parts.push(`${String(links)} ${links === 1 ? "link" : "links"}`);
+    parts.push(t("web.files.filesData.linkCount", { count: links }));
   }
   return parts.join(" · ");
 }
 
-export function countFilesSummary(groups: readonly FileGroup[]): string {
-  return countFileItems(groups.flatMap((group) => group.files));
+export function countFilesSummary(
+  t: Translate,
+  groups: readonly FileGroup[],
+): string {
+  return countFileItems(
+    t,
+    groups.flatMap((group) => group.files),
+  );
 }
 
 export function spaceFileRoleLabel(
+  t: Translate,
   file: Pick<SpaceFileSummary, "role" | "link">,
   linkFallback?: string,
 ): string | undefined {
   if (file.link) {
     return file.link.role === "evidence"
-      ? "Evidence"
+      ? t("web.files.filesData.roleEvidence")
       : file.link.role === "produced"
-        ? "Produced"
+        ? t("web.files.filesData.roleProduced")
         : file.link.role === "used"
-          ? "Used"
+          ? t("web.files.filesData.roleUsed")
           : linkFallback;
   }
-  return file.role === "requested"
-    ? "Requested"
-    : file.role === "supporting"
-      ? "Supporting"
-      : undefined;
+  return file.role === "supporting"
+    ? t("web.files.filesData.roleSupporting")
+    : undefined;
 }
 
 export function isSameSpacePanelHref(

@@ -9,16 +9,17 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, AllowAll, Caller, CallerResolver, EXPORT_READY, Event, Export, ExportError,
-    ExportRead, ExportScope, ExportState, FileStreams, FreshAsk, KnowledgeWriteOutcome,
-    LibraryState, NewKnowledgeEntry, OrgRole, SpaceRole, create_export_in, create_knowledge_entry,
-    export_location_owners, export_purge_functions, get_export, read_export_content,
-    savable_exports_in,
+    ActorChannel, AllowAll, Caller, CallerPolicy, CallerResolver, EXPORT_READY, Event, Export,
+    ExportError, ExportRead, ExportScope, ExportState, FileStreams, FreshAsk,
+    KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, OrgRole, SpaceRole, create_export_in,
+    create_knowledge_entry, export_location_owners, export_purge_functions, get_export,
+    read_export_content, savable_exports_in,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
 };
 use lorebay_jobs::Job;
+use lorebay_messages::Catalogs;
 use lorebay_storage::{
     DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
     Scope, ScopeChain, ScopeKind, StorageError, erase,
@@ -600,7 +601,8 @@ async fn savable_exports_leaves_out_export_when_host_refuses_its_download() {
             space_id: None,
         };
         let tx = store.fixture.database.begin().await.unwrap();
-        let found = savable_exports_in(&tx, &refusing, person, &[export.id]).await;
+        let asked = (&refusing as &dyn CallerPolicy, &Catalogs::new(&[]));
+        let found = savable_exports_in(&tx, asked, person, &[export.id]).await;
         assert!(found.unwrap().is_empty());
     })
     .await;
@@ -804,9 +806,8 @@ async fn recipients(store: &StoreFixture, id: Uuid) -> Vec<Uuid> {
 
 async fn savable(store: &StoreFixture, caller: &Caller, id: Uuid) -> bool {
     let tx = store.fixture.database.begin().await.unwrap();
-    let found = savable_exports_in(&tx, &AllowAll, caller, &[id])
-        .await
-        .unwrap();
+    let asked = (&AllowAll as &dyn CallerPolicy, &Catalogs::new(&[]));
+    let found = savable_exports_in(&tx, asked, caller, &[id]).await.unwrap();
     found.contains_key(&id)
 }
 

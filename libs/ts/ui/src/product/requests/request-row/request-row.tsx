@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -70,14 +71,6 @@ export type RequestRowLabels = {
   moreLabel: string;
 };
 
-const requestRowLabels: RequestRowLabels = {
-  open: "Open",
-  notMe: "Not me",
-  blocking: "Blocking",
-  more: "more",
-  moreLabel: "more of the question",
-};
-
 export function RequestRow({
   request,
   variant = "home",
@@ -98,7 +91,15 @@ export function RequestRow({
   className,
   ...props
 }: RequestRowProps) {
-  const labels = { ...requestRowLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: RequestRowLabels = {
+    open: t("ui.requests.requestRow.open"),
+    notMe: t("ui.requests.requestRow.notMe"),
+    blocking: t("ui.requests.requestRow.blocking"),
+    more: t("ui.requests.requestRow.more"),
+    moreLabel: t("ui.requests.requestRow.moreLabel"),
+    ...labelOverrides,
+  };
   const {
     kind,
     question,
@@ -116,6 +117,7 @@ export function RequestRow({
   const { measure, preview, expand, firstAction } = useQuestionPreview(
     question,
     compact && isHome && !resultShown,
+    labels.more,
   );
   const actionContent =
     typeof actions === "function" ? actions(preview != null) : actions;
@@ -174,10 +176,10 @@ export function RequestRow({
   );
   const interim = meanwhile && (
     <p className={styles.meta} dir="auto">
-      Meanwhile:{" "}
-      <bdi>
-        “<bdi>{isolateValues(meanwhile)}</bdi>”
-      </bdi>
+      {t.rich("ui.requests.requestRow.meanwhile", {
+        text: () => isolateValues(meanwhile),
+        v: (value) => <bdi>{value}</bdi>,
+      })}
     </p>
   );
   const amount = figure && (
@@ -217,6 +219,7 @@ export function RequestRow({
                     className={styles.harness}
                     harness={asker.harness}
                     provenance={asker.provenance}
+                    namedBy={asker.name}
                   />{" "}
                 </>
               )}
@@ -260,7 +263,9 @@ export function RequestRow({
             )}
           </p>
           {preview != null && (
-            <p className={styles.meta}>Read it in full to answer.</p>
+            <p className={styles.meta}>
+              {t("ui.requests.requestRow.readInFull")}
+            </p>
           )}
         </div>
         <span className={styles.amount} aria-hidden={!figure || undefined}>

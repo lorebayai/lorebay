@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -32,8 +32,8 @@ use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
-    Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
-    page_outcome, read_page,
+    Listing, api_path, content, display_field, display_time, display_value, format_age, list_page,
+    namespaces, next_page, page_outcome, read_page,
 };
 
 const RULE_APPROVAL_UNAVAILABLE: &str =
@@ -559,7 +559,14 @@ fn revision_fields(revision: &Value) -> Fields {
         ]
         .into_iter()
         .filter(|(_, field)| !revision[*field].is_null())
-        .map(|(label, field)| Field::SingleLine(label, display_field(revision, field))),
+        .map(|(label, field)| {
+            let value = if field == "at" {
+                display_time(&revision[field])
+            } else {
+                display_field(revision, field)
+            };
+            Field::SingleLine(label, value)
+        }),
     );
     if !revision["content"].is_null() {
         let content = display_field(revision, "content");
@@ -679,14 +686,7 @@ fn wait_age(now: &Value, asked_at: &Value) -> Result<String> {
             .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
             .ok_or_else(invalid_response)
     };
-    let age = time(now)? - time(asked_at)?;
-    Ok(if age.num_days() > 0 {
-        format!("{} d", age.num_days())
-    } else if age.num_hours() > 0 {
-        format!("{} h", age.num_hours())
-    } else {
-        format!("{} min", age.num_minutes().max(1))
-    })
+    Ok(format_age(time(now)? - time(asked_at)?))
 }
 
 fn waiting_field(request: &Value, field: &str) -> String {
@@ -741,6 +741,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .as_array()
             .map(|decisions| decision_line(decisions))
             .unwrap_or_default(),
+        field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
 }
@@ -815,7 +816,7 @@ fn assignment_fields(request: &Value) -> Vec<Field> {
                 format!(
                     "{from} -> {to}: {} at {}",
                     display_value(&assignment["cause"]),
-                    display_value(&assignment["at"])
+                    display_time(&assignment["at"])
                 ),
             )
         })
@@ -1140,7 +1141,7 @@ fn already_decided_detail(current: &Value) -> String {
     if let (Some(by), Some(channel), Some(at), Some(outcome)) = (
         resolution["by"]["name"].as_str(),
         resolution["channel"].as_str(),
-        resolution["resolved_at"].as_str().and_then(utc_hh_mm),
+        resolution["resolved_at"].as_str().and_then(utc_clock),
         resolution["outcome"].as_str(),
     ) {
         format!(
@@ -1362,7 +1363,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             body["proposals"][0]["reject_reason"].as_str(),
         )
     };
-    if let (Some(by), Some(at)) = (by, at.and_then(utc_hh_mm)) {
+    if let (Some(by), Some(at)) = (by, at.and_then(utc_clock)) {
         line.push_str(&format!(" by {by}"));
         if let Some(channel) = channel.filter(|text| !text.is_empty()) {
             line.push_str(&format!(" · {channel}"));
@@ -1387,7 +1388,7 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
     if let (Some(by), Some(at)) = (change["decided_by"].as_str(), change["decided_at"].as_str())
-        && let Some(time) = utc_hh_mm(at)
+        && let Some(time) = utc_clock(at)
     {
         line.push_str(&format!(" by {by}"));
         // API times have one fixed width, so their text order is their time order.
@@ -1412,8 +1413,10 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     line
 }
 
-fn utc_hh_mm(timestamp: &str) -> Option<&str> {
-    timestamp.get(11..16)
+fn utc_clock(timestamp: &str) -> Option<String> {
+    DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|at| at.with_timezone(&Utc).format("%-I:%M %p").to_string())
 }
 
 fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {

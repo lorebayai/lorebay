@@ -271,7 +271,7 @@ export const SettingsIndexOnAPhone: StoryObj = {
           agents: "Harbor and Tide · 2 waiting",
           sessions: "3 active browsers",
           notifications:
-            "Waiting on you · Weekly on Monday at 08:00 · Александра Вишневская-Ковальчик",
+            "Waiting on you · Weekly on Monday at 8:00 AM · Александра Вишневская-Ковальчик",
         }}
         actions={{
           agents: { href: "/agents" },

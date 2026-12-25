@@ -2,7 +2,7 @@ use std::io::{Cursor, Read};
 use std::iter::once;
 use std::slice::from_ref;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
 use lorebay_core::decode_task_id;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
@@ -151,6 +151,14 @@ async fn assert_namespace_request_in_zip(
         .unwrap();
     let mut zip = ZipArchive::new(Cursor::new(bytes.as_ref())).unwrap();
     let manifest: Value = serde_json::from_slice(&entry(&mut zip, "manifest.json")).unwrap();
+    assert_zip_timestamps(&mut zip, &manifest);
+    let exported_space = manifest["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["slug"] == SPACE)
+        .unwrap();
+    assert_eq!(exported_space["entries"][0]["summary"], "Release notes");
     let json_path = format!("requests/{id}.json");
     let markdown_path = format!("requests/{id}.md");
     assert_eq!(
@@ -561,11 +569,13 @@ fn assert_zip(
     let entries = space["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], knowledge["id"]);
+    assert_eq!(entries[0]["summary"], "Release notes");
     assert_eq!(entries[0]["path"], "knowledge/handbook/_/release.md");
     assert_eq!(
         entry(&mut zip, entries[0]["path"].as_str().unwrap()),
         KNOWLEDGE.as_bytes()
     );
+    assert_zip_timestamps(&mut zip, &manifest);
 
     let task_item = &space["tasks"][0];
     assert_eq!(task_item["key"], task["key"]);
@@ -603,6 +613,36 @@ fn assert_zip(
         assert_eq!(entry(&mut zip, &path), expected);
     }
     assert_private_text_excluded(&mut zip);
+}
+
+fn assert_zip_timestamps(zip: &mut ZipArchive<Cursor<&[u8]>>, manifest: &Value) {
+    let started: DateTime<Utc> = manifest["started_at"].as_str().unwrap().parse().unwrap();
+    let expected = (
+        started.year() as u16,
+        started.month() as u8,
+        started.day() as u8,
+        started.hour() as u8,
+        started.minute() as u8,
+        (started.second() as u8) & !1,
+    );
+    assert!(expected.0 > 1980);
+    for index in 0..zip.len() {
+        let file = zip.by_index(index).unwrap();
+        let modified = file.last_modified().unwrap();
+        assert_eq!(
+            (
+                modified.year(),
+                modified.month(),
+                modified.day(),
+                modified.hour(),
+                modified.minute(),
+                modified.second() & !1,
+            ),
+            expected,
+            "unexpected ZIP timestamp for {}",
+            file.name().unwrap()
+        );
+    }
 }
 
 fn assert_private_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>) {
@@ -1296,7 +1336,7 @@ async fn store_deleted_link_deliverable(db: &impl ConnectionTrait, file: Uuid, a
         Query::update()
             .table(Alias::new("space_task_result_deliverable"))
             .value(Alias::new("file_id"), None::<Uuid>)
-            .value(Alias::new("tombstone_line"), "Deleted by a member")
+            .value(Alias::new("tombstone_code"), "file_gone.deleted")
             .value(Alias::new("deleted_name"), address)
             .and_where(field("file_id").eq(file)),
     )

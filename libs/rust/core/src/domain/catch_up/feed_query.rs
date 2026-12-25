@@ -117,9 +117,13 @@ impl FeedAccess<'_> {
         let mut spaces = Vec::new();
         for row in self.space_candidates(operation, condition, None).await? {
             if filters.space.is_some()
-                && role_in_space(self.tx, self.caller, &row.0.to_string())
-                    .await?
-                    .is_none()
+                && role_in_space(
+                    OperationHandle::Read(self.tx, &self.state.settings().catalogs),
+                    self.caller,
+                    &row.0.to_string(),
+                )
+                .await?
+                .is_none()
             {
                 return Err(FeedError::NotFound);
             }

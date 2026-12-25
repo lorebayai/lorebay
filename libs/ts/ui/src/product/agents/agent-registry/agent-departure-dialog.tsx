@@ -156,6 +156,7 @@ export function AgentDepartureDialog({
                           {" "}
                           <HarnessLogo
                             harness={agent.harness}
+                            namedBy={agent.called}
                             presentation="nested"
                           />
                         </>

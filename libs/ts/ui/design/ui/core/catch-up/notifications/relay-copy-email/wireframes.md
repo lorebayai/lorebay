@@ -25,13 +25,13 @@ For several decisions each entry has its own Open in Lorebay link. R-12 links to
 │                                                                                    │
 │ You answered "Refund $500"                                                         │
 │ Harbor's question on T-41 Refunds batch 3 · R-12                                   │
-│ 10:24 Berlin time · in chat, relayed by Juno (Claude)                              │
+│ 10:24 AM Berlin time · in chat, relayed by Juno (Claude)                           │
 │ Open in Lorebay                                                                    │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
 │ You answered "Skip it"                                                             │
 │ Harbor's question on T-49 Refunds batch 4 · R-16                                   │
-│ 10:26 Berlin time · in chat, relayed by Juno (Claude)                              │
+│ 10:26 AM Berlin time · in chat, relayed by Juno (Claude)                           │
 │ Open in Lorebay                                                                    │
 │                                                                                    │
 │ Not you? Open it and choose Not me.                                                │
@@ -57,7 +57,7 @@ Open in Lorebay is the email's one navigation button. It opens
 │                                                                                    │
 │ You answered "Refund $500"                                                         │
 │ Harbor's question on T-41 Refunds batch 3 · R-12                                   │
-│ 10:24 Berlin time · in chat, relayed by Juno (Claude)                              │
+│ 10:24 AM Berlin time · in chat, relayed by Juno (Claude)                           │
 │                                                                                    │
 │ [ Open in Lorebay ]                                                                │
 │                                                                                    │

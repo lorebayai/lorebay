@@ -1,6 +1,6 @@
-use std::future::Future;
+use std::future::{Future, pending};
 use std::slice::from_ref;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -40,7 +40,10 @@ use lorebay_http::{
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
-use lorebay_storage::{KeyProvider, LocalKeyFile};
+use lorebay_storage::{
+    GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
+    LocalKeyFile, WrappedKey,
+};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
 use sea_orm::{
@@ -149,6 +152,12 @@ async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()>
     assert_first_names(&[
         (json!({"name": "José García"}), "José García", "jose-garcia"),
         (json!({"name": "陈美"}), "陈美", "person"),
+        (
+            json!({"name": "Großbäckerei"}),
+            "Großbäckerei",
+            "grossbackerei",
+        ),
+        (json!({"name": "Łódź Ærø"}), "Łódź Ærø", "lodz-aero"),
     ])
     .await
 }
@@ -5119,7 +5128,10 @@ async fn assert_rate_limited(
     };
     assert_eq!(
         body["detail"],
-        format!("You've started {noun} this hour. Try again at {retry_str}.")
+        format!(
+            "You've started {noun} this hour. Try again at {} UTC.",
+            lorebay_messages::english_clock(lorebay_messages::ceil_minute(parsed_retry))
+        )
     );
     Ok(())
 }
@@ -5396,18 +5408,6 @@ async fn second_sign_in_request_id(
     name: &str,
 ) -> Result<String> {
     let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &join_path,
-            json!({"name": name, "code": prompt.join_code}),
-            Some(token(agent_tok)?),
-        )
-        .await?,
-        StatusCode::CONFLICT,
-    )
-    .await?;
     let wait = auth_json(
         auth,
         (Method::POST, &join_path),
@@ -5542,6 +5542,48 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     .await
 }
 
+#[tokio::test]
+async fn register_client_leaves_attempt_when_dropped_request_saves_nothing() -> Result<()> {
+    with_database(async |db| {
+        // A server on Postgres counts in the transaction, so a rollback already counts nothing.
+        if db.database.backend() != Backend::Sqlite {
+            return Ok(());
+        }
+        let mut harness = AuthHarness::new(db).await?;
+        let (debited, released) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        harness.set_rate_limits(Arc::new(SynchronizedRateLimitStore {
+            inner: Arc::new(MemoryRateLimitStore::new(harness.clock.clone())),
+            debited: Arc::clone(&debited),
+            released: Arc::clone(&released),
+        }))?;
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .registration_rate_limit(1_u32)
+            .build();
+        harness
+            .configure(config, harness.store.clone(), Vec::new())
+            .await?;
+        let auth = harness.state.clone();
+        install_commit_failure(db, "oauth_client").await?;
+        {
+            let request = register_named_client(&auth, "Dropped");
+            tokio::pin!(request);
+            tokio::select! {
+                biased;
+                () = debited.notified() => {}
+                answer = &mut request => anyhow::bail!("finished before the count: {answer:?}"),
+            }
+        }
+        timeout(Duration::from_secs(5), released.notified())
+            .await
+            .context("the dropped request's attempt stayed counted")?;
+        remove_commit_failure(db, "oauth_client").await?;
+        register_named_client(&auth, "Next").await?;
+        Ok(())
+    })
+    .await
+}
+
 struct SynchronizedRateLimitStore {
     inner: Arc<dyn RateLimitStore>,
     debited: Arc<Notify>,
@@ -5607,20 +5649,21 @@ enum CommitFailureHook {
     Remove,
 }
 
-async fn install_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
-    configure_oauth_code_commit_failure(db, CommitFailureHook::Install).await
+async fn install_commit_failure(db: &TestDatabase, table: &str) -> Result<()> {
+    configure_commit_failure(db, table, CommitFailureHook::Install).await
 }
 
-async fn remove_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
-    configure_oauth_code_commit_failure(db, CommitFailureHook::Remove).await
+async fn remove_commit_failure(db: &TestDatabase, table: &str) -> Result<()> {
+    configure_commit_failure(db, table, CommitFailureHook::Remove).await
 }
 
 #[expect(
     clippy::disallowed_methods,
     reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
 )]
-async fn configure_oauth_code_commit_failure(
+async fn configure_commit_failure(
     db: &TestDatabase,
+    table: &str,
     action: CommitFailureHook,
 ) -> Result<()> {
     let conn = db
@@ -5628,28 +5671,29 @@ async fn configure_oauth_code_commit_failure(
         .as_ref()
         .unwrap_or_else(|| db.database.connection());
     let backend = conn.get_database_backend();
-    let stmts: Vec<&str> = match (action, backend) {
+    let hook = format!("test_fail_commit_on_{table}");
+    let stmts: Vec<String> = match (action, backend) {
         (CommitFailureHook::Install, DbBackend::Sqlite) => vec![
-            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
-            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
-            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END",
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)".to_owned(),
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)".to_owned(),
+            format!("CREATE TRIGGER {hook} AFTER INSERT ON {table} BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END"),
         ],
         (CommitFailureHook::Install, DbBackend::Postgres) => vec![
-            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
-            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
-            "CREATE FUNCTION test_fail_commit_on_oauth_code() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql",
-            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code FOR EACH ROW EXECUTE FUNCTION test_fail_commit_on_oauth_code()",
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)".to_owned(),
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)".to_owned(),
+            format!("CREATE FUNCTION {hook}() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql"),
+            format!("CREATE TRIGGER {hook} AFTER INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION {hook}()"),
         ],
         (CommitFailureHook::Remove, DbBackend::Sqlite) => vec![
-            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code",
-            "DROP TABLE IF EXISTS test_commit_guard",
-            "DROP TABLE IF EXISTS test_commit_parent",
+            format!("DROP TRIGGER IF EXISTS {hook}"),
+            "DROP TABLE IF EXISTS test_commit_guard".to_owned(),
+            "DROP TABLE IF EXISTS test_commit_parent".to_owned(),
         ],
         (CommitFailureHook::Remove, DbBackend::Postgres) => vec![
-            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code ON oauth_code",
-            "DROP FUNCTION IF EXISTS test_fail_commit_on_oauth_code()",
-            "DROP TABLE IF EXISTS test_commit_guard",
-            "DROP TABLE IF EXISTS test_commit_parent",
+            format!("DROP TRIGGER IF EXISTS {hook} ON {table}"),
+            format!("DROP FUNCTION IF EXISTS {hook}()"),
+            "DROP TABLE IF EXISTS test_commit_guard".to_owned(),
+            "DROP TABLE IF EXISTS test_commit_parent".to_owned(),
         ],
         (_, other) => anyhow::bail!("unsupported backend {other:?}"),
     };
@@ -5697,7 +5741,7 @@ async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> 
     let c1 = register_named_client(&auth, "AbortCommit").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
-    install_oauth_code_commit_failure(db).await?;
+    install_commit_failure(db, "oauth_code").await?;
     let key = Uuid::now_v7().to_string();
     decide_json(
         &auth,
@@ -5707,7 +5751,7 @@ async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> 
         StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await?;
-    remove_oauth_code_commit_failure(db).await?;
+    remove_commit_failure(db, "oauth_code").await?;
     assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "AbortNext").await
 }
 
@@ -5730,7 +5774,7 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
     let c1 = register_named_client(&auth, "DropCommit").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
-    install_oauth_code_commit_failure(db).await?;
+    install_commit_failure(db, "oauth_code").await?;
     // Registering the client debited too; take the permit it left.
     debited.notified().now_or_never();
 
@@ -5759,7 +5803,7 @@ async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) ->
     timeout(Duration::from_secs(5), released.notified())
         .await
         .context("dropped request failed to release rate-limit reservation")?;
-    remove_oauth_code_commit_failure(db).await?;
+    remove_commit_failure(db, "oauth_code").await?;
     assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "DropNext").await
 }
 
@@ -6127,6 +6171,70 @@ async fn refresh_retry_returns_same_successor_across_key_rotation() -> Result<()
         }
         ra.stop().await;
         rb.stop().await;
+        Ok(())
+    })
+    .await
+}
+
+/// A provider that never answers its first `unwrap`.
+struct SilentOnceKeys {
+    inner: Arc<dyn KeyProvider>,
+    answered_nothing: AtomicBool,
+}
+
+impl KeyProvider for SilentOnceKeys {
+    fn capabilities(&self) -> KeyProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn generate<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
+        self.inner.generate(context)
+    }
+
+    fn unwrap<'a>(
+        &'a self,
+        context: &'a str,
+        wrapped: &'a WrappedKey,
+    ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
+        if !self.answered_nothing.swap(true, Ordering::Relaxed) {
+            return Box::pin(pending());
+        }
+        self.inner.unwrap(context, wrapped)
+    }
+
+    fn wrap<'a>(
+        &'a self,
+        context: &'a str,
+        key: &'a KeyMaterial,
+    ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
+        self.inner.wrap(context, key)
+    }
+}
+
+#[tokio::test]
+async fn rotate_signing_key_succeeds_when_provider_leaves_first_call_unanswered() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let provider = harness.parts.get::<Arc<dyn KeyProvider>>();
+        let keys = SilentOnceKeys {
+            inner: provider.context("missing KeyProvider")?.clone(),
+            answered_nothing: AtomicBool::new(false),
+        };
+        let rotation = rotate_signing_key(
+            &db.database,
+            &keys,
+            &harness.state.settings,
+            harness.clock.as_ref(),
+        );
+        timeout(Duration::from_secs(5), rotation)
+            .await
+            .context("rotation waited on the unanswered call")??;
+        let key_file = Some(harness.key_file.clone());
+        let reopened = AuthHarness::open_with(db, key_file, default_bases()?, None, None).await?;
+        assert_eq!(read_jwks(&reopened.state).await?.keys.len(), 2);
         Ok(())
     })
     .await

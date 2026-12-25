@@ -87,6 +87,12 @@ pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     title: "Last owner",
     exit_code: 1,
 };
+pub(crate) const SPACE_NAME_CHANGED: ErrorCode = ErrorCode {
+    code: "space.name_changed",
+    status: 409,
+    title: "Space name changed",
+    exit_code: 1,
+};
 pub(crate) const SPACE_NOT_ARCHIVED: ErrorCode = ErrorCode {
     code: "space.not_archived",
     status: 409,
@@ -386,7 +392,21 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
 
 impl From<SpaceInputError> for ApiProblem {
     fn from(error: SpaceInputError) -> Self {
-        Self::invalid(error.field(), error.field_code(), error.message())
+        let field = InvalidField::builder()
+            .field(error.field())
+            .code(error.field_code())
+            .detail(error.message())
+            .build();
+        let mut problem = validation_failed(vec![field]);
+        if let SpaceInputError::SlugRequired { suggestion } = error {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the suggestion is a space slug, not a sentence"
+            )]
+            let suggestion = Message::verbatim(suggestion);
+            problem.suggestion = Some(suggestion);
+        }
+        problem.into()
     }
 }
 
@@ -435,11 +455,17 @@ impl From<SpaceError> for ApiProblem {
                         "requests_withdrawn".into(),
                         preview.requests_withdrawn.into(),
                     ),
+                    ("goals_frozen".into(), preview.goals_frozen.into()),
                 ]);
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
             }
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
+            SpaceError::NameChanged { .. } => Problem::builder()
+                .code(SPACE_NAME_CHANGED)
+                .detail(detail)
+                .build()
+                .into(),
             SpaceError::NotArchived => Problem::builder()
                 .code(SPACE_NOT_ARCHIVED)
                 .detail(detail)
@@ -476,6 +502,10 @@ impl From<SpaceMemberError> for ApiProblem {
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
+            SpaceMemberError::ConfirmLeavePreview(preview) => confirm_member_change(
+                "Confirm leaving this space.",
+                render_member_leave_preview(*preview),
+            ),
             SpaceMemberError::ConfirmPreview(preview) => confirm_member_change(
                 "Confirm this member removal.",
                 render_member_removal_preview(*preview),
@@ -543,7 +573,7 @@ impl From<TaskChangeError> for ApiProblem {
         Self::invalid(
             TaskChangeError::FIELD,
             TaskChangeError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
@@ -553,20 +583,20 @@ impl From<TaskStateError> for ApiProblem {
         Self::invalid(
             TaskStateError::FIELD,
             TaskStateError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
 
 impl From<TaskFilterError> for ApiProblem {
     fn from(error: TaskFilterError) -> Self {
-        Self::invalid(error.field(), "invalid", error.to_string())
+        Self::invalid(error.field(), "invalid", error.message())
     }
 }
 
 impl From<TaskGroupError> for ApiProblem {
     fn from(error: TaskGroupError) -> Self {
-        Self::invalid(TaskGroupError::FIELD, "invalid", error.to_string())
+        Self::invalid(TaskGroupError::FIELD, "invalid", error.message())
     }
 }
 
@@ -728,12 +758,12 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
         TaskTextError::TooLong(_) => "too_long",
         _ => "invalid",
     };
-    ApiProblem::invalid(field, code, error.to_string())
+    ApiProblem::invalid(field, code, error.message())
 }
 
 impl From<CheckpointStepsError> for ApiProblem {
     fn from(error: CheckpointStepsError) -> Self {
-        Self::invalid("steps", "invalid", error.to_string())
+        Self::invalid("steps", "invalid", error.message())
     }
 }
 
@@ -825,6 +855,16 @@ fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> Api
     problem.into()
 }
 
+fn render_member_leave_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
+    let mut items: Vec<_> = preview
+        .leave_lines()
+        .into_iter()
+        .map(|line| PreviewItem::Line(line.into()))
+        .collect();
+    items.extend(render_member_effects(preview));
+    items
+}
+
 fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
     let mut items: Vec<_> = preview
         .departure_lines()
@@ -888,10 +928,10 @@ impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
         match &error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
-                Self::new(GOAL_UNIT_MISMATCH, error.to_string())
+                Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
-                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.to_string())
+                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
             _ => error
                 .problem()

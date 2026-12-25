@@ -39,6 +39,7 @@ use lorebay_core::{
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
+use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
@@ -62,6 +63,23 @@ use super::agent_file_stores::support::{StoreFixture, blob_streams};
 mod sqlite_busy;
 
 pub use sqlite_busy::*;
+
+/// The test Host's catalog, registered on every test state.
+pub mod messages {
+    use lorebay_messages::{Catalog, File};
+
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "testing",
+        "test-held-join = Agent waits for host verification.\n\
+         test-approve = Approve\n\
+         test-decline = Decline\n\
+         test-allow-vendor = Allow vendor\n\
+         test-refuse-vendor = Refuse vendor\n\
+         test-choose-vendor = Choose vendor\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
 
 pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
 pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
@@ -1510,6 +1528,12 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     }
     surfaces.extend(take(&mut gates.surfaces));
     LibrarySettings::builder()
+        .catalogs(Arc::new(Catalogs::new(&[
+            &lorebay_problem::MESSAGES,
+            &lorebay_http::MESSAGES,
+            &lorebay_core::MESSAGES,
+            &messages::MESSAGES,
+        ])))
         .released(
             lorebay_types::Released::builder()
                 .surfaces(surfaces)

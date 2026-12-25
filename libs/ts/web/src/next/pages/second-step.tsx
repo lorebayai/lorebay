@@ -69,6 +69,9 @@ const Page = withAuthPageRetry(async function SecondStepPage() {
   return (
     <SecondStepClient
       key={`${userId}:${view}`}
+      webBase={host.bases.web}
+      userId={userId}
+      returnPath={next ?? path}
       step={view}
       action={secondStepAction.bind(null, userId, next)}
       method={method}

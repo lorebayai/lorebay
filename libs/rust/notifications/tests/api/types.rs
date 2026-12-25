@@ -411,7 +411,7 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
         assert_eq!(text.subject, "New sign-in for Harbor");
         assert_eq!(
             text.lines,
-            ["New sign-in for Harbor: inkwell_cli unverified in Acme at 10:02 Berlin time on December 4, 2026."]
+            ["New sign-in for Harbor: inkwell_cli unverified in Acme at 10:02 AM Berlin time on December 4, 2026."]
         );
         assert_eq!(
             text.action.as_ref().map(|action| action.sentence.as_str()),
@@ -434,7 +434,7 @@ async fn agents_new_sign_in_omits_warning_when_tool_is_verified() -> Result<()> 
         let (_, text) = raise_and_render(db, &sign_in_event(true)?).await?;
         assert_eq!(
             text.lines[0],
-            "New sign-in for Harbor: inkwell_cli in Acme at 10:02 Berlin time on December 4, 2026.",
+            "New sign-in for Harbor: inkwell_cli in Acme at 10:02 AM Berlin time on December 4, 2026.",
             "a verified tool carries no warning"
         );
         Ok(())
@@ -747,7 +747,7 @@ async fn agents_sign_in_cut_off_tells_sponsor_why_it_ended() -> Result<()> {
         assert_eq!(
             text.lines,
             [
-                "Lorebay disconnected inkwell_cli for Harbor in Acme at 10:02 Berlin time on December 4, 2026: its credentials were used again after being replaced."
+                "Lorebay disconnected inkwell_cli for Harbor in Acme at 10:02 AM Berlin time on December 4, 2026: its credentials were used again after being replaced."
             ]
         );
         let action = text.action.as_ref().context("cut-off action")?;
@@ -814,7 +814,7 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
         assert_eq!(
             text.lines,
             [format!(
-                "Lorebay disconnected {tool}{suffix} in Acme at 10:02 Berlin time on December 4, 2026: its credentials were used again after being replaced."
+                "Lorebay disconnected {tool}{suffix} in Acme at 10:02 AM Berlin time on December 4, 2026: its credentials were used again after being replaced."
             )]
         );
         assert_eq!(

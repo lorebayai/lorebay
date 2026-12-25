@@ -138,7 +138,7 @@ impl PreviewError {
     pub fn message(&self) -> Message {
         match self {
             Self::BrowserOnly(detail) => detail.clone(),
-            Self::File(error) => error.to_string().into(),
+            Self::File(error) => error.message(),
             Self::NotReady { .. } => message!(messages, "previews-not-ready"),
         }
     }

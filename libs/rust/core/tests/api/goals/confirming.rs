@@ -767,7 +767,7 @@ fn decision_key(agent: &Caller, route: &str, goal_id: &str, body: Value) -> Keye
 
 fn void_input(decision: &str) -> NotMeRequestInput {
     NotMeRequestInput {
-        decision: decision.into(),
+        decision: Some(decision.into()),
         quote: None,
         hold: None,
         undo: None,

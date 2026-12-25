@@ -7,13 +7,13 @@ import { storyAgentSpendInput } from "@lorebay/ui/story-data";
 const scoutInterval: AgentSpendInterval = {
   id: "scout-nov-9-11",
   amount: 30,
-  from: { dayId: "2026-11-09", label: "Mon 16:00" },
-  to: { dayId: "2026-11-11", label: "Wed 09:00" },
+  from: { dayId: "2026-11-09", label: "Mon 4:00 PM" },
+  to: { dayId: "2026-11-11", label: "Wed 9:00 AM" },
 };
 const quillInterval: AgentSpendInterval = {
   id: "quill-nov-16",
   amount: 30,
-  from: { dayId: "2026-11-16", label: "Mon 16:00" },
+  from: { dayId: "2026-11-16", label: "Mon 4:00 PM" },
 };
 
 export const agentSpendRecords = storyAgentSpendInput.records.map(
@@ -81,8 +81,8 @@ export const agentSpendPartial = agentSpendIntervalOnly.map(
       {
         id: "quill-nov-6-9",
         amount: quillInterval.amount,
-        from: { dayId: "2026-11-06", label: "Fri 16:00" },
-        to: { dayId: "2026-11-09", label: "Mon 09:00" },
+        from: { dayId: "2026-11-06", label: "Fri 4:00 PM" },
+        to: { dayId: "2026-11-09", label: "Mon 9:00 AM" },
       },
     ],
   }),

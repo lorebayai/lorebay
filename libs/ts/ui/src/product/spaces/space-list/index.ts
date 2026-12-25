@@ -1,5 +1,6 @@
 export {
   Agent,
+  AgentName,
   Dot,
   Face,
   Group,

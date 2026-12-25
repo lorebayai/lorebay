@@ -6,7 +6,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value, message};
 use lorebay_types::Secret;
-use sea_orm::{DatabaseTransaction, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,9 +20,7 @@ use super::request_arrivals::NewArrival;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_input::validate_one_line;
-use super::{
-    KnowledgeProposalVendor, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState,
-};
+use super::{AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
@@ -49,7 +47,7 @@ pub struct TaskLink {
     pub agent_id: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -208,23 +206,11 @@ pub(super) async fn blocked_flags(
     let Some(tenant) = tasks.first().map(|row| row.tenant_id) else {
         return Ok(HashMap::new());
     };
-    let links = TaskBlockerRepository::builder()
-        .connection(tx)
-        .tenant_id(tenant)
-        .build()
-        .blocking(&open)
-        .await?;
+    // A canceled blocker's flag shows only on reads of the task itself.
+    let (links, mut blockers) = open_blockers(tx, tenant, &open).await?;
     if links.is_empty() {
         return Ok(HashMap::new());
     }
-    let ids: Vec<_> = links.iter().map(|row| row.blocked_by_id).collect();
-    let mut blockers = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids)
-        .await?;
-    // A canceled blocker's flag shows only on reads of the task itself.
-    blockers.retain(|row| !matches!(row.state.as_str(), "done" | "canceled"));
     let readable = readable_live_tasks(state, tx, caller, &blockers).await?;
     blockers.retain(|row| readable.contains(&row.id));
     blockers.sort_by_key(|row| row.number);
@@ -240,6 +226,28 @@ pub(super) async fn blocked_flags(
         }
     }
     Ok(flags)
+}
+
+/// The blocker links of `tasks`, and those of the linked blockers that are neither done nor canceled.
+pub(super) async fn open_blockers(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    tasks: &[Uuid],
+) -> Result<(Vec<blocker::Model>, Vec<task::Model>), DbErr> {
+    let links = TaskBlockerRepository::builder()
+        .connection(tx)
+        .tenant_id(tenant)
+        .build()
+        .blocking(tasks)
+        .await?;
+    let ids: Vec<_> = links.iter().map(|row| row.blocked_by_id).collect();
+    let mut blockers = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&ids)
+        .await?;
+    blockers.retain(|row| !matches!(row.state.as_str(), "done" | "canceled"));
+    Ok((links, blockers))
 }
 
 /// Refuses more links than one plan may name, before any is looked up.

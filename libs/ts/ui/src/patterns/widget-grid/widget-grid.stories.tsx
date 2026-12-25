@@ -328,7 +328,7 @@ function Board({
       <WidgetGrid
         title={
           home ? (
-            "Good morning, Elena"
+            "Hello, Elena"
           ) : (
             <span className={styles.spaceTitle}>
               <Tile size="phone" icon={Settings} />

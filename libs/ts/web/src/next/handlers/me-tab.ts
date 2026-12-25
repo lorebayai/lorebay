@@ -1,3 +1,4 @@
+import { getLocale, getTranslations } from "next-intl/server";
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
 import { readDiscovery } from "../../server/discovery";
@@ -41,7 +42,12 @@ export async function GET(): Promise<Response> {
 
     const summaries: NonNullable<MeTabData["summaries"]> = {};
     if (notificationSettings) {
-      summaries.notifications = notificationSummary(notificationSettings);
+      const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+      summaries.notifications = notificationSummary(
+        t,
+        notificationSettings,
+        locale,
+      );
     }
     if (devices) {
       const liveBrowsers = devices.filter(

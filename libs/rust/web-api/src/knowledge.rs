@@ -9,7 +9,7 @@ use lorebay_core::{
     CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
     KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
+    KnowledgeProvenance, KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
     PROPOSAL_RATIONALE_MAX_CHARACTERS, PersonRequestPerson, SubmittedPersonRequest,
     VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
@@ -159,6 +159,9 @@ pub(crate) struct KnowledgeProvenanceResponse {
     #[schema(required = true)]
     channel: Option<String>,
     #[schema(required = true)]
+    channel_code: Option<String>,
+    channel_values: serde_json::Map<String, serde_json::Value>,
+    #[schema(required = true)]
     mark: Option<String>,
 }
 
@@ -179,6 +182,13 @@ pub(crate) struct KnowledgeWriterAgentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeRemovalResponse {
+    by: PersonRequestPerson,
+    at: ApiTime,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -204,6 +214,8 @@ pub(crate) struct KnowledgeEntryResponse {
     content: Option<String>,
     #[schema(required = true)]
     provenance: Option<KnowledgeProvenanceResponse>,
+    #[schema(required = true)]
+    removed: Option<KnowledgeRemovalResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -282,6 +294,8 @@ impl TryFrom<KnowledgeProvenance> for KnowledgeProvenanceResponse {
             .approved_by(provenance.approved_by)
             .at(api_time(provenance.at)?)
             .channel(provenance.channel)
+            .channel_code(provenance.channel_code)
+            .channel_values(provenance.channel_values)
             .mark(provenance.mark)
             .build())
     }
@@ -301,8 +315,19 @@ impl From<KnowledgeWriterAgent> for KnowledgeWriterAgentResponse {
         Self::builder()
             .id(agent.id)
             .name(agent.name)
-            .vendor(agent.vendor.map(|mark| *mark))
+            .vendor(agent.mark.map(|mark| mark.vendor))
             .build()
+    }
+}
+
+impl TryFrom<KnowledgeRemoval> for KnowledgeRemovalResponse {
+    type Error = ApiProblem;
+
+    fn try_from(removal: KnowledgeRemoval) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .by(removal.by)
+            .at(api_time(removal.at)?)
+            .build())
     }
 }
 
@@ -324,6 +349,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                 lorebay_core::KnowledgeEntryState::ChangeWaiting => "change_waiting",
                 lorebay_core::KnowledgeEntryState::Proposed => "proposed",
                 lorebay_core::KnowledgeEntryState::InForce => "in_force",
+                lorebay_core::KnowledgeEntryState::Removed => "removed",
             })
             .summary(entry.summary)
             .content(entry.content)
@@ -331,6 +357,12 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
                 entry
                     .provenance
                     .map(KnowledgeProvenanceResponse::try_from)
+                    .transpose()?,
+            )
+            .removed(
+                entry
+                    .removed
+                    .map(KnowledgeRemovalResponse::try_from)
                     .transpose()?,
             )
             .build())
@@ -1410,7 +1442,7 @@ pub(crate) struct KnowledgeWriteResponse {
     #[serde(flatten)]
     entry: KnowledgeEntryResponse,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    removed: Vec<String>,
+    removed_text: Vec<String>,
 }
 
 impl TryFrom<KnowledgeEntryWrite> for KnowledgeWriteResponse {
@@ -1419,7 +1451,7 @@ impl TryFrom<KnowledgeEntryWrite> for KnowledgeWriteResponse {
         Ok(Self {
             outcome: WriteOutcome::Done,
             entry: written.entry.try_into()?,
-            removed: written.removed,
+            removed_text: written.removed,
         })
     }
 }

@@ -392,8 +392,10 @@ function kindStory(variant: Surface, frame: KindFrame): Story {
       await userEvent.click(
         await canvas.findByRole("button", { name: "Save check" }),
       );
+      const expected = `Not recorded: a reading on ${targetCheck.checkKey} needs a value in ms.`;
       await canvas.findAllByText(
-        `Not recorded: a reading on ${targetCheck.checkKey} needs a value in ms.`,
+        (_, element) =>
+          element?.tagName === "SPAN" && element.textContent === expected,
       );
     };
   }

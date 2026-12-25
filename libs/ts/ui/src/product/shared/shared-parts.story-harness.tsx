@@ -121,7 +121,12 @@ export function WaitingExample({
   const subject = (
     <>
       {name}{" "}
-      <HarnessLogo harness={actor?.harness} size="row" presentation="nested" />
+      <HarnessLogo
+        harness={actor?.harness}
+        namedBy={name}
+        size="row"
+        presentation="nested"
+      />
     </>
   );
   const answer = () => {

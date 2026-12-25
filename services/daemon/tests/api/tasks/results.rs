@@ -1475,6 +1475,9 @@ async fn assert_structured_finish_and_deliverables(
     );
     let file = &latest["items"][0]["files"][0];
     assert_eq!(file["agent_vendor"]["name"], "Research agent");
+    let sponsor = json!({"id":after_read["person_id"],"name":"alice"});
+    assert_eq!(latest["items"][0]["agent"]["sponsor"], sponsor);
+    assert_eq!(file["agent_sponsor"], sponsor);
 }
 
 async fn assert_failed_partial_result(server: &Server, person: &Value, agent: &Value) {

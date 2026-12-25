@@ -53,6 +53,7 @@ use lorebay_http::{
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
+use lorebay_messages::Catalogs;
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -123,6 +124,21 @@ pub(super) struct RecordedEmailChange {
     pub session_id: Option<String>,
     pub key: IdempotencyKey,
     pub reason: EmailChangeReason,
+}
+
+/// The test Host's catalog, registered on every test state.
+pub mod messages {
+    use lorebay_messages::{Catalog, File};
+
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "testing",
+        "test-join-hold = { $line }\n\
+         test-approve = Approve\n\
+         test-decline = Decline\n\
+         test-invite = Invite\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
 
 type CallHold = Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>;
@@ -2540,6 +2556,12 @@ fn build_library_state_with(
         .server_version("0")
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
+        .catalogs(Arc::new(Catalogs::new(&[
+            &lorebay_problem::MESSAGES,
+            &lorebay_http::MESSAGES,
+            &lorebay_core::MESSAGES,
+            &messages::MESSAGES,
+        ])))
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,

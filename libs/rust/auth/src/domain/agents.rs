@@ -8,12 +8,12 @@ use chrono::DateTime;
 
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, CallerError, JOIN_PROMPT_TOOLS, Page, PageOptions,
-    PromptKind, Refusal, RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts,
-    ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS, VendorSpec,
-    WaitingProposal, agent_has_space, findable_space_names, load_agent_list_facts, person_by_id,
-    person_by_username, read_agent_after_write, read_agent_prompt_transaction,
-    read_agent_transaction,
+    AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
+    PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
+    ResolvedAgentRequestsFacts, ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS,
+    VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
+    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
+    read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -107,6 +107,8 @@ impl From<AgentPromptError> for AgentError {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AgentStatus {
+    Blocked,
+    Failed,
     Idle,
     Quiet,
     WaitingOn,
@@ -117,6 +119,8 @@ pub(crate) enum AgentStatus {
 impl AgentStatus {
     const fn as_str(self) -> &'static str {
         match self {
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
             Self::Idle => "idle",
             Self::Quiet => "quiet",
             Self::WaitingOn => "waiting_on",
@@ -131,6 +135,8 @@ impl TryFrom<&str> for AgentStatus {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         match value {
+            "blocked" => Ok(Self::Blocked),
+            "failed" => Ok(Self::Failed),
             "idle" => Ok(Self::Idle),
             "quiet" => Ok(Self::Quiet),
             "waiting_on" => Ok(Self::WaitingOn),
@@ -245,7 +251,7 @@ pub(crate) struct AgentTaskSpace {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct AgentCurrentTask {
+pub(crate) struct AgentTaskRef {
     pub task_id: String,
     pub key: String,
     pub space: AgentTaskSpace,
@@ -255,8 +261,10 @@ pub(crate) struct AgentCurrentTask {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentStatusCounts {
     pub waiting_on_you: u64,
+    pub failed: u64,
     pub quiet: u64,
     pub waiting_on: u64,
+    pub blocked: u64,
     pub working: u64,
     pub idle: u64,
 }
@@ -321,6 +329,10 @@ pub(crate) struct ListedAgent {
     pub name: String,
     pub state: String,
     pub status: AgentStatus,
+    /// The failed task with `failed`, or the blocking task with `blocked` where the reader can read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub status_task: Option<AgentTaskRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub last_write_at: Option<ApiTime>,
@@ -344,7 +356,7 @@ pub(crate) struct ListedAgent {
     pub spaces: Vec<AgentSpace>,
     pub private_spaces: u64,
     #[schema(required = true)]
-    pub current_task: Option<AgentCurrentTask>,
+    pub current_task: Option<AgentTaskRef>,
     #[schema(required = true)]
     pub last_task_at: Option<ApiTime>,
     pub joined_at: ApiTime,
@@ -715,7 +727,7 @@ struct ParsedListOptions {
     connections: Vec<AgentConnection>,
     vendors: Vec<String>,
     spaces: Vec<String>,
-    q: Option<String>,
+    q: Option<Vec<String>>,
     sort: AgentSort,
     resolved_requests_cursor: Option<String>,
 }
@@ -778,7 +790,7 @@ struct ProjectedCandidate {
     status: AgentStatus,
     connection: AgentConnection,
     state: String,
-    name_key: String,
+    name_folded: String,
     id: Uuid,
     sponsor_id: Uuid,
     sponsor_name: Option<String>,
@@ -911,7 +923,7 @@ fn parse_enum_filters<T: Ord + for<'a> TryFrom<&'a str>>(
     Ok(parsed)
 }
 
-fn parse_query_text(q: Option<String>) -> Result<Option<String>, AgentError> {
+fn parse_query_text(q: Option<String>) -> Result<Option<Vec<String>>, AgentError> {
     let Some(raw) = q else {
         return Ok(None);
     };
@@ -921,8 +933,7 @@ fn parse_query_text(q: Option<String>) -> Result<Option<String>, AgentError> {
             "Search text must not contain NUL bytes.",
         ));
     }
-    let trimmed = raw.trim();
-    Ok((!trimmed.is_empty()).then(|| trimmed.to_lowercase()))
+    Ok((!raw.trim().is_empty()).then(|| folded_words(&raw)))
 }
 
 fn invalid_filter(field: &'static str, detail: &str) -> AgentError {
@@ -1058,7 +1069,7 @@ fn list_cursor_binding(
     Ok(CursorBinding::builder()
         .list(format!("agents:{tenant_id}:{}", sha256_hex(&scope)))
         .caller(account_id.to_owned())
-        .version(5_u16)
+        .version(6_u16)
         .build())
 }
 
@@ -1097,8 +1108,10 @@ fn compute_live_counts(projected: &[ProjectedCandidate], all: bool) -> (AgentCou
         total += 1;
         match entry.status {
             AgentStatus::WaitingOnYou => status.waiting_on_you += 1,
+            AgentStatus::Failed => status.failed += 1,
             AgentStatus::Quiet => status.quiet += 1,
             AgentStatus::WaitingOn => status.waiting_on += 1,
+            AgentStatus::Blocked => status.blocked += 1,
             AgentStatus::Working => status.working += 1,
             AgentStatus::Idle => status.idle += 1,
         }
@@ -1131,16 +1144,16 @@ fn filter_sort_and_paginate(
         .filter(|entry| matches_filters(entry, parsed, core_facts))
         .collect();
     filtered.sort_by(|a, b| {
-        (a.disconnected, a.band, &a.name_key, a.id).cmp(&(
+        (a.disconnected, a.band, &a.name_folded, a.id).cmp(&(
             b.disconnected,
             b.band,
-            &b.name_key,
+            &b.name_folded,
             b.id,
         ))
     });
     if let Some(after) = after {
         filtered.retain(|entry| {
-            (entry.disconnected, entry.band, &entry.name_key, entry.id)
+            (entry.disconnected, entry.band, &entry.name_folded, entry.id)
                 > (after.0, after.1, &after.2, after.3)
         });
     }
@@ -1186,8 +1199,11 @@ fn matches_filters(
     {
         return false;
     }
-    if let Some(q) = &parsed.q
-        && !entry.name_key.contains(q)
+    if let Some(words) = &parsed.q
+        && (words.is_empty()
+            || !words
+                .iter()
+                .all(|word| entry.name_folded.contains(word.as_str())))
     {
         return false;
     }
@@ -1205,16 +1221,16 @@ fn decode_agent_cursor(
     let SortKey::Text(payload) = position.sort_key else {
         return Err(AgentError::InvalidCursor);
     };
-    let (disconnected, band, name_key) = serde_json::from_str::<(bool, u8, String)>(&payload)
+    let (disconnected, band, name_folded) = serde_json::from_str::<(bool, u8, String)>(&payload)
         .map_err(|_| AgentError::InvalidCursor)?;
-    Ok(Some((disconnected, band, name_key, position.id)))
+    Ok(Some((disconnected, band, name_folded, position.id)))
 }
 
 fn encode_agent_cursor(
     binding: &CursorBinding,
     entry: &ProjectedCandidate,
 ) -> Result<String, DbErr> {
-    let payload = serde_json::to_string(&(entry.disconnected, entry.band, &entry.name_key))
+    let payload = serde_json::to_string(&(entry.disconnected, entry.band, &entry.name_folded))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(encode_keyset_cursor(
         binding,
@@ -2061,7 +2077,7 @@ fn project_candidate(
     let state = agent_state(&agent, summary.usable);
     let id = agent.id;
     let sponsor_id = agent.sponsor_person_id;
-    let name_key = agent.name_key.clone();
+    let name_folded = fold_letters(&agent.name);
     let vendor_code = agent.vendor_code.clone();
     ProjectedCandidate::builder()
         .agent(agent)
@@ -2070,7 +2086,7 @@ fn project_candidate(
         .status(status)
         .connection(connection)
         .state(state)
-        .name_key(name_key)
+        .name_folded(name_folded)
         .id(id)
         .sponsor_id(sponsor_id)
         .sponsor_name(sponsor_name)
@@ -2163,13 +2179,20 @@ fn build_listed_agent(
         (None, None)
     };
     let spaces = map_agent_spaces(core);
-    let current_task = map_current_task(core);
+    let status_task = match status {
+        AgentStatus::Blocked => core.tasks.blocked_by.as_ref(),
+        AgentStatus::Failed => core.tasks.failed_task.as_ref(),
+        _ => None,
+    }
+    .map(map_task_ref);
+    let current_task = core.tasks.current.as_ref().map(map_task_ref);
     let vendor = agent_vendor(&agent, index, time.now);
     Ok(ListedAgent {
         id: agent.id.to_string(),
         name: agent.name.clone(),
         state,
         status,
+        status_task,
         last_write_at,
         waiting_on,
         waiting_on_name,
@@ -2213,8 +2236,8 @@ fn map_agent_spaces(core: &AgentListItemFacts) -> Vec<AgentSpace> {
         .collect()
 }
 
-fn map_current_task(core: &AgentListItemFacts) -> Option<AgentCurrentTask> {
-    core.tasks.current.as_ref().map(|task| AgentCurrentTask {
+fn map_task_ref(task: &AgentTaskFacts) -> AgentTaskRef {
+    AgentTaskRef {
         task_id: task.task_id.clone(),
         key: task.key.clone(),
         space: AgentTaskSpace {
@@ -2222,16 +2245,20 @@ fn map_current_task(core: &AgentListItemFacts) -> Option<AgentCurrentTask> {
             slug: task.space_slug.clone(),
             name: task.space_name.clone(),
         },
-    })
+    }
 }
 
 fn derive_status(core: &AgentListItemFacts) -> AgentStatus {
     if core.waiting_on_you {
         AgentStatus::WaitingOnYou
+    } else if core.tasks.failed_task.is_some() {
+        AgentStatus::Failed
     } else if core.tasks.quiet {
         AgentStatus::Quiet
     } else if core.waiting_on {
         AgentStatus::WaitingOn
+    } else if core.tasks.blocked {
+        AgentStatus::Blocked
     } else if core.tasks.active {
         AgentStatus::Working
     } else {
@@ -2267,8 +2294,8 @@ fn sort_band(sort: AgentSort, disconnected: bool, status: AgentStatus) -> u8 {
             } else {
                 match status {
                     AgentStatus::WaitingOnYou => 0,
-                    AgentStatus::Quiet => 1,
-                    AgentStatus::Working | AgentStatus::WaitingOn => 2,
+                    AgentStatus::Failed | AgentStatus::Quiet => 1,
+                    AgentStatus::Blocked | AgentStatus::Working | AgentStatus::WaitingOn => 2,
                     AgentStatus::Idle => 3,
                 }
             }
@@ -2335,9 +2362,13 @@ fn project_connection(
         disconnects_at,
         plugin_request: (state == "live"
             && row.sponsor_person_id == index.reader
-            && awaits_plugin(row)
-            && !holds_second_organization(index.reader_sign_ins, row.tenant_id, time.now))
-        .then(|| lorebay_core::plugin_request(time.source_ref)),
+            && awaits_plugin(row))
+        .then(|| sign_in_tool(row))
+        .flatten()
+        .filter(|tool| {
+            !holds_second_organization(index.reader_sign_ins, row.tenant_id, tool, time.now)
+        })
+        .map(|tool| lorebay_core::plugin_request(tool, time.source_ref)),
     })
 }
 

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value, message};
+use lorebay_messages::{TimeStyle, Value, english_clock, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
@@ -15,14 +15,14 @@ use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
 use super::agent_waiting::worded_request;
+use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::format_month_day;
 use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
-use super::request_decide::{decision_channel, decision_outcome};
-use super::request_relays::relay_channel;
+use super::request_decide::decision_outcome;
 use super::short_links::request_short_link;
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
@@ -246,13 +246,13 @@ pub(super) fn format_cancellation(
             .or(task.state_changed_by)
             .map(|id| format!(" by {}", person_name(lookups.names, Some(id))))
             .unwrap_or_default();
-        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        let time = english_clock(row.created_at.with_timezone(&Utc));
         let reason = task
             .state_reason
             .as_deref()
             .filter(|value| !value.is_empty())
             .unwrap_or("canceled");
-        format!("{key} canceled{by} at {hhmm}: {reason}")
+        format!("{key} canceled{by} at {time}: {reason}")
     };
     Some(
         ArrivalItem::builder()
@@ -324,8 +324,8 @@ pub(super) fn format_acceptance(
             false,
             (None, None),
         );
-        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
-        format!("{key} {verdict} at {hhmm}")
+        let time = english_clock(row.created_at.with_timezone(&Utc));
+        format!("{key} {verdict} at {time}")
     };
     Some(
         ArrivalItem::builder()
@@ -360,8 +360,8 @@ pub(super) fn format_sent_back(
     } else {
         let actor = person_name(lookups.names, row.actor_person_id);
         let version = row.version?;
-        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
-        format!("{key} {verb} v{version} by {actor} at {hhmm}: {why}")
+        let time = english_clock(row.created_at.with_timezone(&Utc));
+        format!("{key} {verb} v{version} by {actor} at {time}: {why}")
     };
     Some(
         ArrivalItem::builder()
@@ -683,22 +683,22 @@ fn answer_words(
         "knowledge" => knowledge_answer_words(row, request, label, lookups),
         "question" => voided_relay_words(row, request, label, lookups).unwrap_or_else(|| {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let hhmm = decided_hhmm(request.decided_at, row.created_at);
+            let time = decided_clock(request.decided_at, row.created_at);
             let channel = channel_words(request, lookups);
             let outcome = decision_outcome(request);
-            format!("{label} answered by {decider} {channel} at {hhmm}: '{outcome}'")
+            format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
         }),
         "approval" => voided_relay_words(row, request, label, lookups)
             .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
         "agent_join" => {
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
-            let hhmm = decided_hhmm(request.decided_at, row.created_at);
+            let time = decided_clock(request.decided_at, row.created_at);
             let verb = if request.resolution_decision.as_deref() == Some("ok_agent") {
                 "approved"
             } else {
                 "declined"
             };
-            format!("{label} {verb} by {decider} at {hhmm}")
+            format!("{label} {verb} by {decider} at {time}")
         }
         _ => format!("{label} answered"),
     }
@@ -730,13 +730,13 @@ fn knowledge_answer_words(
             })
     {
         let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
-        let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
+        let time = english_clock(row.created_at.with_timezone(&Utc));
         let verb = if relay.operation == "approve_knowledge" {
             "approved"
         } else {
             "declined"
         };
-        return format!("{label} {verb} by {decider} at {hhmm}");
+        return format!("{label} {verb} by {decider} at {time}");
     }
     let proposal = exact.or_else(|| {
         lookups
@@ -750,18 +750,18 @@ fn knowledge_answer_words(
         .or(request.decided_by)
         .or(row.actor_person_id);
     let decider = person_name(lookups.names, decider_id);
-    let hhmm = decided_hhmm(
+    let time = decided_clock(
         proposal
             .and_then(|item| item.decided_at)
             .or(request.decided_at),
         row.created_at,
     );
     if approved {
-        return format!("{label} approved by {decider} at {hhmm}");
+        return format!("{label} approved by {decider} at {time}");
     }
     match proposal.and_then(|item| knowledge_decline_reason(item, lookups.duplicates)) {
-        Some(reason) => format!("{label} declined by {decider} at {hhmm}: '{reason}'"),
-        None => format!("{label} declined by {decider} at {hhmm}"),
+        Some(reason) => format!("{label} declined by {decider} at {time}: '{reason}'"),
+        None => format!("{label} declined by {decider} at {time}"),
     }
 }
 
@@ -787,7 +787,11 @@ fn approval_answer_words(
     lookups: &ArrivalLookups<'_>,
 ) -> String {
     let decided_by = request.decided_by.or(row.actor_person_id);
-    let hhmm = decided_hhmm(request.decided_at, row.created_at);
+    let decided_at = request
+        .decided_at
+        .unwrap_or(row.created_at)
+        .with_timezone(&Utc);
+    let time = english_clock(decided_at);
     let approved = request.resolution_decision.as_deref() == Some("approve_request");
     // A server's own approval has no person or channel to name.
     if approved && decided_by.is_none() {
@@ -795,7 +799,11 @@ fn approval_answer_words(
             messages,
             "request-approved-without-decider",
             request = Value::Text(label.to_owned()),
-            time = Value::Text(hhmm),
+            time = Value::Time {
+                at: decided_at,
+                zone: None,
+                style: TimeStyle::Time,
+            },
             words = Value::Text(request.resolution_text.clone().unwrap_or_default())
         )
         .english();
@@ -803,15 +811,15 @@ fn approval_answer_words(
     let decider = person_name(lookups.names, decided_by);
     let channel = channel_words(request, lookups);
     if approved {
-        return format!("{label} approved by {decider} {channel} at {hhmm}");
+        return format!("{label} approved by {decider} {channel} at {time}");
     }
     let reason = request
         .resolution_text
         .as_deref()
         .filter(|value| !value.is_empty());
     match reason {
-        Some(reason) => format!("{label} declined by {decider} {channel} at {hhmm}: '{reason}'"),
-        None => format!("{label} declined by {decider} {channel} at {hhmm}"),
+        Some(reason) => format!("{label} declined by {decider} {channel} at {time}: '{reason}'"),
+        None => format!("{label} declined by {decider} {channel} at {time}"),
     }
 }
 
@@ -833,8 +841,8 @@ fn voided_relay_words(
     };
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
     let channel = relayed_words(relay, lookups);
-    let hhmm = hhmm_utc(row.created_at.with_timezone(&Utc));
-    Some(format!("{label} {verb} by {decider} {channel} at {hhmm}"))
+    let time = english_clock(row.created_at.with_timezone(&Utc));
+    Some(format!("{label} {verb} by {decider} {channel} at {time}"))
 }
 
 fn channel_words(request: &space_person_request::Model, lookups: &ArrivalLookups<'_>) -> String {
@@ -842,14 +850,16 @@ fn channel_words(request: &space_person_request::Model, lookups: &ArrivalLookups
         .decision_id
         .and_then(|id| lookups.relays.get(&id))
         .map_or_else(
-            || decision_channel(request),
+            || DecisionChannel::of_request(request).message().english(),
             |relay| relayed_words(relay, lookups),
         )
 }
 
 fn relayed_words(relay: &space_request_relay::Model, lookups: &ArrivalLookups<'_>) -> String {
     let agent = lookups.agents.get(&relay.agent_id);
-    relay_channel(relay, agent.map_or("an agent", String::as_str))
+    DecisionChannel::relayed(relay, agent.map_or("an agent", String::as_str))
+        .message()
+        .english()
 }
 
 fn request_web_address(
@@ -905,13 +915,9 @@ fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {
         .unwrap_or_else(|| "Someone".into())
 }
 
-fn decided_hhmm(
+fn decided_clock(
     decided_at: Option<DateTimeWithTimeZone>,
     fallback: DateTimeWithTimeZone,
 ) -> String {
-    hhmm_utc(decided_at.unwrap_or(fallback).with_timezone(&Utc))
-}
-
-fn hhmm_utc(time: DateTime<Utc>) -> String {
-    time.format("%H:%M").to_string()
+    english_clock(decided_at.unwrap_or(fallback).with_timezone(&Utc))
 }

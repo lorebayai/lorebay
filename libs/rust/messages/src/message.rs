@@ -52,6 +52,13 @@ impl Message {
         }
     }
 
+    pub(crate) fn defined_in(&self) -> Option<&'static Catalog> {
+        match self.0.as_ref() {
+            Words::Catalog { catalog, .. } => Some(catalog),
+            Words::Verbatim(_) => None,
+        }
+    }
+
     /// The message's values as JSON strings and whole numbers, or `None` for verbatim words or
     /// any other kind of value.
     pub fn values(&self) -> Option<Map<String, JsonValue>> {

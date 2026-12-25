@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -43,7 +44,7 @@ export function SiteHeader({
   home,
   navigationLabel,
   menuLabel,
-  closeLabel = "Close menu",
+  closeLabel,
   children,
   actions,
   mainAction,
@@ -53,6 +54,9 @@ export function SiteHeader({
   onPointerDownCapture,
   ...props
 }: SiteHeaderProps) {
+  const t = useTranslations();
+  const resolvedCloseLabel =
+    closeLabel ?? t("ui.marketing.siteHeader.closeMenu");
   const hasActions = actions != null && typeof actions !== "boolean";
   const hasMainAction = mainAction != null && typeof mainAction !== "boolean";
   const openingOrigin = useRef<"keyboard" | "pointer">("pointer");
@@ -164,7 +168,7 @@ export function SiteHeader({
                 <IconButton
                   ref={bindCloseButton}
                   icon={X}
-                  label={closeLabel}
+                  label={resolvedCloseLabel}
                   size="touch"
                   onFocus={handleCloseFocus}
                 />

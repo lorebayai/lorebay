@@ -121,7 +121,7 @@ async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
     let mut fixture = Fixture::new().await;
     fixture.config.identity.registration_body_limit_bytes = Some(HttpLimits::default().body_limit);
     let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
-    let large = "x".repeat(64_001);
+    let large = "x".repeat(HttpLimits::default().body_limit + 1);
     let form = "application/x-www-form-urlencoded";
     for (endpoint, accepted, code) in [
         ("register", "application/json", "invalid_client_metadata"),
@@ -137,6 +137,31 @@ async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
             let (_, response_body) = response.split_once("\r\n\r\n").unwrap();
             let response_body: Value = serde_json::from_str(response_body).unwrap();
             assert_eq!(response_body["error"], code, "{response}");
+        }
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn oauth_token_and_device_follow_capacity_body_limit() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.capacity.advanced.body.limit = Some("64KiB".into());
+    let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
+    let accepted = "x".repeat(64_001);
+    let too_large = "x".repeat(65_537);
+    let form = "application/x-www-form-urlencoded";
+    for endpoint in ["device", "token"] {
+        for (body, status) in [(accepted.as_str(), 400), (too_large.as_str(), 413)] {
+            let response = probe(address, &format!("/api/oauth/{endpoint}"), form, body).await;
+            assert!(
+                response.starts_with(&format!("HTTP/1.1 {status} ")),
+                "{response}"
+            );
+            let (_, response_body) = response.split_once("\r\n\r\n").unwrap();
+            let response_body: Value = serde_json::from_str(response_body).unwrap();
+            assert_eq!(response_body["error"], "invalid_request", "{response}");
         }
     }
     serving.abort();

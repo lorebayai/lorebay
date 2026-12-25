@@ -2,12 +2,24 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Output;
 
+use chrono::{DateTime, Local};
 use serde_json::Value;
 
 use super::{CREDENTIALS_FILE, Server, assert_success};
 
 pub fn human_time(value: &Value) -> String {
-    value.as_str().unwrap().to_owned()
+    match value {
+        Value::Null => String::new(),
+        Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
+            |_| raw.clone(),
+            |time| {
+                time.with_timezone(&Local)
+                    .format("%b %-d, %-I:%M %p")
+                    .to_string()
+            },
+        ),
+        value => value.to_string(),
+    }
 }
 
 pub fn human_files(files: &Value) -> String {

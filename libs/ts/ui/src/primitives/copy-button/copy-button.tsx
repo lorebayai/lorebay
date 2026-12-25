@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, CircleAlert, Copy } from "lucide-react";
 import {
   useContext,
@@ -106,14 +107,14 @@ function copiesPayload(
 
 export function CopyButton({
   text,
-  label = "Copy",
-  copiedLabel = "Copied",
-  failedLabel = "Couldn't copy",
+  label,
+  copiedLabel,
+  failedLabel,
   idleAccessibleLabel,
   defaultState = "idle",
   selectionRef,
   persistFailure = false,
-  copiedAnnouncement = "Copied",
+  copiedAnnouncement,
   failureAnnouncement,
   announce = true,
   onResult,
@@ -125,9 +126,27 @@ export function CopyButton({
   variant,
   ...props
 }: CopyButtonProps) {
+  const t = useTranslations();
+  const idleText = label ?? t("ui.primitives.copyButton.copy");
+  const copiedText = copiedLabel ?? t("ui.primitives.copyButton.copied");
+  const failedText = failedLabel ?? t("ui.primitives.copyButton.failed");
   const onClipboardCompletion = useContext(ClipboardCompletion);
   const [state, setState] = useState(defaultState);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{
+    result: CopyResult;
+    hasSelection: boolean;
+  } | null>(null);
+  const message =
+    feedback === null
+      ? ""
+      : feedback.result === "copied"
+        ? (copiedAnnouncement ?? t("ui.primitives.copyButton.copied"))
+        : (failureAnnouncement ??
+          t(
+            feedback.hasSelection
+              ? "ui.primitives.copyButton.failedSelect"
+              : "ui.primitives.copyButton.failedAnnouncement",
+          ));
   const currentState = useRef(defaultState);
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   const mounted = useRef(false);
@@ -153,21 +172,14 @@ export function CopyButton({
     clearTimeout(reset.current);
     currentState.current = result;
     setState(result);
-    const selected = selectionRef?.current;
-    setMessage(
-      result === "copied"
-        ? copiedAnnouncement
-        : (failureAnnouncement ??
-            (selected
-              ? "Couldn't copy. Select it and copy by hand."
-              : "Couldn't copy.")),
-    );
+    const hasSelection = Boolean(selectionRef?.current);
+    setFeedback({ result, hasSelection });
     if (result === "copied" || !persistFailure) {
       reset.current = setTimeout(
         () => {
           currentState.current = "idle";
           setState("idle");
-          setMessage("");
+          setFeedback(null);
         },
         result === "copied" ? copiedDuration : failedDuration,
       );
@@ -240,7 +252,7 @@ export function CopyButton({
         size={size}
         variant={variant}
         icon={Copy}
-        label={label}
+        label={idleText}
       >
         {icon}
       </IconButton>
@@ -265,7 +277,7 @@ export function CopyButton({
                   <Icon icon={Copy} className={styles.copy} />
                 </span>
               )}
-              {label}
+              {idleText}
             </span>
             <span data-label="copied" aria-hidden={state !== "copied"}>
               {!hideIcon && (
@@ -273,7 +285,7 @@ export function CopyButton({
                   <Icon icon={Check} className={styles.check} />
                 </span>
               )}
-              {copiedLabel}
+              {copiedText}
             </span>
             <span data-label="failed" aria-hidden={state !== "failed"}>
               {!hideIcon && (
@@ -281,7 +293,7 @@ export function CopyButton({
                   <Icon icon={CircleAlert} className={styles.alert} />
                 </span>
               )}
-              {failedLabel}
+              {failedText}
             </span>
           </span>
         </span>

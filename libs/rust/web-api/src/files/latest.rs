@@ -1,6 +1,8 @@
+use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileError, KnowledgeProposalVendor, LatestResult, ResultDeliverable, list_latest_results,
+    AgentFileError, KnowledgeProposalVendor, LatestResult, PersonRef, ResultDeliverable,
+    list_latest_results,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -45,6 +47,9 @@ struct ResultAgentResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -70,6 +75,7 @@ impl TryFrom<LatestResult> for LatestResultResponse {
             ResultDeliverable::File(file) => Some((*file).try_into()),
             ResultDeliverable::Tombstone(_) => None,
         });
+        let (vendor, sponsor) = mark_fields(result.agent_mark);
         Ok(Self {
             space: result.space.into(),
             task: result.task.into(),
@@ -81,7 +87,8 @@ impl TryFrom<LatestResult> for LatestResultResponse {
             agent: ResultAgentResponse {
                 id: result.agent_id,
                 name: result.agent_name,
-                vendor: result.agent_vendor.map(|mark| *mark),
+                vendor,
+                sponsor,
             },
             files: files.collect::<Result<_, _>>()?,
         })

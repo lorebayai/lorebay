@@ -70,5 +70,5 @@ export const pricingProposal: ProposalRedline = {
     { id: "existing", text: `${couponCheck.text} ` },
     { id: "added", text: "or merged", kind: "added" },
   ],
-  clears: `${quill.name}'s pass on ${couponCheck.key} clears`,
+  clearsBy: quill.name,
 };

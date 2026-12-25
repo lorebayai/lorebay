@@ -120,6 +120,7 @@ export const createSession = {
       password: z.string(),
       bot_check: z.string().optional(),
       fresh_challenge: z.string().optional(),
+      request_link: z.string().optional(),
     }),
     z.object({
       method: z.literal("oidc"),
@@ -134,6 +135,7 @@ export const createSession = {
     z.object({ method: z.literal("recovery"), code: z.string() }),
     z.object({
       method: z.literal("hosted"),
+      provider: z.string().min(1).optional(),
       fresh_challenge: z.string().optional(),
       recovery_expires_at: timestamp.optional(),
     }),
@@ -309,6 +311,18 @@ export const verifyBotCheck = {
   method: "POST",
   path: "/v1/me/bot-checks",
   input: z.object({ bot_check: z.string().optional() }),
+  answer: z.object({ outcome: done }),
+  surface: "sign_in",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const recordSignInAttempt = {
+  method: "POST",
+  path: "/v1/me/sign-in-attempts",
+  input: z.object({
+    login: z.string().min(1),
+    outcome: z.literal("failed").optional(),
+  }),
   answer: z.object({ outcome: done }),
   surface: "sign_in",
   caller: "signed_out",

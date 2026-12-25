@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, IsTerminal};
 
+use chrono::{DateTime, Utc};
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
@@ -14,7 +15,10 @@ use crate::http::{Http, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::spaces::space_name;
-use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
+use super::{
+    Listing, api_path, display_field, display_time, display_value, format_age, list_page,
+    list_page_with_total,
+};
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
@@ -44,8 +48,9 @@ pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) 
                         "agent list --namespace {}",
                         output::shell_word(&session.sign_in.namespace)
                     ))
-                    .columns(vec!["ID", "Name", "State"])
-                    .fields(vec!["id", "name", "state"])
+                    .columns(vec!["ID", "Name", "State", "Status"])
+                    .fields(vec!["id", "name", "state", "status"])
+                    .display_field(agent_field as fn(&Value, &str) -> String)
                     .build(),
             )
             .await
@@ -137,6 +142,43 @@ async fn sign_ins(
             .build(),
     )
     .await
+}
+
+fn agent_field(item: &Value, field: &str) -> String {
+    match field {
+        "status" => status_words(item),
+        _ => display_field(item, field),
+    }
+}
+
+fn status_words(agent: &Value) -> String {
+    match agent["status"].as_str().unwrap_or_default() {
+        "blocked" => {
+            let task = agent["status_task"]["key"].as_str().unwrap_or("a task");
+            format!("Blocked by {task}")
+        }
+        "failed" => "Failed".to_owned(),
+        "idle" => "Idle".to_owned(),
+        "quiet" => quiet_words(agent),
+        "waiting_on" => {
+            let person = agent["waiting_on_name"].as_str().unwrap_or("someone");
+            format!("Waiting on {person}")
+        }
+        "waiting_on_you" => "Waiting on you".to_owned(),
+        "working" => "Working".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+// The answer carries no server time, so the age is by this machine's clock.
+fn quiet_words(agent: &Value) -> String {
+    let written = agent["last_write_at"]
+        .as_str()
+        .and_then(|text| DateTime::parse_from_rfc3339(text).ok());
+    written.map_or_else(
+        || "Quiet".to_owned(),
+        |at| format!("Quiet for {}", format_age(Utc::now() - at.to_utc())),
+    )
 }
 
 fn sign_in_field(item: &Value, field: &str) -> String {
@@ -281,7 +323,7 @@ fn run_output(body: Value) -> Result<Outcome> {
     let fields = vec![
         Field::SingleLine("Code", code),
         Field::SingleLine("Sign-in", id),
-        Field::SingleLine("Expires", display_field(&body, "expires_at")),
+        Field::SingleLine("Expires", display_time(&body["expires_at"])),
     ];
     Ok(Outcome::new(body, Fields::builder().values(fields).build())
         .with_human_footer(format!(
@@ -467,9 +509,15 @@ fn agent_output(body: Value) -> Outcome {
         Field::SingleLine("ID", body["id"].as_str().unwrap_or_default().into()),
         Field::SingleLine("Name", body["name"].as_str().unwrap_or_default().into()),
         Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
+        Field::SingleLine("Status", status_words(&body)),
     ];
+    if let Some(task) = body.get("status_task").filter(|value| value.is_object()) {
+        let key = task["key"].as_str().unwrap_or_default();
+        let space = task["space"]["name"].as_str().unwrap_or_default();
+        fields.push(Field::SingleLine("Task", format!("{key} in {space}")));
+    }
     if let Some(disconnected) = body.get("disconnected").filter(|value| value.is_object()) {
-        let at = disconnected["at"].as_str().unwrap_or_default();
+        let at = display_time(&disconnected["at"]);
         let actor = disconnected["actor"].as_str().unwrap_or("Lorebay");
         let reason = disconnected["reason"].as_str().unwrap_or_default();
         fields.push(Field::SingleLine(
@@ -508,26 +556,23 @@ fn connection_lines(value: &Value) -> String {
                         .unwrap_or_default(),
                 ),
                 ("State", connection["state"].as_str().unwrap_or_default()),
-                (
-                    "Created",
-                    connection["created_at"].as_str().unwrap_or_default(),
-                ),
-                (
-                    "First use",
-                    connection["first_used_at"].as_str().unwrap_or_default(),
-                ),
-                (
-                    "Last use",
-                    connection["last_used_at"].as_str().unwrap_or_default(),
-                ),
             ];
             let mut lines = fields
                 .iter()
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>();
+            for (label, field) in [
+                ("Created", "created_at"),
+                ("First use", "first_used_at"),
+                ("Last use", "last_used_at"),
+            ] {
+                lines.push(format!("{label}: {}", display_time(&connection[field])));
+            }
             let space = connection["space"]["name"].as_str();
             lines.extend(space.map(|name| format!("Space: {name}")));
-            let disconnects_at = connection["disconnects_at"].as_str();
+            let disconnects_at = connection["disconnects_at"]
+                .as_str()
+                .map(|_| display_time(&connection["disconnects_at"]));
             lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
             // Nobody set it for an unattended run.
             let set_by = connection["posts_set_by"].as_str();
@@ -536,7 +581,9 @@ fn connection_lines(value: &Value) -> String {
             if let Some(ending) = connection.get("ending").filter(|value| value.is_object()) {
                 lines.push(format!(
                     "Ended: {} by {}, {}",
-                    ending["at"], ending["actor"], ending["reason"]
+                    display_time(&ending["at"]),
+                    ending["actor"],
+                    ending["reason"]
                 ));
             }
             lines.join("\n")

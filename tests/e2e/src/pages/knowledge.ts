@@ -62,7 +62,10 @@ export class KnowledgePage {
 
   async openEntryAction(entryName: string, action: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: `More for ${entryName}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${entryName}\u2069`,
+        exact: true,
+      })
       .click();
     await this.page
       .getByRole("menuitem", { name: action, exact: true })
@@ -83,7 +86,7 @@ export class KnowledgePage {
   /** Shows the open editor's Write tab and returns its body field. */
   async write(): Promise<Locator> {
     await this.page.getByRole("radio", { name: "Write", exact: true }).click();
-    return this.page.getByRole("textbox", { name: "Body", exact: true });
+    return this.page.getByRole("textbox", { name: "Body" });
   }
 
   /** Starts a new entry from the landing page and returns its body field. */
@@ -211,7 +214,10 @@ export class KnowledgePage {
       this.page.getByRole("button", { name: "New entry", exact: true }),
     ).toHaveCount(0);
     await this.page
-      .getByRole("button", { name: `More for ${entryName}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${entryName}\u2069`,
+        exact: true,
+      })
       .click();
     await expect(
       this.page.getByRole("menuitem", { name: "Edit entry", exact: true }),

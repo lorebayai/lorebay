@@ -3175,7 +3175,7 @@ async fn void_relayed_decision(
     };
     let target = PersonRequestTarget::Id(req_uuid);
     let void = |confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
-        decision: decision.clone(),
+        decision: Some(decision.clone()),
         quote: None,
         hold: None,
         undo: None,

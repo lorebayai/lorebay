@@ -1,3 +1,4 @@
+use chrono::{DateTime, Local, TimeDelta};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -137,6 +138,17 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
     Ok(outcome)
 }
 
+/// An age in its largest whole unit, at least a minute.
+pub(crate) fn format_age(age: TimeDelta) -> String {
+    if age.num_days() > 0 {
+        format!("{} d", age.num_days())
+    } else if age.num_hours() > 0 {
+        format!("{} h", age.num_hours())
+    } else {
+        format!("{} min", age.num_minutes().max(1))
+    }
+}
+
 pub(crate) fn display_field(item: &Value, field: &str) -> String {
     display_value(&item[field])
 }
@@ -145,6 +157,21 @@ pub(crate) fn display_value(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
+pub(crate) fn display_time(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(raw) => DateTime::parse_from_rfc3339(raw).map_or_else(
+            |_| raw.clone(),
+            |time| {
+                time.with_timezone(&Local)
+                    .format("%b %-d, %-I:%M %p")
+                    .to_string()
+            },
+        ),
         value => value.to_string(),
     }
 }

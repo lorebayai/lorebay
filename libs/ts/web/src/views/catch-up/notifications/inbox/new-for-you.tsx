@@ -9,7 +9,8 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
 
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { scrollContainer } from "../../../../shell/list-motion";
@@ -42,7 +43,7 @@ export function NewForYou({
   // Replaced on each window change, even unchanged, so the rows are measured again.
   const [fit, setFit] = useState({ crowded: false });
   const list = useRef<HTMLUListElement>(null);
-  const locale = useLocale();
+  const fmt = useFormats();
   const t = useTranslations();
   const loaded = view.newWork ?? [];
   const rows = loaded.filter(({ id }) => view.unread.has(id));
@@ -103,9 +104,7 @@ export function NewForYou({
     >
       <h2 id={heading} className={css.day}>
         {t("web.catchUp.newForYou")}{" "}
-        <span className={css.dayTotal}>
-          {new Intl.NumberFormat([locale, "en"]).format(total)}
-        </span>
+        <span className={css.dayTotal}>{fmt.number(total)}</span>
       </h2>
       <ul ref={list} className={css.activityRows}>
         {(folded ? rows.slice(0, limit) : rows).map((item) => (

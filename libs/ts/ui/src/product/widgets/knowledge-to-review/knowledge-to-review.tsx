@@ -163,7 +163,11 @@ function BatchRow({
             {proposer.kind === "agent" && proposer.harness && (
               <>
                 {" "}
-                <HarnessLogo harness={proposer.harness} presentation="nested" />
+                <HarnessLogo
+                  harness={proposer.harness}
+                  namedBy={proposer.name}
+                  presentation="nested"
+                />
               </>
             )}
             {sponsor && (

@@ -82,7 +82,10 @@ pub(crate) async fn replay(
     if first.get("say").is_some() {
         strip_notices(&mut expected, &["address"]);
     }
-    strip_notices(&mut expected, &["removed", "say", "was_outdated"]);
+    strip_notices(
+        &mut expected,
+        &["removed", "removed_text", "say", "was_outdated"],
+    );
     if (path.ends_with("/disconnect") || (method == Method::DELETE && path.contains("/agents/")))
         && expected["outcome"] == "done"
     {
@@ -105,7 +108,9 @@ pub(crate) async fn replay(
 
 pub(crate) fn strip_notices(value: &mut Value, notices: &[&str]) {
     if let Some(object) = value.as_object_mut() {
-        object.retain(|name, _| !notices.contains(&name.as_str()));
+        object.retain(|name, field| {
+            !(notices.contains(&name.as_str()) && (name != "removed" || field.is_array()))
+        });
     }
     if let Some(requests) = value.get_mut("requests").and_then(Value::as_array_mut) {
         for request in requests {

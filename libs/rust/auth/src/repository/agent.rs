@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lorebay_core::fold_letters;
 use sea_orm::sea_query::{Expr, Func, Query, SelectStatement};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
@@ -21,9 +22,22 @@ pub(crate) struct AgentRepository<'a, C> {
     pub connection: &'a C,
 }
 
+/// Which of a person's connected tools a read keeps.
+#[derive(Clone, Copy)]
+enum Tools {
+    All,
+    /// Those that don't post, so the person's chat carries a notice to them.
+    Relaying,
+}
+
 impl<C: ConnectionTrait> AgentRepository<'_, C> {
-    pub async fn connected_for(&self, tenant: Uuid, person: Uuid) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, None).await
+    pub async fn connected_for(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.connected_with(tenant, person, now, Tools::All).await
     }
 
     pub async fn relaying_for(
@@ -32,7 +46,8 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, Some(now)).await
+        self.connected_with(tenant, person, now, Tools::Relaying)
+            .await
     }
 
     pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
@@ -48,14 +63,15 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         &self,
         tenant: Uuid,
         person: Uuid,
-        relay_now: Option<i64>,
+        now: i64,
+        tools: Tools,
     ) -> Result<Vec<Model>, DbErr> {
         let mut connections = live_connections();
-        connections.and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()));
-        if let Some(now) = relay_now {
-            connections
-                .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
-                .and_where(sign_in::Column::Posts.eq(false));
+        connections
+            .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
+            .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
+        if matches!(tools, Tools::Relaying) {
+            connections.and_where(sign_in::Column::Posts.eq(false));
         }
         connected_agents(tenant, connections)
             .filter(Column::SponsorPersonId.eq(person))
@@ -104,11 +120,21 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.query_by_ids(tenant, ids, false).await
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn by_ids_by_name(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.query_by_ids(tenant, ids, true).await
+        let mut rows = self.by_ids(tenant, ids).await?;
+        rows.sort_by_cached_key(|row| (fold_letters(&row.name), row.id));
+        Ok(rows)
     }
 
     pub async fn names_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
@@ -152,23 +178,6 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .collect()
     }
 
-    async fn query_by_ids(
-        &self,
-        tenant: Uuid,
-        ids: &[Uuid],
-        by_name: bool,
-    ) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut query = Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Id.is_in(ids.iter().copied()));
-        if by_name {
-            query = query.order_by_asc(Column::NameKey);
-        }
-        query.order_by_asc(Column::Id).all(self.connection).await
-    }
     pub async fn disconnect_in_tenant(
         &self,
         tenant: Uuid,

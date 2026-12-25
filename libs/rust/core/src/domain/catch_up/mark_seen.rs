@@ -696,7 +696,11 @@ impl SealedMark {
         } = mark
         {
             let confirmed = access
-                .live_task(OperationHandle::Write(access.tx), id, task)
+                .live_task(
+                    OperationHandle::Write(access.tx, &access.state.settings().catalogs),
+                    id,
+                    task,
+                )
                 .await?;
             if self.token.target != Some(confirmed) {
                 return Err(invalid_position());
@@ -867,7 +871,11 @@ async fn resolve_open(
     match object.kind.as_str() {
         "task" if decode_task_id(&object.id).is_some() => {
             let id = access
-                .live_task(OperationHandle::Write(access.tx), space, &object.id)
+                .live_task(
+                    OperationHandle::Write(access.tx, &access.state.settings().catalogs),
+                    space,
+                    &object.id,
+                )
                 .await?;
             Ok(("task", id))
         }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FilterBar } from "@lorebay/ui/filter-bar";
 import {
@@ -17,6 +18,7 @@ import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
 
 export function InboxControls({ view }: { view: InboxViewProps }) {
+  const t = useTranslations();
   const {
     phone,
     tab,
@@ -63,7 +65,7 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
         onRetry("space");
       }}
     >
-      Space · Retry
+      {t("web.catchUp.inbox.spaceRetry")}
     </Button>
   );
   const tools = (
@@ -80,27 +82,42 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
             onOrderChange(value);
         }}
       >
-        <SelectTrigger aria-label="Order" className={css.order}>
+        <SelectTrigger
+          aria-label={t("web.catchUp.inbox.orderAria")}
+          className={css.order}
+        >
           <SelectValue>
             {order === "oldest"
-              ? "Oldest first"
+              ? t("web.catchUp.inbox.orderOldest")
               : order === "space"
-                ? "By space"
+                ? t("web.catchUp.inbox.orderSpace")
                 : order === "kind"
-                  ? "By kind"
+                  ? t("web.catchUp.inbox.orderKind")
                   : all
-                    ? "Newest first"
-                    : "Priority order"}
+                    ? t("web.catchUp.inbox.orderNewest")
+                    : t("web.catchUp.inbox.orderPriority")}
           </SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectList>
             <SelectItem value="default">
-              {all ? "Newest first" : "Priority order"}
+              {all
+                ? t("web.catchUp.inbox.orderNewest")
+                : t("web.catchUp.inbox.orderPriority")}
             </SelectItem>
-            <SelectItem value="oldest">Oldest first</SelectItem>
-            {!all && <SelectItem value="space">By space</SelectItem>}
-            {!all && <SelectItem value="kind">By kind</SelectItem>}
+            <SelectItem value="oldest">
+              {t("web.catchUp.inbox.orderOldest")}
+            </SelectItem>
+            {!all && (
+              <SelectItem value="space">
+                {t("web.catchUp.inbox.orderSpace")}
+              </SelectItem>
+            )}
+            {!all && (
+              <SelectItem value="kind">
+                {t("web.catchUp.inbox.orderKind")}
+              </SelectItem>
+            )}
           </SelectList>
         </SelectContent>
       </Select>
@@ -112,7 +129,7 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
             onFiltersChange({ ...filters, unread: pressed ? ["yes"] : [] });
           }}
         >
-          Unread
+          {t("web.catchUp.inbox.unread")}
         </ChoiceChip>
       )}
     </>

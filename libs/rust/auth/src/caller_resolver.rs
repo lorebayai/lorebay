@@ -15,7 +15,7 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Surface};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Surface, unix_millis};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
@@ -571,7 +571,11 @@ impl CallerResolver for SignInResolver {
             let agents = crate::repository::agent::AgentRepository::builder()
                 .connection(tx)
                 .build()
-                .connected_for(tenant.parse()?, person.parse()?)
+                .connected_for(
+                    tenant.parse()?,
+                    person.parse()?,
+                    unix_millis(self.clock.now())?,
+                )
                 .await?;
             // Core owns admission; its public transaction API reads one named agent at a time.
             for agent in agents {
@@ -897,6 +901,7 @@ async fn load_agent_vendor_marks(
                     .vendor_name(agent.vendor_name)
                     .vendor_code(agent.vendor_code)
                     .strength(strengths.get(&agent.id).copied())
+                    .sponsor_id(agent.sponsor_person_id)
                     .build(),
             )
         })

@@ -1,5 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
-use std::iter::once;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
 use anyhow::Context;
@@ -21,6 +20,23 @@ pub(crate) async fn pass_ineligible_goals(
     spaces: &[Uuid],
     (person, departing): (Uuid, Option<Uuid>),
     (cause, removing_lead): (&str, Option<Uuid>),
+) -> Result<(), SpaceAccessError> {
+    pass_ineligible_goals_with_targets(
+        write,
+        tenant,
+        spaces,
+        (person, departing),
+        (cause, removing_lead, &BTreeMap::new()),
+    )
+    .await
+}
+
+pub(crate) async fn pass_ineligible_goals_with_targets(
+    write: &mut Write<'_>,
+    tenant: &str,
+    spaces: &[Uuid],
+    (person, departing): (Uuid, Option<Uuid>),
+    (cause, removing_lead, targets): (&str, Option<Uuid>, &BTreeMap<Uuid, Uuid>),
 ) -> Result<(), SpaceAccessError> {
     let roster = goal_departure_roster(
         write.state(),
@@ -51,7 +67,10 @@ pub(crate) async fn pass_ineligible_goals(
     let mut groups = BTreeMap::<Uuid, Vec<Uuid>>::new();
     let mut transfers = Vec::with_capacity(rows.len());
     for row in rows {
-        let to = goal_successor(&roster, row.space_id, removing_lead)?;
+        let to = match targets.get(&row.id).copied() {
+            Some(to) => to,
+            None => goal_successor(&roster, row.space_id, removing_lead)?,
+        };
         groups.entry(to).or_default().push(row.id);
         transfers.push((row, to));
     }
@@ -78,6 +97,23 @@ pub(crate) async fn preview_passing_goals(
     (person, removing_lead): (Uuid, Option<Uuid>),
     change: PlannedRoster<'_>,
 ) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
+    preview_passing_goals_with_targets(
+        write,
+        tenant,
+        space,
+        (person, removing_lead, &BTreeMap::new()),
+        change,
+    )
+    .await
+}
+
+pub(crate) async fn preview_passing_goals_with_targets(
+    write: &Write<'_>,
+    tenant: &str,
+    space: Uuid,
+    (person, removing_lead, targets): (Uuid, Option<Uuid>, &BTreeMap<Uuid, Uuid>),
+    change: PlannedRoster<'_>,
+) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
     let transaction = write.transaction();
     let planned = (None, Some((person, change)));
     let roster =
@@ -96,20 +132,32 @@ pub(crate) async fn preview_passing_goals(
     if goals.is_empty() {
         return Ok(Vec::new());
     }
-    let to = goal_successor(&roster, space, removing_lead)?;
-    let recipient = preview_recipients(transaction, tenant, once(to))
-        .await?
-        .remove(&to)
-        .context("Missing goal successor")?;
-    Ok(goals
+    let mut planned_goals = Vec::with_capacity(goals.len());
+    let mut recipient_ids = BTreeSet::new();
+    for goal in goals {
+        let to = match targets.get(&goal.id).copied() {
+            Some(to) => to,
+            None => goal_successor(&roster, space, removing_lead)?,
+        };
+        recipient_ids.insert(to);
+        planned_goals.push((goal, to));
+    }
+    let recipients = preview_recipients(transaction, tenant, recipient_ids.into_iter()).await?;
+    planned_goals
         .into_iter()
-        .map(|goal| PassingGoalPreview {
-            goal_id: goal.id.to_string(),
-            key: format_key(KeyKind::Goal, goal.number),
-            title: goal.title,
-            recipient: recipient.clone(),
+        .map(|(goal, to)| {
+            let recipient = recipients
+                .get(&to)
+                .cloned()
+                .context("Missing goal successor")?;
+            Ok(PassingGoalPreview {
+                goal_id: goal.id.to_string(),
+                key: format_key(KeyKind::Goal, goal.number),
+                title: goal.title,
+                recipient,
+            })
         })
-        .collect())
+        .collect()
 }
 
 fn record_goal_transfers(

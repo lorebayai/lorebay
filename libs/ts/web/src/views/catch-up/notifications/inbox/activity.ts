@@ -27,6 +27,18 @@ export type Activity = {
   actorType?: KindActor["type"];
   /** True when the update belongs to the viewer's account rather than an org. */
   account?: boolean;
+  /** True when the viewer themselves performed this action. */
+  actorIsYou?: boolean;
+  /** True when an open request is still waiting on the viewer. */
+  waiting?: boolean;
+  /** True when the update reports removal from a space. */
+  removedFromSpace?: boolean;
+  /** Canonical resolution verb code when resolved. */
+  outcomeVerb?: string;
+  /** Structured outcome state for catalog rendering when no rich/message override exists. */
+  outcomeState?: { verb: string; answer: string };
+  /** Identifies whether `note` came from `requestActivity` and may be reworded via catalog. */
+  noteKind?: "request" | "resolved";
   by?: string;
   verb?: string;
   object?: string;
@@ -57,6 +69,7 @@ export type Activity = {
     verb: string;
     text: string;
     channel: string;
+    channelCode?: "web";
     reply?: string;
     takeBack?: InboxDecisionBinding;
     undoTakeBack?: InboxDecisionBinding;
@@ -95,6 +108,14 @@ export function requestActivity(
   return {
     id: request.id,
     actor,
+    actorIsYou: outcome ? !outcome.actor : undefined,
+    waiting: !outcome || undefined,
+    outcomeVerb: outcome?.verb,
+    outcomeState:
+      outcome && !outcome.rich && !outcome.message
+        ? { verb: outcome.verb, answer: outcome.answer }
+        : undefined,
+    noteKind: outcome ? "resolved" : "request",
     by: asker,
     verb,
     note: `${actor} ${verb}`,
@@ -130,6 +151,7 @@ export function requestActivity(
             verb: outcome.verb,
             text: outcome.answer,
             channel: outcome.channel ?? "On the web",
+            channelCode: outcome.channel ? undefined : "web",
           }
         : undefined,
   };

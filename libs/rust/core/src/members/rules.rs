@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::slice::from_ref;
+use std::sync::Arc;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -23,7 +24,9 @@ use crate::domain::{
     erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
-use crate::domain::{pass_ineligible_goals, preview_passing_goals};
+use crate::domain::{
+    pass_ineligible_goals, pass_ineligible_goals_with_targets, preview_passing_goals_with_targets,
+};
 use crate::entity::{member, space, space_person};
 use crate::events::ALREADY_VIEWER;
 use crate::operation::object_refs;
@@ -39,9 +42,9 @@ use crate::{
     PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
     SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
     TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
-    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
-    lock_tenant_for_person_change, lock_tenant_for_write, open_space, person_name_search_key,
-    require_live_tenant, resolve_space, retry_stale_plan,
+    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work, folded_words,
+    lock_tenant_for_person_change, lock_tenant_for_write, open_space, require_live_tenant,
+    resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -79,6 +82,15 @@ impl MemberRemovalPreview {
         [
             format!("{person} loses access to {space} now."),
             format!("{person}'s work stays marked as theirs."),
+        ]
+    }
+
+    /// What leaving a space says before its effects.
+    pub fn leave_lines(&self) -> [String; 2] {
+        let space = &self.space_name;
+        [
+            format!("You lose access to {space} now."),
+            "Your work stays marked as yours.".to_owned(),
         ]
     }
 }
@@ -129,6 +141,8 @@ pub enum SpaceMemberError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
+    #[error("Confirm leaving this space.")]
+    ConfirmLeavePreview(Box<MemberRemovalPreview>),
     #[error("Confirm this member removal.")]
     ConfirmPreview(Box<MemberRemovalPreview>),
     #[error("Confirm making this person a Viewer.")]
@@ -164,7 +178,8 @@ impl SpaceMemberError {
         match self {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
-            Self::ConfirmPreview(_)
+            Self::ConfirmLeavePreview(_)
+            | Self::ConfirmPreview(_)
             | Self::ConfirmViewerPreview(_)
             | Self::InvalidInput { .. }
             | Self::JoinPreview { .. } => "validation.failed",
@@ -184,7 +199,8 @@ impl SpaceMemberError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::InvalidPageSize(error) => error.message(),
-            Self::ConfirmPreview(_)
+            Self::ConfirmLeavePreview(_)
+            | Self::ConfirmPreview(_)
             | Self::ConfirmViewerPreview(_)
             | Self::InvalidCursor
             | Self::InvalidInput { .. }
@@ -382,7 +398,7 @@ pub async fn list_space_members(
                     .map_err(SpaceAccessError::from)?;
                 let (space, _) = tenant_space(tx, caller, slug).await?;
                 check_role(
-                    tx,
+                    handle,
                     caller,
                     SpaceReference {
                         id: space.id.to_string(),
@@ -462,7 +478,7 @@ async fn check_people_adder(
     let space = member_add_space(handle, &person, reference, Some(SpaceRole::Viewer)).await?;
     let tx = handle.transaction();
     if caller.is_agent() {
-        if role_in_space(tx, caller, &space.checked.id)
+        if role_in_space(handle, caller, &space.checked.id)
             .await?
             .is_none()
         {
@@ -673,7 +689,7 @@ async fn member_add_space(
     let tx = handle.transaction();
     let (space, slug) = tenant_space(tx, caller, reference).await?;
     let id = space.id.to_string();
-    let caller_role = role_in_space(tx, caller, &id)
+    let caller_role = role_in_space(handle, caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if space.state == "archived" {
@@ -793,7 +809,7 @@ pub(crate) async fn add_member(
     (space, person): (&str, &str),
     role: SpaceRole,
 ) -> Result<(), SpaceMemberError> {
-    let handle = OperationHandle::Read(write.transaction());
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     let space = member_add_space(handle, caller, space, Some(role)).await?;
     let plan = member_add_target(write.transaction(), caller, space, (person, None)).await?;
     finish_member_add(write, caller, plan).await?;
@@ -808,9 +824,11 @@ async fn add_member_in(
     role: Option<SpaceRole>,
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
     caller.person()?;
+    // Owned, so that later writes can borrow `write` again.
+    let catalogs = Arc::clone(&write.state().settings().catalogs);
     let tx = write.transaction();
     let caller = admission_caller(write.state().read_caller(tx, caller).await)?;
-    let handle = OperationHandle::Read(tx);
+    let handle = OperationHandle::Read(tx, &catalogs);
     let observed = member_add_space(handle, &caller, reference, role).await;
     let space = if let Some(id) = pinned {
         let space = observed.map_err(stale_if_changed)?;
@@ -835,7 +853,8 @@ async fn add_member_in(
         .map_err(SpaceAccessError::from)
         .map_err(SpaceMemberError::from)
         .map_err(stale_if_changed)?;
-    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    let handle = OperationHandle::Read(tx, &catalogs);
+    recheck_member_add(handle, &caller, (reference, role), subject, &plan).await?;
     if plan.active().is_none() {
         let id = plan.person.id.to_string();
         let ask = plan.ask(&caller, &id);
@@ -844,6 +863,7 @@ async fn add_member_in(
             .await??;
     }
     let tx = write.transaction();
+    let handle = OperationHandle::Read(tx, &catalogs);
     let person_id = plan.person.id;
     lock_member_person(tx, &caller, (subject.0, Some(person_id)))
         .await?
@@ -856,7 +876,7 @@ async fn add_member_in(
     let refreshed =
         admission_caller(write.state().read_caller(tx, &caller).await).map_err(stale_if_changed)?;
     check_admission_caller(&caller, &refreshed)?;
-    recheck_member_add(tx, &caller, (reference, role), subject, &plan).await?;
+    recheck_member_add(handle, &caller, (reference, role), subject, &plan).await?;
     finish_member_add(write, &caller, plan).await
 }
 
@@ -912,13 +932,14 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
 }
 
 async fn recheck_member_add(
-    tx: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     (reference, role): (&str, Option<SpaceRole>),
     subject: (&str, Option<Uuid>),
     plan: &MemberAddTarget,
 ) -> Result<(), SpaceMemberError> {
-    let space = member_add_space(OperationHandle::Read(tx), caller, reference, role)
+    let tx = handle.transaction();
+    let space = member_add_space(handle, caller, reference, role)
         .await
         .map_err(stale_if_changed)?;
     if plan.space != space {
@@ -944,15 +965,10 @@ async fn finish_member_add(
         id: plan.space.checked.id,
     };
     // The planned role already passed the add rules, which admit a Contributor in some spaces.
-    let authorized = check_role(
-        write.transaction(),
-        caller,
-        reference,
-        &[plan.space.caller_role],
-    )
-    .await
-    .map_err(SpaceMemberError::from)
-    .map_err(stale_if_changed)?;
+    let authorized = check_role(write.handle(), caller, reference, &[plan.space.caller_role])
+        .await
+        .map_err(SpaceMemberError::from)
+        .map_err(stale_if_changed)?;
     let space = open_space(write, id, SpaceEntry::Target(authorized.role))
         .await
         .map_err(SpaceMemberError::from)
@@ -1147,7 +1163,7 @@ pub(crate) async fn change_agent_role(
         .await
         .map_err(SpaceAccessError::from)?;
     let sponsor = lock_sponsor_person(tx, caller, target).await?;
-    let (authorized, _) = check_locked_space(tx, caller, slug).await?;
+    let (authorized, _) = check_locked_space(write.handle(), caller, slug).await?;
     let space_id = require_stored_id(&authorized.space.id)?;
     let space = open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let sponsor = sponsor.ok_or(SpaceMemberError::NotFound)?;
@@ -1284,7 +1300,14 @@ pub(crate) async fn remove_member(
         .await?;
         return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
     }
-    let remover = removing_lead.map_or(Remover::Themself, Remover::Lead);
+    let remover = removing_lead.map_or(
+        Remover::Themself {
+            operation: WriteOperation::RemoveMember,
+            goals: BTreeMap::new(),
+            requests: None,
+        },
+        Remover::Lead,
+    );
     apply_member_removal(write, &caller.tenant_id, target, remover).await
 }
 
@@ -1406,13 +1429,63 @@ async fn promote_host_removal_successors(
     Ok(())
 }
 
-enum Remover {
+pub(super) enum Remover {
     Host(HostReason),
     Lead(Uuid),
-    Themself,
+    Themself {
+        operation: WriteOperation,
+        goals: BTreeMap<Uuid, Uuid>,
+        requests: Option<Uuid>,
+    },
 }
 
-async fn apply_member_removal(
+struct RemoverPlan<'a> {
+    actor: MemberRemovalActor,
+    sponsor_cause: &'static str,
+    member_cause: &'static str,
+    removing_lead: Option<Uuid>,
+    request_target: Option<Uuid>,
+    goal_targets: &'a BTreeMap<Uuid, Uuid>,
+    operation: WriteOperation,
+}
+
+fn remover_plan<'a>(remover: &'a Remover, empty: &'a BTreeMap<Uuid, Uuid>) -> RemoverPlan<'a> {
+    match remover {
+        Remover::Host(_) => RemoverPlan {
+            actor: MemberRemovalActor::Server,
+            sponsor_cause: "sponsor_removed",
+            member_cause: "member_removed",
+            removing_lead: None,
+            request_target: None,
+            goal_targets: empty,
+            operation: WriteOperation::RemoveMember,
+        },
+        Remover::Lead(lead) => RemoverPlan {
+            actor: MemberRemovalActor::Lead,
+            sponsor_cause: "sponsor_removed",
+            member_cause: "member_removed",
+            removing_lead: Some(*lead),
+            request_target: Some(*lead),
+            goal_targets: empty,
+            operation: WriteOperation::RemoveMember,
+        },
+        Remover::Themself {
+            operation,
+            goals,
+            requests,
+        } => RemoverPlan {
+            actor: MemberRemovalActor::SelfDeparture,
+            sponsor_cause: "sponsor_left",
+            member_cause: "member_left",
+            removing_lead: None,
+            request_target: *requests,
+            goal_targets: goals,
+            operation: *operation,
+        },
+    }
+}
+
+pub(super) async fn apply_member_removal(
     write: &mut Write<'_>,
     tenant: &str,
     target: member::Model,
@@ -1421,33 +1494,15 @@ async fn apply_member_removal(
     let affected_space = target.space_id;
     let changed_person = target.account_id;
     let refs = object_refs("person", target.account_id, Some(target.space_id));
-    let (actor, sponsor_cause, member_cause, removing_lead) = match &remover {
-        Remover::Host(_) => (
-            MemberRemovalActor::Server,
-            "sponsor_removed",
-            "member_removed",
-            None,
-        ),
-        Remover::Lead(lead) => (
-            MemberRemovalActor::Lead,
-            "sponsor_removed",
-            "member_removed",
-            Some(*lead),
-        ),
-        Remover::Themself => (
-            MemberRemovalActor::SelfDeparture,
-            "sponsor_left",
-            "member_left",
-            None,
-        ),
-    };
-    retire_removed_member(write, &target, actor).await?;
-    pass_ineligible_goals(
+    let empty_goals = BTreeMap::new();
+    let plan = remover_plan(&remover, &empty_goals);
+    retire_removed_member(write, &target, plan.actor).await?;
+    pass_ineligible_goals_with_targets(
         write,
         tenant,
         &[affected_space],
         (changed_person, None),
-        (member_cause, removing_lead),
+        (plan.member_cause, plan.removing_lead, plan.goal_targets),
     )
     .await?;
     let effects = end_locked_space_sponsored_agent_work(
@@ -1455,7 +1510,7 @@ async fn apply_member_removal(
         tenant,
         &changed_person.to_string(),
         (affected_space, crate::AgentMembershipEffect::Remove),
-        sponsor_cause,
+        plan.sponsor_cause,
     )
     .await?;
     pass_ineligible_requests(
@@ -1463,10 +1518,15 @@ async fn apply_member_removal(
         tenant,
         &[affected_space],
         changed_person,
-        (member_cause, removing_lead),
+        (plan.member_cause, plan.request_target),
     )
     .await?;
-    record_removal(write, tenant, refs, (effects.removal_metadata(), remover));
+    record_removal(
+        write,
+        tenant,
+        refs,
+        (plan.operation, effects.removal_metadata(), remover),
+    );
     write.record_departure(&effects)?;
     Ok(())
 }
@@ -1475,8 +1535,11 @@ fn record_removal(
     write: &mut Write<'_>,
     tenant: &str,
     refs: Refs,
-    (mut metadata, remover): (BTreeMap<String, Value>, Remover),
+    (operation, mut metadata, remover): (WriteOperation, BTreeMap<String, Value>, Remover),
 ) {
+    if operation == WriteOperation::LeaveSpace {
+        metadata.insert("before_state".into(), json!("active"));
+    }
     let mut names = BTreeMap::new();
     if let Remover::Host(reason) = remover {
         metadata.insert("cause".into(), json!(reason.code));
@@ -1491,12 +1554,7 @@ fn record_removal(
         };
         names.insert(HOST_WORDS_FACT, words);
     }
-    write.record_metadata_with_names(
-        WriteOperation::RemoveMember,
-        tenant,
-        (vec![refs], metadata),
-        names,
-    );
+    write.record_metadata_with_names(operation, tenant, (vec![refs], metadata), names);
 }
 
 async fn retire_removed_member(
@@ -1550,7 +1608,7 @@ async fn retire_removed_member(
     Ok(())
 }
 
-const READ_ROLES: &[SpaceRole] = &[
+pub(super) const READ_ROLES: &[SpaceRole] = &[
     SpaceRole::Owner,
     SpaceRole::Admin,
     SpaceRole::Contributor,
@@ -1582,6 +1640,7 @@ pub(super) async fn save_person_member(
         let mut model = member::ActiveModel {
             agent_id: Set(None),
             agent_name: Set(None),
+            agent_name_folded: Set(None),
             state: Set("active".to_owned()),
             id: Set(Uuid::now_v7()),
             tenant_id: Set(tenant),
@@ -1614,7 +1673,7 @@ async fn list_space_members_page(
         filters.former,
     ))
     .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 3, caller);
+    let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 4, caller);
     let after = roster_after(&binding, options)?;
     let repository = MemberRepository::builder().connection(transaction).build();
     let mut records = repository
@@ -1628,10 +1687,13 @@ async fn list_space_members_page(
         .await?;
     let has_more = records.len() as u64 > options.page_size;
     records.truncate(options.page_size as usize);
-    let next_cursor = records
-        .last()
-        .filter(|_| has_more)
-        .map(|record| encode_keyset(&binding, SortKey::Text(record.name.clone()), record.id));
+    let next_cursor = records.last().filter(|_| has_more).map(|record| {
+        encode_keyset(
+            &binding,
+            SortKey::Text(record.name_folded.clone()),
+            record.id,
+        )
+    });
     let people: Vec<_> = records.iter().map(|record| record.id).collect();
     let agents = if people.is_empty() || filters.kind == Some(SpaceMemberKind::Person) {
         Vec::new()
@@ -1669,30 +1731,19 @@ fn member_group(
         .map(parse_role)
         .transpose()?;
     let sponsor_role = role.capped(cap);
-    let person_matches = filters.kind.is_none()
-        && filters.q.as_ref().is_none_or(|q| {
-            let name = person_name_search_key(&record.name);
-            person_name_search_key(q.as_str())
-                .split_whitespace()
-                .all(|word| name.contains(word))
-        });
+    let words = filters.q.as_ref().map(|q| folded_words(q.as_str()));
+    let matches = |folded: &str| {
+        words.as_ref().is_none_or(|words| {
+            !words.is_empty() && words.iter().all(|word| folded.contains(word.as_str()))
+        })
+    };
+    let person_matches = filters.kind.is_none() && matches(&record.name_folded);
     let mut nested = agents
         .iter()
         .filter(|agent| agent.account_id == record.id)
         .filter(|_| filters.kind != Some(SpaceMemberKind::Person))
         .filter(|agent| {
-            person_matches
-                || filters.q.as_ref().is_none_or(|q| {
-                    let name = agent
-                        .agent_name
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    q.as_str()
-                        .to_ascii_lowercase()
-                        .split_whitespace()
-                        .all(|word| name.contains(word))
-                })
+            person_matches || matches(agent.agent_name_folded.as_deref().unwrap_or_default())
         })
         .map(|agent| member_agent(agent, sponsor_role))
         .collect::<Result<Vec<_>, _>>()?;
@@ -1828,7 +1879,7 @@ async fn mutation_target(
         .await
         .map_err(SpaceAccessError::from)?;
     let target_person = lock_member_person(transaction, caller, person).await?;
-    let (authorized, space_name) = check_locked_space(transaction, caller, slug).await?;
+    let (authorized, space_name) = check_locked_space(write.handle(), caller, slug).await?;
     let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)
@@ -1884,26 +1935,27 @@ pub(crate) async fn keep_an_owner(
     Ok(())
 }
 
-struct AuthorizedSpace {
-    space: SpaceReference,
-    role: SpaceRole,
+pub(super) struct AuthorizedSpace {
+    pub(super) space: SpaceReference,
+    pub(super) role: SpaceRole,
 }
 
 async fn check_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     slug: &str,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let space = resolve_space(transaction, caller, slug).await?;
-    check_role(transaction, caller, space, allowed).await
+    let space = resolve_space(handle.transaction(), caller, slug).await?;
+    check_role(handle, caller, space, allowed).await
 }
 
 async fn check_locked_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     slug: &str,
 ) -> Result<(AuthorizedSpace, String), SpaceAccessError> {
+    let transaction = handle.transaction();
     let (space, _) = tenant_space(transaction, caller, slug).await?;
     let name = space.name;
     let space = SpaceReference {
@@ -1914,19 +1966,16 @@ async fn check_locked_space(
         .build()
         .lock_space(&space.id)
         .await?;
-    Ok((
-        check_role(transaction, caller, space, MANAGE_ROLES).await?,
-        name,
-    ))
+    Ok((check_role(handle, caller, space, MANAGE_ROLES).await?, name))
 }
 
-async fn check_role(
-    transaction: &DatabaseTransaction,
+pub(super) async fn check_role(
+    handle: OperationHandle<'_>,
     caller: &Caller,
     space: SpaceReference,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let role = role_in_space(transaction, caller, &space.id)
+    let role = role_in_space(handle, caller, &space.id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed.contains(&role) {
@@ -1967,8 +2016,7 @@ pub async fn read_space_member(
             "get_space",
             CallTarget::Space(space),
             async |handle| {
-                let authorized =
-                    check_space(handle.transaction(), caller, space, READ_ROLES).await?;
+                let authorized = check_space(handle, caller, space, READ_ROLES).await?;
                 let people = PersonRepository::builder()
                     .connection(handle.transaction())
                     .build();
@@ -2054,7 +2102,7 @@ async fn read_agent_member_target(
                 let reference = SpaceReference {
                     id: space.id.to_string(),
                 };
-                check_role(tx, caller, reference, MANAGE_ROLES).await?;
+                check_role(handle, caller, reference, MANAGE_ROLES).await?;
                 // Archiving removes agents from the space, so check the space before looking them up.
                 if space.state == "archived" {
                     return Err(SpaceAccessError::Archived { space: space.name }.into());
@@ -2181,7 +2229,7 @@ fn agent_member_identity(member: &member::Model) -> Result<(Uuid, &str), SpaceMe
         .ok_or(SpaceMemberError::NotFound)
 }
 
-async fn lock_member_person(
+pub(super) async fn lock_member_person(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     (username, resolved): (&str, Option<Uuid>),
@@ -2198,6 +2246,13 @@ async fn lock_member_person(
     }
 }
 
+pub(super) struct RemovalPreviewPlan<'a> {
+    pub(super) membership: AgentMembershipEffect,
+    pub(super) request_target: Option<Uuid>,
+    pub(super) goal_default: Option<Uuid>,
+    pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
+}
+
 pub(crate) async fn removal_preview(
     write: &Write<'_>,
     caller: &Caller,
@@ -2205,17 +2260,45 @@ pub(crate) async fn removal_preview(
     names: (String, String),
     (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
+    let empty_goals = BTreeMap::new();
+    removal_preview_with_targets(
+        write,
+        caller,
+        target,
+        names,
+        RemovalPreviewPlan {
+            membership,
+            request_target: removing_lead,
+            goal_default: removing_lead,
+            goal_targets: &empty_goals,
+        },
+    )
+    .await
+}
+
+pub(super) async fn removal_preview_with_targets(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &member::Model,
+    names: (String, String),
+    plan: RemovalPreviewPlan<'_>,
+) -> Result<MemberRemovalPreview, SpaceMemberError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
-    let departing = (target.account_id, removing_lead);
     let (tenant, space) = (&caller.tenant_id, target.space_id);
-    let goals =
-        preview_passing_goals(write, tenant, space, departing, PlannedRoster::Departs).await?;
+    let goals = preview_passing_goals_with_targets(
+        write,
+        tenant,
+        space,
+        (target.account_id, plan.goal_default, plan.goal_targets),
+        PlannedRoster::Departs,
+    )
+    .await?;
     let now = write.pick_now().await?;
     let (agents, withdrawn) = crate::preview_sponsored_agent_departures(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, membership),
+        (target.space_id, plan.membership),
         now,
     )
     .await
@@ -2224,10 +2307,10 @@ pub(crate) async fn removal_preview(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        departing,
+        (target.account_id, plan.request_target),
         (
             &withdrawn,
-            match membership {
+            match plan.membership {
                 AgentMembershipEffect::Keep => PlannedRoster::Lowered {
                     to: SpaceRole::Viewer,
                     new_owners: &[],

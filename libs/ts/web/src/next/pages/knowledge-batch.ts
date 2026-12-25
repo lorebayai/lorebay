@@ -9,7 +9,7 @@ import {
 
 export async function readKnowledgeBatch(
   namespace: string,
-  space: SpaceStanding & { slug: string },
+  space: SpaceStanding & { id: string },
   request: {
     id: string;
     decisions: readonly {
@@ -19,7 +19,7 @@ export async function readKnowledgeBatch(
   },
   viewerPersonId?: string,
 ): Promise<DecisionReview | undefined> {
-  const scope = { namespace, space: space.slug };
+  const scope = { namespace, space: space.id };
   const offers = (operation: string, proposal: string) =>
     request.decisions.some(
       (decision) =>

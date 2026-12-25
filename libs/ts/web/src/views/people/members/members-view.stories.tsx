@@ -425,6 +425,39 @@ export const RoleUnanswered: Story = {
   name: "A role change with no answer",
   args: { state: "role-unanswered", addressedUsername: "priya" },
 };
+export const RoleResumedChangedPreview: Story = {
+  name: "A role change whose preview changed after sign-in",
+  args: { state: "role-resumed-changed-preview", addressedUsername: "priya" },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("alertdialog", {
+      name: "Make Priya a reader?",
+    });
+    await waitFor(async () => {
+      await expect(dialog).toBeVisible();
+    });
+    const inside = within(dialog);
+    await expect(
+      inside.getByText(
+        "What this change does is different now. Check the list above and confirm to continue.",
+      ),
+    ).toBeVisible();
+    await expect(inside.getByText(/^1 goal in 1 private space/u)).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Role for Priya Nair: Member" }),
+    ).toBeVisible();
+    await userEvent.click(
+      inside.getByRole("button", { name: "Make Priya a reader" }),
+    );
+    await expect(await canvas.findByText("Saved")).toBeVisible();
+  },
+};
+export const RoleResumedChangedPreviewOnAPhone: Story = {
+  ...RoleResumedChangedPreview,
+  name: "A role change whose preview changed after sign-in on a phone",
+  args: { ...RoleResumedChangedPreview.args, phone: true },
+  globals: phone,
+};
 export const RemovalLoading: Story = {
   name: "A removal being checked",
   args: { state: "removal-loading", addressedUsername: "priya" },
@@ -622,7 +655,7 @@ export const MembersFilteredByHostRoleOnAPhone: Story = {
     );
     const page = within(canvasElement.ownerDocument.body);
     const remove = await page.findByRole("button", {
-      name: "Remove Role: Reader",
+      name: "Remove Role: \u2068Reader\u2069",
     });
     const chip = await page.findByRole("button", {
       name: "Reader",

@@ -1,9 +1,11 @@
 use std::time::Duration;
 
+use lorebay_messages::{Message, message};
 use serde::Serialize;
 use thiserror::Error;
 
 use super::TaskState;
+use crate::messages;
 
 /// A task's group, by whose move it is; list order is TaskGroup::ORDER.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
@@ -20,9 +22,7 @@ pub enum TaskGroup {
 }
 
 #[derive(Debug, Error)]
-#[error(
-    "Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled."
-)]
+#[error("{}", self.message().english())]
 pub struct TaskGroupError;
 
 impl TaskGroupError {
@@ -31,6 +31,11 @@ impl TaskGroupError {
 
     pub const fn field(&self) -> &'static str {
         Self::FIELD
+    }
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-group")
     }
 }
 
