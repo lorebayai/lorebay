@@ -104,7 +104,10 @@ export async function webAdapters(
           throw new Error(
             "The refresh case needs to reach the refresh request",
           );
-        return captured;
+        return {
+          address: captured.get("lorebay-client-address"),
+          agent: captured.get("lorebay-client-agent"),
+        };
       } finally {
         globalThis.fetch = originalFetch;
       }

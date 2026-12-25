@@ -45,12 +45,13 @@ export async function GET(request: Request): Promise<Response> {
       if (result.code === "session.fresh_sign_in_required")
         signIn.searchParams.set("fresh", "1");
       signIn.searchParams.set("notice", result.code);
-      const response = NextResponse.redirect(signIn, {
-        status: 303,
-        headers: privateHeaders,
-      });
+      const response = NextResponse.redirect(signIn, { status: 303 });
+      for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
+        response.headers.set(name, value);
       for (const cookie of result.changes?.cookies ?? [])
         response.cookies.set(cookie);
+      response.headers.set("Location", signIn.href);
+      response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
       return response;
     }
 

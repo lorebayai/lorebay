@@ -23,11 +23,14 @@ export interface WebSessionHarness {
   signedIn(): Promise<SessionCookies>;
   expiring(): Promise<SessionCookies>;
   ended(): Promise<SessionCookies>;
-  /** Runs a renewal with `trustedHops` set and returns the headers sent to the store. */
+  /**
+   * Runs a renewal with `trustedHops` set and returns the forwarded client address
+   * and optional client agent sent to the store. Omit `agent` when the store takes none.
+   */
   withRefreshCapture(
     trustedHops: number,
     run: () => Promise<void>,
-  ): Promise<Headers>;
+  ): Promise<{ address: string | null; agent?: string | null }>;
 }
 
 const refreshHeaders = new Headers({ "user-agent": "Lorebay conformance" });
@@ -50,7 +53,7 @@ function captureRefresh(
   trustedHops: number,
   cookies: SessionCookies,
   headers: Headers,
-): Promise<Headers> {
+): Promise<{ address: string | null; agent?: string | null }> {
   return h.withRefreshCapture(trustedHops, async () => {
     await refresh(h.adapter, cookies, headers);
   });
@@ -170,13 +173,15 @@ export function webSessionCases(
         });
         const sent = await captureRefresh(h, 0, expiring, headers);
         check(
-          sent.get("lorebay-client-address") === null,
+          sent.address === null,
           "With zero trusted hops, renewal must ignore X-Forwarded-For.",
         );
-        check(
-          sent.get("lorebay-client-agent") === "Lorebay conformance",
-          "Renewal must pass the browser's user agent on.",
-        );
+        if (sent.agent !== undefined) {
+          check(
+            sent.agent === "Lorebay conformance",
+            "Renewal must pass the browser's user agent on.",
+          );
+        }
       },
     },
     {
@@ -189,13 +194,15 @@ export function webSessionCases(
         });
         const sent = await captureRefresh(h, 2, expiring, headers);
         check(
-          sent.get("lorebay-client-address") === "198.51.100.7",
+          sent.address === "198.51.100.7",
           "With trusted hops, renewal must forward the address from the right.",
         );
-        check(
-          sent.get("lorebay-client-agent") === "Lorebay conformance",
-          "Renewal must pass the browser's user agent on.",
-        );
+        if (sent.agent !== undefined) {
+          check(
+            sent.agent === "Lorebay conformance",
+            "Renewal must pass the browser's user agent on.",
+          );
+        }
       },
     },
     {
@@ -204,13 +211,15 @@ export function webSessionCases(
         const expiring = await h.expiring();
         const sent = await captureRefresh(h, 1, expiring, new Headers());
         check(
-          sent.get("lorebay-client-address") === null,
+          sent.address === null,
           "Renewal with empty headers must send no client address.",
         );
-        check(
-          sent.get("lorebay-client-agent") === null,
-          "Renewal with empty headers must send no client agent.",
-        );
+        if (sent.agent !== undefined) {
+          check(
+            sent.agent === null,
+            "Renewal with empty headers must send no client agent.",
+          );
+        }
       },
     },
     {
