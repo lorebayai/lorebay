@@ -5,7 +5,7 @@ use lorebay_core::{
     RemovalConfirmation, SpaceChanges, SpaceMemberError, SpaceMemberFilters, SpaceRole,
     WriteOperation, add_space_member, change_agent_member_role, change_person, change_space,
     list_arrivals, list_space_members, read_person_request_by_id, read_space_agent_member,
-    read_space_member, remove_space_member, resolve_tenant_person_id,
+    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
-    wait_for_events, with_postgres, with_sqlite,
+    rm_person, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::pins::RefuseWrite;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
@@ -45,7 +45,31 @@ async fn adds(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(joined, Some(SpaceRole::Contributor));
     let approved = approval_event(fixture, "member.added", &id).await?;
     add_space_member(&fixture.state, &owner, SPACE, "sam", SpaceRole::Contributor).await?;
-    assert_like_own(fixture, approved, "sam").await
+    assert_like_own(fixture, approved, "sam").await?;
+
+    let again = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    let held = request(fixture, &again).await?.details.already_holds;
+    assert_eq!(held.as_deref(), Some("lee is already a member of Team."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refuses_add_when_person_left_organization() {
+    with_postgres(async |fixture| refuses_left(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_left(fixture).await.unwrap()).await;
+}
+
+async fn refuses_left(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lee = person(fixture, "lee").await?;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    rm_person(&fixture.state, TENANT_ID, &lee.person_id).await?;
+
+    let refused = approve(&fixture.state, &browser(&fixture.person), &id).await;
+    assert_eq!(refused.unwrap_err().code(), "member.not_in_tenant");
+    let status = request(fixture, &id).await?.details.status;
+    assert_eq!(status, PersonRequestStatus::Pending);
+    Ok(())
 }
 
 #[tokio::test]
@@ -111,6 +135,16 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     let held = request(fixture, &again).await?.details.already_holds;
     let holds = "bob's bob agent is already a Viewer of Team.";
     assert_eq!(held.as_deref(), Some(holds));
+    remove_agent(&fixture.state, &bob, SPACE, agent.agent()?, true).await?;
+    let outcome = approve(&fixture.state, &owner, &again).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let reason = decided.request.details.reason.as_deref();
+    assert_eq!(
+        reason,
+        Some("bob's bob agent is no longer a member of Team.")
+    );
     Ok(())
 }
 
