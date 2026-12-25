@@ -50,6 +50,7 @@ pub(super) struct IdentityDriver {
     events: EventRecorder,
     captured_keys: CapturingKeys,
     hosted: Option<HostedFixture>,
+    password: String,
     _files: TempDir,
 }
 
@@ -95,12 +96,21 @@ impl EventRecorder {
 }
 
 impl IdentityDriver {
-    pub async fn database(db: &TestDatabase) -> Result<Self> {
-        Self::database_with(db, SignInConfig::default()).await
+    /// The password of the accounts a database-accounts server starts with.
+    pub fn password(&self) -> &str {
+        &self.password
     }
 
-    /// A database-accounts server with these `sign_in` keys.
-    pub async fn database_with(db: &TestDatabase, sign_in: SignInConfig) -> Result<Self> {
+    pub async fn database(db: &TestDatabase) -> Result<Self> {
+        Self::database_with(db, SignInConfig::default(), TEST_PASSWORD).await
+    }
+
+    /// A database-accounts server with these `sign_in` keys, whose alice and bob take `password`.
+    pub async fn database_with(
+        db: &TestDatabase,
+        sign_in: SignInConfig,
+        password: &str,
+    ) -> Result<Self> {
         let store = Arc::new(DatabaseAccounts::default());
         let config = Config::builder()
             .hash_key(Secret::from("0".repeat(64)))
@@ -122,6 +132,7 @@ impl IdentityDriver {
         let parts =
             Arc::get_mut(&mut driver.harness.parts).context("harness parts already shared")?;
         parts.insert(library);
+        driver.password = password.to_owned();
         for username in ["alice", "bob"] {
             store
                 .create(
@@ -129,7 +140,7 @@ impl IdentityDriver {
                     NewAccount::builder()
                         .username(username)
                         .email(None)
-                        .password(Some(Secret::from(TEST_PASSWORD.to_owned())))
+                        .password(Some(Secret::from(password.to_owned())))
                         .build(),
                 )
                 .await?;
@@ -258,6 +269,7 @@ impl IdentityDriver {
             events,
             captured_keys,
             hosted: None,
+            password: TEST_PASSWORD.to_owned(),
             _files: files,
         })
     }

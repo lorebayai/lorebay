@@ -221,7 +221,7 @@ fn password_changed_events(driver: &IdentityDriver) -> usize {
 }
 
 async fn account_id(driver: &IdentityDriver, username: &str) -> Result<Uuid> {
-    let password = Secret::from("test-password".to_owned());
+    let password = Secret::from(driver.password().to_owned());
     let account = driver
         .account_store()
         .check_password(None, username, &password)
@@ -480,18 +480,19 @@ async fn change_password_returns_validation_failed_for_setup_code_password_lengt
 #[tokio::test]
 async fn change_password_takes_setup_code_password_only_at_configured_min_length() -> Result<()> {
     with_database(async |db| {
-        let sign_in = SignInConfig::builder().password_min_length(13_i64).build();
-        let driver = IdentityDriver::database_with(db, sign_in).await?;
+        let sign_in = SignInConfig::builder().password_min_length(14_i64).build();
+        // The fixture's own accounts must meet the raised minimum.
+        let driver = IdentityDriver::database_with(db, sign_in, &"a".repeat(14)).await?;
         driver.recording_store().set_recovery_mode(FlowMode::Run);
         let code = setup_code(&driver).await?;
 
-        let response = patch_by_code(&driver, &code, &"p".repeat(12)).await?;
+        let response = patch_by_code(&driver, &code, &"p".repeat(13)).await?;
 
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         let problem = assert_refused(response, status, "validation.failed").await?;
         let detail = &problem["errors"][0]["detail"];
-        assert_eq!(detail, "Use at least 13 characters.", "{problem}");
-        let taken = patch_by_code(&driver, &code, &"p".repeat(13)).await?;
+        assert_eq!(detail, "Use at least 14 characters.", "{problem}");
+        let taken = patch_by_code(&driver, &code, &"p".repeat(14)).await?;
         assert_eq!(taken.status(), StatusCode::OK);
         driver.finish().await
     })
