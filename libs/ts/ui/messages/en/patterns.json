@@ -118,5 +118,83 @@
     "offTrack": "{period} off track",
     "notSet": "{period} not set yet",
     "todayBy": "today by {time}"
+  },
+  "banner": {
+    "dismiss": "Dismiss",
+    "dismissed": "Banner dismissed"
+  },
+  "breadcrumb": {
+    "label": "Breadcrumb",
+    "overflow": "Show more folders"
+  },
+  "bulkActionBar": {
+    "selected": "{count, plural, one {<value></value> selected} other {<value></value> selected}}",
+    "cleared": "Selection cleared",
+    "cancel": "Cancel",
+    "selectItems": "Select items",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "actions": "Selection actions"
+  },
+  "confirmDialog": {
+    "close": "Close"
+  },
+  "copyField": {
+    "copyFailed": "Select and copy",
+    "copyItem": "Copy the {label}",
+    "copied": "{label} copied"
+  },
+  "dangerZone": {
+    "error": "The change couldn't be made. Try again.",
+    "matches": "Matches",
+    "typeToContinue": "Type <v>{text}</v> to continue",
+    "useLowercase": "Use lowercase: <v>{text}</v>",
+    "matchCapitalization": "Match capitalization: <v>{text}</v>",
+    "typeToConfirm": "Type <code><v>{text}</v></code> to confirm"
+  },
+  "detailPage": {
+    "loading": "Loading the entry",
+    "moreActions": "More actions"
+  },
+  "listPage": {
+    "range": "{from}–{to}"
+  },
+  "loadMore": {
+    "end": "End of list.",
+    "tryAgain": "Try again"
+  },
+  "newItemsPill": {
+    "new": "{count, plural, one {{formatted} new} other {{formatted} new}}"
+  },
+  "outcomeLine": {
+    "refused": "The change was refused.",
+    "failed": "Couldn't load this.",
+    "unknown": "No answer came back. Reload to see if it saved.",
+    "tryAgain": "Try again"
+  },
+  "pageHeader": {
+    "loading": "Loading the page header"
+  },
+  "reasonField": {
+    "optional": "(optional)"
+  },
+  "settingsOrganizationIndex": {
+    "requestsWaiting": "Requests waiting on you"
+  },
+  "settingsRow": {
+    "saved": "Saved",
+    "saving": "Saving"
+  },
+  "sidePanel": {
+    "expand": "Expand",
+    "close": "Close the panel",
+    "back": "Back"
+  },
+  "sortControl": {
+    "label": "Sort",
+    "triggerLabel": "Sort: {option}"
+  },
+  "steps": {
+    "done": "Done"
   }
 }

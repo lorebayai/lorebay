@@ -1,5 +1,7 @@
 import { ChevronRight, Inbox, type LucideIcon } from "lucide-react";
 import { type MouseEvent } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Card } from "../../primitives/card";
 import { Link } from "../../primitives/link";
@@ -29,6 +31,8 @@ export function SettingsOrganizationIndex({
   requests,
   onFollow,
 }: SettingsOrganizationIndexProps) {
+  const t = useTranslations();
+  const { number } = useFormats();
   return (
     <>
       <Card className={styles.indexCard}>
@@ -56,9 +60,11 @@ export function SettingsOrganizationIndex({
                   onClick={(event) => onFollow?.(event, requests.href)}
                 >
                   <Icon icon={Inbox} />
-                  <span>Requests waiting on you</span>
+                  <span>
+                    {t("ui.patterns.settingsOrganizationIndex.requestsWaiting")}
+                  </span>
                   <span className={styles.indexCount}>
-                    <span> {requests.count}</span>
+                    <span> {number(requests.count)}</span>
                     <Icon icon={ChevronRight} className={styles.indexChevron} />
                   </span>
                 </Link>

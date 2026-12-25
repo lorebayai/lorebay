@@ -5,6 +5,8 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { partClassName } from "../../styles/part-class-name";
@@ -28,11 +30,14 @@ export type StepsProps = Omit<PartProps<"ol">, "children"> & {
 
 export function Steps({
   steps,
-  doneLabel = "Done",
+  doneLabel,
   className,
   render,
   ...props
 }: StepsProps) {
+  const t = useTranslations();
+  const { number } = useFormats();
+  const resolvedDoneLabel = doneLabel ?? t("ui.patterns.steps.done");
   return renderElement(
     "ol",
     mergeProps(
@@ -50,7 +55,7 @@ export function Steps({
               {state === "done" ? (
                 <Icon icon={Check} className={styles.check} />
               ) : (
-                index + 1
+                number(index + 1)
               )}
             </span>
             <div className={styles.heading}>
@@ -59,7 +64,7 @@ export function Steps({
                 {status != null && <> {status}</>}
               </div>
               {state === "done" && status == null && (
-                <VisuallyHidden>{doneLabel}</VisuallyHidden>
+                <VisuallyHidden>{resolvedDoneLabel}</VisuallyHidden>
               )}
             </div>
             {children != null && <div className={styles.body}>{children}</div>}
