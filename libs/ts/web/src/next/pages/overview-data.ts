@@ -331,7 +331,7 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
-  type Pin = PinnedRecord & { pinnedBy: string };
+  type Pin = PinnedRecord & { pinnedBy: string; pinnedVersion?: number };
   return items.flatMap((item): Pin | never[] => {
     const { target, version, newer } = item;
     const record = {
@@ -360,6 +360,7 @@ async function readPins(context: OverviewContext) {
     return {
       ...record,
       kind: "file",
+      pinnedVersion: version?.number,
       href: fileVersionHref(href, version?.number),
       preview: { kind: "cover", file: { kind: fileNameKind(target.name) } },
       version: version

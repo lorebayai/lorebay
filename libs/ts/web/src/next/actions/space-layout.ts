@@ -10,7 +10,7 @@ import {
   hideSetupCard,
   type SpaceLayoutAnswer,
 } from "../../api/layouts";
-import { removeSpacePin } from "../../api/pins";
+import { addSpacePin, moveSpacePin, removeSpacePin } from "../../api/pins";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -30,6 +30,10 @@ const setupCardSchema = hideSetupCard.input.strict().extend(ids);
 const unpinSchema = removeSpacePin.input
   .strict()
   .extend({ ...ids, record: z.uuid() });
+const repinSchema = moveSpacePin.input
+  .strict()
+  .extend({ ...unpinSchema.shape, moveKey: z.uuidv7() })
+  .extend({ version: addSpacePin.input.shape.version });
 
 type LayoutConflict = {
   title: string;
@@ -139,4 +143,28 @@ export async function unpinAction(
     }
     return undefined;
   }, "Couldn't unpin. Try again.");
+}
+
+/** Undoes an unpin. A pin that comes back out of place answers why. */
+export async function repinAction(
+  input: z.input<typeof repinSchema>,
+): Promise<ActionResult<string | undefined>> {
+  const checked = repinSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, moveKey, version, place, ...pin } = checked.data;
+  const t = await getTranslations();
+  return actionAnswer(async () => {
+    await ensureReleased("pins");
+    const { record: target, ...scope } = pin;
+    await call(addSpacePin, { ...scope, target, version }, { idempotencyKey });
+    try {
+      await call(moveSpacePin, { ...pin, place }, { idempotencyKey: moveKey });
+    } catch (error) {
+      if (!(error instanceof WebApiError)) throw error;
+      // Fewer pins than the place means others went meanwhile, so the end is the nearest one.
+      if (error.code === "pin.place_out_of_range") return undefined;
+      return error.detail;
+    }
+    return undefined;
+  }, t("web.spaces.unpin.undoFailed"));
 }

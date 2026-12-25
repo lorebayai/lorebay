@@ -96,5 +96,5 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `home`, `knowledge` | by name `start*`; and `knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `join-space*`, `namespace*`, `notice-namespace*` |
+| `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
 | `shell` | everything else |
