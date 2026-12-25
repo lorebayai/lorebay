@@ -524,16 +524,8 @@ impl MigrationTrait for Failure {
     }
 }
 
-#[tokio::test]
-async fn appearance_migration_upgrades_earlier_database_without_data_loss() {
-    let fixture = ServerFixture::unmigrated().await;
-    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
-    let database = options.connect_for_migrations().await.unwrap();
-    migrate(&database, OssMigrator, HostMigrations::default())
-        .await
-        .unwrap();
+async fn seed_account_row(database: &DatabaseConnection, account_id: Uuid) {
     let tenant_id = Uuid::now_v7();
-    let account_id = Uuid::now_v7();
     let now = Utc::now().fixed_offset();
     database
         .execute(
@@ -544,23 +536,21 @@ async fn appearance_migration_upgrades_earlier_database_without_data_loss() {
         )
         .await
         .unwrap();
+    let columns = [
+        "id",
+        "namespace_tenant_id",
+        "name",
+        "time_zone",
+        "signed_in_before",
+        "display_revision",
+        "created_at",
+        "updated_at",
+    ];
     database
         .execute(
             Query::insert()
                 .into_table(Alias::new("account"))
-                .columns(
-                    [
-                        "id",
-                        "namespace_tenant_id",
-                        "name",
-                        "time_zone",
-                        "signed_in_before",
-                        "display_revision",
-                        "created_at",
-                        "updated_at",
-                    ]
-                    .map(Alias::new),
-                )
+                .columns(columns.map(Alias::new))
                 .values_panic([
                     account_id.into(),
                     tenant_id.into(),
@@ -574,6 +564,18 @@ async fn appearance_migration_upgrades_earlier_database_without_data_loss() {
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn appearance_migration_upgrades_earlier_database_without_data_loss() {
+    let fixture = ServerFixture::unmigrated().await;
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    migrate(&database, OssMigrator, HostMigrations::default())
+        .await
+        .unwrap();
+    let account_id = Uuid::now_v7();
+    seed_account_row(&database, account_id).await;
     database
         .execute(Table::drop().table(Alias::new("appearance")))
         .await

@@ -18,7 +18,8 @@ use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::appearance::{ActiveModel, Model};
 use crate::repository::account::AccountRepository;
-pub(crate) use crate::repository::appearance::{AppearanceRepository, Motion, TextSize, Theme};
+use crate::repository::appearance::AppearanceRepository;
+pub(crate) use crate::repository::appearance::{Motion, TextSize, Theme};
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

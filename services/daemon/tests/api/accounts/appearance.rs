@@ -22,20 +22,14 @@ async fn get_appearance(server: &Server, tokens: &Value) -> Response {
         .unwrap()
 }
 
-async fn patch_appearance(
-    server: &Server,
-    tokens: &Value,
-    body: Value,
-    key: Option<&str>,
-) -> Response {
-    let mut request = server
+async fn patch_appearance(server: &Server, tokens: &Value, body: Value) -> Response {
+    server
         .internal(Method::PATCH, "/v1/me/appearance", "127.0.0.1")
         .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .json(&body);
-    if let Some(key) = key {
-        request = request.header("Idempotency-Key", key);
-    }
-    request.send().await.unwrap()
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -77,7 +71,6 @@ async fn change_appearance_reads_back_and_leaves_other_account_untouched() {
         &server,
         &alice,
         json!({"theme": "dark", "motion": "less", "text": "larger", "underline_links": true, "single_key_shortcuts": false, "time_zone_offered": "etc/utc"}),
-        None,
     )
     .await;
     assert_eq!(changed.status(), StatusCode::OK);
@@ -101,7 +94,7 @@ async fn change_appearance_raises_revision_once_and_hints_other_stream() {
         .await
         .unwrap();
 
-    let first: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}), None)
+    let first: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}))
         .await
         .json()
         .await
@@ -111,7 +104,7 @@ async fn change_appearance_raises_revision_once_and_hints_other_stream() {
     assert_eq!(hint["scope"], "person");
     assert_eq!(hint["kinds"], json!(["display"]));
 
-    let repeated: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}), None)
+    let repeated: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}))
         .await
         .json()
         .await
@@ -138,13 +131,14 @@ async fn change_appearance_refuses_revision_and_changes_nothing() {
     for (body, field) in [
         (json!({"revision": 2}), "revision"),
         (json!({"language": "en"}), "language"),
+        (json!({"theme": {"dark": null}}), "theme"),
         (
             json!({"time_zone_offered": "Not/A_Zone"}),
             "time_zone_offered",
         ),
     ] {
         let problem = assert_problem(
-            patch_appearance(&server, &alice, body, None).await,
+            patch_appearance(&server, &alice, body).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
@@ -162,7 +156,7 @@ async fn change_appearance_refuses_cli_caller() {
     let server = Server::start().await;
     let cli = server.tokens().await;
     let problem = assert_problem(
-        patch_appearance(&server, &cli, json!({"theme": "dark"}), None).await,
+        patch_appearance(&server, &cli, json!({"theme": "dark"})).await,
         StatusCode::FORBIDDEN,
         "caller.browser_only",
     )
@@ -198,7 +192,7 @@ async fn change_appearance_refuses_unreleased_member_and_changes_nothing() {
     .await;
     let alice = create_password_session_ok(&server, DEVICE_A).await;
     let problem = assert_problem(
-        patch_appearance(&server, &alice, json!({"theme": "dark"}), None).await,
+        patch_appearance(&server, &alice, json!({"theme": "dark"})).await,
         StatusCode::NOT_IMPLEMENTED,
         "server.feature_unsupported",
     )

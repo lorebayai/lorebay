@@ -8,8 +8,8 @@ use lorebay_http::{
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Surface;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -35,7 +35,7 @@ const APPEARANCE_SURFACE: Surface = Surface("appearance");
 const SHORTCUTS_SURFACE: Surface = Surface("single_key_shortcuts");
 const PROFILE_SURFACE: Surface = Surface("profile");
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ThemeDto {
     Dark,
@@ -43,14 +43,14 @@ pub(crate) enum ThemeDto {
     Light,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum MotionDto {
     Device,
     Less,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum TextSizeDto {
     Larger,
@@ -123,8 +123,9 @@ impl AppearanceRecord {
 }
 
 /// The documented body; the handler reads it as a map to distinguish absent, unknown, and gated members.
-#[derive(Clone, Debug, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 #[expect(dead_code, reason = "utoipa request body schema")]
 pub(crate) struct ChangeAppearanceRequest {
     #[schema(nullable = false)]
@@ -334,6 +335,9 @@ fn parse_enum<T: DeserializeOwned>(
 ) -> Result<Option<T>, AuthProblem> {
     let Some(value) = value else {
         return Ok(None);
+    };
+    let Value::String(_) = value else {
+        return Err(field_problem(field, "invalid", detail).into());
     };
     serde_json::from_value(value.clone())
         .map(Some)
