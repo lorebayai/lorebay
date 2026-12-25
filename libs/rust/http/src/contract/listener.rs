@@ -65,15 +65,15 @@ pub struct ClientIp(pub IpAddr);
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RouteLimits {
-    #[builder(default)]
+    #[builder(default = None)]
     pub body_limit: Option<usize>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub body_idle: Option<Duration>,
     /// Time to finish reading the body from request start.
-    #[builder(default)]
+    #[builder(default = BodyWhole::Server)]
     pub body_whole: BodyWhole,
     /// Time to answer after the request body ends.
-    #[builder(default)]
+    #[builder(default = None)]
     pub timeout: Option<Duration>,
     #[builder(default = vec![JSON_MEDIA_TYPE])]
     pub media_types: Vec<&'static str>,

@@ -170,7 +170,7 @@ pub struct ProblemSettings {
     #[builder(default = Config::default().accept_language_entries())]
     pub accept_language_entries: usize,
     /// The numbers each request is answered under.
-    #[builder(default)]
+    #[builder(default = HttpLimits::default())]
     pub limits: HttpLimits,
 }
 
