@@ -145,6 +145,8 @@ async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<(
         (json!({"name": "maya@acme.com"}), "person", "person"),
         (json!({"name": "maya@acme.com."}), "person", "person"),
         (json!({"name": "maya@acme.com@broker"}), "person", "person"),
+        (json!({"name": "maya@@acme.com"}), "person", "person"),
+        (json!({"name": "maya@.acme.com"}), "person", "person"),
     ])
     .await
 }
@@ -168,6 +170,11 @@ async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()>
 async fn create_session_cleans_display_name_when_claim_holds_hidden_characters() -> Result<()> {
     assert_first_names(&[
         (json!({"name": "\u{0}Zoe\n"}), "Zoe", "zoe"),
+        (
+            json!({"name": "Maya\u{2028}Chen"}),
+            "Maya Chen",
+            "maya-chen",
+        ),
         (json!({"name": "\u{202E}Maya\u{200F}"}), "Maya", "maya"),
         (
             json!({"name": "\u{200B}\u{200F}", "preferred_username": "mchen"}),

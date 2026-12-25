@@ -145,8 +145,11 @@ impl AccountInbound {
 
 /// A claim as it may be shown: visible text that holds no email address.
 fn shown_claim(claim: &str) -> Option<String> {
-    // The person can edit their claims at the issuer, and a NUL would fail the sign-in.
-    let mut text = claim.replace(char::is_control, " ");
+    // Control characters (a NUL would fail sign-in) and line/paragraph separators act as word breaks.
+    let mut text = claim.replace(
+        |character: char| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'),
+        " ",
+    );
     let hidden: Vec<_> = hidden_chars(&text).map(|(range, _)| range).collect();
     for range in hidden.into_iter().rev() {
         text.replace_range(range, "");
@@ -164,12 +167,12 @@ fn shown_claim(claim: &str) -> Option<String> {
 // Catches malformed addresses such as `maya@acme.com.` or `maya@acme.com@broker`
 // without loosening sign-up's own `normalized_address` check.
 fn has_address(word: &str) -> bool {
-    let mut parts = word.split('@');
+    let mut parts = word.split('@').filter(|part| !part.is_empty());
     let Some(mut local) = parts.next() else {
         return false;
     };
     for domain in parts {
-        let candidate = format!("{local}@{}", domain.trim_end_matches('.'));
+        let candidate = format!("{local}@{}", domain.trim_matches('.'));
         if normalized_address(&candidate).is_some() {
             return true;
         }
