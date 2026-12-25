@@ -3492,7 +3492,6 @@ dependencies = [
  "httpdate",
  "lorebay-testkit",
  "lorebay-types",
- "percent-encoding",
  "reqwest",
  "rustix",
  "sea-orm",
