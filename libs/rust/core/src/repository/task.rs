@@ -6,17 +6,18 @@ use chrono::{DateTime, Utc};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, IntoCondition,
     LockBehavior, LockType, Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     FromQueryResult, JoinType, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
-    Select,
+    Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::knowledge::folded_condition;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
@@ -41,6 +42,7 @@ use crate::entity::{
     space_task_result_open_note as task_result_open_note,
     space_task_verified_item as task_verified_item,
 };
+use crate::search_text::folded_text;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -1043,7 +1045,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        if (model.title.is_set() || model.result_headline.is_set())
+            && let Some(title) = model.title.try_as_ref()
+        {
+            let headline = model
+                .result_headline
+                .try_as_ref()
+                .and_then(Option::as_deref);
+            model.text_folded = Set(folded_text([Some(title.as_str()), headline]));
+        }
         let row = model.update(self.connection).await?;
         SearchNameRepository(self.connection).rename(&row).await?;
         Ok(row)
@@ -1516,15 +1527,13 @@ fn task_key_number(keyword: &str) -> Option<i64> {
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    let mut condition = super::knowledge::keyword_condition(
-        backend,
-        keyword,
-        [
-            (Entity, Column::Title).into_column_ref(),
-            (Entity, Column::ResultHeadline).into_column_ref(),
-        ],
-    )
-    .add(result_keyword_exists(backend, keyword));
+    let mut condition = Condition::any()
+        .add(folded_condition(
+            backend,
+            keyword,
+            [(Entity, Column::TextFolded).into_column_ref()],
+        ))
+        .add(result_keyword_exists(backend, keyword));
     if let Some(number) = task_key_number(keyword) {
         condition = condition.add(Column::Number.eq(number));
     }
@@ -1533,18 +1542,29 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
 
 fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
     let result_matches = Condition::any()
-        .add(super::knowledge::keyword_condition(
+        .add(folded_condition(
             backend,
             keyword,
-            [
-                (task_result::Entity, task_result::Column::Headline).into_column_ref(),
-                (task_result::Entity, task_result::Column::Next).into_column_ref(),
-                (task_result::Entity, task_result::Column::ConfidenceReason).into_column_ref(),
-            ],
+            [(task_result::Entity, task_result::Column::TextFolded).into_column_ref()],
         ))
-        .add(decision_keyword_exists(backend, keyword))
-        .add(verified_keyword_exists(backend, keyword))
-        .add(open_note_keyword_exists(backend, keyword));
+        .add(result_child_exists::<task_result_decision::Entity>(
+            backend,
+            keyword,
+            task_result_decision::Column::TaskResultId,
+            task_result_decision::Column::TextFolded,
+        ))
+        .add(result_child_exists::<task_verified_item::Entity>(
+            backend,
+            keyword,
+            task_verified_item::Column::TaskResultId,
+            task_verified_item::Column::TextFolded,
+        ))
+        .add(result_child_exists::<task_result_open_note::Entity>(
+            backend,
+            keyword,
+            task_result_open_note::Column::TaskResultId,
+            task_result_open_note::Column::TextFolded,
+        ));
     Expr::exists(
         Query::select()
             .expr(Expr::val(1))
@@ -1561,77 +1581,11 @@ fn result_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
     )
 }
 
-fn decision_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_result_decision::Entity>(
-        backend,
-        keyword,
-        task_result_decision::Column::TaskResultId,
-        [
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::Choice,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::Reason,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::AlternativesRuledOut,
-            )
-                .into_column_ref(),
-            (
-                task_result_decision::Entity,
-                task_result_decision::Column::DeadEnds,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
-fn verified_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_verified_item::Entity>(
-        backend,
-        keyword,
-        task_verified_item::Column::TaskResultId,
-        [
-            (task_verified_item::Entity, task_verified_item::Column::What).into_column_ref(),
-            (
-                task_verified_item::Entity,
-                task_verified_item::Column::Evidence,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
-fn open_note_keyword_exists(backend: DbBackend, keyword: &str) -> SimpleExpr {
-    result_child_exists::<task_result_open_note::Entity>(
-        backend,
-        keyword,
-        task_result_open_note::Column::TaskResultId,
-        [
-            (
-                task_result_open_note::Entity,
-                task_result_open_note::Column::Text,
-            )
-                .into_column_ref(),
-            (
-                task_result_open_note::Entity,
-                task_result_open_note::Column::IfHappens,
-            )
-                .into_column_ref(),
-        ],
-    )
-}
-
 fn result_child_exists<E>(
     backend: DbBackend,
     keyword: &str,
     result_col: E::Column,
-    columns: impl IntoIterator<Item = ColumnRef>,
+    text_col: E::Column,
 ) -> SimpleExpr
 where
     E: EntityTrait,
@@ -1645,8 +1599,10 @@ where
                 Expr::col((E::default(), result_col))
                     .equals((task_result::Entity, task_result::Column::Id)),
             )
-            .cond_where(super::knowledge::keyword_condition(
-                backend, keyword, columns,
+            .cond_where(folded_condition(
+                backend,
+                keyword,
+                [(E::default(), text_col).into_column_ref()],
             ))
             .to_owned(),
     )
@@ -1727,12 +1683,12 @@ mod tests {
             keyword: Some("needle"),
             goal: None,
         };
-        for (backend, expected_binds) in [(DbBackend::Sqlite, 17), (DbBackend::Postgres, 43)] {
+        for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
             let statement = Entity::find()
                 .filter(filter.condition(backend))
                 .build(backend);
             let bind_count = statement.values.as_ref().map_or(0, |values| values.0.len());
-            assert_eq!(bind_count, expected_binds, "{backend:?}: {}", statement.sql);
+            assert_eq!(bind_count, 9, "{backend:?}: {}", statement.sql);
             let sql = statement.sql.to_ascii_lowercase();
             assert!(sql.contains("exists("), "{sql}");
             assert!(sql.contains("space_task_result"), "{sql}");
