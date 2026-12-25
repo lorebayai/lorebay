@@ -31,6 +31,8 @@ pub enum TimeStyle {
     ShortDate,
     /// `2026-12-04T09:02:00.000Z`; in other languages a UTC date and time.
     Stamp,
+    /// `10:02 AM`
+    Time,
     /// `Friday`
     Weekday,
     /// `Berlin time`
@@ -175,6 +177,7 @@ fn time(
             message!(messages, "formats-clock-on-date", clock = clock, date = day).render(&locale)
         }
         TimeStyle::ShortDate => date(&local, DatePart::MonthDay, locale),
+        TimeStyle::Time => clock_words(&local, locale),
         TimeStyle::Weekday => date(&local, DatePart::Weekday, locale),
         TimeStyle::Zone => match zone_name(&local, locale)? {
             ZoneName::City(city) => {
@@ -225,18 +228,22 @@ pub fn english_clock(at: impl Timelike) -> String {
     format!("{hour}:{:02} {period}", at.minute())
 }
 
-/// A wall time with its zone, such as `10:02 AM Berlin time`, `9:02 AM UTC` or `4:02 AM -05`.
-fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
-    let time = if by_hand(locale) {
-        local.strftime("%-I:%M %p").to_string()
-    } else {
-        let preferences = (&icu(locale)?).into();
-        let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+fn clock_words(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    if by_hand(locale) {
+        return Some(local.strftime("%-I:%M %p").to_string());
+    }
+    let preferences = (&icu(locale)?).into();
+    let formatter = NoCalendarFormatter::try_new(preferences, T::hm()).ok()?;
+    Some(
         formatter
             .format(&Time::convert_from(local.time()))
-            .to_string()
-    };
-    let time = Value::Text(time);
+            .to_string(),
+    )
+}
+
+/// A wall time with its zone, such as `10:02 AM Berlin time`, `9:02 AM UTC` or `4:02 AM -05`.
+fn clock(local: &ZonedDateTime, locale: Locale) -> Option<String> {
+    let time = Value::Text(clock_words(local, locale)?);
     let words = match zone_name(local, locale)? {
         ZoneName::City(city) => {
             let city = Value::Text(city);
@@ -311,6 +318,7 @@ mod tests {
             ),
             (berlin, TimeStyle::ShortDate, "Dec 4"),
             (berlin, TimeStyle::Stamp, "2026-12-04T09:02:00.000Z"),
+            (berlin, TimeStyle::Time, "10:02 AM"),
             (berlin, TimeStyle::Weekday, "Friday"),
             (berlin, TimeStyle::Zone, "Berlin time"),
             (None, TimeStyle::DateClock, "Dec 4, 9:02 AM UTC"),
@@ -338,6 +346,7 @@ mod tests {
             ),
             (berlin, TimeStyle::ShortDate, "12月4日"),
             (berlin, TimeStyle::Stamp, "09:02 UTC on 2026年12月4日"),
+            (berlin, TimeStyle::Time, "10:02"),
             (berlin, TimeStyle::Weekday, "星期五"),
             (berlin, TimeStyle::Zone, "柏林 time"),
             (None, TimeStyle::DateClock, "12月4日, 09:02 UTC"),

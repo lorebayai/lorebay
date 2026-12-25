@@ -34,6 +34,12 @@ CLAUDE_CONNECTION = "lorebay-acme"
 _test_server_urls: set[str] = set()
 
 
+def _format_clock(when: time.struct_time) -> str:
+    hour = when.tm_hour % 12 or 12
+    period = "AM" if when.tm_hour < 12 else "PM"
+    return f"{hour}:{when.tm_min:02d} {period}"
+
+
 class _FakeLorebayHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.state["user_agents"].append(self.headers.get("User-Agent"))
@@ -3524,7 +3530,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(root / "home", mcp_url)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     cp_ts = int(time.time()) - 120
-                    hh_mm = time.strftime("%H:%M", time.localtime(cp_ts))
+                    hh_mm = _format_clock(time.localtime(cp_ts))
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__start_task", {"agent_id": "a1"}, {"task_id": "t-1", "key": "T-41"}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, "mcp__lorebay__add_checkpoint", {"task_id": "t-1"}, {"task_id": "t-1", "key": "T-41", "checkpoint": {"at": cp_ts * 1000}}), env)
                     _run_hook("post-tool-use", _post_tool("s1", workdir, local_tool), env)
@@ -3565,7 +3571,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                     env, state_dir = setup_fn(root / "home", mcp_url)
                     sessions_path = _state_file(h, state_dir, "sessions")
                     started_ts = int(time.time()) - 120
-                    hh_mm = time.strftime("%H:%M", time.localtime(started_ts))
+                    hh_mm = _format_clock(time.localtime(started_ts))
                     _run_hook("post-tool-use", _post_tool("s0", workdir, "mcp__lorebay__start_task", {}, {"task_id": "t-41", "key": "T-41", "state": "working", "started_at": started_ts * 1000}), env)
                     _run_hook("post-tool-use", _post_tool("s0", workdir, local_tool), env)
                     res_s0 = _run_hook("stop", _stop_payload("s0", workdir), env)
@@ -4449,7 +4455,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 before_reqs = (len(server.state["requests"]), len(server.state["namespace_requests"]), len(server.state["arrivals_requests"]))
                 res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
                 ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
-                hh_mm = time.strftime("%H:%M", time.localtime(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["last_reached"][mcp_url]))
+                hh_mm = _format_clock(time.localtime(json.loads(_state_file(harness, state_dir, "sessions").read_text(encoding="utf-8"))["last_reached"][mcp_url]))
                 self.assertIn(f"Lorebay status: Harbor · Annual plans · Acme · 127.0.0.1:{server.server_address[1]} · saved for ~/acme/refunds · reached Lorebay at {hh_mm}", ctx)
                 self.assertIn("Repeat that single line verbatim and make no tool calls.", ctx)
                 bad = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status extra"}, env)
@@ -4503,7 +4509,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 doc["last_reached"][mcp_url] = prior_ts
                 sessions_path.write_text(json.dumps(doc), encoding="utf-8")
                 prior_out = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:status"}, env)
-                self.assertIn(f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', time.localtime(prior_ts))}", json.loads(prior_out.stdout)["hookSpecificOutput"]["additionalContext"])
+                prior_local = time.localtime(prior_ts)
+                self.assertIn(f"reached Lorebay {time.strftime('%Y-%m-%d', prior_local)} {_format_clock(prior_local)}", json.loads(prior_out.stdout)["hookSpecificOutput"]["additionalContext"])
                 _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": "hi"}, env)
                 self.assertEqual(json.loads(sessions_path.read_text(encoding="utf-8"))["last_reached"][mcp_url], prior_ts)
                 _state_file(harness, state_dir, "circuit").unlink()

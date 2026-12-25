@@ -1,6 +1,6 @@
 use std::slice::from_ref;
 
-use lorebay_messages::{Message, TimeStyle, Value, english_clock, message};
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 use uuid::Uuid;
@@ -416,7 +416,14 @@ fn check_party(
             messages,
             "core-task-claim-lapsed",
             task = Value::Text(format_key(KeyKind::Task, task.number)),
-            at = Value::Text(task.claim_lapsed_at.map(english_clock).unwrap_or_default())
+            at = task.claim_lapsed_at.map_or_else(
+                || Value::Text(String::new()),
+                |at| Value::Time {
+                    at: at.to_utc(),
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
+            )
         )));
     }
     if role == SpaceRole::Viewer {

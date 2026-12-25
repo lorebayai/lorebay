@@ -1,5 +1,5 @@
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value, english_clock, message};
+use lorebay_messages::{TimeStyle, Value, english_clock, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -1637,12 +1637,19 @@ async fn check_state(
 /// A server's approval has no person or channel to name.
 fn server_approved_words(row: &space_person_request::Model) -> String {
     let name = quoted_name(row).unwrap_or_else(|| "The request".to_owned());
-    let time = row.decided_at.map(english_clock).unwrap_or_default();
+    let time = row.decided_at.map_or_else(
+        || Value::Text(String::new()),
+        |at| Value::Time {
+            at: at.with_timezone(&Utc),
+            zone: None,
+            style: TimeStyle::Time,
+        },
+    );
     message!(
         messages,
         "core-request-approved-without-decider",
         request = Value::Text(name),
-        time = Value::Text(time),
+        time = time,
         words = Value::Text(decision_outcome(row))
     )
     .english()

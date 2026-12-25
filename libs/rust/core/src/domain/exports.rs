@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
-use lorebay_messages::{Message, Value, english_clock, message};
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -126,7 +126,7 @@ pub enum ExportError {
     Running {
         name: String,
         starter: Option<String>,
-        time: String,
+        time: DateTime<Utc>,
     },
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -168,7 +168,11 @@ impl ExportError {
                 "core-export-running",
                 name = Value::Text(name.clone()),
                 starter = Value::Text(starter.clone()),
-                time = Value::Text(time.clone()),
+                time = Value::Time {
+                    at: *time,
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             ),
             Self::Running {
                 name,
@@ -178,7 +182,11 @@ impl ExportError {
                 messages,
                 "core-export-running-former",
                 name = Value::Text(name.clone()),
-                time = Value::Text(time.clone()),
+                time = Value::Time {
+                    at: *time,
+                    zone: None,
+                    style: TimeStyle::Time,
+                },
             ),
             Self::Tenant(error) => error.message(),
             Self::Voided { name } => message!(
@@ -320,7 +328,7 @@ async fn insert_export(
     if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
-            time: english_clock(running.started_at),
+            time: running.started_at.to_utc(),
             name: access.name,
         });
     }
