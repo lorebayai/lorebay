@@ -9,6 +9,7 @@ import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useLayoutEffect, useRef } from "react";
 import { useTranslations } from "#translator";
+import type { Translate } from "../../../messages";
 import { useFormats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
@@ -50,7 +51,7 @@ function press(range: LineRange | null, line: number): LineRange | null {
 
 function guidance(
   range: LineRange | null,
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   number: Formats["number"],
 ) {
   if (!range) return t("ui.patterns.linePicker.chooseFirst");

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "#translator";
+import type { Translate } from "../../../messages";
 import { useFormats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { Card } from "../../primitives/card";
@@ -53,7 +54,7 @@ export interface DiffViewProps {
 
 function changeCount(
   rows: readonly DiffRow[],
-  t: ReturnType<typeof useTranslations>,
+  t: Translate,
   number: Formats["number"],
 ) {
   const counts = { changed: 0, added: 0, removed: 0 };
