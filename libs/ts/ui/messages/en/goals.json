@@ -184,5 +184,103 @@
     "ifApproved": "If approved",
     "hidePreview": "Hide preview",
     "previewAsApproved": "Preview as approved"
+  },
+  "liveHeader": {
+    "showAs": "Show as",
+    "canvas": "Canvas",
+    "outline": "Outline",
+    "grid": "Grid",
+    "resume": "Resume live view",
+    "pause": "Pause live view",
+    "copyLink": "Copy link",
+    "history": "History",
+    "goalMenu": "More for this live view",
+    "taskMenu": "Live view options",
+    "howToStop": "How to stop <v>{agent}</v>",
+    "fullScreen": "Full screen",
+    "pursuitAndPlan": "Pursuit and plan",
+    "noAgent": "No agent pursues this goal yet.",
+    "pursues": "<strong><v>{agent}</v></strong> <harness></harness> has pursued this goal since {since}",
+    "sponsors": "<v>{sponsor}</v> <harness></harness> sponsors <v>{agent}</v>",
+    "ownedBy": "Owned by <v>{owner}</v> <harness></harness>",
+    "ownedByPresence": "Owned by <v>{owner}</v> <harness></harness> · {presence}",
+    "round": "Round {round} · {age} · Update due {due}",
+    "roundCapped": "Round {round} of {cap} (<v>{agent}</v>’s cap) · {age} · Update due {due}",
+    "planSummary": "Plan rev {rev} · {done, number} of {total, plural, one {# item} other {# items}} done · {discovered, number} discovered{hasSince, select, yes { since rev {since}} other {}}",
+    "planBarLabel": "{done, number} of {total, plural, one {# item} other {# items}} done",
+    "planProgress": "{underWay, number} under way · {planned, number} planned{failed, plural, =0 {} other { · # failed}}{canceled, plural, =0 {} other { · # canceled}}",
+    "waitingOnYou": "Waiting on you · {count, plural, one {# request} other {# requests}}",
+    "waitingOnOthers": "{count, plural, one {# request} other {# requests}} waiting on someone else",
+    "looking": "{number, plural, one {# person} other {# people}} looking",
+    "rhythm": "Rhythm",
+    "rhythmHeld": "held {held, number} of {periods, plural, one {# period} other {# periods}}",
+    "rhythmFailed": "{period} failed",
+    "rhythmFailedDetail": "{period} failed, \u2068{detail}\u2069",
+    "rhythmMissing": "{period} update missing",
+    "rhythmMissingDetail": "{period} update missing, \u2068{detail}\u2069",
+    "taskDetails": "Task details",
+    "attempt": "Attempt {attempt}",
+    "paused": "Live view paused",
+    "viewHistory": "View history",
+    "statusPlanned": "Planned",
+    "statusWorking": "Working",
+    "statusWaiting": "Waiting on a person",
+    "statusToReview": "To review",
+    "statusDone": "Done",
+    "statusFailed": "Failed",
+    "statusCanceled": "Canceled",
+    "statusReturned": "Returned",
+    "statusDeclined": "Declined"
+  },
+  "liveStage": {
+    "loadingTask": "Loading live view",
+    "loading": "Loading live view…",
+    "giveGoal": "Give this goal to an agent",
+    "connectToTake": "Connect a tool to take this goal",
+    "pastePrompt": "Paste the prompt in your agent’s chat.",
+    "teammate": "A teammate can also pick it up.",
+    "copyPrompt": "Copy a prompt for your agent",
+    "connectTool": "Connect your tool",
+    "copyForTeammate": "Copy link to ask a teammate",
+    "copied": "Copied"
+  },
+  "requestBar": {
+    "waitingOnYou": "Waiting on you",
+    "previous": "Previous request",
+    "next": "Next request",
+    "position": "{position, number} of {total, number}"
+  },
+  "recordPanel": {
+    "close": "Close",
+    "details": "\u2068{title}\u2069 details"
+  },
+  "taskCheckpoint": {
+    "latestFiles": "Latest files",
+    "allFiles": "All files",
+    "draft": "Draft",
+    "supporting": "{count, number} supporting",
+    "steps": "{done, number} of {total, number}"
+  },
+  "taskBody": {
+    "steps": "<figure>{done, number} of {total, number}</figure><unit>{total, plural, one {step} other {steps}}</unit>",
+    "notInPlan": "Not in the plan"
+  },
+  "detailColumn": {
+    "back": "Back",
+    "more": "{count, number} more"
+  },
+  "targetReadings": {
+    "name": "Readings",
+    "measure": "{value} \u2068{unit}\u2069",
+    "target": "{direction, select, at_most {at most {value}} other {at least {value}}}",
+    "baseline": "baseline {value}",
+    "checked": "{amount} · \u2068{source}\u2069 checked this",
+    "reports": "\u2068{source}\u2069 reports {amount}",
+    "checkedDated": "{amount} · \u2068{source}\u2069 checked this · {date}",
+    "reportsDated": "\u2068{source}\u2069 reports {amount} · {date}",
+    "stateChecked": "{amount} · {target} · \u2068{source}\u2069 checked this · {date}",
+    "stateReports": "\u2068{source}\u2069 reports {amount} · {target}",
+    "leftOut": "and {count, plural, one {# earlier reading} other {# earlier readings}}",
+    "version": "Version {version}"
   }
 }

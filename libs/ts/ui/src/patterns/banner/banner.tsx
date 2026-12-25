@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Spot, type SpotName } from "../../brand/spots";
 import { Icon } from "../../icon";
 import { IconButton } from "../../primitives/icon-button";
@@ -116,13 +117,17 @@ export function Banner({
   surface = "default",
   dismissFocusTarget,
   onDismiss,
-  dismissLabel = "Dismiss",
-  dismissedAnnouncement = "Banner dismissed",
+  dismissLabel,
+  dismissedAnnouncement,
   spot,
   render,
   className,
   ...props
 }: BannerProps) {
+  const t = useTranslations();
+  const resolvedDismissLabel = dismissLabel ?? t("ui.patterns.banner.dismiss");
+  const resolvedDismissedAnnouncement =
+    dismissedAnnouncement ?? t("ui.patterns.banner.dismissed");
   const clipper = useRef<HTMLDivElement>(null);
   const scrollingText = useOverflowProps("inline");
   const [dismissed, setDismissed] = useState(false);
@@ -138,7 +143,7 @@ export function Banner({
   const dismissButton = dismissFocusTarget && (
     <IconButton
       icon={X}
-      label={dismissLabel}
+      label={resolvedDismissLabel}
       size="sm"
       className={styles.dismiss}
       onClick={() => {
@@ -203,7 +208,7 @@ export function Banner({
         </div>
         {dismissFocusTarget && (
           <VisuallyHidden role="status">
-            {dismissed ? dismissedAnnouncement : ""}
+            {dismissed ? resolvedDismissedAnnouncement : ""}
           </VisuallyHidden>
         )}
       </>

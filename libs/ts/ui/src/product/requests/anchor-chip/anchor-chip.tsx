@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@ui-sdk/react/button";
 import { FileText, History, ListChecks, Quote, Trash, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -51,17 +52,6 @@ export type AnchorChipLabels = {
   quoteRemoved: string;
   anchorRemoved: string;
   deleted: string;
-};
-
-const anchorChipLabels: AnchorChipLabels = {
-  selectedIn: (version, latest) => `Selected in ${version}, now ${latest}`,
-  lookAt: (latest) => `Look at ${latest}`,
-  remove: (name) => `Remove ${name}`,
-  removeQuote: "Remove quote",
-  removeSelection: "Remove selection",
-  quoteRemoved: "Quote removed.",
-  anchorRemoved: "Anchor removed.",
-  deleted: "Deleted",
 };
 
 export type AnchorChipListProps = AnchorListPresentation & {
@@ -235,7 +225,19 @@ export function AnchorChipList({
   focusFallback,
   labels: labelOverrides,
 }: AnchorChipListProps) {
-  const labels = { ...anchorChipLabels, ...labelOverrides };
+  const t = useTranslations();
+  const labels: AnchorChipLabels = {
+    selectedIn: (version, latest) =>
+      t("ui.requests.anchorChip.selectedIn", { version, latest }),
+    lookAt: (latest) => t("ui.requests.anchorChip.lookAt", { latest }),
+    remove: (name) => t("ui.requests.anchorChip.remove", { name }),
+    removeQuote: t("ui.requests.anchorChip.removeQuote"),
+    removeSelection: t("ui.requests.anchorChip.removeSelection"),
+    quoteRemoved: t("ui.requests.anchorChip.quoteRemoved"),
+    anchorRemoved: t("ui.requests.anchorChip.anchorRemoved"),
+    deleted: t("ui.requests.anchorChip.deleted"),
+    ...labelOverrides,
+  };
   const [leaving, setLeaving] = useState<LeavingAnchor[]>([]);
   const [announcement, setAnnouncement] = useState(0);
   const buttons = useRef(new Map<string, HTMLButtonElement>());

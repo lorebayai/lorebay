@@ -1534,9 +1534,8 @@ function ScopedTaskLive(
         active={Boolean(address.fullScreen)}
         onDismiss={toggleFull}
         finalFocus={() =>
-          page.current?.querySelector<HTMLElement>(
-            '[aria-label="Live view options"]',
-          ) ?? page.current?.querySelector<HTMLElement>("h1")
+          page.current?.querySelector<HTMLElement>("[data-live-menu]") ??
+          page.current?.querySelector<HTMLElement>("h1")
         }
         closeAction={
           <DialogClose

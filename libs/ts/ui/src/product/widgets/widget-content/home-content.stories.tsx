@@ -48,7 +48,6 @@ import storyStyles from "./home-content.stories.module.css";
 import {
   RequestCounts,
   WidgetBody,
-  dueWords,
   type HomeAgent,
   type HomeContributor,
 } from "./index";
@@ -313,6 +312,7 @@ export const EightWeekOutcomes: Story = {
 const people = Object.fromEntries<HomeContributor>(
   world.people.map(({ name, initial }) => [name, { name, initial }]),
 );
+const dueKinds = new Set(["Question", "Approval", "Review", "Goal decision"]);
 const askedRecords = storyAskedByYouInput.records
   .flatMap(
     ({
@@ -325,7 +325,7 @@ const askedRecords = storyAskedByYouInput.records
       target,
       space,
     }): HomeAskedByYouRecord[] =>
-      Object.hasOwn(dueWords, kind)
+      dueKinds.has(kind)
         ? [
             {
               id,

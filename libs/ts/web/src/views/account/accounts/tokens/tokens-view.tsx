@@ -1,6 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AccessRecordRow } from "@lorebay/ui/access-record-row";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -25,9 +28,9 @@ import {
 } from "../account-page";
 import { TokenForm, TokenFreshSignIn, TokenReference } from "./token-dialogs";
 import {
-  accessLabel,
   tokenReach,
-  tokenState,
+  tokenStateTone,
+  type TokenAccess,
   type TokenDialog,
   type TokenDraft,
   type TokenRecord,
@@ -54,13 +57,48 @@ export type TokensViewProps = AccountPageProps & {
   onDismissSecret: (id: string, result: SecretOnceDismissal) => void;
 };
 
-function recordStatus(item: TokenRecord) {
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function tokenStateLabel(
+  t: Translate,
+  state: Extract<TokenRecord, { kind: "token" }>["state"],
+) {
+  switch (state) {
+    case "active":
+      return t("web.account.tokens.states.active");
+    case "expiring":
+      return t("web.account.tokens.states.expiring");
+    case "waiting":
+      return t("web.account.tokens.states.waiting");
+    case "held":
+      return t("web.account.tokens.states.held");
+    case "stopped":
+      return t("web.account.tokens.states.stopped");
+  }
+}
+
+function tokenAccessLabel(t: Translate, scope: TokenAccess) {
+  return t(
+    scope === "read"
+      ? "web.account.tokens.access.read"
+      : "web.account.tokens.access.write",
+  );
+}
+
+function recordStatus(t: Translate, item: TokenRecord) {
   if (item.kind === "terminal")
     return { label: item.lastUsed, tone: "on" as const };
-  const state = tokenState(item.state);
+  const label = tokenStateLabel(t, item.state);
+  const tone = tokenStateTone(item.state);
   if (item.state === "active" || item.state === "expiring")
-    return { ...state, label: `${state.label} · Stops ${item.expiry.label}` };
-  return state;
+    return {
+      tone,
+      label: t("web.account.tokens.stateStops", {
+        state: label,
+        date: item.expiry.label,
+      }),
+    };
+  return { label, tone };
 }
 
 function RecordRow({
@@ -72,16 +110,27 @@ function RecordRow({
   opened: boolean;
   onOpen: (event: MouseEvent<HTMLElement>) => void;
 }) {
+  const t = useTranslations();
   const isToken = item.kind === "token";
-  const status = recordStatus(item);
+  const status = recordStatus(t, item);
+  const reach = tokenReach(item);
   return (
     <AccessRecordRow
       kind={item.kind}
       name={item.name}
       description={
         isToken
-          ? `${tokenReach(item)}, ${item.scope === "read" ? "read" : "read and write"}${item.reason ? ` · ${item.reason}` : ""}`
-          : tokenReach(item)
+          ? item.reason
+            ? t("web.account.tokens.rowDescriptionReason", {
+                reach: isolate(reach),
+                access: item.scope,
+                reason: isolate(item.reason),
+              })
+            : t("web.account.tokens.rowDescription", {
+                reach: isolate(reach),
+                access: item.scope,
+              })
+          : reach
       }
       status={status.label}
       tone={status.tone}
@@ -176,6 +225,8 @@ function TokensBody({
 }: Omit<TokensViewProps, "state" | "onRetry" | "onBack" | "guardChange"> & {
   offline: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const paneTitle = useId();
   const newButton = useRef<HTMLElement | null>(null);
   const agentsHref = useAccountDestination(
@@ -199,14 +250,14 @@ function TokensBody({
     offline && dialog?.kind !== "receipt" && dialog?.kind !== "reference"
       ? undefined
       : dialog;
-  const query = search?.query.trim().toLocaleLowerCase();
+  const query = search?.query.trim().toLowerCase();
   const visible = [...tokens]
-    .sort((a, b) => a.expiry.date.localeCompare(b.expiry.date))
+    .sort((a, b) => format.compare(a.expiry.date, b.expiry.date))
     .filter(
       (record) =>
         !query ||
         `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`
-          .toLocaleLowerCase()
+          .toLowerCase()
           .includes(query),
     );
   const confirm = visibleDialog?.kind === "end" && selected;
@@ -259,7 +310,7 @@ function TokensBody({
             onOpen("reference");
           }}
         >
-          What a token can read and write <Icon icon={ChevronRight} />
+          {t("web.account.tokens.reference.link")} <Icon icon={ChevronRight} />
         </Link>
         {!offline && tokens.length > 0 && (
           <Button
@@ -268,7 +319,7 @@ function TokensBody({
             leadingIcon={Plus}
             onClick={openNew}
           >
-            New token
+            {t("web.account.tokens.newToken")}
           </Button>
         )}
       </div>
@@ -283,15 +334,15 @@ function TokensBody({
       >
         <div className={styles.groups}>
           <SettingsTray
-            heading="Personal tokens"
+            heading={t("web.account.tokens.personalTokens")}
             trayClassName={compact ? styles.flatTray : undefined}
           >
             {search && tokens.length > 0 && (
               <div className={styles.search}>
                 <SearchField
                   data-section-search=""
-                  label="Find a token"
-                  placeholder="Find a token"
+                  label={t("web.account.tokens.findToken")}
+                  placeholder={t("web.account.tokens.findToken")}
                   value={search.query}
                   onValueChange={search.onChange}
                   inputRef={searchInput}
@@ -300,10 +351,15 @@ function TokensBody({
             )}
             {tokens.length === 0 ? (
               <PageListState
-                title="No personal tokens yet"
-                line="Tokens you create for your scripts appear here."
+                title={t("web.account.tokens.emptyTitle")}
+                line={t("web.account.tokens.emptyLine")}
                 action={
-                  offline ? undefined : { label: "New token", onClick: openNew }
+                  offline
+                    ? undefined
+                    : {
+                        label: t("web.account.tokens.newToken"),
+                        onClick: openNew,
+                      }
                 }
               />
             ) : visible.length > 0 ? (
@@ -314,7 +370,7 @@ function TokensBody({
               />
             ) : (
               <NoListMatches
-                message="No match"
+                message={t("web.account.tokens.noMatch")}
                 onClear={() => {
                   search?.onChange("");
                   searchInput.current?.focus();
@@ -323,7 +379,7 @@ function TokensBody({
             )}
           </SettingsTray>
           <SettingsTray
-            heading="Signed in on the command line"
+            heading={t("web.account.tokens.terminals")}
             trayClassName={compact ? styles.flatTray : undefined}
           >
             {terminals.length ? (
@@ -334,13 +390,12 @@ function TokensBody({
               />
             ) : (
               <p className={styles.empty}>
-                Terminals appear here when you sign them in to Lorebay.
+                {t("web.account.tokens.noTerminals", { brand: t("brand") })}
               </p>
             )}
           </SettingsTray>
           <p className={styles.agents}>
-            Agents don&apos;t use personal tokens; each agent signs in as
-            itself.
+            {t("web.account.tokens.agentsNote")}
             {agentsHref && (
               <>
                 {" "}
@@ -358,7 +413,8 @@ function TokensBody({
                     frame.onNavigate(agentsHref);
                   }}
                 >
-                  My agents <Icon icon={ChevronRight} />
+                  {t("web.account.tokens.myAgents")}{" "}
+                  <Icon icon={ChevronRight} />
                 </Link>
               </>
             )}
@@ -378,7 +434,7 @@ function TokensBody({
               </div>
               <IconButton
                 icon={X}
-                label="Close details"
+                label={t("web.account.tokens.closeDetails")}
                 ref={closeButton}
                 onClick={closePane}
               />
@@ -387,27 +443,42 @@ function TokensBody({
               variant="credential"
               valueStyle="plain"
               facts={[
-                { label: "Acts in", value: tokenReach(selected) },
+                {
+                  label: t("web.account.tokens.facts.actsIn"),
+                  value: tokenReach(selected),
+                },
                 ...(token
                   ? [
-                      { label: "Can", value: accessLabel(token.scope) },
-                      { label: "State", value: tokenState(token.state).label },
                       {
-                        label: "Expires",
+                        label: t("web.account.tokens.facts.can"),
+                        value: tokenAccessLabel(t, token.scope),
+                      },
+                      {
+                        label: t("web.account.tokens.facts.state"),
+                        value: tokenStateLabel(t, token.state),
+                      },
+                      {
+                        label: t("web.account.tokens.facts.expires"),
                         value: (
                           <time dateTime={token.expiry.date}>
                             {token.expiry.label}
                           </time>
                         ),
                       },
-                      { label: "Made in", value: token.origin },
                       {
-                        label: "Token",
+                        label: t("web.account.tokens.facts.madeIn"),
+                        value: token.origin,
+                      },
+                      {
+                        label: t("web.account.tokens.facts.token"),
                         value: <MaskedToken masked={token.masked} />,
                       },
                     ]
                   : []),
-                { label: "Last used", value: selected.lastUsed },
+                {
+                  label: t("web.account.tokens.facts.lastUsed"),
+                  value: selected.lastUsed,
+                },
               ]}
             />
             {!offline && (
@@ -419,7 +490,11 @@ function TokensBody({
                     onOpen("end");
                   }}
                 >
-                  {token ? "Revoke…" : "Sign out…"}
+                  {t(
+                    token
+                      ? "web.account.tokens.revokeMore"
+                      : "web.account.tokens.signOutMore",
+                  )}
                 </Button>
               </footer>
             )}
@@ -461,16 +536,28 @@ function TokensBody({
           open
           tone="danger"
           presentation={compact ? "full" : "dialog"}
-          title={
-            token ? `Revoke ${selected.name}?` : `Sign out ${selected.name}?`
-          }
-          description={
+          title={t.rich(
             token
-              ? `This token acts in ${tokenReach(selected)}. Its next call will be refused.`
-              : `This terminal acts in ${tokenReach(selected)}. It will need to sign in again.`
-          }
-          confirmLabel={token ? "Revoke token" : "Sign out terminal"}
-          cancelLabel={token ? "Keep token" : "Keep signed in"}
+              ? "web.account.tokens.revokeTitle"
+              : "web.account.tokens.signOutTitle",
+            { name: () => <bdi>{selected.name}</bdi> },
+          )}
+          description={t.rich(
+            token
+              ? "web.account.tokens.revokeDescription"
+              : "web.account.tokens.signOutDescription",
+            { reach: () => <bdi>{tokenReach(selected)}</bdi> },
+          )}
+          confirmLabel={t(
+            token
+              ? "web.account.tokens.revokeConfirm"
+              : "web.account.tokens.signOutConfirm",
+          )}
+          cancelLabel={t(
+            token
+              ? "web.account.tokens.keepToken"
+              : "web.account.tokens.keepSignedIn",
+          )}
           onConfirm={() => {
             onEnd(selected.id, selected.kind);
           }}

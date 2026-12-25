@@ -181,3 +181,25 @@ A pending Rule change the reader may not decide shows its evidence and
 Stories in Storybook
 
 - Read Only
+
+## Rule step-up: no longer a Rule
+
+A change whose entry stopped being a Rule while the page was open keeps its
+card with its title and one line saying it isn’t decided on this page, with
+no evidence and no actions.
+
+Stories in Storybook
+
+- No Longer A Rule
+- No Longer A Rule Phone
+
+## Rule step-up: recorded, not refreshed
+
+A decision was recorded, but the page couldn’t read the request again. The
+warning notice asks the reader to reload and takes focus; open cards hide
+their actions without claiming the request is read-only.
+
+Stories in Storybook
+
+- Refresh Failed
+- Refresh Failed Phone

@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Bold, Heading, Link, List } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useTranslations } from "#translator";
 import { Button } from "../../primitives/button";
 import {
   SegmentedControl,
@@ -47,6 +48,7 @@ export function MarkdownEditor({
   className,
   ...props
 }: MarkdownEditorProps) {
+  const t = useTranslations();
   const fieldId = useId();
   const hintId = useId();
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -105,15 +107,15 @@ export function MarkdownEditor({
         htmlFor={fieldId}
         data-required={required || undefined}
       >
-        Body
+        {t("ui.patterns.markdownEditor.body")}
       </label>
       <p id={hintId} className={styles.hint}>
-        Markdown works here
+        {t("ui.patterns.markdownEditor.hint")}
       </p>
       <div className={styles.editor}>
         <div className={styles.bar}>
           <SegmentedControl
-            aria-label="Mode"
+            aria-label={t("ui.patterns.markdownEditor.mode")}
             className={styles.mode}
             value={mode}
             onValueChange={(next) => {
@@ -124,10 +126,10 @@ export function MarkdownEditor({
             }}
           >
             <SegmentedControlItem className={styles.modeItem} value="write">
-              Write
+              {t("ui.patterns.markdownEditor.write")}
             </SegmentedControlItem>
             <SegmentedControlItem className={styles.modeItem} value="preview">
-              Preview
+              {t("ui.patterns.markdownEditor.preview")}
             </SegmentedControlItem>
           </SegmentedControl>
           <div
@@ -135,7 +137,7 @@ export function MarkdownEditor({
             className={styles.tools}
             data-overflow={hasMoreTools || undefined}
             role="group"
-            aria-label="Formatting"
+            aria-label={t("ui.patterns.markdownEditor.formatting")}
           >
             <Button
               className={styles.tool}
@@ -149,7 +151,7 @@ export function MarkdownEditor({
                 formatLines(textRef.current, "## ", /^#{1,6}\s+/);
               }}
             >
-              Heading
+              {t("ui.patterns.markdownEditor.heading")}
             </Button>
             <Button
               className={styles.tool}
@@ -157,14 +159,17 @@ export function MarkdownEditor({
               size="sm"
               variant="ghost"
               leadingIcon={Bold}
-              title="Bold (⌘B)"
+              title={t("ui.patterns.markdownEditor.boldTitle")}
               disabled={inactive}
               focusableWhenDisabled
               onClick={() => {
-                formatBold(textRef.current);
+                formatBold(
+                  textRef.current,
+                  t("ui.patterns.markdownEditor.boldPlaceholder"),
+                );
               }}
             >
-              Bold
+              {t("ui.patterns.markdownEditor.bold")}
             </Button>
             <Button
               className={styles.tool}
@@ -178,7 +183,7 @@ export function MarkdownEditor({
                 formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
               }}
             >
-              List
+              {t("ui.patterns.markdownEditor.list")}
             </Button>
             <EntryPicker
               entries={validEntries}
@@ -193,7 +198,7 @@ export function MarkdownEditor({
                   disabled={inactive}
                   focusableWhenDisabled
                 >
-                  Link to an entry
+                  {t("ui.patterns.markdownEditor.linkEntry")}
                 </Button>
               }
               onOpen={() => {
@@ -214,7 +219,11 @@ export function MarkdownEditor({
                   return;
                 }
                 insertEntryLink(textRef.current, selection, entry);
-                setAnnouncement(`Linked ${entry.name}`);
+                setAnnouncement(
+                  t("ui.patterns.markdownEditor.linked", {
+                    name: `\u2068${entry.name}\u2069`,
+                  }),
+                );
               }}
             />
           </div>
@@ -243,7 +252,10 @@ export function MarkdownEditor({
                 event.key.toLowerCase() === "b"
               ) {
                 event.preventDefault();
-                formatBold(event.currentTarget);
+                formatBold(
+                  event.currentTarget,
+                  t("ui.patterns.markdownEditor.boldPlaceholder"),
+                );
               }
             }}
           />
@@ -258,7 +270,9 @@ export function MarkdownEditor({
                 entries={entryLinks}
               />
             ) : (
-              <p className={styles.empty}>Nothing to preview yet.</p>
+              <p className={styles.empty}>
+                {t("ui.patterns.markdownEditor.emptyPreview")}
+              </p>
             )}
           </div>
         )}
