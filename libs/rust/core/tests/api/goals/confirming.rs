@@ -652,11 +652,21 @@ struct RelayTeam {
 }
 
 fn sign_in(resolver: &TestCallerResolver, agent: Caller, posts: bool) -> Caller {
+    sign_in_with(resolver, agent, posts, false)
+}
+
+fn sign_in_with(
+    resolver: &TestCallerResolver,
+    agent: Caller,
+    posts: bool,
+    unattended: bool,
+) -> Caller {
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
         &id,
         RelaySignIn {
             posts,
+            unattended,
             tool_name: "Claude".into(),
             tool_version: None,
             vendor: RelayVendor {
@@ -1325,6 +1335,52 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
             res,
             "request.relay_not_allowed",
             "G-1 isn't confirmed yet. RelayBot posts in a shared channel",
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn unattended_run_cannot_confirm_or_defer_goal() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
+        let run = sign_in_with(&r.resolver, f.agent_named(&r.sam, "Nightly").await, false, true);
+        let res = r
+            .state
+            .run_write(async |w| confirm_goal(w, &run, at("G-1"), GoalConfirm::default()).await)
+            .await;
+        assert_refused(
+            res,
+            "request.relay_not_allowed",
+            "G-1 isn't confirmed yet. An unattended run can't relay",
+        );
+        let rev = relay_preview_rev(&r.state, &r.juno).await;
+        let confirm = GoalConfirm {
+            quote: Some("Confirm G-1.".into()),
+            ..confirming(rev)
+        };
+        let res = r
+            .state
+            .run_write(async |w| confirm_goal(w, &run, at("G-1"), confirm).await)
+            .await;
+        assert_refused(
+            res,
+            "request.relay_not_allowed",
+            "G-1 isn't confirmed yet. An unattended run can't relay",
+        );
+        let ny = GoalNotYetAnswer {
+            request: None,
+            reason: NOT_YET.into(),
+            quote: Some("Wait.".into()),
+        };
+        let res = r
+            .state
+            .run_write(async |w| not_yet_goal(w, &run, at("G-1"), ny).await)
+            .await;
+        assert_refused(
+            res,
+            "request.relay_not_allowed",
+            "G-1 isn't answered yet. An unattended run can't relay",
         );
     })
     .await;
