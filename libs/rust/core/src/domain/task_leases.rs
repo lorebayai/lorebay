@@ -1314,8 +1314,12 @@ async fn lapse_outcome(
                 row.state_reason = Some(format!(
                     "{} recorded nothing for {}",
                     super::agent_names::agent_name(
-                        &super::agent_names::agent_names(write.transaction(), &[row.space_id])
-                            .await?,
+                        &super::agent_names::stored_agent_names(
+                            write.transaction(),
+                            tenant,
+                            &[row.space_id],
+                        )
+                        .await?,
                         row.agent_id.context("Missing previous agent")?
                     )?,
                     lapse_words(lapse)

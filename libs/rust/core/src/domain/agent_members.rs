@@ -8,6 +8,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::{
+    agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
+};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -112,6 +115,7 @@ pub struct PendingAgentJoin {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PendingJoinHandoff {
+    pub agent: String,
     pub key: String,
     pub space: String,
     pub waiting_on: String,
@@ -1194,18 +1198,13 @@ pub async fn resolve_agent_join_replay_target(
                 let (members, approvals) = waiting_join_members(transaction, &scope).await?;
                 let id = stored_id(agent);
                 let name = agent.to_lowercase();
+                let reader_names = waiting_reader_names(transaction, caller, &scope, id).await?;
                 let person = require_stored_id(caller.person_id())?;
                 let mut seen = BTreeSet::new();
                 let distinct = members
                     .iter()
                     .filter(|row| {
-                        let matches = match id {
-                            Some(id) => row.agent_id == Some(id),
-                            None => row
-                                .agent_name
-                                .as_ref()
-                                .is_some_and(|value| value.to_lowercase() == name),
-                        };
+                        let matches = member_matches_query(row, id, &name, &reader_names);
                         matches
                             && approvals.iter().any(|approval| {
                                 approval.member_id == row.id
@@ -1312,10 +1311,12 @@ pub async fn read_pending_join_handoff(
                     .by_agent(space_id, require_stored_id(&pending.agent.id)?)
                     .await?
                     .ok_or(AgentMembershipError::NotFound)?;
+                let names = agent_names_for_caller(transaction, &[space_id], caller).await?;
+                let agent = agent_name(&names, require_stored_id(&pending.agent.id)?)?;
                 let waiting_on = pending_waiting_line(
                     transaction,
                     &caller.tenant_id,
-                    &pending.agent.name,
+                    &agent,
                     &space.name,
                     member.id,
                 )
@@ -1330,6 +1331,7 @@ pub async fn read_pending_join_handoff(
                     &namespace.slug,
                 );
                 Ok(PendingJoinHandoff {
+                    agent,
                     short_link: request_short_link(state.settings(), &row.link_token),
                     key: format_key(KeyKind::Request, number),
                     space: space.name,
@@ -1427,15 +1429,13 @@ async fn find_waiting_join(
 
     let id = stored_id(agent);
     let name = agent.to_lowercase();
+    let reader_names = waiting_reader_names(transaction, caller, scope, id).await?;
     let mut refusal = AgentMembershipError::NotFound;
     let mut matches = Vec::new();
-    for member in members.iter().filter(|row| match id {
-        Some(id) => row.agent_id == Some(id),
-        None => row
-            .agent_name
-            .as_ref()
-            .is_some_and(|value| value.to_lowercase() == name),
-    }) {
+    for member in members
+        .iter()
+        .filter(|row| member_matches_query(row, id, &name, &reader_names))
+    {
         let rows = approvals_by_member
             .get(&member.id)
             .map_or(&[][..], Vec::as_slice);
@@ -1451,7 +1451,37 @@ async fn find_waiting_join(
     if matches.is_empty() {
         return Err(refusal);
     }
-    matched_waiting_join(transaction, &caller.tenant_id, scope, &matches).await
+    matched_waiting_join(transaction, &caller.tenant_id, scope, agent, &matches).await
+}
+
+async fn waiting_reader_names(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    scope: &WaitingJoinScope,
+    id: Option<Uuid>,
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    if id.is_some() {
+        return Ok(HashMap::new());
+    }
+    let spaces: Vec<_> = scope.spaces.keys().copied().collect();
+    agent_names_for(transaction, &caller.tenant_id, &spaces, caller.person_id()).await
+}
+
+fn member_matches_query(
+    row: &member::Model,
+    id: Option<Uuid>,
+    name: &str,
+    reader_names: &HashMap<Uuid, String>,
+) -> bool {
+    match id {
+        Some(id) => row.agent_id == Some(id),
+        None => row.agent_name.as_ref().is_some_and(|value| {
+            let reader_name = row
+                .agent_id
+                .and_then(|aid| reader_names.get(&aid).map(String::as_str));
+            matches_agent_query(value, reader_name, name)
+        }),
+    }
 }
 
 async fn waiting_join_members(
@@ -1556,6 +1586,7 @@ async fn matched_waiting_join(
     transaction: &DatabaseTransaction,
     tenant: &str,
     scope: &WaitingJoinScope,
+    typed: &str,
     matches: &[WaitingJoin<'_>],
 ) -> Result<PendingAgentJoin, AgentMembershipError> {
     let (member, request) = matches.first().ok_or(AgentMembershipError::NotFound)?;
@@ -1567,7 +1598,7 @@ async fn matched_waiting_join(
         .filter(|member| seen.insert(member.agent_id))
         .collect::<Vec<_>>();
     if distinct.len() > 1 {
-        return refuse_ambiguous_agent(transaction, tenant, &agent.name, &distinct).await;
+        return refuse_ambiguous_agent(transaction, tenant, typed, &distinct).await;
     }
     if matches.len() > 1 {
         let parts = matches
