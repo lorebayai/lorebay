@@ -78,7 +78,7 @@ When account creation returns a session, `handOffSignUp` sets its cookies and co
 What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
 - A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own package and area’s keys (the table below, where “by name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`, and the most specific entry wins), and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
-- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. Outside production, a missing message throws.
+- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. An entry may name its package, such as `"ui.goals"` or `"web.goals"`, to send only that package’s messages; a bare name sends both. A loading or error fallback is drawn under the layout's areas, so its words live in an area the layout sends. Split an area when pages that don't show its screen are sent more than they draw. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Client components print dates, numbers and lists with `useFormats()` from `@lorebay/ui/format`, in the page's language and the person's time zone.
 - Server code calls `formats(await getLocale(), await readFrameTimeZone())` instead: on the server, the hook knows no time zone and prints UTC.
@@ -95,8 +95,8 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
 | `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
-| `home`, `knowledge` | by name `start*`; and `knowledge*` |
+| `home`, `knowledge`, `library` | by name `start*`; `knowledge*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces` | `widgets.ts`, `next/layouts/space*`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
-| `shell` | everything else |
+| `spaces` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
+| `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

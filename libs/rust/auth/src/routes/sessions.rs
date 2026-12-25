@@ -8,7 +8,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use lorebay_core::{CallerError, STEP_UP_SURFACE, valid_link_token};
-use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed};
+use lorebay_http::{
+    ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed, present,
+};
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
@@ -17,7 +19,6 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::present_field;
 use crate::account_store::FlowMode;
 use crate::bot_check::verify_bot_check;
 use crate::caller::bearer;
@@ -48,7 +49,7 @@ pub(crate) struct CreateSessionRequest {
     #[schema(inline)]
     fields: SessionFields,
     /// Challenge token for password sign-in when the server enables bot checks.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     bot_check: Option<Secret<Value>>,
 }
@@ -59,29 +60,29 @@ struct SessionFields {
     #[schema(value_type = BTreeMap<String, Value>)]
     extra: BTreeMap<String, Secret<Value>>,
     /// Challenge from the Web API's fresh sign-in refusal.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 2048)]
     fresh_challenge: Option<Secret<Value>>,
     /// Nonempty username required for password sign-in.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     login: Option<Value>,
     /// The sign-in method, either `password` or `hosted`.
     method: String,
     /// Nonempty password required for password sign-in.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     password: Option<Secret<Value>>,
     /// When a recovery link's password reset lapses, at most an hour ahead; only for `hosted`, without `provider`.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
     recovery_expires_at: Option<Value>,
     /// For method `hosted`, the `sign_in_methods.oidc` provider ID from discovery that the person used.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 1)]
     provider: Option<Value>,
     /// Token of the request link this sign-in started from.
-    #[serde(default, deserialize_with = "present_field")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false, min_length = 8, max_length = 8)]
     request_link: Option<Value>,
 }

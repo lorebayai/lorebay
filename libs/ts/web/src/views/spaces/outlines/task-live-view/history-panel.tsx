@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { useState } from "react";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -8,15 +9,24 @@ import { PanelFrame } from "./panel-frame";
 import css from "./task-panel.module.css";
 
 export function HistoryPanel({ view }: { view: TaskPanelContext }) {
+  const t = useTranslations();
   const [manual, setManual] = useState<{ chapter: string; href: string }>();
   const [manualAttempt, setManualAttempt] = useState(0);
   const { scene } = view;
   const recent = scene.chapters.slice().reverse();
   return (
-    <PanelFrame view={view} title="History" context={scene.title}>
+    <PanelFrame
+      view={view}
+      title={t("web.outlines.history.title")}
+      context={scene.title}
+    >
       {scene.terminal && scene.reason && <p dir="auto">{scene.reason}</p>}
       {recent.length ? (
-        <div className={css.history} role="feed" aria-label="Task chapters">
+        <div
+          className={css.history}
+          role="feed"
+          aria-label={t("web.outlines.history.chaptersLabel")}
+        >
           {recent.map((chapter, index) => {
             const href = chapter.href;
             return (
@@ -30,7 +40,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                 <RecordList>
                   <RecordRow
                     title={chapter.title}
-                    line={[chapter.time, checkpointTally(chapter)]
+                    line={[chapter.time, checkpointTally(t, chapter)]
                       .filter(Boolean)
                       .join(" · ")}
                     onClick={() => {
@@ -45,8 +55,8 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                       size="page-action"
                       variant="ghost"
                       text={href}
-                      label="Copy link"
-                      copiedLabel="Copied"
+                      label={t("web.outlines.menu.copyLink")}
+                      copiedLabel={t("web.outlines.menu.copied")}
                       failureAnnouncement=""
                       onResult={(result) => {
                         if (result === "failed")
@@ -61,7 +71,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
                     {manual?.chapter === chapter.id && manual.href === href && (
                       <ManualCopy
                         key={manualAttempt}
-                        label="Task Live chapter link to copy by hand"
+                        label={t("web.outlines.menu.chapterLinkManual")}
                         value={href}
                       />
                     )}
@@ -72,7 +82,7 @@ export function HistoryPanel({ view }: { view: TaskPanelContext }) {
           })}
         </div>
       ) : (
-        <p>No checkpoints yet.</p>
+        <p>{t("web.outlines.history.empty")}</p>
       )}
     </PanelFrame>
   );

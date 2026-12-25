@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { AppFrame, FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
@@ -616,7 +617,12 @@ export function PeopleAgentsStory({
       : [];
   const activeRecords = ownsOrganization ? records : personalRecords;
   const pagedMatches =
-    paged && sortAgents(matchingAgents(activeRecords, filters, search), order);
+    paged &&
+    sortAgents(
+      matchingAgents(activeRecords, filters, search),
+      order,
+      formats("en").compare,
+    );
   const pagedRecords = pagedMatches?.slice(0, loaded);
   const inPersonalSample =
     !ownsOrganization && (personalOnly || personalRecords.length > 0);

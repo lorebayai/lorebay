@@ -4,6 +4,11 @@ import { RecordList } from "@lorebay/ui/goal-live-road";
 import { AgentHarness, Mark } from "./actors";
 import { RecordRow as Row } from "@lorebay/ui/goal-live-road";
 import { openThing } from "./chapter-panel";
+import {
+  GoalThingMenu,
+  type OpenGoalPanel,
+  type OpenGoalSuggest,
+} from "./goal-outline-menus";
 import { allThings, type Ask } from "./records";
 import css from "./panel-content.module.css";
 import type { PanelSelection, LiveView } from "./view-model";
@@ -39,7 +44,15 @@ export function WaitingRequestRow({
   );
 }
 
-export function Work({ view, open }: { view: LiveView; open: PanelSelection }) {
+export function Work({
+  view,
+  open,
+  onSuggest,
+}: {
+  view: LiveView;
+  open: OpenGoalPanel;
+  onSuggest?: OpenGoalSuggest;
+}) {
   const tasks = allThings(view.scene).filter((thing) =>
     ["waiting", "working", "stopped"].includes(thing.kind),
   );
@@ -68,6 +81,16 @@ export function Work({ view, open }: { view: LiveView; open: PanelSelection }) {
               key={thing.id}
               title={thing.title}
               line={thing.line}
+              action={
+                view.phone && onSuggest ? (
+                  <GoalThingMenu
+                    thing={thing}
+                    view={view}
+                    open={open}
+                    onSuggest={onSuggest}
+                  />
+                ) : undefined
+              }
               onClick={() => {
                 openThing(view, thing, open);
               }}

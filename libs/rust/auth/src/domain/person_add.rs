@@ -1,8 +1,10 @@
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use lorebay_core::{
-    Caller, CallerError, OrgRole, PersonAddOffer, PersonAddVia, PersonError, Tenant, TenantError,
-    TenantKind, TenantSlug, Write, WriteAsk, WriteOperation, WriteSubject, fold_letters,
-    person_by_id, resolve_tenant, same_person_name, tenant_slug_availability, tenants_by_slug,
+    Caller, CallerError, OrgRole, PersonAddOffer, PersonAddVia, PersonError, RecordRef, Refs,
+    Tenant, TenantError, TenantKind, TenantSlug, Write, WriteAsk, WriteOperation, WriteSubject,
+    fold_letters, person_by_id, resolve_tenant, same_person_name, tenant_slug_availability,
+    tenants_by_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -10,7 +12,7 @@ use lorebay_http::{
     RequestDigest, RouteCall, find_outcome,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_types::{Reference, unix_millis};
+use lorebay_types::{Reference, Secret, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
@@ -18,7 +20,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::AccessError;
-use super::access::PersonCaller;
+use super::access::{PersonCaller, PersonSignIn};
 use super::account::{NewAccountRow, create_database_account};
 use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_inactive_account;
@@ -37,8 +39,10 @@ use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::account_person::{AccountPersonRepository, PersonLookupRow};
+use crate::setup_links::{give_account_link, setup_link_address};
 use crate::{
-    AddOrgPersonError, AuthState, PeopleSource, SetupLinkJoined, VerifiedCaller, messages,
+    AddOrgPersonError, AuthState, NewSetupLink, PeopleSource, SetupLinkJoined, VerifiedCaller,
+    messages,
 };
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people";
@@ -62,6 +66,21 @@ pub(crate) struct PersonAddResult {
     pub joined: SetupLinkJoined,
     pub org: String,
     pub role: Option<String>,
+    #[builder(default = None)]
+    pub setup_link: Option<PersonSetupLink>,
+}
+
+/// The setup link an add made for the person's account.
+#[derive(Clone, Debug)]
+pub(crate) enum PersonSetupLink {
+    Given {
+        id: Uuid,
+        username: String,
+        address: Secret<String>,
+        expires_at: DateTime<Utc>,
+    },
+    /// A repeat of the add: the code was shown once and is not kept.
+    GivenBefore { username: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -209,7 +228,7 @@ pub(crate) async fn add_person_direct(
         .map(|key| build_keyed_add(state, &context, &input, key))
         .transpose()?;
     let resolved = match read_add_plan(state, &context, &input, keyed.as_ref()).await? {
-        ReadOutcome::Replay(result) => return Ok(result),
+        ReadOutcome::Replay(result) => return Ok(*result),
         ReadOutcome::Proceed(resolved) => resolved,
     };
     let step4 = match resolved {
@@ -226,6 +245,8 @@ struct AddContext {
     library_caller: Caller,
     actor_account_id: Uuid,
     tenant_uuid: Uuid,
+    /// A setup link is answered only to a CLI sign-in.
+    cli_sign_in: bool,
 }
 
 impl AddContext {
@@ -234,13 +255,14 @@ impl AddContext {
             library_caller: VerifiedCaller::Person(caller.clone()).library_caller(),
             actor_account_id: require_stored_id(&caller.account_id)?,
             tenant_uuid: require_stored_id(&caller.tenant_id)?,
+            cli_sign_in: matches!(caller.sign_in, PersonSignIn::Cli(_)),
         })
     }
 }
 
 enum ReadOutcome {
     Proceed(ResolvedTarget),
-    Replay(PersonAddResult),
+    Replay(Box<PersonAddResult>),
 }
 
 enum Step4Target {
@@ -330,7 +352,7 @@ async fn read_add_plan(
     {
         let replayed = rebuild_replay(&tx, &tenant.id, tenant.name, outcome).await?;
         tx.commit().await?;
-        return Ok(ReadOutcome::Replay(replayed));
+        return Ok(ReadOutcome::Replay(Box::new(replayed)));
     }
     let resolved = resolve_target(&tx, context.tenant_uuid, &tenant, input).await?;
     if !resolved.already_in() {
@@ -618,16 +640,7 @@ async fn is_unfinished_account(
     if !org_matches || account.signed_in_before {
         return Ok(false);
     }
-    if is_deleting(tx, account.id).await?
-        || (AccountPasswordRepository { connection: tx })
-            .set_at(account.id)
-            .await?
-            .is_some()
-        || !(AccountIdentityRepository { connection: tx })
-            .by_account(account.id)
-            .await?
-            .is_empty()
-    {
+    if is_deleting(tx, account.id).await? || has_password_or_identity(tx, account.id).await? {
         return Ok(false);
     }
     let links = AccountPersonRepository { connection: tx }
@@ -636,6 +649,20 @@ async fn is_unfinished_account(
     Ok(links
         .into_iter()
         .all(|link| link.tenant_id == account.namespace_tenant_id))
+}
+
+async fn has_password_or_identity(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<bool, DbErr> {
+    Ok((AccountPasswordRepository { connection: tx })
+        .set_at(account_id)
+        .await?
+        .is_some()
+        || !(AccountIdentityRepository { connection: tx })
+            .by_account(account_id)
+            .await?
+            .is_empty())
 }
 
 async fn create_unfinished_account(
@@ -697,7 +724,9 @@ async fn apply_org_add(
     let result = async {
         let outcome = state
             .library
-            .run_write_in_transaction(&tx, async |write| add_in_org(write, context, &target).await)
+            .run_write_in_transaction(&tx, async |write| {
+                add_in_org(write, state, context, &target).await
+            })
             .await?;
         let prepared = PreparedWrite::from(outcome);
         if let Some(run) = fresh {
@@ -705,9 +734,13 @@ async fn apply_org_add(
             let person_id = match joined {
                 SetupLinkJoined::Added(person) | SetupLinkJoined::AlreadyIn(person) => &person.id,
             };
+            let mut result_ids = vec![require_stored_id(person_id)?];
+            if let Some(PersonSetupLink::Given { id, .. }) = &prepared.value.setup_link {
+                result_ids.push(*id);
+            }
             let recorded = RecordedOutcome::builder()
                 .status(joined.status().as_u16())
-                .result_ids(vec![require_stored_id(person_id)?])
+                .result_ids(result_ids)
                 .build();
             run.record(&tx, &recorded).await?;
         }
@@ -719,6 +752,7 @@ async fn apply_org_add(
 
 async fn add_in_org(
     write: &mut Write<'_>,
+    state: &AuthState,
     context: &AddContext,
     target: &Step4Target,
 ) -> Result<PersonAddResult, PersonAddError> {
@@ -747,21 +781,79 @@ async fn add_in_org(
         )
         .await?;
     }
+    let link_due = context.cli_sign_in
+        && (username_slug.is_some()
+            || is_former_member_due_link(write.transaction(), context, &target_account).await?);
     let join = OrgTargetJoin::builder()
         .tenant_id(context.tenant_uuid)
         .actor_account_id(context.actor_account_id)
         .target_account_id(target_account.id)
-        .username(current_username)
+        .username(current_username.clone())
         .name(target_account.name)
         .role(OrgRole::Member)
         .caller(&context.library_caller)
         .build();
     let (joined, role) = join_org_target(write, &join).await?;
+    let setup_link = if link_due && matches!(joined, SetupLinkJoined::Added(_)) {
+        let account = (target_account.id, current_username);
+        Some(give_person_link(write, state, context, account).await?)
+    } else {
+        None
+    };
     Ok(PersonAddResult::builder()
         .joined(joined)
         .org(authorized.tenant.name)
         .role(role)
+        .setup_link(setup_link)
         .build())
+}
+
+/// A link sets the password: an account with one, a linked sign-in or a past sign-in gets none.
+/// `stopped_at` clears as this write commits, and a Host may set it on an account never in the org.
+async fn is_former_member_due_link(
+    tx: &DatabaseTransaction,
+    context: &AddContext,
+    account: &account::Model,
+) -> Result<bool, DbErr> {
+    if account.stopped_at.is_none()
+        || account.signed_in_before
+        || has_password_or_identity(tx, account.id).await?
+    {
+        return Ok(false);
+    }
+    Ok(AccountPersonRepository { connection: tx }
+        .by_account_and_tenant(account.id, context.tenant_uuid)
+        .await?
+        .is_some())
+}
+
+/// Gives a link that sets the account's password, in the write that adds its person.
+async fn give_person_link(
+    write: &mut Write<'_>,
+    state: &AuthState,
+    context: &AddContext,
+    (account_id, username): (Uuid, String),
+) -> Result<PersonSetupLink, PersonAddError> {
+    let link = NewSetupLink::builder()
+        .tenant_id(context.tenant_uuid)
+        .role(OrgRole::Member)
+        .issued_by(Some(require_stored_id(context.library_caller.person_id())?))
+        .build();
+    let given = give_account_link(state, write.transaction(), link, account_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let record = RecordRef::builder().kind("setup_link").id(given.id).build();
+    write.record(
+        WriteOperation::CreateSetupLink,
+        &context.library_caller.tenant_id,
+        vec![Refs::builder().record(Some(record)).build()],
+    );
+    Ok(PersonSetupLink::Given {
+        id: given.id,
+        username,
+        address: setup_link_address(&state.bases, &given.code).into(),
+        expires_at: given.expires_at,
+    })
 }
 
 async fn resolve_step4_target<'a>(
@@ -893,10 +985,15 @@ async fn rebuild_replay(
     tenant_name: String,
     outcome: RecordedOutcome,
 ) -> Result<PersonAddResult, PersonAddError> {
-    let [person_id] = outcome.result_ids.as_slice() else {
-        return Err(PersonAddError::Internal(anyhow::anyhow!(
-            "invalid direct person add replay result IDs"
-        )));
+    // A second ID is the setup link the first answer gave.
+    let (person_id, gave_link) = match outcome.result_ids.as_slice() {
+        [person_id] => (person_id, false),
+        [person_id, _] => (person_id, true),
+        _ => {
+            return Err(PersonAddError::Internal(anyhow::anyhow!(
+                "invalid direct person add replay result IDs"
+            )));
+        }
     };
     let tenant_uuid = require_stored_id(tenant_id)?;
     let link = AccountPersonRepository { connection: tx }
@@ -907,6 +1004,9 @@ async fn rebuild_replay(
         .await?
         .filter(|person| person.removed_at.is_none())
         .ok_or(PersonAddError::NotFound)?;
+    let setup_link = gave_link.then(|| PersonSetupLink::GivenBefore {
+        username: person.username.clone(),
+    });
     let joined = match StatusCode::from_u16(outcome.status) {
         Ok(StatusCode::CREATED) => SetupLinkJoined::Added(person),
         Ok(StatusCode::OK) => SetupLinkJoined::AlreadyIn(person),
@@ -920,5 +1020,6 @@ async fn rebuild_replay(
         .joined(joined)
         .org(tenant_name)
         .role(link.role)
+        .setup_link(setup_link)
         .build())
 }

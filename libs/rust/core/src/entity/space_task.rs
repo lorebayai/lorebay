@@ -44,6 +44,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,
+    #[sea_orm(column_type = "Text")]
+    pub text_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub brief: Option<String>,
     #[sea_orm(column_type = "Text")]
@@ -100,6 +102,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceGoal,
+    #[sea_orm(has_many = "super::space_goal_plan_drop::Entity")]
+    SpaceGoalPlanDrop,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PersonId)",
@@ -178,6 +182,12 @@ impl Related<super::space_goal::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_plan_drop::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalPlanDrop.def()
+    }
+}
+
 impl Related<super::space_task_knowledge::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTaskKnowledge.def()
@@ -193,6 +203,15 @@ impl Related<super::space_task_result::Entity> for Entity {
 impl Related<super::space_task_verdict::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTaskVerdict.def()
+    }
+}
+
+impl Related<super::space_goal_plan::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_plan_drop::Relation::SpaceGoalPlan.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::space_goal_plan_drop::Relation::SpaceTask.def().rev())
     }
 }
 

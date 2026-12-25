@@ -149,11 +149,19 @@
   "address": {
     "reserved": "{organization}’s settings use this address. Choose another.",
     "taken": "Taken in {organization}. Try {suggestion}.",
+    "trySuggestion": "Try <value></value>",
     "invalid": "Use 1 to 63 lowercase letters (a–z), numbers or hyphens, starting and ending with a letter or number.",
     "createFailed": "Lorebay couldn’t create this space.",
     "unavailable": "Lorebay couldn’t get the result of this change. Try again."
   },
   "settings": {
     "nameChanged": "Another change renamed this space. Showing the saved name."
+  },
+  "filesPage": {
+    "title": "Files",
+    "loading": "Loading Files"
+  },
+  "filePanelError": {
+    "title": "This file didn’t load"
   }
 }

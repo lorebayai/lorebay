@@ -1,4 +1,5 @@
 "use client";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { storyFrameNamespaceSettings } from "./story-frame";
 
 import {
@@ -2117,7 +2118,7 @@ export function OrgMembersStory({
     (row) =>
       (!row.removed_at || filters.former) &&
       (!filters.role || memberRole(row, orgRoles) === filters.role) &&
-      row.name.toLowerCase().includes((filters.q ?? "").trim().toLowerCase()),
+      matchesFoldedText(row.name, filters.q ?? ""),
   );
   function follow(href: string) {
     const route = matchRoute(new URL(href, window.location.origin).pathname);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Archive, Eye, FileSpreadsheet, FileText } from "lucide-react";
 import { Icon } from "../../../icon";
 import {
@@ -35,7 +36,6 @@ const goalsName = "To review, by goal";
 const sizeLimits = { S: 3, M: 5, L: 8, phone: 3 };
 const minutesPerDay = 24 * 60;
 const number = new Intl.NumberFormat("en-US");
-const byName = new Intl.Collator("en-US");
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
@@ -273,6 +273,7 @@ function WaitHistory({
 
 function ByGoal({ results }: { results: readonly ToReviewPendingResult[] }) {
   const t = useTranslations();
+  const format = useFormats();
   const goals = new Map<string, BarListRow>();
   for (const { goal } of results) {
     const value = (goals.get(goal.id)?.value ?? 0) + 1;
@@ -280,7 +281,7 @@ function ByGoal({ results }: { results: readonly ToReviewPendingResult[] }) {
   }
   const rows = Array.from(goals.values()).sort(
     (a, b) =>
-      (b.value ?? 0) - (a.value ?? 0) || byName.compare(a.label, b.label),
+      (b.value ?? 0) - (a.value ?? 0) || format.compare(a.label, b.label),
   );
   const first = rows[0];
   if (!first) return null;

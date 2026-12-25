@@ -39,7 +39,7 @@ import {
   type RefObject,
 } from "react";
 import { Icon } from "../../icon";
-import { useFormats } from "../../format";
+import { foldLetters, matchesFoldedTerm, useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
 import { partClassName } from "../../styles/part-class-name";
@@ -57,18 +57,16 @@ const ComboboxMotion = createContext<"instant" | "fade" | undefined>(undefined);
 const ComboboxTriggerRef =
   createContext<RefObject<HTMLButtonElement | null> | null>(null);
 
-function fold(text: string) {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
-}
-
 export function matchesComboboxQuery(label: string, query: string) {
-  const needle = fold(query);
-  const name = fold(label);
+  if (!query.trim()) return true;
+  const needle = foldLetters(query).trim();
+  if (!needle) return false;
+  const name = foldLetters(label);
   if (name.startsWith(needle)) return true;
   const words = name.split(/[\s.@_-]+/u);
   return needle
     .split(/\s+/u)
-    .every((part) => words.some((word) => word.startsWith(part)));
+    .every((part) => matchesFoldedTerm(words, name, part));
 }
 
 const matchWords = <T,>(item: ListItem<T>, query: string) =>

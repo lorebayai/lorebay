@@ -35,7 +35,6 @@ import { LoadMore } from "@lorebay/ui/load-more";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SidePanel } from "@lorebay/ui/side-panel";
-import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
 import { isReleased } from "../../../../capabilities";
 import { FrameSpaceScope, FrameWebBase } from "../../../../shell/app-frame";
@@ -54,6 +53,7 @@ import {
   type ReactNode,
 } from "react";
 import { useFeedArrivals } from "./feed-arrivals";
+import { FeedLoading, feedTitle } from "./feed-loading";
 import css from "./feed-view.module.css";
 
 export type FeedItem = Omit<FeedEntryProps, "onOpen" | "actions"> & {
@@ -167,44 +167,6 @@ function FeedMore({
         continuation.load();
       }}
     />
-  );
-}
-
-export function FeedLoading() {
-  const t = useTranslations();
-  return (
-    <>
-      <PageHeader title={t("web.catchUp.feed.title")} />
-      <div
-        className={css.loading}
-        role="status"
-        aria-label={t("web.catchUp.feed.loading")}
-        aria-busy="true"
-      >
-        <Skeleton className={css.loadingDate} />
-        {[1, 2].map((card) => (
-          <Card key={card} className={css.loadingCard} aria-hidden="true">
-            <div className={css.loadingHeading}>
-              <Skeleton className={css.loadingTile} shape="block" />
-              <div>
-                <Skeleton className={css.loadingTitle} />
-                <Skeleton className={css.loadingDate} />
-              </div>
-            </div>
-            <div className={css.loadingQuote}>
-              <Skeleton />
-              <Skeleton />
-            </div>
-            {[1, 2].map((row) => (
-              <div className={css.loadingRow} key={row}>
-                <Skeleton className={css.loadingActor} shape="block" />
-                <Skeleton />
-              </div>
-            ))}
-          </Card>
-        ))}
-      </div>
-    </>
   );
 }
 
@@ -580,7 +542,7 @@ export function FeedView(props: FeedViewProps) {
     <div className={css.page}>
       <PageHeader
         className={css.header}
-        title={t("web.catchUp.feed.title")}
+        title={feedTitle(t)}
         actions={
           props.phone &&
           markAll && (

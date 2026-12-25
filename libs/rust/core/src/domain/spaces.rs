@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -776,10 +776,8 @@ pub struct SpaceChanges {
 pub(super) struct SpaceChangeArguments {
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(
-        deserialize_with = "present_about",
-        skip_serializing_if = "Option::is_none"
-    )]
+    // Only `about` takes null, which clears it, as on the person's own change.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub about: Option<Option<String>>,
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub slug: Option<String>,
@@ -807,19 +805,6 @@ impl TryFrom<SpaceChangeArguments> for SpaceChanges {
             (asked.visibility, asked.joining_role, asked.adders),
         )
     }
-}
-
-// Only `about` takes null, which clears it, as on the person's own change.
-fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
-fn present_about<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<String>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
 }
 
 impl SpaceChanges {
@@ -2142,6 +2127,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         WriteOperation::ConfirmGoal | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::AddRound
+        | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::JoinGoal
         | PursueGoal

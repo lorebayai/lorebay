@@ -15,6 +15,7 @@ import {
   tallies,
   type GoalRoad,
   type Chapter,
+  type Step,
 } from "./records";
 import { useMedia } from "./use-media";
 import type { RoadDestination } from "./goal-road-canvas";
@@ -38,6 +39,8 @@ function GoalReading({
   open,
   renderNow,
   renderChapter,
+  chapterAction,
+  stepAction,
 }: GoalOutlineProps) {
   const live = liveChapter(scene);
   const compact = useMedia("(max-width: 1024px)");
@@ -68,6 +71,7 @@ function GoalReading({
                 .join(" · ")
           : undefined
       }
+      action={chapterAction?.(chapter)}
     >
       {renderChapter(chapter)}
     </OutlineChapter>
@@ -116,28 +120,39 @@ function GoalReading({
           data-stopped={dropped || undefined}
         >
           {next.length > 0 && <h2>Next</h2>}
-          {next.slice(0, 2).map((step) => (
-            <button
-              type="button"
-              className={local.outlineFold}
-              key={step.id}
-              onClick={() => {
-                open({ kind: "step", id: step.id });
-              }}
-            >
-              <span
-                className={cx(css.nextDisc, local.nextDisc)}
-                data-proposed={step.proposed || undefined}
+          {next.slice(0, 2).map((step) => {
+            const action = stepAction?.(step);
+            const button = (
+              <button
+                type="button"
+                className={local.outlineFold}
+                key={step.id}
+                onClick={() => {
+                  open({ kind: "step", id: step.id });
+                }}
               >
-                {step.needs ? (
-                  <RecordMark actor={actorByName(step.needs)} />
-                ) : (
-                  <StationGlyph kind={stepSymbol(step)} />
-                )}
-              </span>
-              <strong>{step.title}</strong>
-            </button>
-          ))}
+                <span
+                  className={cx(css.nextDisc, local.nextDisc)}
+                  data-proposed={step.proposed || undefined}
+                >
+                  {step.needs ? (
+                    <RecordMark actor={actorByName(step.needs)} />
+                  ) : (
+                    <StationGlyph kind={stepSymbol(step)} />
+                  )}
+                </span>
+                <strong>{step.title}</strong>
+              </button>
+            );
+            return action ? (
+              <div key={step.id} className={local.outlineStepRow}>
+                {button}
+                {action}
+              </div>
+            ) : (
+              button
+            );
+          })}
           {next.length > 2 && (
             <Button
               className={local.outlineMore}
@@ -234,6 +249,8 @@ interface GoalOutlineProps {
   open: (target: RoadDestination) => void;
   renderNow: (chapter: Chapter) => ReactNode;
   renderChapter: (chapter: Chapter) => ReactNode;
+  chapterAction?: (chapter: Chapter) => ReactNode;
+  stepAction?: (step: Step) => ReactNode;
 }
 
 export interface TaskOutlineProps {
@@ -247,6 +264,8 @@ export interface TaskOutlineProps {
     shelf: ReactNode;
     current: ReactNode;
     renderChapter: (chapter: Chapter) => ReactNode;
+    chapterAction?: (chapter: Chapter) => ReactNode;
+    chapterFooter?: (chapter: Chapter) => ReactNode;
     tally: (chapter: Chapter) => string;
     onChapter: (chapterId?: string) => void;
     /** Set when chapters arrive by page; without it the list folds locally. */
@@ -300,6 +319,8 @@ function TaskOutline({ task }: TaskOutlineProps) {
                   open: task.active === chapter.id,
                   onChange: task.onChapter,
                 }}
+                action={task.chapterAction?.(chapter)}
+                footer={task.chapterFooter?.(chapter)}
               >
                 {task.active === chapter.id
                   ? task.renderChapter(chapter)
@@ -376,15 +397,19 @@ function OutlineChapter({
   control,
   period,
   tally,
+  action,
+  footer,
   children,
 }: {
   chapter: Chapter;
   control?: { open: boolean; onChange: (id?: string) => void };
   period?: boolean;
   tally?: string;
+  action?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
-  return (
+  const details = (
     <details
       className={control ? local.taskOutlineChapter : local.outlineChapter}
       data-outline-chapter={control ? chapter.id : undefined}
@@ -421,5 +446,25 @@ function OutlineChapter({
       </summary>
       {children}
     </details>
+  );
+  if (!action && !footer) return details;
+  const row = action ? (
+    <div
+      className={
+        control ? local.taskOutlineChapterRow : local.outlineChapterRow
+      }
+    >
+      {details}
+      {action}
+    </div>
+  ) : (
+    details
+  );
+  if (!footer) return row;
+  return (
+    <>
+      {row}
+      {footer}
+    </>
   );
 }

@@ -43,6 +43,7 @@ export function orderRequests(
   requests: readonly Request[],
   { order, filters }: Preferences,
   spaces: readonly HomeSpace[],
+  compare: (a: string, b: string) => number,
 ) {
   const name = (spaceId: string) =>
     spaces.find(({ id }) => id === spaceId)?.name ?? spaceId;
@@ -53,9 +54,9 @@ export function orderRequests(
         case "oldest":
           return b.minutes - a.minutes;
         case "space":
-          return name(a.target.spaceId).localeCompare(name(b.target.spaceId));
+          return compare(name(a.target.spaceId), name(b.target.spaceId));
         case "kind":
-          return a.kind.localeCompare(b.kind);
+          return compare(a.kind, b.kind);
         default:
           return 0;
       }

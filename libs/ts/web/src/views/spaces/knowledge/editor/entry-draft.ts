@@ -1,4 +1,6 @@
 import type { DatePickerProps } from "@lorebay/ui/date-picker";
+import type { Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { Entry } from "../library/model";
 
 export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
@@ -18,26 +20,31 @@ export const newEntryDraft: Draft = {
   body: "",
   folder: "",
 };
-const percentFormat = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 2,
-});
-const formatPercent = (percentage: number) => percentFormat.format(percentage);
-
 export function ruleImpact(
+  t: Translate,
+  format: Formats,
   used: number,
   max: number,
   before: string,
   after: string,
 ) {
+  const formatPercent = (percentage: number) =>
+    format.number(percentage, { maximumFractionDigits: 2 });
   const difference = Array.from(after).length - Array.from(before).length;
   const next = Math.max(0, used + difference);
   const share = (size: number) => (max > 0 ? (size / max) * 100 : 0);
   return {
     next: share(next),
-    text: `Rules limit ${formatPercent(share(used))}% → ${formatPercent(share(next))}%`,
+    text: t("web.library.editor.ruleImpactText", {
+      before: formatPercent(share(used)),
+      after: formatPercent(share(next)),
+    }),
     restriction:
       max > 0 && next > max && difference > 0
-        ? `This change needs ${formatPercent(share(difference))}% of the Rules limit. ${formatPercent(share(Math.max(0, max - used)))}% is left.`
+        ? t("web.library.editor.ruleImpactRestriction", {
+            needed: formatPercent(share(difference)),
+            left: formatPercent(share(Math.max(0, max - used))),
+          })
         : undefined,
   };
 }
@@ -68,9 +75,12 @@ export function slugifyKnowledgeSegment(value: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export function customFolderPathSegments(folder: string): string[] | undefined {
+export function customFolderPathSegments(
+  folder: string,
+  rootName: string,
+): string[] | undefined {
   const trimmed = folder.trim();
-  if (!trimmed || trimmed === "Knowledge") return [];
+  if (!trimmed || trimmed === rootName) return [];
   // A folder's name is its path segment, so it stays as typed.
   const parts = trimmed
     .split("/")
@@ -97,9 +107,6 @@ export function sameEntryPath(
   return sameFolder && normalized(first.name) === normalized(second.name);
 }
 
-export function ruleNote(spaceName: string) {
-  return `Agents read this in full at the start of every session in ${spaceName}.`;
-}
 export const cleanPaste = (text: string) => {
   let removed = 0;
   const value = text.replace(

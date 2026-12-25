@@ -111,15 +111,12 @@ export function useCreateSpace({
       // Without an answer the space may exist, so retrying the same draft reuses its key.
       if (result.code !== "unavailable") attemptRef.current = undefined;
       setUnresolvedSlug(result.code === "unavailable" ? draft.slug : undefined);
-      const takenSuggestion =
-        result.code === "space.slug_taken" && "suggestion" in result
-          ? result.suggestion
-          : undefined;
+      const suggestion = "suggestion" in result ? result.suggestion : undefined;
       const refusalMessage =
-        takenSuggestion !== undefined
+        result.code === "space.slug_taken" && suggestion !== undefined
           ? t("web.spaces.address.taken", {
               organization,
-              suggestion: takenSuggestion,
+              suggestion,
             })
           : (result.detail ?? t("web.spaces.address.createFailed"));
       setCreation({
@@ -128,6 +125,7 @@ export function useCreateSpace({
           draft,
           field: "field" in result ? result.field : undefined,
           message: refusalMessage,
+          ...(suggestion !== undefined && { suggestion }),
         },
       });
     } catch (error) {
