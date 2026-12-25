@@ -4,7 +4,7 @@ use std::ops::Range;
 use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
 use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
-use lorebay_messages::{Message, english_clock};
+use lorebay_messages::{Locale, Message, Value as MessageValue, english_clock};
 use url::Url;
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ use crate::{
     KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
     NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
     SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
-    format_email_quote, is_erased, readable_fields, with_moment_facts,
+    format_email_quote, is_erased, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -65,7 +65,9 @@ impl DeliveryWorker {
             namespace,
             personal: self.is_personal(scope.account_id, tenant).await?,
             cadence: Cadence::from_source(&row.source_key)?,
-            date: short_date(ask.window.end, &ask.zone).ok_or_else(unrenderable)?,
+            date: short_date(ask.window.end, &ask.zone)
+                .render(&Locale::ENGLISH)
+                .ok_or_else(unrenderable)?,
             now: self.now(),
         };
         let setting = DigestSettingRows::new(database.connection())
@@ -351,13 +353,15 @@ struct Additions {
 
 impl Additions {
     fn sentence(&self, tenant: Option<Uuid>, context: &RenderContext) -> RenderedText {
-        let spaces: Vec<_> = self.spaces.iter().map(|(_, name)| &**name).collect();
-        let by = self.actor.as_ref().map(|(_, name)| &**name);
+        let text = |name: &String| MessageValue::Text(name.clone());
+        let spaces = self.spaces.iter().map(|(_, name)| text(name)).collect();
+        let by = self.actor.as_ref().map(|(_, name)| text(name));
         let org = tenant.and_then(|tenant| {
-            context.namespace_page(tenant, format!("Open {}", context.name(Some(tenant))?))
+            let label = open_label(context.name_value(Some(tenant))?);
+            context.namespace_page(tenant, label)
         });
         let action = Action::button(org.or_else(|| context.home_link()));
-        RenderedText::sentence(added_to(&spaces, by).into(), action)
+        RenderedText::sentence(added_to(spaces, by), action)
     }
 }
 
