@@ -987,7 +987,12 @@ async fn plan_limits_follow_the_server_settings() {
         ),
     ] {
         let response = request(&server, &agent, Method::POST, &path, body).await;
-        let problem = assert_problem(response, StatusCode::BAD_REQUEST, "validation.failed").await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
         assert_eq!(problem["errors"][0]["field"], field);
         assert_eq!(problem["errors"][0]["detail"], detail);
     }
