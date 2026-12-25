@@ -205,7 +205,7 @@ function StepUpStory({
             title: `Answered · ${words}`,
             actor: stepUpActor,
             channel: decision.channel,
-            time: "10:42",
+            time: "10:42 AM",
           },
         };
       }

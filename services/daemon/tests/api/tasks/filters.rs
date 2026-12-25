@@ -1,4 +1,8 @@
+use chrono::{TimeDelta, Utc};
+use lorebay_core::decode_task_id;
 use reqwest::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 
 use crate::helpers::named_agent_id;
@@ -47,6 +51,94 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     // The caller's own person in another tenant.
     let foreign = personal["person_id"].as_str().unwrap();
     assert_keys(&server, &person, &[("person", foreign)], &[]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_tasks_matches_keyword_by_task_key_case_insensitively() {
+    let (server, person, agent) = setup().await;
+    create(&server, &agent, SPACE, "First task").await;
+    let second = create(&server, &agent, SPACE, "Second task").await;
+    change(
+        &server,
+        &agent,
+        &second,
+        json!({"result":{"headline":"Follow up on T-10"}}),
+    )
+    .await;
+    let finished = create(&server, &agent, SPACE, "Finished task").await;
+    let finish = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!(
+            "{}/{}/finish",
+            tasks_path(),
+            finished["task_id"].as_str().unwrap()
+        ),
+        json!({"state":"done","result":{"headline":"Wrapped up"}}),
+    )
+    .await;
+    assert_eq!(finish.status(), StatusCode::OK);
+    // Backdate past the 7-day Done window so key search proves it bypasses that window.
+    let db = server.open_database().await;
+    let id = decode_task_id(finished["task_id"].as_str().unwrap()).unwrap();
+    let old = (Utc::now() - TimeDelta::days(8)).fixed_offset();
+    {
+        use sea_orm::sea_query::ExprTrait;
+        db.execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("state_changed_at"), old)
+                .and_where(Expr::col(Alias::new("random_id")).eq(id))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    }
+    db.close().await.unwrap();
+
+    assert_keys(&server, &person, &[("keyword", "T-1")], &[1, 2]).await;
+    assert_keys(&server, &person, &[("keyword", "t-1")], &[1, 2]).await;
+    assert_keys(&server, &person, &[("keyword", "t-3")], &[3]).await;
+    assert_keys(&server, &person, &[("keyword", "t-99")], &[]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_tasks_pages_past_exact_key_match() {
+    let (server, person, agent) = setup().await;
+    create(&server, &agent, SPACE, "First task").await;
+    let second = create(&server, &agent, SPACE, "Second task").await;
+    change(
+        &server,
+        &agent,
+        &second,
+        json!({"result":{"headline":"Follow up on T-10"}}),
+    )
+    .await;
+
+    let first_page = list_page(
+        &server,
+        &person,
+        &tasks_path(),
+        &[("keyword", "T-1"), ("limit", "1")],
+    )
+    .await;
+    assert_eq!(keys(&first_page), vec!["T-1"]);
+    let cursor = first_page["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|group| group["next_cursor"].as_str())
+        .unwrap();
+    assert_keys(
+        &server,
+        &person,
+        &[("keyword", "T-1"), ("cursor", cursor)],
+        &[2],
+    )
+    .await;
     server.stop().await;
 }
 

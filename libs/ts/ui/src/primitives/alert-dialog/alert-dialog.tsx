@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   AlertDialog as UiAlertDialog,
   AlertDialogTrigger as UiAlertDialogTrigger,
@@ -104,10 +105,11 @@ export function AlertDialogClose({
   children,
   ...props
 }: AlertDialogCloseProps) {
+  const t = useTranslations();
   const iconOnly = children == null;
   return (
     <UiAlertDialogClose
-      aria-label={iconOnly ? "Close" : undefined}
+      aria-label={iconOnly ? t("ui.primitives.alertDialog.close") : undefined}
       {...props}
       className={cx(styles.close, className)}
       data-icon-only={iconOnly ? "" : undefined}

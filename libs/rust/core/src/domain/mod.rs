@@ -8,6 +8,7 @@ pub use agent_file_input::*;
 pub use agent_file_links::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+mod file_gone;
 pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_prompts::*;
@@ -21,6 +22,7 @@ pub use comment_notification_reads::*;
 mod comment_notification_reads;
 mod control_members;
 mod control_operations;
+mod decision_channel;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -74,7 +76,10 @@ pub use personal_context_erasure::*;
 mod goals;
 mod home;
 pub use goals::*;
-pub(crate) use goals::{goal_successor, pass_ineligible_goals, preview_passing_goals};
+pub(crate) use goals::{
+    goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    preview_passing_goals, preview_passing_goals_with_targets,
+};
 pub use home::*;
 pub use space_layout::*;
 pub use space_news::*;
@@ -115,7 +120,9 @@ pub use space_access::{
     AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
     SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
-pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
+pub(crate) use space_access::{
+    check_active_person, require_active_person, role_in_space, tenant_space,
+};
 pub use space_archive::*;
 pub use space_delete::*;
 pub use space_files::*;
@@ -162,7 +169,7 @@ pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, TimeStyle, Value, message};
+use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
     SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
@@ -296,9 +303,9 @@ impl CallerError {
                 agent = Value::Text(agent.clone()),
                 limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
                 retry_at = Value::Time {
-                    at: retry_at.0,
+                    at: ceil_minute(retry_at.0),
                     zone: None,
-                    style: TimeStyle::Stamp,
+                    style: TimeStyle::Time,
                 }
             ),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
@@ -417,6 +424,7 @@ mod task_leases;
 mod task_links;
 mod task_list;
 mod task_marks;
+pub use task_marks::AgentMark;
 mod task_outline;
 mod task_passages;
 mod task_result_sections;

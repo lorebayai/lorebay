@@ -108,6 +108,14 @@ function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
 }
 
+function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
+  const format = formats(locale, timeZone);
+  const time = format.time(at);
+  return format.isoDay(at) === format.isoDay(now)
+    ? time
+    : `${format.date(at, now)}, ${time}`;
+}
+
 function requestKind(kind: string) {
   const words = kind.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -378,16 +386,11 @@ function taskChapter(
   checkpoint: TaskCheckpoint,
   { locale, timeZone, now }: TaskClock,
 ): HistoryChapter {
-  const clock = new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(new Date(checkpoint.at));
+  const format = formats(locale, timeZone);
   return {
     number: checkpoint.chapter,
     headline: checkpoint.headline,
-    when: `${formats(locale, timeZone).date(checkpoint.at, now)}, ${clock}`,
+    when: `${format.date(checkpoint.at, now)}, ${format.time(checkpoint.at)}`,
     dateTime: checkpoint.at,
     author: checkpoint.agent.name,
     harness: checkpoint.agent_vendor?.name,
@@ -1038,6 +1041,7 @@ export function projectTask(
   const ask =
     waitingAsk(task, reader, clock, waitingRequest, requestHref) ??
     failedRetryAsk(task, isSponsor, clock, taskHref);
+  const claimLapsed = task.flags.some(({ kind }) => kind === "claim_lapsed");
   const scene: Scene = {
     id: task.task_id,
     spaceId: task.space.id,
@@ -1057,7 +1061,11 @@ export function projectTask(
     ],
     headline: result?.headline ?? undefined,
     ask,
-    claimLapsed: task.flags.some(({ kind }) => kind === "claim_lapsed"),
+    claimLapsed,
+    claimLapsedSince:
+      claimLapsed && task.claim?.lapsed && task.claim.lapses_at
+        ? lapsedSince(task.claim.lapses_at, clock)
+        : undefined,
     comments: 0,
   };
   const agents = [

@@ -66,8 +66,14 @@ import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
 export type JoinTarget = { id: string; name: string; prompt: string };
-/** The request a person pastes into Claude Code, offered until Lorebay hears from the plugin. */
-export type PluginOffer = { request: string; onDismiss: () => void };
+/** Which tool Lorebay suggests its plugin for. */
+export type PluginTool = "claude-code" | "codex";
+/** The request a person pastes into Claude Code or Codex, offered until Lorebay hears from the plugin. */
+export type PluginOffer = {
+  request: string;
+  tool?: PluginTool;
+  onDismiss: () => void;
+};
 type ChatTool = {
   id: string;
   label: string;
@@ -206,22 +212,27 @@ function SpacePicker({
 
 function PluginSuggestion({
   request,
+  tool = "claude-code",
   phone,
   offline,
   notNow,
   children,
 }: {
   request: string;
+  tool?: PluginTool;
   phone: boolean;
   offline: boolean;
   notNow: ReactNode;
   children?: ReactNode;
 }) {
+  const codex = tool === "codex";
   return (
     <div className={styles.plugin}>
       <p>
-        <strong>Suggested: add the plugin.</strong> Claude Code hears what’s new
-        with every message and is reminded to keep your tasks up to date.
+        <strong>Suggested: add the plugin.</strong>{" "}
+        {codex
+          ? "Codex can hear what’s new with every message and be reminded to keep your tasks up to date."
+          : "Claude Code hears what’s new with every message and is reminded to keep your tasks up to date."}
       </p>
       <div className={styles.pluginActions} data-phone={phone || undefined}>
         <div className={styles.pluginCopy}>
@@ -236,11 +247,9 @@ function PluginSuggestion({
         {notNow}
       </div>
       <p className={styles.hint}>
-        It’s a small program on your computer that runs during your chats, with
-        each message and each tool Claude Code uses. It uses Lorebay’s sign-in.
-        Your chat isn’t sent to Lorebay. Your agent saves only what belongs to
-        your work, such as tasks, results and your own words for a decision.
-        Turn it off under /plugin, Installed.
+        {codex
+          ? "It’s a small program on your computer that runs during your chats, with each message and each tool Codex uses. It reads Lorebay’s sign-in, which Codex keeps, from a file or the macOS Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim renewals don’t run automatically. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
+          : "It’s a small program on your computer that runs during your chats, with each message and each tool Claude Code uses. It uses Lorebay’s sign-in. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. Turn it off under /plugin, Installed."}
       </p>
       {children}
     </div>
@@ -262,6 +271,7 @@ export function OfferedPlugin({
   return (
     <PluginSuggestion
       request={plugin.request}
+      tool={plugin.tool}
       phone={phone}
       offline={offline}
       notNow={
@@ -283,10 +293,12 @@ export function OfferedPlugin({
 /** The same suggestion behind the tool that hasn’t run the plugin yet. */
 export function PluginHint({
   request,
+  tool = "claude-code",
   phone,
   offline = false,
 }: {
   request: string;
+  tool?: PluginTool;
   phone: boolean;
   offline?: boolean;
 }) {
@@ -302,6 +314,7 @@ export function PluginHint({
       <PopoverContent aria-label="Suggested: add the plugin">
         <PluginSuggestion
           request={request}
+          tool={tool}
           phone={phone}
           offline={offline}
           notNow={
@@ -312,7 +325,11 @@ export function PluginHint({
             </PopoverClose>
           }
         >
-          <p className={styles.hint}>Added it already? Start a new chat.</p>
+          <p className={styles.hint}>
+            {tool === "codex"
+              ? "Added it already? Start a new chat. If Codex keeps Lorebay’s sign-in outside a file or the macOS Keychain, this suggestion stays because Lorebay hasn’t heard from the plugin."
+              : "Added it already? Start a new chat."}
+          </p>
         </PluginSuggestion>
       </PopoverContent>
     </Popover>
@@ -622,6 +639,8 @@ function ConnectionCopy({
   );
 }
 
+const primaryTools = new Set(["claude-app", "claude-code", "codex"]);
+
 export function ToolList({
   tools,
   tool,
@@ -632,8 +651,8 @@ export function ToolList({
 }: {
   /** One full-width row per tool. */
   rows?: boolean;
-  tools: readonly Pick<Tool, "id" | "label" | "kind">[];
-  tool?: Pick<Tool, "id" | "kind">;
+  tools: readonly Pick<Tool, "id" | "label">[];
+  tool?: Pick<Tool, "id">;
   phone: boolean;
   offline: boolean;
   onToolChange: (id: string) => void;
@@ -656,6 +675,7 @@ export function ToolList({
         ) : (
           <HarnessLogo
             harness={item.id}
+            namedBy={item.label}
             presentation="nested"
             variant="brand"
             size="header"
@@ -665,14 +685,16 @@ export function ToolList({
       </span>
     </Button>
   );
-  const more = tools.filter((item) => item.kind === "other");
+  const more = tools.filter((item) => !primaryTools.has(item.id));
   return (
     <div className={styles.stack} data-phone={rows || undefined}>
       <div className={styles.toolOptions}>
-        {tools.filter((item) => item.kind !== "other").map(choice)}
+        {tools.filter((item) => primaryTools.has(item.id)).map(choice)}
       </div>
       {more.length > 0 && (
-        <Disclosure defaultOpen={tool?.kind === "other"}>
+        <Disclosure
+          defaultOpen={tool !== undefined && !primaryTools.has(tool.id)}
+        >
           <DisclosureTrigger variant="inline">More</DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
@@ -970,7 +992,11 @@ function MessagePanel({
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "message" }> }) {
   const { target, connection, phone, offline, onCheck, onConnectStart } = props;
   const connectedLine = useRef<HTMLParagraphElement>(null);
-  const plugin = tool.id === "claude-code" ? props.plugin : undefined;
+  const plugin =
+    (tool.id === "claude-code" || tool.id === "codex") &&
+    (props.plugin?.tool ?? "claude-code") === tool.id
+      ? props.plugin
+      : undefined;
   if (connection === "linked")
     return (
       <ConnectedBlock

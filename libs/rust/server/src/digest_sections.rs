@@ -4,7 +4,7 @@ use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, MAX_PAGE_SIZE, PageOptions,
     PersonRequestError, PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords,
     WaitingRequestFilters, list_waiting_requests, namespace_name, namespace_slugs_in,
-    notification_names_in, space_address,
+    notification_names_in, qualified_agent_name, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -123,8 +123,12 @@ fn row(
     (person, namespace): (Uuid, &str),
     link: Option<Url>,
 ) -> DigestRequest {
-    let (RequestAsker::Agent { name: asker, .. } | RequestAsker::Person { name: asker, .. }) =
-        &item.asker;
+    let asker = match &item.asker {
+        RequestAsker::Agent { name, sponsor, .. } if sponsor.id != person.to_string() => {
+            qualified_agent_name(name, Some(&sponsor.name))
+        }
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name.clone(),
+    };
     // A join's target is the agent asking, so its row names the space it asks to work in.
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {

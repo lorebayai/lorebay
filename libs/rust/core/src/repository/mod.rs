@@ -53,7 +53,7 @@ pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize,
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
-    PublishedFolderEntryRow,
+    PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub use member::SpaceMemberCounts;
@@ -120,8 +120,10 @@ mod personal_context;
 mod pin;
 pub(crate) use pin::{PinLockRepository, PinRepository};
 mod search_name;
+pub(crate) use search_name::{
+    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, current_name,
+};
 use search_name::{NameKind, SearchNameRepository};
-pub(crate) use search_name::{NameRows, SearchNames, SearchRow, SearchSpaces, current_name};
 mod short_link;
 mod space;
 mod space_agent_delivery;

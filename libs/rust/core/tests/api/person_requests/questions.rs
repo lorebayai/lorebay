@@ -1259,7 +1259,10 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
                 .as_ref()
                 .is_none_or(|record| record.id.to_string() != *withdrawn_id)
     }));
-    assert_eq!(hold.beaten_by.unwrap().channel, "CLI");
+    let beaten = hold.beaten_by.unwrap();
+    assert_eq!(beaten.channel, "CLI");
+    assert_eq!(beaten.channel_code.as_deref(), Some("cli_sign_in"));
+    assert!(beaten.channel_values.is_empty());
     Ok(())
 }
 
@@ -1510,7 +1513,7 @@ async fn assert_expired_answers(
             .as_ref()
             .unwrap()
             .name,
-        deadline.format("%H:%M")
+        deadline.format("%-I:%M %p")
     );
     for input in [json!({"undo":true}), json!({"text":"Late answer"})] {
         let error = answer(fixture, holder, id, input).await.unwrap_err();

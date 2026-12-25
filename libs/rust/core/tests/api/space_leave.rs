@@ -1,0 +1,230 @@
+use std::collections::BTreeMap;
+
+use lorebay_core::{
+    AskQuestion, Caller, Event, LeaveRecipients, MEMBER_LEFT, NewSpace, OrgRole,
+    RemovalConfirmation, SpaceAccessError, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
+    TenantKind, add_space_member, archive_space, ask_question, change_space_hold,
+    create_space_as_owner, get_goal, leave_space, read_person_request, read_space, set_goal,
+};
+use uuid::Uuid;
+
+use super::goals;
+use super::helpers::{
+    Fixture, SPACE, TestCallerResolver, org_member, wait_for_events, with_postgres, with_sqlite,
+};
+use super::space_hold::hold_for_review;
+
+#[tokio::test]
+async fn member_leaves_ends_access_and_passes_goal_and_request() {
+    with_postgres(async |fixture| member_leaves(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| member_leaves(fixture).await.unwrap()).await;
+}
+
+async fn add_member(fixture: &Fixture, name: &str, role: SpaceRole) -> Caller {
+    let (person, _) = org_member(
+        &fixture.state,
+        &TestCallerResolver::default(),
+        &fixture.person,
+        name,
+        &[],
+    )
+    .await;
+    add_space_member(&fixture.state, &fixture.person, SPACE, name, role)
+        .await
+        .unwrap();
+    person
+}
+
+async fn seed_leave_fixture(
+    fixture: &Fixture,
+) -> anyhow::Result<(Caller, Caller, Caller, String, String, String)> {
+    fixture.space().await;
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other".into(), None)?,
+    )
+    .await?;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let carol = add_member(fixture, "carol", SpaceRole::Contributor).await;
+    let scout = fixture.agent_named(&bob, "scout").await;
+    fixture.join_agent(&scout, SPACE).await;
+    let state = &fixture.state;
+    add_space_member(
+        state,
+        &fixture.person,
+        &other.id,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let goal = state
+        .run_write(async |write| set_goal(write, &bob, SPACE, goals::input()).await)
+        .await?;
+    let request = state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(bob.person_id())
+                    .question("Ship today?")
+                    .build(),
+            )
+            .await
+        })
+        .await?
+        .request
+        .details
+        .id;
+    Ok((bob, carol, scout, other.id, goal.key, request))
+}
+
+async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
+    let (bob, carol, scout, other_id, goal_key, request_id) = seed_leave_fixture(fixture).await?;
+    let state = &fixture.state;
+    let owner_id = fixture.person.person_id();
+
+    let recipients = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: Some("carol".to_owned()),
+    };
+    let preview = leave_space(
+        state,
+        &bob,
+        SPACE,
+        &recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    .unwrap_err();
+    let SpaceMemberError::ConfirmLeavePreview(preview) = preview else {
+        anyhow::bail!("expected leave preview, got {preview}");
+    };
+    assert_eq!(preview.goals[0].key, goal_key);
+    assert_eq!(preview.goals[0].recipient.id, owner_id);
+    assert_eq!(preview.agents.len(), 1);
+    assert_eq!(preview.requests[0].recipient.id, carol.person_id());
+    assert!(read_space(state, &bob, SPACE).await.is_ok());
+
+    leave_space(
+        state,
+        &bob,
+        SPACE,
+        &recipients,
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+
+    let gone = read_space(state, &bob, SPACE).await.unwrap_err();
+    assert!(matches!(
+        gone,
+        SpaceError::Access(SpaceAccessError::NotFound)
+    ));
+    let agent_err = read_space(state, &scout, SPACE).await.unwrap_err();
+    assert_eq!(agent_err.code(), "space.sponsor_removed");
+    assert!(read_space(state, &bob, &other_id).await.is_ok());
+    let moved_goal = get_goal(state, &fixture.person, SPACE, &goal_key, None).await?;
+    assert_eq!(moved_goal.goal.owner.id.to_string(), owner_id);
+    let moved_req = read_person_request(state, &fixture.person, SPACE, &request_id).await?;
+    assert_eq!(
+        moved_req
+            .details
+            .waits_on
+            .as_ref()
+            .map(|p| p.id.to_string()),
+        Some(carol.person_id().to_owned())
+    );
+    let left_event = |event: &Event| event.kind == MEMBER_LEFT.name;
+    let events = wait_for_events(&fixture.database, 1, left_event).await?;
+    assert!(events.iter().any(left_event));
+    Ok(())
+}
+
+#[tokio::test]
+async fn last_owner_viewer_recipient_archived_and_held_refuse_leave() {
+    with_postgres(async |fixture| refusals(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refusals(fixture).await.unwrap()).await;
+}
+
+async fn refusals(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let state = &fixture.state;
+    let owner = &fixture.person;
+    let space = read_space(state, owner, SPACE).await?;
+    let viewer = add_member(fixture, "dave", SpaceRole::Viewer).await;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let none = LeaveRecipients::default();
+
+    let last = leave_space(
+        state,
+        owner,
+        &space.id,
+        &none,
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(last, SpaceMemberError::LastOwner));
+    assert!(read_space(state, owner, SPACE).await.is_ok());
+
+    let bad = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: Some(viewer.person_id().to_owned()),
+    };
+    let rejected = leave_space(state, &bob, SPACE, &bad, RemovalConfirmation::Preview)
+        .await
+        .unwrap_err();
+    assert!(matches!(rejected, SpaceMemberError::InvalidInput { .. }));
+
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    hold_for_review(state, &owner.tenant_id, scope).await?;
+    let held = leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Preview)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        held,
+        SpaceMemberError::Access(SpaceAccessError::Held { .. })
+    ));
+    change_space_hold(state, &owner.tenant_id, scope, None).await?;
+
+    archive_space(state, owner, SPACE, true).await?;
+    let archived = leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Preview)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        archived,
+        SpaceMemberError::Access(SpaceAccessError::Archived { .. })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_org_gets_not_found_on_leave() {
+    with_postgres(async |fixture| other_org(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| other_org(fixture).await.unwrap()).await;
+}
+
+async fn other_org(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let outsider = Caller::builder()
+        .person_id(Uuid::now_v7().to_string())
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_id(Uuid::now_v7().to_string())
+        .tenant_kind(TenantKind::Org)
+        .org_role(OrgRole::Member)
+        .build();
+    let error = leave_space(
+        &fixture.state,
+        &outsider,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "not_found.generic");
+    Ok(())
+}

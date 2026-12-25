@@ -35,6 +35,7 @@ export type SignInForm = (
       password: string;
       next: string;
       botCheck?: string;
+      requestLink?: string;
     }
   | { method: "email_link"; email: string; next: string; botCheck?: string }
   | { method: "oidc"; provider: string; next: string; botCheck?: string }
@@ -51,6 +52,8 @@ export interface OidcCallback {
   state: string;
   cookies: SessionCookies;
   freshChallenge?: string;
+  error?: string;
+  errorDescription?: string;
 }
 
 type RunSignUpForm = {
@@ -131,6 +134,7 @@ export type AuthRefusal = {
   sentence: string;
   field?: string;
   suggestion?: string;
+  retryAt?: string;
   changes?: CookieChanges;
 };
 
@@ -165,7 +169,13 @@ export type SecondStepAnswer =
 export interface WebAuth {
   /** Starts sign-in with the chosen method. */
   signIn(form: SignInForm): Promise<AuthAnswer>;
-  /** Exchanges the authorization code in the browser that started OIDC sign-in. */
+  /**
+   * Exchanges the authorization code in the browser that started OIDC sign-in.
+   * - `code` and `state` are empty strings when absent from the callback.
+   * - Match `state` before reading `error`.
+   * - Answer `sign_in.not_finished` when both or neither of `code` and `error` are present, or when `error` is unknown.
+   * - `errorDescription` is the provider's text; read it only to pick a code and never put it in a refusal's sentence.
+   */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
   /**
    * Runs sign-up, with any setup link. `check_email` always carries `signUp`, a later one's `replaces`, and is the same for every address.
@@ -318,6 +328,7 @@ export const ossAuth: WebAuth = {
             password: form.password,
             fresh_challenge: form.freshChallenge,
             ...(form.botCheck ? { bot_check: form.botCheck } : {}),
+            ...(form.requestLink ? { request_link: form.requestLink } : {}),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         );
@@ -328,6 +339,7 @@ export const ossAuth: WebAuth = {
             code: error.code,
             sentence: error.detail ?? "Sign-in failed.",
             suggestion: error.suggestion,
+            retryAt: error.retryAt,
           };
         }
         throw error;
@@ -381,6 +393,7 @@ export const ossAuth: WebAuth = {
         sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
         field: field?.field ?? (error.suggestion ? "username" : undefined),
         suggestion: error.suggestion,
+        retryAt: error.retryAt,
       };
     }
   },

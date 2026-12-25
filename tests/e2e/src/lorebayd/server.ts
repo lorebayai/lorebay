@@ -31,8 +31,8 @@ export const journeyTimers = {
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
 export function addresses(block = 0) {
   const first = Number(process.env.LOREBAY_E2E_PORT ?? "27180");
-  if (!Number.isInteger(first) || first < 1024 || first > 65528) {
-    throw new Error("LOREBAY_E2E_PORT must be a port from 1024 to 65528");
+  if (!Number.isInteger(first) || first < 1024 || first > 65524) {
+    throw new Error("LOREBAY_E2E_PORT must be a port from 1024 to 65524");
   }
   const base = first + 4 * block;
   if (base + 3 > 65535) {
@@ -94,7 +94,7 @@ export async function requireFreePort(port: number): Promise<void> {
       if (error.code === "EADDRINUSE") {
         reject(
           new Error(
-            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of eight free ports`,
+            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of twelve free ports`,
           ),
         );
       } else {
@@ -308,6 +308,7 @@ export interface ServerOptions {
   readonly users: string;
   readonly databaseUrl: string;
   readonly previewBase?: string;
+  readonly stepUp?: boolean;
 }
 
 /** A started `lorebayd` with its own `@lorebay/app`. */
@@ -357,6 +358,9 @@ function serverConfig(
       previews: { grant_key: grantKey },
     }),
     org,
+    ...(options.stepUp && {
+      release: { step_up: true },
+    }),
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),

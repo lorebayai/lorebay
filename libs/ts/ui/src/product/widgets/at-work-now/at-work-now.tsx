@@ -210,6 +210,7 @@ function WorkRow({
             {agent.harness && (
               <HarnessLogo
                 harness={agent.harness}
+                namedBy={agent.name}
                 presentation={onOpen ? "nested" : undefined}
               />
             )}
@@ -285,7 +286,9 @@ function JoinedRow({
         <p className={styles.update}>{agent.name} joined · no task yet</p>
         {(agent.harness || sponsor) && (
           <div className={styles.byline}>
-            {agent.harness && <HarnessLogo harness={agent.harness} />}
+            {agent.harness && (
+              <HarnessLogo harness={agent.harness} namedBy={agent.name} />
+            )}
             {sponsor && <span className={styles.goal}>for {sponsor}</span>}
           </div>
         )}

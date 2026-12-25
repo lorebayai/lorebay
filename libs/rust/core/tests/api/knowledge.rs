@@ -652,66 +652,103 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
 }
 
 #[tokio::test]
-async fn list_knowledge_matches_keyword_when_ascii_case_differs() {
+async fn list_knowledge_matches_keyword_when_case_or_accent_differs() {
     let invalid = KnowledgeFilters::new(None, Some("Bad\0keyword".to_owned()));
     assert!(matches!(invalid, Err(KnowledgeError::InvalidFilter)));
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        create(
-            &fixture.state,
-            &fixture.person,
-            "BUILD A%_B\\ \u{00C4}",
-            "First",
-            "Body",
-        )
-        .await
-        .unwrap();
-        create(
-            &fixture.state,
-            &fixture.person,
-            "Other",
-            "BUILD AxxB/ \u{00E4}",
-            "Body",
-        )
-        .await
-        .unwrap();
-        create(
-            &fixture.state,
-            &fixture.person,
-            "Third",
-            "Summary",
-            "BUILD content",
-        )
-        .await
-        .unwrap();
-        for (keyword, expected) in [
-            ("build", vec!["K-1", "K-2", "K-3"]),
-            ("a%_b\\", vec!["K-1"]),
-            ("%", vec!["K-1"]),
-            ("_", vec!["K-1"]),
-            ("\\", vec!["K-1"]),
-            ("\u{00C4}", vec!["K-1"]),
-            ("\u{00E4}", vec!["K-2"]),
-        ] {
-            let listed = list_knowledge(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                page(),
-                KnowledgeFilters::new(None, Some(keyword.to_owned())).unwrap(),
-            )
+    with_postgres(assert_case_and_accent_keywords).await;
+    with_sqlite(async |fixture, _| assert_case_and_accent_keywords(fixture).await).await;
+}
+
+#[tokio::test]
+async fn list_knowledge_matches_keyword_in_any_script() {
+    with_postgres(assert_script_keywords).await;
+    with_sqlite(async |fixture, _| assert_script_keywords(fixture).await).await;
+}
+
+async fn assert_case_and_accent_keywords(fixture: &Fixture) {
+    fixture.space().await;
+    for (name, summary, content) in [
+        ("BUILD A%_B\\ \u{00C4}", "First", "Body"),
+        ("Other", "BUILD AxxB/ \u{00E4}", "Body"),
+        ("Third", "Notes", "BUILD content"),
+    ] {
+        create(&fixture.state, &fixture.person, name, summary, content)
             .await
             .unwrap();
-            let mut keys: Vec<_> = listed
-                .items
-                .into_iter()
-                .map(|item| item.key.unwrap())
-                .collect();
-            keys.sort();
-            assert_eq!(keys, expected);
+    }
+    for (keyword, expected) in [
+        ("build", vec!["K-1", "K-2", "K-3"]),
+        ("a%_b\\", vec!["K-1"]),
+        ("%", vec!["K-1"]),
+        ("_", vec!["K-1"]),
+        ("\\", vec!["K-1"]),
+        ("\u{00C4}", vec!["K-1", "K-2"]),
+        ("\u{00E4}", vec!["K-1", "K-2"]),
+        ("\u{200B}", vec![]),
+    ] {
+        assert_eq!(keyword_keys(fixture, keyword).await, expected, "{keyword}");
+    }
+}
+
+async fn assert_script_keywords(fixture: &Fixture) {
+    fixture.space().await;
+    let entries = [
+        (
+            "K-1",
+            ["\u{9000}\u{6B3E}", "\u{6D41}\u{7A0B}", "\u{53D1}\u{7968}"],
+        ),
+        (
+            "K-2",
+            ["\u{6771}\u{4EAC}", "\u{30AC}\u{30B9}", "\u{FF21}\u{FF22}"],
+        ),
+        (
+            "K-3",
+            ["\u{C11C}\u{C6B8}", "\u{CD9C}\u{C7A5}", "\u{C608}\u{C0B0}"],
+        ),
+    ];
+    for (_, [path, summary, content]) in entries {
+        create(&fixture.state, &fixture.person, path, summary, content)
+            .await
+            .unwrap();
+    }
+    for (key, words) in entries {
+        for word in words {
+            let first = word.chars().take(1).collect::<String>();
+            for keyword in [first.as_str(), word] {
+                assert_eq!(keyword_keys(fixture, keyword).await, [key], "{keyword}");
+            }
         }
-    })
-    .await;
+    }
+    assert_eq!(
+        keyword_keys(fixture, "\u{FF76}\u{FF9E}\u{FF7D}").await,
+        ["K-2"]
+    );
+    assert_eq!(keyword_keys(fixture, "ab").await, ["K-2"]);
+    change(
+        &fixture.state,
+        &fixture.person,
+        Some("\u{D658}\u{BD88}"),
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(keyword_keys(fixture, "\u{D658}\u{BD88}").await, ["K-1"]);
+    assert!(keyword_keys(fixture, "\u{53D1}\u{7968}").await.is_empty());
+}
+
+async fn keyword_keys(fixture: &Fixture, keyword: &str) -> Vec<String> {
+    let filters = KnowledgeFilters::new(None, Some(keyword.to_owned())).unwrap();
+    let listed = list_knowledge(&fixture.state, &fixture.person, SPACE, page(), filters)
+        .await
+        .unwrap();
+    let mut keys: Vec<_> = listed
+        .items
+        .into_iter()
+        .map(|item| item.key.unwrap())
+        .collect();
+    keys.sort();
+    keys
 }
 
 pub(super) async fn create(

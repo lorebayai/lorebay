@@ -54,6 +54,7 @@ function ActorName({
           {" "}
           <HarnessLogo
             harness={actor.harness}
+            namedBy={actor.name}
             presentation={nested ? "nested" : "icon"}
           />
         </>

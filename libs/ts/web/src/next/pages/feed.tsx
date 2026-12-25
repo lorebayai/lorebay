@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { Notice } from "@lorebay/ui/notice";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -105,6 +105,7 @@ async function FeedPage({
   if (result.kind === "failed")
     return <SpacePageFailure address={address} detail={result.detail} />;
   if (!result.value) return <LinkNoticePage />;
+  const t = await getTranslations();
   if ("invalid" in result.value) {
     const retry = new URL(address, host.bases.web);
     for (const filter of ["agent", "person", "space", "kind", "goal"])
@@ -112,7 +113,7 @@ async function FeedPage({
     return (
       <SpacePageFailure
         address={retry.href}
-        detail="The Feed filters are invalid."
+        detail={t("web.catchUp.feed.invalidFilters")}
       />
     );
   }
@@ -150,9 +151,11 @@ async function FeedPage({
                   slotContext(discovery, namespace, space, locale),
                 )}
               {space.state === "archived" ? (
-                <Notice>This space is archived.</Notice>
+                <Notice>{t("web.catchUp.feed.spaceArchived")}</Notice>
               ) : space.held ? (
-                <Notice tone="warning">This space is read-only.</Notice>
+                <Notice tone="warning">
+                  {t("web.catchUp.feed.spaceReadOnly")}
+                </Notice>
               ) : null}
             </>
           )

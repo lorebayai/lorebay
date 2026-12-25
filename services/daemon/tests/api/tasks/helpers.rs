@@ -506,7 +506,7 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         let schema = &schemas[name];
         let optional = match name {
             "AgentCheckpointPreviewResponse" | "CheckpointAddedResponse" => 1,
-            "CheckpointResponse" => 2,
+            "CheckpointResponse" => 3,
             _ => 0,
         };
         assert_eq!(

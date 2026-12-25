@@ -418,7 +418,7 @@ settingsTest.describe("Settings sections", () => {
           await edit.getByLabel("Start", { exact: true }).fill("08:30");
           await edit.getByRole("button", { name: "Save", exact: true }).click();
           await expect(
-            page.getByText("08:30 to 17:30", { exact: true }),
+            page.getByText("8:30 AM to 5:30 PM", { exact: true }),
           ).toBeVisible();
           const away = page.getByRole("switch", {
             name: "Show me as away outside these hours",

@@ -508,10 +508,11 @@ async fn receipt_names_what_sent_the_person() {
 async fn assert_opener_case(team: &RuleTeam, web: &Value, title: &str, mode: &str) {
     let req = propose_rule_via_mcp(team, title).await;
     let req_id = req["id"].as_str().unwrap();
-    let (expected_opener, expected_channel) = match mode {
+    let (expected_opener, expected) = match mode {
         "cli" => {
             assert_cli_waits_for_step_up(team, &req).await;
-            (json!({"kind": "cli"}), APPROVED_CHANNEL)
+            let channel = (APPROVED_CHANNEL, "step_up", json!({}));
+            (json!({"kind": "cli"}), channel)
         }
         "tool" | "aged" => {
             let refusal = call_error(
@@ -535,18 +536,17 @@ async fn assert_opener_case(team: &RuleTeam, web: &Value, title: &str, mode: &st
                     .await
                     .unwrap();
                 db.close().await.unwrap();
-                (Value::Null, "on the web")
+                (Value::Null, ("on the web", "web", json!({})))
             } else {
-                (
-                    json!({"kind": "tool", "name": "Juno"}),
-                    "on the step-up page, opened from Juno",
-                )
+                let words = "on the step-up page, opened from Juno";
+                let channel = (words, "step_up", json!({"tool": "Juno"}));
+                (json!({"kind": "tool", "name": "Juno"}), channel)
             }
         }
-        _ => (Value::Null, "on the web"),
+        _ => (Value::Null, ("on the web", "web", json!({}))),
     };
 
-    assert_read_opener_and_channel(team, web, &req, expected_opener, expected_channel).await;
+    assert_read_opener_and_channel(team, web, &req, expected_opener, expected).await;
     let _ = req_id;
 }
 
@@ -555,7 +555,7 @@ async fn assert_read_opener_and_channel(
     web: &Value,
     req: &Value,
     expected_opener: Value,
-    expected_channel: &str,
+    (words, code, values): (&str, &str, Value),
 ) {
     let req_path = format!("{}/{}", requests_path(), req["id"].as_str().unwrap());
     let cli_read = list_page(&team.server, &team.sam, &req_path, &[]).await;
@@ -585,14 +585,19 @@ async fn assert_read_opener_and_channel(
         StatusCode::OK,
     )
     .await;
-    assert_eq!(approved["resolution"]["channel"], expected_channel);
+    let resolution = &approved["resolution"];
+    assert_eq!(resolution["channel"], words);
+    assert_eq!(resolution["channel_code"], code);
+    assert_eq!(resolution["channel_values"], values);
     let updated = entry(
         &team.server,
         &team.sam,
         req["target"]["key"].as_str().unwrap(),
     )
     .await;
-    assert_eq!(updated["provenance"]["channel"], expected_channel);
+    assert_eq!(updated["provenance"]["channel"], words);
+    assert_eq!(updated["provenance"]["channel_code"], code);
+    assert_eq!(updated["provenance"]["channel_values"], values);
 }
 
 #[tokio::test]
@@ -632,8 +637,10 @@ async fn lead_declines_rule_change_without_step_up() {
         .await
         .unwrap();
     let declined = body(resp, StatusCode::OK).await;
-    let channel = declined["resolution"]["channel"].as_str().unwrap();
-    assert!(channel.starts_with("CLI, "), "{channel}");
+    let resolution = &declined["resolution"];
+    let device = resolution["channel_values"]["device"].as_str().unwrap();
+    assert_eq!(resolution["channel"], format!("CLI, {device}"));
+    assert_eq!(resolution["channel_code"], "cli_sign_in");
     team.server.stop().await;
 }
 

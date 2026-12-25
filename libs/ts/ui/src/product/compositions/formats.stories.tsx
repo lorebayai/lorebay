@@ -37,7 +37,7 @@ const zoned: Row[] = [
   ["date, another year", (f) => f.date(earlier, now)],
   ["monthDay", (f) => f.monthDay(at)],
   ["time", (f) => f.time(at)],
-  ["clock", (f) => f.clock(at)],
+  ["clockTime", (f) => f.clockTime("19:37")],
   [
     "dateTime, weekday",
     (f) =>

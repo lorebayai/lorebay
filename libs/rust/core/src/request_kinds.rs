@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_messages::Message;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -103,7 +104,8 @@ pub struct KindDecider {
 #[builder(field_defaults(setter(into)))]
 pub struct KindDecision {
     pub operation: KindOperation,
-    pub label: String,
+    /// Answers give its English.
+    pub label: Message,
     pub required_parts: Vec<DecisionRequiredParts>,
 }
 

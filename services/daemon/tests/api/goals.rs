@@ -101,6 +101,12 @@ async fn goal_pursuit_answers_the_same_through_web_api_and_mcp() {
     }
     let read = list_page(&server, &person, &path, &[]).await;
     assert_eq!(read["released"]["reason"], "Waiting on the partner");
+    let stopped = &pursued["pursuer"]["agent"];
+    assert_eq!(
+        read["released"]["agent"],
+        json!({"id":stopped["id"],"name":stopped["name"]})
+    );
+    assert_eq!(read["released"]["sponsor"], pursued["pursuer"]["sponsor"]);
     let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal_id})).await;
     assert_eq!(read["released"], mcp["released"]);
     server.stop().await;

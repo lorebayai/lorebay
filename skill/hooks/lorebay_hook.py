@@ -1694,10 +1694,18 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
     token = read_access_token(harness, mcp_url)
     if not token:
-        return _emit_hook_context(
-            "SessionStart",
-            f"Lorebay session_id: {session_id}\nCall get_session_start over MCP to sign in or start your Lorebay session.",
+        uses_codex_file = (
+            harness == "codex"
+            and _read_codex_config().get("mcp_oauth_credentials_store") == "file"
         )
+        note = (
+            "Lorebay's hooks are on, but they couldn't find or read Codex's Lorebay sign-in here, so "
+            "briefings, arrivals and claim renewals don't run automatically. Tell your person once if "
+            "they haven't heard this, and call get_session_start over MCP to sign in or start your Lorebay session."
+            if harness == "codex" and not uses_codex_file
+            else "Call get_session_start over MCP to sign in or start your Lorebay session."
+        )
+        return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{note}")
 
     if agent_needs_resolve and agent_spec:
         check_params = {"check": "true", "agent_id": agent_spec}
@@ -2350,6 +2358,12 @@ def _format_display_path(raw_key: str) -> str:
     return raw_key
 
 
+def _format_clock(when: time.struct_time) -> str:
+    hour = when.tm_hour % 12 or 12
+    period = "AM" if when.tm_hour < 12 else "PM"
+    return f"{hour}:{when.tm_min:02d} {period}"
+
+
 def _format_last_reached(reached_ts: float | None) -> str:
     if reached_ts is None:
         return "has not reached Lorebay yet"
@@ -2363,8 +2377,8 @@ def _format_last_reached(reached_ts: float | None) -> str:
         today_local.tm_mon,
         today_local.tm_mday,
     ):
-        return f"reached Lorebay at {time.strftime('%H:%M', reached_local)}"
-    return f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', reached_local)}"
+        return f"reached Lorebay at {_format_clock(reached_local)}"
+    return f"reached Lorebay {time.strftime('%Y-%m-%d', reached_local)} {_format_clock(reached_local)}"
 
 
 def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int:
@@ -4067,7 +4081,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
 
 
 _STATUS_REACHED_RE = re.compile(
-    r"has not reached Lorebay yet|reached Lorebay (?:at \d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2})"
+    r"has not reached Lorebay yet|reached Lorebay (?:at \d{1,2}:\d{2} [AP]M|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)"
 )
 _CLAUDE_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>", re.IGNORECASE)
 _CODEX_TOOL_RESPONSE_TYPES = frozenset(
@@ -4287,8 +4301,8 @@ def handle_stop(payload: dict[str, Any]) -> int:
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
         if not isinstance(since_ts, (int, float)) or isinstance(since_ts, bool):
             since_ts = now
-        hh_mm = time.strftime("%H:%M", time.localtime(float(since_ts)))
-        reminded.append((tid, f"{key} has no checkpoint since {hh_mm}."))
+        clock = _format_clock(time.localtime(float(since_ts)))
+        reminded.append((tid, f"{key} has no checkpoint since {clock}."))
 
     if not reminded:
         return 0

@@ -100,7 +100,7 @@ function FlagRows({ long, phone }: { long: boolean; phone?: boolean }) {
       name={
         <>
           <span>{agentName}</span>
-          <HarnessLogo harness={agentHarness} />
+          <HarnessLogo harness={agentHarness} namedBy={agentName} />
         </>
       }
       flags={<Tag icon={Lock}>reads only</Tag>}

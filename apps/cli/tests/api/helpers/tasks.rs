@@ -4,7 +4,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::{
-    PostgresDatabase, Server, assert_success, body, create, mcp_path, output_args, space_path,
+    PostgresDatabase, Server, assert_success, body, create, human_time, mcp_path, output_args,
+    space_path,
 };
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
@@ -403,8 +404,8 @@ async fn assert_file_opened(server: &Server, space: &str, file: &Value) {
             field("size"),
             field("agent_name"),
             field("hash"),
-            field("created_at"),
-            field("completed_at"),
+            human_time(&record["created_at"]),
+            human_time(&record["completed_at"]),
             field("text"),
         )
     );

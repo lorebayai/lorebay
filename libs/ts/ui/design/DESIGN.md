@@ -1149,7 +1149,8 @@ here.
 - **File header and rail.** Place the speaking title, filename, version
   and state in the header and use Open review when a result waits on the
   reader. In the rail, give kind and pages, size and how the file is stored,
-  role, provenance, and the linked task with its key. Give the file page
+  role (when it differs from the default requested role), provenance, and the
+  linked task with its key. Give the file page
   a raised reading surface. On a phone, place the rail facts below the
   preview and keep the actions within reach in the dock.
 - **Task file list.** Use one row form in For review or Requested,
@@ -3821,7 +3822,7 @@ roles where the host supplies no value.
   and the wait, and one unboxed line with the host success mark and the
   outcome, channel and time replaces the controls and decision details.
   A decided Knowledge batch counts outcomes by person: "Dana approved 2 ·
-  Lee declined 1 · 10:58".
+  Lee declined 1 · 10:58 AM".
   Loading uses the open card's skeleton at its own size. A read-only
   preview on a connection without tap evidence offers only Open in
   Lorebay.

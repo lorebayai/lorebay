@@ -38,7 +38,7 @@ const relayedAnswer = {
     slug: "crew",
     name: "Crew launch",
   },
-  asker: { kind: "agent", ...agent, sponsor: reader.id },
+  asker: { kind: "agent", ...agent, sponsor: reader },
   waits_on: reader,
   target: null,
   task: null,
@@ -117,5 +117,6 @@ export function relayedAnswerActivity() {
     now,
     true,
     resolutionOutcome(englishTranslator, row, reader.id),
+    englishTranslator,
   );
 }

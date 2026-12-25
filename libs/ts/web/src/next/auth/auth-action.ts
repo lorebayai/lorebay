@@ -25,6 +25,7 @@ import { forgetRecovery } from "../../server/held-recovery";
 import { safeNext } from "../../server/safe-next";
 import {
   cookieChange,
+  isSessionCookie,
   recoveryCookie,
   type CookieChange,
   type CookieChanges,
@@ -67,6 +68,28 @@ export type AuthFlow =
   | { kind: "document"; href: string }
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
+
+export function isExportDownloadAddress(target: URL): boolean {
+  return target.pathname.startsWith(
+    webAddress(host.bases, "/web/exports/").pathname,
+  );
+}
+
+export function isDownloadAddress(target: URL): boolean {
+  return (
+    isExportDownloadAddress(target) ||
+    target.pathname.startsWith(
+      webAddress(host.bases, "/web/downloads/").pathname,
+    )
+  );
+}
+
+export function afterAuthAddress(target: URL): URL {
+  if (!isDownloadAddress(target)) return target;
+  const address = webAddress(host.bases, routePath("sign_in_download"));
+  address.searchParams.set("next", returnPath(target.pathname + target.search));
+  return address;
+}
 
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
@@ -123,7 +146,7 @@ export function localAuthDestination(
 }
 
 export function redirectAfterAuth(value: unknown): never {
-  redirect(returnAddress(value).href, RedirectType.replace);
+  redirect(afterAuthAddress(returnAddress(value)).href, RedirectType.replace);
 }
 
 /** The username page, which goes on to `next` once the username is confirmed. */
@@ -155,10 +178,10 @@ export async function signedInAddress(
   if (session.kind !== "signed_in") return target;
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
-    if (profile.username_confirmed) return target;
+    if (profile.username_confirmed) return afterAuthAddress(target);
   } catch (error) {
     // An unreadable profile must not stop a sign-in.
-    if (error instanceof WebApiError) return target;
+    if (error instanceof WebApiError) return afterAuthAddress(target);
     throw error;
   }
   return usernameAddress(next);
@@ -305,6 +328,17 @@ export function mergeCookieChanges(
   return Array.from(merged.values());
 }
 
+/** True when an account flow's answer opens or replaces a browser session. */
+export function setsSession(answer: RecoveryAnswer): boolean {
+  return (
+    answer.kind === "signed_in" ||
+    (answer.kind === "next_page" &&
+      answer.changes?.cookies.some(
+        ({ name, maxAge }) => maxAge > 0 && isSessionCookie(name),
+      ) === true)
+  );
+}
+
 export async function resendConfirmationEmail(
   form: ResendConfirmation,
 ): Promise<AuthState<AuthFlow>> {
@@ -317,7 +351,12 @@ export async function resendConfirmationEmail(
     for (const cookie of answer.changes?.cookies ?? []) store.set(cookie);
     return answer.kind === "sent"
       ? { ok: true, value: { kind: "email_sent" } }
-      : { ok: false, code: answer.code, detail: answer.sentence };
+      : {
+          ok: false,
+          code: answer.code,
+          detail: answer.sentence,
+          retryAt: answer.retryAt,
+        };
   } catch (error) {
     return refused(error);
   }
@@ -364,6 +403,7 @@ export async function localAuthAction(
             }
           : undefined,
         suggestion: result.suggestion,
+        retryAt: result.retryAt,
       };
     }
 
@@ -376,14 +416,13 @@ export async function localAuthAction(
       return { ok: false, code: "unavailable" };
 
     const replaced =
-      result.kind === "signed_in" && !options.keepSession
+      !options.keepSession && setsSession(result)
         ? await endReplacedSession(snapshot)
         : undefined;
     // Next.js controls cache headers on POST action responses.
     for (const cookie of mergeCookieChanges(replaced, result.changes, change))
       store.set(cookie);
-    if (result.kind === "signed_in" && !options.keepSession)
-      store.set(clearFreshChallenge());
+    if (result.kind === "signed_in") store.set(clearFreshChallenge());
     answer = result;
   } catch (error) {
     return refused(error);

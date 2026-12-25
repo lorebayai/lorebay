@@ -572,7 +572,7 @@ function ShellSpecimen({
               {currentSpace.people} people · {currentSpace.agents} agents
             </Header>
           ) : (
-            <Header title="Good morning, Elena" edit>
+            <Header title="Hello, Elena" edit>
               <b>
                 {count
                   ? `${String(count)} wait${count === 1 ? "s" : ""} on you.`

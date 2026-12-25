@@ -12,11 +12,15 @@ use crate::args::{
     AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceAdders, SpaceCommand,
     SpaceView, SpaceVisibility,
 };
-use crate::constants::{CLI_CANCELLED, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
+use crate::constants::{
+    CLI_CANCELLED, CLI_CONNECTION, CODE, NAMESPACES, NOT_FOUND_GENERIC, SPACE_GROUP, SPACES,
+    VALIDATION_FAILED,
+};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
+use crate::writes::WriteKey;
 
 use super::space_members::{print_preview, space_member_output};
 use super::{Listing, api_path, page_outcome, read_page};
@@ -65,6 +69,12 @@ pub(super) async fn run(command: SpaceCommand, store: &Store, mode: OutputMode) 
             tool,
             prompt_only,
         } => join_prompt(store, &space, tool, prompt_only).await,
+        SpaceCommand::Leave {
+            space,
+            goals,
+            requests,
+            yes,
+        } => leave(store, &space, (goals, requests), (yes, mode)).await,
         SpaceCommand::List {
             page,
             view,
@@ -301,6 +311,83 @@ async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) 
     ))
 }
 
+async fn leave(
+    store: &Store,
+    space: &str,
+    (goals, requests): (Vec<String>, Option<String>),
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    let goals = parse_goal_recipients(&goals)?;
+    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let http = Http::new()?;
+    let path = space.path(&["leave"])?;
+    let mut body = json!({"confirm": false});
+    if !goals.is_empty() {
+        body["goals"] = json!(goals);
+    }
+    if let Some(requests) = &requests {
+        body["requests"] = json!(requests);
+    }
+    let preview = match http
+        .authorized_without_key(&space.session, Method::POST, &path, Some(&body))
+        .await
+    {
+        Ok(_) => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Some(body["preview"].clone())
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == NOT_FOUND_GENERIC
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(preview) = preview {
+        super::space_members::confirm_list(
+            preview,
+            (mode, yes),
+            " leaves",
+            ("Leave", &space.slug),
+        )?;
+    }
+    body["confirm"] = json!(true);
+    let answer = http
+        .authorized(&space.session, Method::POST, &path, Some(&body))
+        .await?;
+    Ok(Outcome::completion_with_body(answer, "Left the space."))
+}
+
+fn parse_goal_recipients(entries: &[String]) -> Result<serde_json::Map<String, Value>> {
+    let mut map = serde_json::Map::new();
+    for entry in entries {
+        let Some((goal, person)) = entry.split_once('=') else {
+            return Err(Failure::local(
+                VALIDATION_FAILED,
+                "--goal must be GOAL=PERSON (for example G-1=alex).",
+            ));
+        };
+        let (goal, person) = (goal.trim(), person.trim());
+        if goal.is_empty() || person.is_empty() {
+            return Err(Failure::local(
+                VALIDATION_FAILED,
+                "--goal must be GOAL=PERSON (for example G-1=alex).",
+            ));
+        }
+        map.insert(goal.to_owned(), Value::String(person.to_owned()));
+    }
+    Ok(map)
+}
+
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP)?;
     let body = Http::new()?
@@ -325,9 +412,21 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
             &api_path(&[NAMESPACES, namespace, SPACES])?,
             Some(&request),
         )
-        .await?;
+        .await
+        .map_err(name_free_slug)?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+// A taken slug's refusal names its suggestion itself; a missing one's doesn't.
+fn name_free_slug(failure: Failure) -> Failure {
+    let body = failure.body();
+    match body["suggestion"].as_str() {
+        Some(slug) if body[CODE] == VALIDATION_FAILED => {
+            failure.context(&format!("Add --slug {slug}."))
+        }
+        _ => failure,
+    }
 }
 
 fn new_space(

@@ -1,3 +1,4 @@
+import { host } from "@host";
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
@@ -72,6 +73,9 @@ const Page = withAuthPageRetry(async function CliCodePage() {
   const t = await getTranslations();
   return (
     <CliCodeClient
+      webBase={host.bases.web}
+      reader={access.viewer.userId}
+      returnPath={path}
       code={input.data.user_code}
       device={request.device_name}
       email={profile?.email ?? undefined}

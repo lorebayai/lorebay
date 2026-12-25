@@ -710,7 +710,7 @@ export function stepUpReceipt(
     title,
     actor: stepUpActor,
     channel: stepUpChannel(englishTranslator, request.openedFrom),
-    time: "10:42",
+    time: "10:42 AM",
     detail,
   };
 }

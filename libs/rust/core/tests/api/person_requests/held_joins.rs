@@ -1,20 +1,22 @@
 use anyhow::Context as _;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AllowAll, Allowance,
-    ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller, CallerPolicy, Event,
-    HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
-    KindOperation, LibraryState, NewSpace, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole, TaskState,
-    TenantError, TenantKind, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
-    approve_host_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
-    change_space, create_space, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, delete_tenant, list_arrivals, list_waiting_requests,
-    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
-    record_request_opening_if_needed, remove_agent, withdraw_host_request, withdraw_person_request,
+    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentMembershipError,
+    AllowAll, Allowance, ApproveRequestOutcome, AskHostRequest, CallContext, CallTarget, Caller,
+    CallerPolicy, Event, HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision,
+    KindDecisionAsk, KindOperation, LibraryState, NewSpace, PageOptions, PersonRequest,
+    PersonRequestError, PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind,
+    RequestApproval, RequestDecline, RequestForm, RequestKinds, RequestNotificationRead, RouteAsk,
+    SpaceChanges, SpaceRole, TaskState, TenantError, TenantKind, WaitingRequestFilters, Write,
+    admit_named_agent, agent_join_code, approve_host_request, approve_request_in_namespace,
+    ask_approval, ask_question, ask_request, change_space, create_space, create_space_as_owner,
+    decide_agent_join_in, decline_request_in_namespace, delete_tenant, list_arrivals,
+    list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
+    read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
+    request_notifications_in, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
+use lorebay_messages::message;
 use lorebay_storage::{ErasureRegistry, Root};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
@@ -30,13 +32,23 @@ use crate::events::{WAIT, eventually};
 use crate::space_hold::hold_for_review;
 
 use super::super::helpers::{
-    Fixture, Gate, Gates, Pause, SPACE, next_pid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gate, Gates, Pause, SPACE, messages, next_pid, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::reminders::{run_reminders_cursor, stored_openings};
 use super::writes::{member, person};
 
+/// The registered catalog's words in a second catalog that no state holds.
+mod unregistered {
+    use lorebay_messages::Catalog;
+
+    pub use super::messages::FILES;
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
+
 const KIND_NAME: &str = "test.held_join";
+const HOST_CODE: &str = "test.held_join";
 const HOST_LINE: &str = "Agent waits for host verification.";
 
 struct TestHeldJoinKind {
@@ -62,12 +74,12 @@ impl HostRequestKind for TestHeldJoinKind {
         vec![
             KindDecision {
                 operation: KindOperation::Approve,
-                label: "Approve".into(),
+                label: message!(messages, "test-approve"),
                 required_parts: Vec::new(),
             },
             KindDecision {
                 operation: KindOperation::Decline,
-                label: "Decline".into(),
+                label: message!(messages, "test-decline"),
                 required_parts: Vec::new(),
             },
         ]
@@ -156,7 +168,8 @@ fn held_state(
     let policy = Arc::new(HoldPolicy {
         hold: Mutex::new(Some(HeldJoin {
             kind: KIND_NAME.into(),
-            line: HOST_LINE.into(),
+            code: HOST_CODE,
+            line: message!(messages, "test-held-join"),
             request,
         })),
     });
@@ -227,6 +240,43 @@ async fn web_host(fixture: &Fixture, username: &str) -> anyhow::Result<Caller> {
         channel: Some(ActorChannel::Web),
         ..person(fixture, username).await?
     })
+}
+
+#[tokio::test]
+async fn held_join_records_nothing_when_reason_is_from_unregistered_catalog() {
+    with_postgres(async |fixture| unregistered_reason(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unregistered_reason(fixture).await.unwrap()).await;
+}
+
+async fn unregistered_reason(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    let host_id = Uuid::parse_str(&host.person_id)?;
+    let (state, policy, _) = held_state(fixture, host_id, false, None);
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        code: HOST_CODE,
+        line: message!(unregistered, "test-held-join"),
+        request: None,
+    });
+    let agent_id = Uuid::now_v7().to_string();
+
+    let joined = join_held_agent(&state, &fixture.person, SPACE, (&agent_id, "Held", true)).await;
+
+    let Err(refused) = joined else {
+        anyhow::bail!("the join succeeded");
+    };
+    assert!(matches!(
+        refused.downcast_ref(),
+        Some(AgentMembershipError::Internal(_))
+    ));
+    for person in [&fixture.person, &host] {
+        let page = PageOptions::new(None, None)?;
+        let filters = WaitingRequestFilters::default();
+        let inbox = list_waiting_requests(&state, person, page, filters, None).await?;
+        assert!(inbox.items.is_empty());
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -605,7 +655,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     let r_approve = Uuid::parse_str(first_a.request.as_deref().unwrap())?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(r_approve),
     });
     let (_, second_a) = join_held_agent(
@@ -698,7 +749,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(in_space_id),
     });
     let in_space_err = join_held_agent(
@@ -722,7 +774,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: None,
     });
     let agent_b = Uuid::now_v7().to_string();
@@ -751,7 +804,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     )?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(r_decline),
     });
     join_held_agent(
@@ -769,7 +823,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
 
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: None,
     });
     let agent_c = Uuid::now_v7().to_string();
@@ -797,7 +852,8 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     )?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(r_c),
     });
     join_held_agent(
@@ -1026,7 +1082,8 @@ async fn concurrent_attach_locks_after_request(
     let r_id = pending_a.request.unwrap();
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(Uuid::parse_str(&r_id)?),
     });
     drive_concurrent_attach_race(
@@ -1578,8 +1635,10 @@ async fn server_admits(fixture: &Fixture) -> anyhow::Result<()> {
     let resolution = approved.details.resolution.context("a resolution")?;
     assert!(resolution.by.is_none());
     assert_eq!(resolution.outcome, SERVER_WORDS);
+    assert!(resolution.channel_code.is_none());
+    assert!(resolution.channel_values.is_empty());
     assert_eq!(read_space(&rig.state, &agent, SPACE).await?.slug, SPACE);
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let arrivals = list_arrivals(&rig.state, &agent, None).await?;
     let words: Vec<_> = arrivals
         .items
@@ -1661,7 +1720,8 @@ async fn ask_host_and_attach(fixture: &Fixture, rig: &Rig) -> anyhow::Result<Uui
     let own = ask_host(rig, &fixture.agent, None, None).await?;
     *rig.policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
+        code: HOST_CODE,
+        line: message!(messages, "test-held-join"),
         request: Some(own),
     });
     let two = create_space_as_owner(
@@ -1894,7 +1954,7 @@ async fn person_and_server_in_turn(fixture: &Fixture, server_first: bool) -> any
         .await
         .unwrap_err();
     assert_eq!(late.code(), "request.already_decided");
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let told = format!(
         "Nothing new was recorded. \u{201c}Allow Echo to join\u{201d} was already approved at \
          {at}: '{SERVER_WORDS}'."
@@ -1990,5 +2050,41 @@ async fn latest_ending(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     let told = "Echo's join to Team was declined.";
     assert_refused(&rig, &agent, SPACE, "agent.declined", told).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn join_notification_names_agent_person_for_lead() {
+    with_postgres(async |fixture| lead_told_of_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lead_told_of_join(fixture).await.unwrap()).await;
+}
+
+async fn lead_told_of_join(fixture: &Fixture) -> anyhow::Result<()> {
+    let (state, lead) = (&fixture.state, &fixture.person);
+    let space = NewSpace::new("Ops".into(), None)?.agent_joining(true, SpaceRole::Viewer)?;
+    let space = create_space_as_owner(state, lead, space).await?;
+    let bob = person(fixture, "bob").await?;
+    lorebay_core::add_space_member(state, lead, &space.id, "bob", SpaceRole::Contributor).await?;
+    let agent_id = Uuid::now_v7().to_string();
+    let harbor = Caller {
+        agent: Some(AgentIdentity {
+            id: agent_id.clone(),
+            name: "Harbor".into(),
+        }),
+        ..bob.clone()
+    };
+    fixture.join_agent(&harbor, &space.id).await;
+    let admission = read_agent_admissions(state, &bob, &agent_id)
+        .await?
+        .remove(0);
+    let id = Uuid::parse_str(&admission.request.context("join request")?)?;
+    let tenant = Uuid::parse_str(&lead.tenant_id)?;
+    let reader = Uuid::parse_str(&lead.person_id)?;
+    let base = "https://lorebay.example";
+    let read = request_notifications_in(&fixture.database, base, tenant, reader, &[id]).await?;
+    let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
+        anyhow::bail!("{read:?}");
+    };
+    assert_eq!(facts.words, "bob's Harbor's request to work in Ops");
     Ok(())
 }

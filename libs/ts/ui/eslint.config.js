@@ -10,7 +10,6 @@ const unconverted = [
   //
   "src/patterns/**",
   //
-  "src/primitives/**",
   //
   //
   "src/product/widgets/**",
@@ -19,13 +18,13 @@ const unconverted = [
   //
   "src/product/tasks/**",
   //
-  "src/product/goals/**",
+  "src/product/goals/live-view/**",
+  "src/product/goals/target-readings/**",
   //
   "src/product/knowledge/**",
   //
   "src/product/requests/**",
   //
-  "src/product/files/**",
   //
   "src/product/spaces/**",
   //

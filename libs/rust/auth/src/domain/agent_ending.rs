@@ -1,5 +1,6 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{ActorChannel, TenantError, namespace_name, person_by_id, tenants_by_id};
+use lorebay_messages::english_clock;
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -108,7 +109,7 @@ pub(super) async fn sign_in_ended_sentence(
                 .ended_at
                 .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end time".into()))?;
             let actor = person_name(transaction, &tenant, sign_in.end_actor_id, "Lorebay").await?;
-            let time = at.with_timezone(&Utc).format("%H:%M UTC");
+            let time = format!("{} UTC", english_clock(at.with_timezone(&Utc)));
             if reason == Some("agent_disconnected")
                 && let Some(link) = AgentSignInAgentRepository::builder()
                     .connection(transaction)
@@ -162,7 +163,7 @@ pub(super) async fn agent_disconnected_sentence(
     )
     .await?;
     let namespace = namespace_words(transaction, &tenant).await?;
-    let time = at.with_timezone(&Utc).format("%H:%M UTC");
+    let time = format!("{} UTC", english_clock(at.with_timezone(&Utc)));
     Ok(format!(
         "{actor} disconnected {} from {namespace} at {time}. To come back, {sponsor} pastes a join prompt into this chat.",
         agent.name

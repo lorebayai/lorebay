@@ -1,0 +1,145 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fn } from "storybook/test";
+
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import {
+  sampleRuleOpenChange,
+  sampleRuleStepUp,
+} from "../../../../sample/rule-step-up";
+import {
+  initialCardState,
+  type RuleStepUpCardState,
+} from "./rule-step-up-model";
+import { RuleStepUpView } from "./rule-step-up-view";
+
+const meta = {
+  title: "Spaces/Requests/From a coding tool/Rule step-up",
+  component: RuleStepUpView,
+  parameters: { layout: "fullscreen" },
+  args: {
+    model: sampleRuleStepUp.oneChange,
+    webBase: "",
+    phone: false,
+    online: true,
+    cards: {},
+    navigation: sampleNavigation(sharedFrame, fn()),
+    onRetryOnline: fn(),
+    onOpenConfirm: fn(),
+    onCloseConfirm: fn(),
+    onPasswordChange: fn(),
+    onApprove: fn(),
+    onOpenDecline: fn(),
+    onCloseDecline: fn(),
+    onClearDeclineError: fn(),
+    onDecline: fn(),
+    onDismiss: fn(),
+  },
+} satisfies Meta<typeof RuleStepUpView>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+const passwordCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "confirming",
+    needsPassword: true,
+  },
+};
+
+const wrongPasswordCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "confirming",
+    needsPassword: true,
+    refusal: {
+      code: "step_up.password_mismatch",
+      detail: "That password doesn't match. Nothing was recorded.",
+    },
+  },
+};
+
+const lockedCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    mode: "confirming",
+    needsPassword: true,
+    refusal: {
+      code: "sign_in.locked",
+      detail: "Too many tries. Try again at 2026-11-25T10:52:00.000Z.",
+      retryAtLabel: "10:52 AM",
+    },
+  },
+};
+
+const revisedCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    refusal: {
+      code: "changed",
+      detail: "This proposal changed since you opened it. Review the new text.",
+    },
+  },
+};
+
+export const OneChange: Story = {};
+
+export const OneChangePhone: Story = {
+  args: { phone: true },
+};
+
+export const PasswordStep: Story = {
+  args: { cards: passwordCard },
+};
+
+export const PasswordStepPhone: Story = {
+  args: { cards: passwordCard, phone: true },
+};
+
+export const WrongPassword: Story = {
+  args: { cards: wrongPasswordCard },
+};
+
+export const WrongPasswordPhone: Story = {
+  args: { cards: wrongPasswordCard, phone: true },
+};
+
+export const Locked: Story = {
+  args: { cards: lockedCard },
+};
+
+export const LockedPhone: Story = {
+  args: { cards: lockedCard, phone: true },
+};
+
+export const TwoChanges: Story = {
+  args: { model: sampleRuleStepUp.twoChanges },
+};
+
+export const TwoChangesPhone: Story = {
+  args: { model: sampleRuleStepUp.twoChanges, phone: true },
+};
+
+export const OneDecidedOfTwo: Story = {
+  args: { model: sampleRuleStepUp.oneDecidedOfTwo },
+};
+
+export const Receipt: Story = {
+  args: { model: sampleRuleStepUp.receipt },
+};
+
+export const ReceiptPhone: Story = {
+  args: { model: sampleRuleStepUp.receipt, phone: true },
+};
+
+export const Revised: Story = {
+  args: { cards: revisedCard },
+};
+
+export const OutOfDate: Story = {
+  args: { model: sampleRuleStepUp.outOfDate },
+};
+
+export const ReadOnly: Story = {
+  args: { model: sampleRuleStepUp.readOnly },
+};
