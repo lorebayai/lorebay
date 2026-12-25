@@ -2384,25 +2384,16 @@ function KnowledgeRecordStory({
         onClose={() => {
           setDialog(undefined);
           if (inlineConfirmation) {
-            const label =
+            const kind =
               dialog === "not-me"
-                ? "Not me"
+                ? "not-me"
                 : dialog === "restore"
-                  ? contributor
-                    ? "Propose restore"
-                    : "Restore"
-                  : contributor
-                    ? "Ask for approval"
-                    : "Publish";
+                  ? "restore"
+                  : "publish";
             requestAnimationFrame(() => {
-              const controls = document.querySelectorAll<HTMLButtonElement>(
-                "[data-knowledge-view] button",
-              );
-              Array.from(controls)
-                .find(
-                  (button) =>
-                    button.textContent.trim().startsWith(label) &&
-                    !button.disabled,
+              document
+                .querySelector<HTMLButtonElement>(
+                  `[data-knowledge-view] button[data-confirm="${kind}"]:not(:disabled)`,
                 )
                 ?.focus({ preventScroll: true });
             });

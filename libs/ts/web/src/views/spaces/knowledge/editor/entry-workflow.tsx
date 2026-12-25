@@ -21,7 +21,7 @@ import {
 } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import { thrownWrite } from "../../../../shell/action-result";
+import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
@@ -206,6 +206,7 @@ export function EntryHistoryActions({
           className={className}
           size={size}
           variant="secondary"
+          data-confirm="not-me"
           disabled={disabled}
           onClick={() => {
             onDialog("not-me");
@@ -345,11 +346,16 @@ export function EntryHistory({
           )}
           {entry.removed && (
             <p className={css.byline}>
-              <Face name={entry.removed.name} />{" "}
               {t.rich("web.library.history.removedBy", {
                 name: entry.removed.name,
                 date: entry.removed.date,
-                person: (chunks) => <bdi>{chunks}</bdi>,
+                person: (chunks) => (
+                  <>
+                    <Face name={entry.removed?.name ?? ""} />{" "}
+                    <bdi>{chunks}</bdi>
+                  </>
+                ),
+                when: (chunks) => <span>{chunks}</span>,
               })}
             </p>
           )}
@@ -819,7 +825,13 @@ export function EntryConfirmation({
           })) ?? undefined
         );
       } catch (error) {
-        return thrownWrite(error);
+        const answer = thrownWrite(error);
+        return answer.kind === "refused"
+          ? {
+              kind: "refused",
+              message: refusalText(t, answer) ?? answer.message,
+            }
+          : answer;
       }
     });
   }
@@ -1042,7 +1054,7 @@ export function EntryConfirmation({
       {publishing && (
         <div className={css.revision}>
           <b>
-            {target.folder} › {target.name}
+            <bdi>{target.folder}</bdi> › <bdi>{target.name}</bdi>
           </b>
           <p dir="auto">{target.summary}</p>
         </div>

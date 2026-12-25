@@ -1551,7 +1551,15 @@ function KnowledgeWorkspace({
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
           .then(setFocusOutcome, (error: unknown) => {
-            setFocusOutcome(thrownWrite(error));
+            const answer = thrownWrite(error);
+            setFocusOutcome(
+              answer.kind === "refused"
+                ? {
+                    kind: "refused",
+                    message: refusalText(t, answer) ?? answer.message,
+                  }
+                : answer,
+            );
           })
           .finally(() => {
             decidingRef.current.delete(marker);

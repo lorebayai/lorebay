@@ -143,7 +143,7 @@
     "backToEntry": "Back to entry",
     "removedEntry": "Removed entry",
     "title": "History",
-    "removedBy": "Removed by <person>{name}</person> {date}",
+    "removedBy": "Removed by <person>{name}</person> <when>{date}</when>",
     "versionOf": "Version {version} of {total}",
     "versionDetailsLabel": "Version {version} details",
     "versionActionsLabel": "Version actions",

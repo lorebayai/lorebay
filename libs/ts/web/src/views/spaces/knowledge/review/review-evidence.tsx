@@ -1,7 +1,7 @@
 "use client";
 
-import { DiffView } from "@lorebay/ui/diff-view";
 import { useFormats } from "@lorebay/ui/format";
+import { DiffView } from "@lorebay/ui/diff-view";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -48,8 +48,8 @@ function ResultPreview({
   drafts: ReviewDrafts;
   selected: Change;
 }) {
-  const inheritedBase = useContext(FrameWebBase);
   const format = useFormats();
+  const inheritedBase = useContext(FrameWebBase);
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
   const root = context.preview(proposal, approved);
   const entries = entriesIn(root);
