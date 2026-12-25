@@ -54,7 +54,9 @@ export function HomeThisWeek({
     galleryRequests: readonly WidgetRequest[];
   };
 }) {
-  const words = healthWords(useTranslations());
+  const t = useTranslations();
+  const words = healthWords(t);
+  const due = dueWords(t);
   const dayFormat = date(useLocale());
   const format = useFormats();
   const asOfDay = Date.parse(data.today);
@@ -111,7 +113,7 @@ export function HomeThisWeek({
             kind: "request",
             title: request.target.title,
             space: request.target.spaceId,
-            label: dueWords[request.kind],
+            label: due[request.kind],
             detail: request.question,
             href: requestAddress(request),
             at,

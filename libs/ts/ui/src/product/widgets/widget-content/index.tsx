@@ -143,12 +143,14 @@ export function date(locale: string) {
     format: (value: string | number | Date) => formatter.monthDay(value),
   };
 }
-export const dueWords: Record<WidgetRequest["kind"], string> = {
-  Question: "Answer",
-  Approval: "Approval",
-  Review: "Review",
-  "Goal decision": "Decision",
-};
+export function dueWords(t: Translate): Record<WidgetRequest["kind"], string> {
+  return {
+    Question: t("ui.widgets.dueWords.question"),
+    Approval: t("ui.widgets.dueWords.approval"),
+    Review: t("ui.widgets.dueWords.review"),
+    "Goal decision": t("ui.widgets.dueWords.goalDecision"),
+  };
+}
 export const sizeLimit = { S: 3, M: 5, L: 8 } as const;
 
 export function spacePath(spaces: readonly HomeSpace[], id?: string) {

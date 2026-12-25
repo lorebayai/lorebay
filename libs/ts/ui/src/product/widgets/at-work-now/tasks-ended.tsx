@@ -75,7 +75,9 @@ export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
       name={figureName}
       takeaway={t("ui.widgets.atWorkNow.tasksEndedTakeaway", { count: ended })}
       continuation={t("ui.widgets.atWorkNow.tasksEndedContinuation", {
+        failedCount: totals.failed,
         failed: format.number(totals.failed),
+        canceledCount: totals.canceled,
         canceled: format.number(totals.canceled),
       })}
       table={{

@@ -249,9 +249,11 @@ export function SpendHistory({
       {stoppedList && (
         <p className={styles.legend}>
           <span aria-hidden="true" />
-          {t.rich("ui.widgets.agentSpend.incompleteStopped", {
-            names: () => stoppedList,
-          })}
+          <span>
+            {t.rich("ui.widgets.agentSpend.incompleteStopped", {
+              names: () => stoppedList,
+            })}
+          </span>
         </p>
       )}
     </Figure>

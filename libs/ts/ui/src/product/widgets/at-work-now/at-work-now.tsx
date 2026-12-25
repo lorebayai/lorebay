@@ -453,11 +453,8 @@ export function AtWorkNow({
         {
           count: agentCount,
           space: spaceName,
-          s: (chunks) => (
-            <span>
-              <bdi>{chunks}</bdi>
-            </span>
-          ),
+          s: (chunks) => <span>{chunks}</span>,
+          v: (chunks) => <bdi>{chunks}</bdi>,
         },
       )
     : t(

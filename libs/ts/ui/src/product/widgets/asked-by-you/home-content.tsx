@@ -7,7 +7,6 @@ import {
   Empty,
   Person,
   Rows,
-  dueWords,
   sizeLimit,
   type OpenRecord,
   type WidgetContentProps,
@@ -34,7 +33,12 @@ type Props = Pick<
   onOpen: OpenRecord;
 };
 
-const requestKinds = Object.keys(dueWords) as WidgetRequest["kind"][];
+const requestKinds: readonly WidgetRequest["kind"][] = [
+  "Question",
+  "Approval",
+  "Review",
+  "Goal decision",
+];
 
 function homeKindLabel(t: Translate, kind: WidgetRequest["kind"]) {
   switch (kind) {
@@ -150,6 +154,7 @@ export function HomeAskedByYou({
       )}
       <p className={css.caption}>
         {t.rich("ui.widgets.askedByYou.waitingOldest", {
+          number: records.length,
           count: format.number(records.length),
           oldest,
           b: (chunks) => <strong>{chunks}</strong>,

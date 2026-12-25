@@ -31,8 +31,6 @@ const orderValues = ["backing-a-check-first", "by-source"] as const;
 
 const rowLimit = { S: 3, M: 5, L: 8, phone: 1 };
 
-const isolate = (text: string) => `\u2068${text}\u2069`;
-
 export type CantOpenOrder = (typeof orderValues)[number];
 
 export interface CantOpenPerson {
@@ -113,9 +111,11 @@ function PersonName({
             <AvatarFallback>{person.initials}</AvatarFallback>
           </Avatar>
         )}
-        {firstName}
+        <bdi>{firstName}</bdi>
       </span>
-      <VisuallyHidden>{person.name}</VisuallyHidden>
+      <VisuallyHidden>
+        <bdi>{person.name}</bdi>
+      </VisuallyHidden>
     </span>
   );
 }
@@ -287,9 +287,10 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
   return (
     <Figure
       name={sourceFigureName}
-      takeaway={t("ui.widgets.cantOpen.sourceTakeaway", {
-        source: isolate(largest.label),
+      takeaway={t.rich("ui.widgets.cantOpen.sourceTakeaway", {
+        source: largest.label,
         count: format.number(largest.value ?? 0),
+        v: (chunks) => <bdi>{chunks}</bdi>,
       })}
       table={barListTable(t, rows, {
         caption: sourceFigureName,
