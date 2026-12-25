@@ -7,17 +7,23 @@ import type { SavedGoalTerms } from "./goal-findings";
 import {
   type GoalCheck,
   type GoalTab,
+  type StandingOutcome,
   type StandingPeriod,
 } from "../views/spaces/goals/goal-page/goal-model";
 import type { GoalGate } from "../views/spaces/goals/goals-list/goals-list-model";
 import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
-import { englishTranslator } from "./translator";
 import type { GoalPageViewProps } from "../views/spaces/goals/goal-page/goal-page-view";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { Request } from "../views/spaces/requests/request";
 import { byline, octoberPrintGate, requests } from "./inbox";
 import { launchProposal, proposalWords } from "./goal-proposals";
 import { crewPlanProposal } from "./review-evidence";
+
+export const standingPeriodWords: Record<StandingOutcome, string> = {
+  held: "Held",
+  failed: "Failed",
+  "update-missing": "Update missing",
+};
 
 export const goalNow = Date.parse("2026-11-25T12:00:00Z");
 export const goalHome = routePath("goals", {

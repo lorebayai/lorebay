@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
@@ -71,6 +72,7 @@ function CheckRow({
   phone: boolean;
   appearance?: ChecksTabProps["appearance"];
 }) {
+  const t = useTranslations();
   const [earlier, setEarlier] = useState(false);
   const id = useId();
   const by = check.by;
@@ -83,10 +85,10 @@ function CheckRow({
   const fileFinding = appearance === "file" && human && author;
   const state =
     check.state === "failed"
-      ? "Failed"
+      ? "failed"
       : check.state === "passed"
-        ? "Passed"
-        : "Unchecked";
+        ? "passed"
+        : "unchecked";
   return (
     <li className={css.item}>
       <button
@@ -119,7 +121,13 @@ function CheckRow({
             <CheckAuthor check={check} />
           )}
           {fileFinding
-            ? `${state}. ${author} checked this${date ? `, ${date}` : ""}.`
+            ? t.rich("web.goals.checksTab.checkedBy", {
+                state,
+                dated: date ? "yes" : "no",
+                author,
+                date: date ?? "",
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })
             : check.summary}
         </span>
         <Icon className={css.disclosure} icon={ChevronDown} />
@@ -172,7 +180,7 @@ function CheckRow({
                   >
                     {proofHref && proofHref === check.proof?.href
                       ? check.proof.label
-                      : "See the proof"}
+                      : t("web.goals.checksTab.seeProof")}
                   </Link>
                 )}
                 {!!check.history?.length && (
@@ -185,7 +193,8 @@ function CheckRow({
                       setEarlier(!earlier);
                     }}
                   >
-                    Earlier findings <Icon icon={ChevronDown} />
+                    {t("web.goals.checksTab.earlierFindings")}{" "}
+                    <Icon icon={ChevronDown} />
                   </Link>
                 )}
               </div>
@@ -195,7 +204,7 @@ function CheckRow({
                   size={phone ? "touch" : "lg"}
                   onClick={onCheck}
                 >
-                  Check this
+                  {t("web.goals.checksTab.checkThis")}
                 </Button>
               )}
             </div>
@@ -220,7 +229,7 @@ export interface ChecksTabProps {
   onOpenCheck: (id?: string) => void;
   onCheck?: (id: string) => void;
   evidenceHref?: (check: GoalCheck) => string | undefined;
-  finalStep?: string;
+  finalStep?: ReactNode;
   appearance?: "record" | "file";
 }
 
@@ -234,6 +243,7 @@ export function ChecksTab({
   phone,
   appearance,
 }: ChecksTabProps) {
+  const t = useTranslations();
   const left = remainingChecks(checks);
   const passed = checks.filter(({ state }) => state === "passed");
   const row = (check: GoalCheck) => (
@@ -267,7 +277,9 @@ export function ChecksTab({
             <span className={css.mark}>
               <Icon icon={Flag} />
             </span>
-            <span className={css.rowTitle}>Confirm achieved</span>
+            <span className={css.rowTitle}>
+              {t("web.goals.confirmAchieved.title")}
+            </span>
             <span className={css.meta}>{finalStep}</span>
           </div>
         </li>
@@ -275,7 +287,9 @@ export function ChecksTab({
       {!!left.length && !!passed.length && (
         <li className={css.item}>
           <Fold
-            title={`${String(passed.length)} passed`}
+            title={t("web.goals.checksTab.passedCount", {
+              count: passed.length,
+            })}
             done
             reveal={passed.some(({ id }) => id === openCheck)}
           >

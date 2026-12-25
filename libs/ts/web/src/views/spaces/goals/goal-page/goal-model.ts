@@ -18,16 +18,12 @@ type GoalDialogKind =
   | "stop";
 export type GoalDialog = { kind: GoalDialogKind; checkId?: string };
 
-export const standingPeriodWords = {
-  held: "Held",
-  failed: "Failed",
-  "update-missing": "Update missing",
-};
+export type StandingOutcome = "held" | "failed" | "update-missing";
 
 export interface StandingPeriod {
   name: string;
   date: string;
-  outcome: keyof typeof standingPeriodWords;
+  outcome: StandingOutcome;
 }
 
 export interface GoalCheck {

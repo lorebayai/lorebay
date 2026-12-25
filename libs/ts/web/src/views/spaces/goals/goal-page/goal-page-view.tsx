@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Dock } from "@lorebay/ui/dock";
 import { FactList, FactMeter, type Fact } from "@lorebay/ui/fact-list";
@@ -59,7 +59,8 @@ import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
 import { LtrValue } from "@lorebay/ui/ltr-value";
-import { formats } from "@lorebay/ui/format";
+import { formats, useFormats, type Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 
 type HeldGoalDecision = { requestId: string; version: number };
 
@@ -109,15 +110,20 @@ export interface GoalPageViewProps extends SceneNavigation {
   onNavigate?: (href: string) => void;
 }
 
-const tabLabels = {
-  checks: "What’s left",
-  updates: "Updates",
-  work: "Work",
-  details: "Details",
-};
+const tabKeys = {
+  checks: "web.goalPages.page.tabChecks",
+  updates: "web.goalPages.page.tabUpdates",
+  work: "web.goalPages.page.tabWork",
+  details: "web.goalPages.page.tabDetails",
+} as const;
 const tabs = ["checks", "updates", "work", "details"] as const;
 
-function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
+function goalFacts(
+  t: Translate,
+  format: Formats,
+  locale: string,
+  props: GoalPageViewProps,
+): Fact[] {
   const { checks, due, now, spend, working } = props;
   const states = checks.checks.map(({ state }) =>
     state === "claimed" ? "says" : state,
@@ -128,14 +134,14 @@ function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
   if (props.deadlineFact) facts.push(props.deadlineFact);
   else if (due && left !== undefined)
     facts.push({
-      label: "Due",
-      value: formats(locale, "UTC").monthDay(due.date),
+      label: t("web.goalPages.page.factDue"),
+      value: format.monthDay(due.date),
       detail:
         left > 0
-          ? `${String(left)} ${left === 1 ? "day" : "days"} left`
+          ? t("web.goalPages.page.daysLeft", { days: left })
           : left === 0
-            ? "Today"
-            : `${String(-left)} days overdue`,
+            ? t("web.goalPages.page.dueToday")
+            : t("web.goalPages.page.daysOverdue", { days: -left }),
       figure: (
         <FactMeter
           share={Math.max(
@@ -150,20 +156,28 @@ function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
       ),
     });
   facts.push({
-    label: "Checks",
-    value: `${String(passed)} of ${String(states.length)}`,
+    label: t("web.goalPages.page.factChecks"),
+    value: t("web.goalPages.page.checksValue", {
+      passed,
+      total: states.length,
+    }),
     figure: (
       <CheckPipsTrack states={states} variant="compact" aria-hidden="true" />
     ),
   });
   if (spend)
     facts.push({
-      label: spend.used === undefined ? "Budget" : "Spent",
+      label:
+        spend.used === undefined
+          ? t("web.goalPages.page.factBudget")
+          : t("web.goalPages.page.factSpent"),
       value: money(locale, spend.used ?? spend.limit, spend.currency),
       detail:
         spend.used === undefined
           ? undefined
-          : `of ${money(locale, spend.limit, spend.currency)}`,
+          : t("web.goalPages.page.ofLimit", {
+              limit: money(locale, spend.limit, spend.currency),
+            }),
       figure: (
         <FactMeter
           share={
@@ -180,7 +194,11 @@ function goalFacts(locale: string, props: GoalPageViewProps): Fact[] {
       ...fact,
       desktopOnly: true,
       value: liveHref ? (
-        <Link variant="ink" href={liveHref} title="Open live view">
+        <Link
+          variant="ink"
+          href={liveHref}
+          title={t("web.goalPages.page.openLiveView")}
+        >
           {fact.value}
         </Link>
       ) : (
@@ -209,7 +227,10 @@ export function GoalPageView(input: GoalPageViewProps) {
 }
 
 function GoalPage(input: GoalPageViewProps) {
+  const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
+  const dueFormat = formats(locale, "UTC");
   const { navigation, spaceId, goalKey, webBase = "" } = input;
   const canWrite =
     navigation.permissions?.has("write_content") && !input.availability;
@@ -345,7 +366,7 @@ function GoalPage(input: GoalPageViewProps) {
   const moreTrigger = (
     <IconButton
       icon={Ellipsis}
-      label="Goal actions"
+      label={t("web.goalPages.page.goalActions")}
       size="md"
       data-goal-actions=""
     />
@@ -353,13 +374,19 @@ function GoalPage(input: GoalPageViewProps) {
   const copyLink = menu?.find(({ id }) => id === "copy_link");
   const count =
     waitingPosition && waitingPosition.size > 1
-      ? `${String(waitingPosition.index + 1)} of ${String(waitingPosition.size)}`
+      ? t("web.goalPages.page.pagerCount", {
+          index: waitingPosition.index + 1,
+          size: waitingPosition.size,
+        })
       : undefined;
   const pager = count && waitingPosition && (
-    <span className={css.pager} aria-label="Waiting requests">
+    <span
+      className={css.pager}
+      aria-label={t("web.goalPages.page.waitingRequests")}
+    >
       <IconButton
         icon={ChevronLeft}
-        label="Previous request"
+        label={t("web.goalPages.page.previousRequest")}
         size={phone ? "md" : "sm"}
         onClick={() => {
           waitingPosition.onMove(-1);
@@ -370,7 +397,7 @@ function GoalPage(input: GoalPageViewProps) {
       </span>
       <IconButton
         icon={ChevronRight}
-        label="Next request"
+        label={t("web.goalPages.page.nextRequest")}
         size={phone ? "md" : "sm"}
         onClick={() => {
           waitingPosition.onMove(1);
@@ -424,13 +451,17 @@ function GoalPage(input: GoalPageViewProps) {
                     data-count={commentCount || undefined}
                     label={
                       commentCount
-                        ? `Open ${String(commentCount)} ${commentCount === 1 ? "comment" : "comments"}`
-                        : "Open comments"
+                        ? t("web.goalPages.page.openCommentCount", {
+                            count: commentCount,
+                          })
+                        : t("web.goalPages.page.openComments")
                     }
                     onClick={onComments}
                   >
                     <Icon icon={MessageSquare} />
-                    {!!commentCount && <span>{commentCount}</span>}
+                    {!!commentCount && (
+                      <span>{format.number(commentCount)}</span>
+                    )}
                   </IconButton>
                 )}
                 {!phone && pin && <PinIconButton {...pin} />}
@@ -485,11 +516,14 @@ function GoalPage(input: GoalPageViewProps) {
           <StatusLine {...status} />
           {availability}
         </header>
-        <aside className={css.side} aria-label="Goal facts and decisions">
+        <aside
+          className={css.side}
+          aria-label={t("web.goalPages.page.factsAndDecisions")}
+        >
           {!phone && (
             <WaitingCard action={waiting} receipt={receipt} pager={pager} />
           )}
-          <FactList facts={goalFacts(locale, props)} phone={phone} />
+          <FactList facts={goalFacts(t, dueFormat, locale, props)} phone={phone} />
         </aside>
         <div className={css.main}>
           <Tabs
@@ -499,7 +533,10 @@ function GoalPage(input: GoalPageViewProps) {
               if (next) onTab(next);
             }}
           >
-            <TabsList className={css.tabs} aria-label="Goal views">
+            <TabsList
+              className={css.tabs}
+              aria-label={t("web.goalPages.page.goalViews")}
+            >
               {tabs.map((id) => (
                 <TabsTab
                   key={id}
@@ -507,10 +544,12 @@ function GoalPage(input: GoalPageViewProps) {
                   className={phone ? css.phoneTab : undefined}
                 >
                   {id === "checks"
-                    ? (props.checkTabLabel ?? tabLabels.checks)
-                    : tabLabels[id]}
+                    ? (props.checkTabLabel ?? t(tabKeys.checks))
+                    : t(tabKeys[id])}
                   {id === "checks" && !props.checkTabLabel && remaining > 0 && (
-                    <span className={css.count}>{remaining}</span>
+                    <span className={css.count}>
+                      {format.number(remaining)}
+                    </span>
                   )}
                 </TabsTab>
               ))}

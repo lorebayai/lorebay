@@ -62,7 +62,6 @@ import {
   goalDate,
   money,
   sameCheckReview,
-  standingPeriodWords,
   type GoalCheck,
   type GoalDialog,
   type GoalTab,
@@ -103,6 +102,7 @@ import {
   sampleStatus,
   sampleUpdates,
   sampleWork,
+  standingPeriodWords,
 } from "./goal";
 import { rosterFixtures } from "./space-members";
 import {
@@ -835,7 +835,7 @@ function GoalRecordStory({
       request.result ||
       request.id === proposedChange.id,
     );
-    waiting = waitingRequest({
+    waiting = waitingRequest(t, {
       navigation: sampleNavigation(
         { ...sharedFrame, ...recordFrame },
         navigate,
@@ -907,7 +907,7 @@ function GoalRecordStory({
     } else {
       const reporting = !record || record.request?.kind === "confirm";
       const reportingAgent = reporting ? visible.agent : "";
-      waiting = waitingConfirmation({
+      waiting = waitingConfirmation(t, {
         goal: visible.title,
         agent: reportingAgent,
         actor: reportingAgent

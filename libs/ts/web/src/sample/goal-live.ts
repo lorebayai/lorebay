@@ -8,7 +8,7 @@ import {
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { historyEventId, historySample } from "./spaces-shared";
 import { count, type RoadActor } from "@lorebay/ui/goal-live-road";
-import { standingPeriodWords } from "../views/spaces/goals/goal-page/goal-model";
+import { standingPeriodWords } from "./goal";
 import type {
   GoalLiveViewProps,
   StandingLive,

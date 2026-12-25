@@ -59,6 +59,13 @@
     "readOnly": "This request is read-only.",
     "nothingChanges": "Nothing changes until you decide."
   },
+  "checksTab": {
+    "checkedBy": "{state, select, failed {Failed.} passed {Passed.} other {Unchecked.}} {dated, select, yes {<v>{author}</v> checked this, {date}.} other {<v>{author}</v> checked this.}}",
+    "seeProof": "See the proof",
+    "earlierFindings": "Earlier findings",
+    "checkThis": "Check this",
+    "passedCount": "{count, plural, other {# passed}}"
+  },
   "setup": {
     "cadenceDaily": "Daily",
     "cadenceWeekly": "Weekly",
