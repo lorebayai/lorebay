@@ -36,7 +36,10 @@ pub(super) async fn save(
         let Some(id) = item.id else {
             let new = NewWidget {
                 kind: item.kind.ok_or_else(|| {
-                    invalid("kind", message!(messages, "core-validation-failed-home-kind"))
+                    invalid(
+                        "kind",
+                        message!(messages, "core-validation-failed-home-kind"),
+                    )
                 })?,
                 size: item.size,
                 from_space: item.from_space,

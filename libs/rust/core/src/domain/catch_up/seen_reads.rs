@@ -854,7 +854,7 @@ impl Reader<'_> {
             &ids,
             FeedError::Invalid("ids", message!(messages, "core-validation-failed-seen-ids")),
         )?
-            .condition();
+        .condition();
         let mut counts = Counts::new();
         for space in self.spaces {
             self.scan(space, (None, filter.clone(), Scan::Unseen), false, |row| {

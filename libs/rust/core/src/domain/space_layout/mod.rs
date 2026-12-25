@@ -109,7 +109,9 @@ impl SpaceLayoutError {
             Self::SuggestionsUnsupported => {
                 message!(messages, "core-server-feature-unsupported-suggestions")
             }
-            Self::Unsupported => message!(messages, "core-server-feature-unsupported-space-layouts"),
+            Self::Unsupported => {
+                message!(messages, "core-server-feature-unsupported-space-layouts")
+            }
         }
     }
 }
