@@ -34,8 +34,11 @@ import {
   type SpaceAgent,
   type SpaceCardProps,
 } from "./space-card";
-import { countLabel } from "./space-goals";
 import styles from "./space-card.stories.module.css";
+
+const countFormat = new Intl.NumberFormat("en-US");
+const countLabel = (count: number, singular: string, plural = `${singular}s`) =>
+  `${countFormat.format(count)} ${count === 1 ? singular : plural}`;
 
 type StorySpace = SpaceCardProps & { id: string };
 type State = "Demo" | "Agent asked" | "No spaces" | "Worst case";

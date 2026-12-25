@@ -34,7 +34,7 @@ use lorebay_core::{
     TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
-use lorebay_database::{Backend, WRITE_BOUND};
+use lorebay_database::{Backend, DEFAULT_WRITE_TIME};
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
@@ -143,6 +143,10 @@ async fn create_session_skips_claim_when_it_holds_an_email_address() -> Result<(
             "mchen",
         ),
         (json!({"name": "maya@acme.com"}), "person", "person"),
+        (json!({"name": "maya@acme.com."}), "person", "person"),
+        (json!({"name": "maya@acme.com@broker"}), "person", "person"),
+        (json!({"name": "maya@@acme.com"}), "person", "person"),
+        (json!({"name": "maya@.acme.com"}), "person", "person"),
     ])
     .await
 }
@@ -166,6 +170,11 @@ async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()>
 async fn create_session_cleans_display_name_when_claim_holds_hidden_characters() -> Result<()> {
     assert_first_names(&[
         (json!({"name": "\u{0}Zoe\n"}), "Zoe", "zoe"),
+        (
+            json!({"name": "Maya\u{2028}Chen"}),
+            "Maya Chen",
+            "maya-chen",
+        ),
         (json!({"name": "\u{202E}Maya\u{200F}"}), "Maya", "maya"),
         (
             json!({"name": "\u{200B}\u{200F}", "preferred_username": "mchen"}),
@@ -178,6 +187,12 @@ async fn create_session_cleans_display_name_when_claim_holds_hidden_characters()
             "Maya 👩\u{200D}💻",
             "maya",
         ),
+        (
+            json!({"name": "\u{FE0F}\u{200D}\u{FE0F}"}),
+            "person",
+            "person",
+        ),
+        (json!({"name": "\u{17B4}"}), "person", "person"),
     ])
     .await
 }
@@ -6146,7 +6161,7 @@ async fn rotate_signing_key_succeeds_when_write_lock_outlasts_one_attempt() -> R
                     Ok(wrapped.is_some().then_some(()))
                 })
                 .await?;
-                sleep(WRITE_BOUND * 2).await;
+                sleep(DEFAULT_WRITE_TIME * 2).await;
                 lock.rollback().await?;
                 anyhow::Ok(())
             }

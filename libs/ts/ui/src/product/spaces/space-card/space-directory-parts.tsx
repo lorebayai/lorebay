@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Link } from "../../../primitives/link";
 import {
   Avatar,
@@ -26,10 +28,7 @@ import {
 } from "lucide-react";
 import {
   attention,
-  count,
   healthCounts,
-  healthWords,
-  number,
   type Health,
   type DirectorySpace as Space,
 } from "./space-directory-model";
@@ -67,6 +66,7 @@ export function SpaceIdentity({
   large?: boolean;
   plain?: boolean;
 }) {
+  const t = useTranslations();
   const Title = plain ? "h2" : "h3";
   return (
     <div className={css.identity}>
@@ -100,7 +100,7 @@ export function SpaceIdentity({
             ) : space.visibility === "Private" ? (
               <p className={css.visibility}>
                 <LockKeyhole size={14} aria-hidden="true" />
-                Private
+                {t("ui.spaces.directory.private")}
               </p>
             ) : null}
             {(space.joined || space.visibility === "Open") && space.about && (
@@ -114,17 +114,20 @@ export function SpaceIdentity({
 }
 
 export function ArchiveCredit({ space }: { space: Space }) {
+  const t = useTranslations();
   if (!space.archived) return null;
   const { by, date } = space.archived;
   return (
     <p className={css.archive}>
       <Archive size={14} aria-hidden="true" />
-      <span>Archived by</span>
+      <span>{t("ui.spaces.directory.archivedBy")}</span>
       <span className={css.actor}>
         <Avatar size="xs" aria-hidden="true">
           <AvatarFallback>{personInitials(by)}</AvatarFallback>
         </Avatar>
-        <span>{by}</span>
+        <span>
+          <bdi>{by}</bdi>
+        </span>
       </span>
       <span className={css.chronology}>· {date.replaceAll(" ", "\u00a0")}</span>
     </p>
@@ -142,10 +145,14 @@ export function PeopleFacts({
   className?: string;
   disclose?: boolean;
 }) {
+  const t = useTranslations();
   if (space.people === undefined || space.agents === undefined) return null;
   const names = faces ? (space.faces ?? []) : [];
   // The stack opens a list of the people, so it takes all of their names.
   const listed = disclose && names.length > 0 && names.length >= space.people;
+  const peopleText = t("ui.spaces.directory.personCount", {
+    count: space.people,
+  });
   return (
     <div className={[css.people, className].filter(Boolean).join(" ")}>
       {listed ? (
@@ -156,8 +163,10 @@ export function PeopleFacts({
             name,
             initials: personInitials(name),
           }))}
-          label={`People in ${space.name}`}
-          summary={count(space.people, "person", "people")}
+          label={t("ui.spaces.directory.peopleInSpace", {
+            space: `\u2068${space.name}\u2069`,
+          })}
+          summary={peopleText}
         />
       ) : (
         names.length > 0 && (
@@ -171,27 +180,30 @@ export function PeopleFacts({
         )
       )}
       <span className={css.peopleCounts}>
-        {!listed && <span>{count(space.people, "person", "people")}</span>}
-        <span>{count(space.agents, "agent")}</span>
+        {!listed && <span>{peopleText}</span>}
+        <span>
+          {t("ui.spaces.directory.agentCount", { count: space.agents })}
+        </span>
       </span>
     </div>
   );
 }
 
 export function SpaceSignal({ space }: { space: Space }) {
+  const t = useTranslations();
   if (!space.waiting && !space.changed) return null;
   return (
     <p className={css.signal}>
       {space.changed && (
         <span>
           <i data-dot="changed" aria-hidden="true" />
-          Changes since you looked
+          {t("ui.spaces.directory.changedSinceLooked")}
         </span>
       )}
       {space.waiting > 0 && (
         <span>
           <i data-dot="waiting" aria-hidden="true" />
-          {number.format(space.waiting)} waiting on you
+          {t("ui.spaces.directory.waitingCount", { count: space.waiting })}
         </span>
       )}
     </p>
@@ -205,15 +217,19 @@ export function SpaceHolding({
   space: Space;
   className?: string;
 }) {
+  const t = useTranslations();
   return (
     <div className={[css.holding, className].filter(Boolean).join(" ")}>
       <BookOpen size={24} aria-hidden="true" />
       <p>
-        Knowledge{" "}
-        <span className={css.dot} aria-hidden="true">
-          ·
-        </span>{" "}
-        {count(space.entries ?? 0, "entry", "entries")}
+        {t.rich("ui.spaces.directory.knowledgeCount", {
+          count: space.entries ?? 0,
+          dot: (chunks) => (
+            <span className={css.dot} aria-hidden="true">
+              {chunks}
+            </span>
+          ),
+        })}
       </p>
     </div>
   );
@@ -252,6 +268,15 @@ function HealthMark({
   );
 }
 
+const healthCountKeys = {
+  "off-track": "ui.spaces.directory.healthOffTrack",
+  blocked: "ui.spaces.directory.healthBlocked",
+  "at-risk": "ui.spaces.directory.healthAtRisk",
+  "update-missing": "ui.spaces.directory.healthUpdateMissing",
+  "on-track": "ui.spaces.directory.healthOnTrack",
+  proposed: "ui.spaces.directory.healthProposed",
+} as const satisfies Record<Health, string>;
+
 export function HealthFigure({
   goals,
   total = goals.length,
@@ -263,6 +288,8 @@ export function HealthFigure({
   mode?: "marks" | "bar" | "counts";
   className?: string;
 }) {
+  const t = useTranslations();
+  const fmt = useFormats();
   const counts = healthCounts(goals);
   const showTotal =
     mode === "marks" || (mode === "bar" && total !== goals.length);
@@ -276,8 +303,11 @@ export function HealthFigure({
       {showTotal && (
         <div className={css.plot}>
           <p className={css.goalTotal}>
-            <strong>{number.format(total)}</strong>{" "}
-            {total === 1 ? "goal" : "goals"}
+            {t.rich("ui.spaces.directory.goalCount", {
+              number: total,
+              count: fmt.number(total),
+              b: (chunks) => <strong>{chunks}</strong>,
+            })}
           </p>
           {mode === "marks" &&
             counts.length > 0 &&
@@ -300,13 +330,19 @@ export function HealthFigure({
       )}
       {mode === "bar" && counts.length > 0 && <HealthBar counts={counts} />}
       {counts.length > 0 && (
-        <ul className={css.counts} aria-label="Goals by health">
+        <ul
+          className={css.counts}
+          aria-label={t("ui.spaces.directory.goalsByHealth")}
+        >
           {counts.map(({ health, total }) => (
             <li key={health}>
               <HealthMark health={health} />
               <span>
-                <strong>{number.format(total)}</strong>{" "}
-                {healthWords[health].toLowerCase()}
+                {t.rich(healthCountKeys[health], {
+                  number: total,
+                  count: fmt.number(total),
+                  b: (chunks) => <strong>{chunks}</strong>,
+                })}
               </span>
             </li>
           ))}
@@ -327,9 +363,10 @@ function HealthBar({ counts }: { counts: ReturnType<typeof healthCounts> }) {
 }
 
 export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
+  const t = useTranslations();
   const goals = spaces.flatMap((space) => space.goals);
   const total = spaces.reduce(
-    (count, space) => count + (space.goalCount ?? space.goals.length),
+    (sum, space) => sum + (space.goalCount ?? space.goals.length),
     0,
   );
   const needsAttention = spaces.filter((space) =>
@@ -339,30 +376,31 @@ export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
     <section
       className={css.overview}
       data-overview="ledger"
-      aria-label="Health across your spaces"
+      aria-label={t("ui.spaces.directory.portfolioLabel")}
     >
       <div>
         <p className={css.takeaway}>
-          {spaces.length === 0 ? (
-            "You haven’t joined a space yet"
-          ) : !total ? (
-            "Your spaces have no goals yet"
-          ) : !goals.length ? (
-            "No goals have a health rating yet"
-          ) : needsAttention ? (
-            <>
-              {count(needsAttention, "space")}{" "}
-              <span>{needsAttention === 1 ? "needs" : "need"} attention</span>
-            </>
-          ) : total > goals.length ? (
-            "No rated goals need attention"
-          ) : (
-            "Your spaces are on track"
-          )}
+          {spaces.length === 0
+            ? t("ui.spaces.directory.noSpacesJoined")
+            : !total
+              ? t("ui.spaces.directory.noGoalsYet")
+              : !goals.length
+                ? t("ui.spaces.directory.noRatedGoals")
+                : needsAttention
+                  ? t.rich("ui.spaces.directory.spacesNeedAttention", {
+                      count: needsAttention,
+                      muted: (chunks) => <span>{chunks}</span>,
+                    })
+                  : total > goals.length
+                    ? t("ui.spaces.directory.noRatedNeedAttention")
+                    : t("ui.spaces.directory.allOnTrack")}
         </p>
         {total > 0 && (
           <p className={css.scope}>
-            {count(total, "goal")} across your {count(spaces.length, "space")}
+            {t("ui.spaces.directory.portfolioScope", {
+              goals: total,
+              spaces: spaces.length,
+            })}
           </p>
         )}
       </div>
@@ -388,8 +426,10 @@ export function JoinableRow({
   joinDisabled?: boolean;
   joinDescriptionId?: string;
 }) {
+  const t = useTranslations();
   const discoverable = !space.joined;
   const privateSpace = space.visibility === "Private";
+  const wrappedName = `\u2068${space.name}\u2069`;
   return (
     <li className={css.joinableRow} data-release={release}>
       <SpaceIdentity space={space} onOpen={onOpen} plain={release === 0} />
@@ -403,12 +443,16 @@ export function JoinableRow({
           className={css.join}
           aria-label={
             privateSpace
-              ? `Join as Space owner… ${space.name}`
-              : `Join ${space.name}`
+              ? t("ui.spaces.directory.joinAsOwnerLabel", {
+                  space: wrappedName,
+                })
+              : t("ui.spaces.directory.joinLabel", { space: wrappedName })
           }
           onClick={onJoin}
         >
-          {privateSpace ? "Join as Space owner…" : "Join"}
+          {privateSpace
+            ? t("ui.spaces.directory.joinAsOwner")
+            : t("ui.spaces.directory.join")}
         </Button>
       )}
     </li>

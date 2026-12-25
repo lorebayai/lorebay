@@ -25,6 +25,7 @@ use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::account_store::AccountFeature;
 use crate::entity::{account, account_change, account_email_change};
+use crate::inbound::usernames::is_fallback_username;
 use crate::problem::time_zone_message;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
@@ -208,30 +209,29 @@ async fn write_profile_change(
 ) -> Result<PreparedWrite<bool>, ProfileError> {
     let account = lock_profile_account(state, transaction, account_id, call).await?;
     let accounts = AccountRepository::builder().connection(transaction).build();
-    let time_zone = change
-        .time_zone
-        .as_deref()
-        .map(validate_time_zone)
-        .transpose()?;
-    let time_zone_changed = time_zone
-        .as_ref()
-        .is_some_and(|zone| *zone != account.time_zone);
+    let time_zone = resolve_time_zone(change.time_zone.as_deref(), &account.time_zone)?;
     if let Some(ref name) = change.name {
         validate_name(name)?;
     }
-    let target_name = change.name.as_deref().unwrap_or(&account.name);
-    let name_changed = target_name != account.name;
     let unconfirmed = account.username_confirmed_at.is_none();
     let accepting = change.confirm_username && unconfirmed;
     let personal_id = account.namespace_tenant_id.to_string();
-    let new_username =
+    let (current_slug, new_username) =
         resolve_new_username(transaction, account_id, &personal_id, change.username).await?;
     let username_changed = new_username.is_some();
     require_username_change(state, username_changed && !accepting)?;
     // A name the person chooses is theirs to keep, so only an untouched suggestion is ever freed.
     let confirming = accepting || (username_changed && unconfirmed);
+    let target_name = resolve_target_name(
+        &account.name,
+        change.name.as_deref(),
+        current_slug.as_deref(),
+        new_username.as_ref(),
+        confirming,
+    );
+    let name_changed = target_name != account.name;
     let propagate = name_changed || username_changed;
-    if !propagate && !time_zone_changed && !confirming {
+    if !propagate && time_zone.is_none() && !confirming {
         return Ok(PreparedWrite::empty(false));
     }
     let locked = if propagate {
@@ -245,13 +245,13 @@ async fn write_profile_change(
         schedule_propagation(transaction, &account, rename, now).await?;
     }
     let details = locked
-        .map(|tenant| renamed_tenant(tenant, target_name, new_username))
+        .map(|tenant| renamed_tenant(tenant, target_name, new_username.as_ref()))
         .transpose()?;
     accounts
         .update(account_profile_update(
             account_id,
             name_changed.then_some(target_name),
-            time_zone_changed.then_some(time_zone.as_deref()).flatten(),
+            time_zone.as_deref(),
             confirming,
             now,
         ))
@@ -261,13 +261,24 @@ async fn write_profile_change(
     Ok(prepared.with_value(propagate))
 }
 
+fn resolve_time_zone(
+    requested: Option<&str>,
+    current: &str,
+) -> Result<Option<String>, ProfileError> {
+    let Some(value) = requested else {
+        return Ok(None);
+    };
+    let zone = validate_time_zone(value)?;
+    Ok((zone != current).then_some(zone))
+}
+
 fn renamed_tenant(
     current: Tenant,
     name: &str,
-    new_username: Option<TenantSlug>,
+    new_username: Option<&TenantSlug>,
 ) -> Result<TenantDetails, TenantError> {
     let slug = match new_username {
-        Some(slug) => slug,
+        Some(slug) => slug.clone(),
         None => TenantSlug::stored(current.slug)?,
     };
     Ok(TenantDetails::new(name.to_owned(), slug)?)
@@ -308,20 +319,41 @@ pub(crate) fn validate_name(name: &str) -> Result<(), PersonError> {
     Ok(())
 }
 
+fn resolve_target_name<'a>(
+    account_name: &'a str,
+    requested_name: Option<&'a str>,
+    current_slug: Option<&str>,
+    new_username: Option<&'a TenantSlug>,
+    confirming: bool,
+) -> &'a str {
+    if let Some(name) = requested_name {
+        return name;
+    }
+    if confirming
+        && let Some(slug) = new_username
+        && current_slug.is_some_and(|current| account_name == current)
+        && is_fallback_username(account_name)
+    {
+        return slug.as_str();
+    }
+    account_name
+}
+
 async fn resolve_new_username(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     personal_id: &str,
     username: Option<TenantSlug>,
-) -> Result<Option<TenantSlug>, ProfileError> {
+) -> Result<(Option<String>, Option<TenantSlug>), ProfileError> {
     let Some(slug) = username else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let personal = tenants_by_id(transaction, from_ref(&personal_id.to_owned()))
         .await?
         .remove(personal_id)
         .ok_or_else(|| anyhow::anyhow!("missing personal namespace for account {account_id}"))?;
-    Ok((slug.as_str() != personal.slug).then_some(slug))
+    let next = (slug.as_str() != personal.slug).then_some(slug);
+    Ok((Some(personal.slug), next))
 }
 
 async fn commit_profile_change(

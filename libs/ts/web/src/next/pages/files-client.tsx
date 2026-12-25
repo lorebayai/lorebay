@@ -36,7 +36,7 @@ import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor"
 import { workState } from "../../views/spaces/files/file-view/work-state";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
-import { widgets } from "../../widgets";
+import { widgetName, widgets } from "../../widgets";
 import {
   countFileItems,
   countFilesSummary,
@@ -658,7 +658,7 @@ export function FilesClient({
       }}
       widgets={{
         latest: {
-          name: widgets.latest.name,
+          name: widgetName(t, "latest"),
           icon: widgets.latest.icon,
           onOpen: openAllFiles,
         },

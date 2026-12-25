@@ -15,9 +15,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{
-    BudgetRequest, GOAL_BODY_LIMIT, GateRequest, GoalPath, TargetRequest, write_goal_once,
-};
+use super::{BudgetRequest, GateRequest, GoalPath, TargetRequest, write_goal_once};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -277,7 +275,7 @@ pub(crate) async fn change<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ChangeRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<ChangeRequest>,
 ) -> Result<Response, ApiProblem> {
     write_goal(
         &state,
@@ -312,7 +310,7 @@ pub(crate) async fn gates<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<GateChangesRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<GateChangesRequest>,
 ) -> Result<Response, ApiProblem> {
     write_goal(&state, caller, path, key, GoalAction::Gates(request.into())).await
 }
@@ -340,7 +338,7 @@ pub(crate) async fn drop<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<DropRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<DropRequest>,
 ) -> Result<Response, ApiProblem> {
     write_goal(
         &state,
@@ -482,7 +480,7 @@ pub(crate) async fn release<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<ReleaseRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<ReleaseRequest>,
 ) -> Result<Response, ApiProblem> {
     write_goal(&state, caller, path, key, GoalAction::Release(request)).await
 }
@@ -511,7 +509,7 @@ pub(crate) async fn confirm<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<GoalConfirmRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<GoalConfirmRequest>,
 ) -> Result<Response, ApiProblem> {
     let action = GoalAction::Confirm(GoalConfirm {
         request: request.request,
@@ -546,7 +544,7 @@ pub(crate) async fn not_yet<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<GoalNotYetRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<GoalNotYetRequest>,
 ) -> Result<Response, ApiProblem> {
     let action = GoalAction::NotYet(GoalNotYetAnswer {
         request: request.request,

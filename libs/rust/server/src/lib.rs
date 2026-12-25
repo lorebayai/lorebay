@@ -2,6 +2,7 @@
 
 pub use app_state::*;
 pub use builder::*;
+pub use capacity::*;
 pub use command::*;
 pub use config::*;
 pub use host_route::*;
@@ -18,6 +19,7 @@ mod app_state;
 mod bases;
 mod builder;
 mod capabilities;
+mod capacity;
 mod command;
 mod config;
 mod confirm_link;

@@ -39,12 +39,12 @@ use lorebay_jobs::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
-    DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, NoDigestSections,
-    NoNotifier, NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory,
-    RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types,
-    inbox_routes, routes, settings_routes,
+    AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
+    Delivery, DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, Link,
+    NoDigestSections, NoNotifier, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
+    RecipientDirectory, RenderContext, RenderedEmail, RenderedText, RequestFacts, TypeRegistry,
+    UnsubscribeKeys, core_types, inbox_routes, routes, settings_routes,
 };
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
@@ -630,6 +630,31 @@ pub(super) fn worded(rule: &EmailRule) -> EmailRule {
         },
         other => other.clone(),
     }
+}
+
+/// The text with its messages worded in English, so a test compares them as text.
+pub(super) fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
+    }
+}
+
+/// The mail's HTML without the isolation around names, so a sentence reads in one piece.
+pub(super) fn without_bdi(html: &str) -> String {
+    html.replace("<bdi>", "").replace("</bdi>", "")
 }
 
 pub(super) fn released(

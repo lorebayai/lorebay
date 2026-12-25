@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use chrono::Utc;
-use lorebay_database::WRITE_BOUND;
 use lorebay_messages::english_clock;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -33,14 +32,11 @@ use crate::repository::{
 use crate::text_safety::quote_for_agent;
 use crate::{CallTarget, Caller, LibraryState, OperationHandle, RequestAudience};
 
-// A write has one second for its work, and the rest is for its commit and for clocks that differ
+// A write's work takes seconds at most, and the rest is for its commit and for clocks that differ
 // between servers, so a shorter reach back loses work.
 const NEWS_OVERLAP_MILLIS: i64 = 60_000;
 // The tools that print a session start cut it at about 10,000 characters in all.
 const NEWS_CHARACTERS: usize = 2_000;
-// Others' work is read, and its mark saved, after the arrivals or the start committed, so each of
-// the two may hold them back no longer than a write.
-const NEWS_BOUND: Duration = WRITE_BOUND;
 const FORMER_AGENT: &str = "A former agent";
 
 /// What other tasks of one space did, as an agent reads it.
@@ -216,7 +212,7 @@ pub(super) async fn start_space_news(
             },
         )
     });
-    let read = bounded(read).await;
+    let read = bounded(state, read).await;
     settle_news(state, caller, (read, Some(space_id)), (began, true)).await
 }
 
@@ -238,7 +234,7 @@ pub(super) async fn answer_space_news(
         let space_id = *current.get_or_init(|| space_id);
         read_current_news(state, handle, caller, (ack, space_id, moment, began)).await
     });
-    let read = bounded(read).await;
+    let read = bounded(state, read).await;
     let pause = millis(state.settings().core.news_after_pause);
     // Linked reads reach back from the saved call, so saving it later than the overlap repeats work.
     let due = (pause / 10).min(NEWS_OVERLAP_MILLIS);
@@ -275,17 +271,24 @@ async fn settle_news(
     };
     let called = called.then_some(began);
     if (mark.is_some() || called.is_some())
-        && let Err(error) = bounded(Box::pin(save_news_mark(state, caller, (mark, called)))).await
+        && let Err(error) = bounded(
+            state,
+            Box::pin(save_news_mark(state, caller, (mark, called))),
+        )
+        .await
     {
         tracing::warn!(%error, "Could not save what was heard of others' work");
     }
     news
 }
 
+// Others' work is read, and its mark saved, after the arrivals or the start committed, so each of
+// the two may hold them back no longer than a write.
 async fn bounded<T>(
+    state: &LibraryState,
     work: impl Future<Output = Result<T, PersonRequestError>>,
 ) -> Result<T, PersonRequestError> {
-    timeout(NEWS_BOUND, work)
+    timeout(state.settings().core.write_time, work)
         .await
         .map_err(anyhow::Error::from)?
 }

@@ -234,6 +234,7 @@ export async function startBackend(
         single_key_shortcuts: false,
         time_zone_offered: null,
         revision: 1,
+        ...(request.method === "PATCH" ? { outcome: "done" } : {}),
       });
     if (path === "/v1/me/sessions" && request.method === "POST") {
       void answerSignIn(request, response, login, state.password);

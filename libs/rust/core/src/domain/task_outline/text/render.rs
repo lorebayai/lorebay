@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use chrono::DateTime;
+use lorebay_messages::english_clock;
 use uuid::Uuid;
 
 use super::super::{Chapter, OutlineRead, TaskOutlineChapterState, TaskOutlineContent as Content};
@@ -1120,11 +1121,8 @@ fn chapter_for_time(chapters: &[Chapter], at: i64) -> Option<&Chapter> {
 }
 
 fn format_utc_time(millis: i64) -> String {
-    DateTime::from_timestamp_millis(millis)
-        .unwrap_or_default()
-        .with_timezone(&Utc)
-        .format("%H:%M UTC")
-        .to_string()
+    let at = DateTime::from_timestamp_millis(millis).unwrap_or_default();
+    format!("{} UTC", english_clock(at))
 }
 
 fn count_in_words(count: usize) -> String {

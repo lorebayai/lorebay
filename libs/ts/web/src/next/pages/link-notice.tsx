@@ -540,7 +540,6 @@ async function finishNotice(
 const standIns: Partial<Record<string, RouteId>> = {
   home: "start",
   settings_export: "settings",
-  settings_appearance: "settings",
   settings_tokens: "settings",
   settings_webhooks: "settings",
   goals: "space",

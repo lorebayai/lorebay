@@ -112,7 +112,7 @@ impl ServerNotificationDirectory {
                     let facts = CommentNoticeFacts {
                         quote: read.quote,
                         erased: read.erased,
-                        removal_tombstone: read.removal_tombstone,
+                        removal: read.removal,
                         link: read.link,
                         records: read.records,
                     };

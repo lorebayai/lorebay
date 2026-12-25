@@ -27,11 +27,6 @@ use tracing::warn;
 use crate::options::SqliteWriteDeadline;
 use crate::{Backend, DatabaseError, DatabaseOptions};
 
-/// Write work deadline and SQLite write-lock wait limit.
-pub const WRITE_BOUND: Duration = Duration::from_secs(1);
-/// Threshold for recording a slow write transaction.
-pub const SLOW_WRITE: Duration = Duration::from_millis(500);
-
 /// The source marker for a database pool wait or write deadline.
 #[derive(Clone, Copy, Debug, Error)]
 #[error("the database operation timed out")]
@@ -42,6 +37,7 @@ pub struct DatabaseTimeout;
 pub struct Database {
     connection: DatabaseConnection,
     backend: Backend,
+    write_time: Duration,
     #[cfg(feature = "sqlite")]
     sqlite_deadline: SqliteWriteDeadline,
 }
@@ -78,6 +74,7 @@ impl Database {
                 )
                 .await?,
             backend: options.backend(),
+            write_time: options.write_time(),
             #[cfg(feature = "sqlite")]
             sqlite_deadline,
         })
@@ -92,7 +89,12 @@ impl Database {
         self.backend
     }
 
-    /// Bounds `work` by `WRITE_BOUND` in one transaction, followed by an unbounded commit.
+    /// The time a write's work may take, `database.write_time`.
+    pub fn write_time(&self) -> Duration {
+        self.write_time
+    }
+
+    /// Bounds `work` by the write time in one transaction, followed by an unbounded commit.
     pub async fn write<T, E>(
         &self,
         work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
@@ -127,7 +129,7 @@ impl Database {
             .await
             .map_err(|error| self.database_failure(error))?;
         let started = Instant::now();
-        let deadline = started + WRITE_BOUND;
+        let deadline = started + self.write_time;
         #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {
             self.sqlite_deadline.set(Some(deadline));
@@ -135,7 +137,7 @@ impl Database {
 
         let bounded_work = async {
             if self.backend == Backend::Postgres {
-                let setup = set_postgres_timeout(&transaction, WRITE_BOUND).await;
+                let setup = set_postgres_timeout(&transaction, self.write_time).await;
                 if Instant::now() >= deadline {
                     return Err(WriteError::Timeout(DatabaseTimeout));
                 }
@@ -185,14 +187,15 @@ impl Database {
     pub async fn begin_write(&self) -> Result<DatabaseTransaction, DbErr> {
         let transaction = self.begin().await?;
         if self.backend == Backend::Postgres
-            && let Err(error) = set_postgres_timeout(&transaction, WRITE_BOUND).await
+            && let Err(error) = set_postgres_timeout(&transaction, self.write_time).await
         {
             let _ = transaction.rollback().await;
             return Err(error);
         }
         #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {
-            self.sqlite_deadline.set(Some(Instant::now() + WRITE_BOUND));
+            self.sqlite_deadline
+                .set(Some(Instant::now() + self.write_time));
         }
         Ok(transaction)
     }
@@ -250,7 +253,7 @@ impl Database {
     }
 
     async fn begin(&self) -> Result<DatabaseTransaction, DbErr> {
-        let timer = Arc::new(WriteTimer::new());
+        let timer = Arc::new(WriteTimer::new(self.write_time / 2));
         let observer = Arc::clone(&timer);
         // SeaORM has no hook for a transaction's end, but drops this callback with the transaction.
         let mut connection = self.connection.clone();
@@ -307,13 +310,15 @@ const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
 struct WriteTimer {
     asked: Instant,
     opened: OnceLock<Instant>,
+    slow_after: Duration,
 }
 
 impl WriteTimer {
-    fn new() -> Self {
+    fn new(slow_after: Duration) -> Self {
         Self {
             asked: Instant::now(),
             opened: OnceLock::new(),
+            slow_after,
         }
     }
 }
@@ -330,7 +335,7 @@ impl Drop for WriteTimer {
                 (waited, Duration::ZERO, waited)
             }
         };
-        if slow > SLOW_WRITE {
+        if slow > self.slow_after {
             global::meter("lorebay-database")
                 .u64_counter("database.write_transactions.slow")
                 .build()

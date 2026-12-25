@@ -6,7 +6,7 @@ import type { DirectorySpace } from "@lorebay/ui/space-card";
 import { useRouter } from "next/navigation";
 import { startTransition, useRef, useState } from "react";
 
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { JoinSpaceView } from "../../views/spaces/spaces/join-space/join-space-view";
 import { joinSpaceAction } from "../actions/space";
 import { networkResult } from "./network-result";
@@ -54,7 +54,7 @@ export function JoinSpaceClient({
       if (!unresolved) attempt.current = undefined;
       setOutcome({
         kind: unresolved ? "unknown" : "refused",
-        message: "detail" in result ? result.detail : undefined,
+        message: refusalText(t, result),
       });
       if (result.code === "not_found.generic") router.refresh();
     } catch (error) {

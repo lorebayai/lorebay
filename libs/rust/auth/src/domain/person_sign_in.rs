@@ -148,6 +148,8 @@ pub struct Identity {
     pub(crate) email_address_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
     pub(crate) device_verification_window: FixedRateLimit,
+    /// The leading bits of an IPv6 address that share a rate limit.
+    pub(crate) ipv6_group: u8,
     /// The least time between two saves of an agent sign-in's last use.
     pub(crate) agent_use_saved_every: Duration,
     #[builder(default = Arc::new(Notify::new()))]
@@ -231,13 +233,15 @@ impl Identity {
             .email_address_window(settings.email_address_window)
             .device_window(settings.device_window)
             .device_verification_window(settings.device_verification_window)
+            .ipv6_group(settings.ipv6_group)
             .agent_use_saved_every(settings.agent_use_saved_every)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
 
     pub(crate) fn address_limit_key(&self, prefix: &str, address: IpAddr) -> LimiterKey {
-        self.hash_key.limiter_key(prefix, &address_key(address))
+        self.hash_key
+            .limiter_key(prefix, &address_key(address, self.ipv6_group))
     }
 
     pub(crate) fn username_limit_key(&self, prefix: &str, username: &str) -> LimiterKey {

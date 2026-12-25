@@ -159,7 +159,7 @@ Queries use the first of these that can express them:
   row or changing its key, is `FOR NO KEY UPDATE`, so inserts whose foreign
   keys reference the row do not wait for it.
 - Every write runs in a transaction `Database::write` begins, at
-  `READ COMMITTED` and within a 1-second bound.
+  `READ COMMITTED` and within `database.write_time`, 1 second by default.
   The pool's sessions are read-only, so a write on the pool fails.
 - A read that needs a stronger isolation level sets it, with a comment
   naming the anomaly it prevents.

@@ -15,7 +15,7 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use lorebay_config::Checks;
-use lorebay_http::{ROUTE_TIMEOUT, serve as serve_http};
+use lorebay_http::{HttpLimits, serve as serve_http};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -312,7 +312,7 @@ async fn assert_streamed_response(
         sent.load(Ordering::Acquire) < CHUNKS,
         "upstream response was read eagerly"
     );
-    let count = timeout(ROUTE_TIMEOUT, async {
+    let count = timeout(HttpLimits::default().request_timeout, async {
         let mut count = 0;
         while let Some(bytes) = body.next().await {
             let bytes = bytes.unwrap();

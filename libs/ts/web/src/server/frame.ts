@@ -12,6 +12,7 @@ import { isMemberSpace, listSpaces, type ListedSpace } from "../api/spaces";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
+import type { RootAppearance } from "../shell/appearance";
 import { routeIsVisible } from "../shell/route-navigation";
 import { slotContext } from "../slots";
 import {
@@ -49,6 +50,7 @@ export type FrameData = Pick<
 > & {
   hostPages: readonly HostPageRoute[];
   pageNames: Readonly<Record<string, string>>;
+  rootAppearance?: RootAppearance;
 };
 
 function initials(name: string, limit: number): string {
@@ -86,6 +88,8 @@ export const readAllSpaces = cache(
 
 export const readProfile = cache(() => call(getProfile, {}));
 
+export const readAppearance = cache(() => call(getAppearance, {}));
+
 export async function readFrameTimeZone() {
   const released = await readReleasedSurfaces();
   return isReleased("profile", released)
@@ -122,20 +126,27 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     profileAvailable ||
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
-  const [profile, singleKeyShortcuts, frameCounts, spaces] = await Promise.all([
+  const [profile, appearance, frameCounts, spaces] = await Promise.all([
     profileAvailable ? readProfile().catch(onRefusal) : undefined,
     appearanceAvailable
-      ? call(getAppearance, {}).then(
-          (appearance) => appearance.single_key_shortcuts,
-          (error: unknown) => {
-            endSessionOnRefusal(error, address);
-            return false;
-          },
-        )
-      : false,
+      ? readAppearance().catch((error: unknown) => {
+          endSessionOnRefusal(error, address);
+          return undefined;
+        })
+      : undefined,
     readFrameCounts(namespace.slug, availability).catch(onRefusal),
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
   ]);
+  const singleKeyShortcuts = appearance?.single_key_shortcuts ?? false;
+  const rootAppearance =
+    isReleased("appearance", released) && appearance
+      ? {
+          theme: appearance.theme,
+          motion: appearance.motion,
+          text: appearance.text,
+          underline_links: appearance.underline_links,
+        }
+      : undefined;
   const { changedSpaces, ...counts } = frameCounts;
 
   const pageRoutes = readPageRoutes();
@@ -204,6 +215,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
       lead: role === "owner" || role === "admin",
     })),
     singleKeyShortcuts,
+    rootAppearance,
     helpEmail: discovery.help_email || undefined,
     released,
     restrictedTo,

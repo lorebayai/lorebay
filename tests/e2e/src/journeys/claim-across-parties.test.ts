@@ -108,7 +108,7 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
       toolRecord<TaskRecord>(await worker.call("get_task", { task_id })).holder,
     ).toBe("Worker");
     const outline = cliItems<{ agent: { name: string }; headline: string }>(
-      await session.cli.run("task", "outline", key, "--space", space.slug),
+      await session.cli.run("task", "history", key, "--space", space.slug),
     );
     expect(
       outline.map(({ agent, headline }) => [agent.name, headline]),

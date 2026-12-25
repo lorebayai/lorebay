@@ -4,12 +4,13 @@ import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type TransitionStartFunction } from "react";
 
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import {
   basedRouteHref,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { spaceAddressMessages } from "../../views/spaces/space-words";
 import {
   CreateASpaceView,
   type CreateASpaceViewProps,
@@ -116,11 +117,9 @@ export function useCreateSpace({
       const suggestion = "suggestion" in result ? result.suggestion : undefined;
       const refusalMessage =
         result.code === "space.slug_taken" && suggestion !== undefined
-          ? t("web.spaces.address.taken", {
-              organization,
-              suggestion,
-            })
-          : (result.detail ?? t("web.spaces.address.createFailed"));
+          ? spaceAddressMessages(t, organization).taken(suggestion)
+          : (refusalText(t, result) ??
+            t("web.spaces.address.createFailed", { brand: t("brand") }));
       setCreation({
         pending: false,
         refusal: {
@@ -136,7 +135,7 @@ export function useCreateSpace({
         pending: false,
         refusal: {
           draft,
-          message: t("web.spaces.address.unavailable"),
+          message: t("web.spaces.address.unavailable", { brand: t("brand") }),
         },
       });
       throw error;

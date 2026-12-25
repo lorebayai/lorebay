@@ -23,8 +23,9 @@ use uuid::Uuid;
 use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    run_worker, seed_directory, seed_tenant_people, with_database, worded, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, in_english, moment,
+    render_context, run_worker, seed_directory, seed_tenant_people, with_database, without_bdi,
+    worded, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part, fan_out};
@@ -185,13 +186,17 @@ fn tenancy_removal_renders_when_names_disappear() -> Result<()> {
     let mut context = render_context()?;
     context.names.insert(actor, "Sam".into());
     assert_eq!(
-        registry.render(&notice.key, &fields, &context),
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(in_english),
         Some(text("You were removed from an org you were in by Sam"))
     );
     context.names.clear();
     context.names.insert(tenant, "Cartography".into());
     assert_eq!(
-        registry.render(&notice.key, &fields, &context),
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(in_english),
         Some(text("You were removed from Cartography by someone"))
     );
     Ok(())
@@ -214,7 +219,9 @@ fn org_deletion_renders_when_unattributed() -> Result<()> {
         ]))
     );
     assert_eq!(
-        registry.render(&notice.key, &fields, &render_context()?),
+        registry
+            .render(&notice.key, &fields, &render_context()?)
+            .map(in_english),
         Some(text("an org you were in was deleted by someone"))
     );
     Ok(())
@@ -256,7 +263,7 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             "the deletion's email names the org and its deleter from the moment's kept names"
         );
         assert!(
-            notice.text.contains(DELETION) && notice.html.contains(DELETION),
+            notice.text.contains(DELETION) && without_bdi(&notice.html).contains(DELETION),
             "the deletion's email body carries the same line as its subject"
         );
         let events = append_with_facts(&db.database, &removal, &names).await?;
@@ -304,7 +311,10 @@ fn org_deletion_button_names_home_where_home_is_released() -> Result<()> {
     let rendered = registry.render(&notice.key, &fields, &context);
 
     let button = rendered.and_then(|text| text.action?.link);
-    assert_eq!(button.map(|link| link.label), Some("Open Home".into()));
+    assert_eq!(
+        button.map(|link| link.label.english()),
+        Some("Open Home".into())
+    );
     Ok(())
 }
 
@@ -317,6 +327,7 @@ fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
         (&digest.text, "https://lorebay.example.com/team/\n"),
         (&digest.html, "href=\"https://lorebay.example.com/team/\""),
     ] {
+        let part = without_bdi(part);
         assert!(
             part.contains("You left Cartography"),
             "a digest page renders the unread departure from the moment's kept names"

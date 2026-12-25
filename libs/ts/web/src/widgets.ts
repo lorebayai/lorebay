@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { LatestResults } from "@lorebay/ui/latest-results";
 import { Files, type LucideIcon } from "lucide-react";
 
@@ -21,11 +22,15 @@ export const widgets = {
     surface: "files_page",
     read: listSpaceFiles,
     view: LatestResults,
-    name: "Latest results",
     icon: Files,
     seeAll: "?view=all",
   },
-} as const satisfies Record<WidgetId, FilesWidgetDefinition>;
+} as const satisfies Record<WidgetId, Omit<FilesWidgetDefinition, "name">>;
+
+export function widgetName(t: Translate, id: WidgetId): string {
+  const names = { latest: "web.spaces.widgets.latestResults" } as const;
+  return t(names[id]);
+}
 
 export const homeSourceNames = [
   "waiting",
