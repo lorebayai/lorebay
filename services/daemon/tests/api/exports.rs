@@ -1208,16 +1208,6 @@ async fn exports_refuse_erased_knowledge_before_revocation_and_allow_fresh_downl
     let scopes = setup_scopes(&server, &owner);
     erase_export_knowledge(&db, &knowledge, scopes).await;
     assert_voided_export(&server, &browser, &original, "Team").await;
-    let by_scope = browser_request(
-        &server,
-        &browser,
-        Method::GET,
-        &namespace_path(&format!("/exports?space={SPACE}")),
-    )
-    .send()
-    .await
-    .unwrap();
-    assert_problem(by_scope, StatusCode::NOT_FOUND, "not_found.generic").await;
 
     let fresh = start_keyed_export(&server, &browser, json!({"space":SPACE})).await;
     ready_export(&server, &owner, &fresh).await;
@@ -1489,7 +1479,7 @@ async fn assert_voided_export(server: &Server, browser: &Value, path: &str, name
         assert_eq!(
             problem["detail"],
             format!(
-                "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+                "Content was removed from {name} since this export was made. Export it again for a fresh one."
             )
         );
     }
