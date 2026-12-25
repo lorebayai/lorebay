@@ -661,6 +661,7 @@ function LostAccessLanding({
   message?: string;
   phone?: boolean;
 }) {
+  const [closed, setClosed] = useState(false);
   const frame = {
     ...noSpacesFrame,
     namespace: {
@@ -683,7 +684,16 @@ function LostAccessLanding({
       location="home"
       phone={phone}
       updates={personalLandingUpdates()}
-      inboxBanner={<LostAccessBanner message={message} />}
+      onCreateSpace={() => {}}
+      hasBanner={!closed}
+      inboxBanner={
+        <LostAccessBanner
+          message={message}
+          onDismiss={() => {
+            setClosed(true);
+          }}
+        />
+      }
     />
   );
 }
@@ -722,7 +732,10 @@ export const LostAccessClosed: Story = {
     const notice = canvas
       .getByText(lostMomentMessage)
       .closest("[data-lost-access-notice]");
+    const createSpace = canvas.getByRole("button", { name: "Create a space" });
+    await expect(createSpace).toHaveAttribute("data-variant", "secondary");
     await userEvent.click(canvas.getByRole("button", { name: "Close notice" }));
     await expect(notice).toHaveAttribute("data-dismissed", "true");
+    await expect(createSpace).toHaveAttribute("data-variant", "primary");
   },
 };

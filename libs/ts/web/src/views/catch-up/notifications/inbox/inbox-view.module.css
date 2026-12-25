@@ -38,6 +38,8 @@
 }
 
 .page {
+  --lost-access-parent-gap: var(--space-sm);
+
   display: grid;
   align-content: start;
   gap: var(--space-sm);

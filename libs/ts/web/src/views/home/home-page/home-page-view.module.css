@@ -3,6 +3,8 @@
 }
 
 .page {
+  --lost-access-parent-gap: var(--space-lg);
+
   container: home / inline-size;
   display: flex;
   flex-direction: column;
