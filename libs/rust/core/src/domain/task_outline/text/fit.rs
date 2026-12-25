@@ -5,6 +5,8 @@ use super::marked::Marked;
 
 // Every server must cut and paginate identically so shared revision numbers stay valid.
 pub(super) const OUTLINE_TEXT_MAX_CHARS: usize = 8_000;
+// Bounded task_line (title 200, holder 100 + " (you)", sponsor 100, state, key) plus "\n\n".
+const SINGLE_CHAPTER_TASK_LINE_RESERVE: usize = 500;
 // Every server must cut and paginate identically so shared revision numbers stay valid.
 const PART1_WAITING_MAX_CHARS: usize = 6_500;
 // Every server must cut and paginate identically so shared revision numbers stay valid.
@@ -182,10 +184,13 @@ pub(super) fn fit_single_chapter(
 }
 
 fn single_chapter_if_fits(meta: &OutlineMeta, chapter: &WholeChapter) -> Option<String> {
-    let mut sections = vec![meta.task_line.clone(), chapter.heading.as_str().into()];
-    sections.extend(chapter.items.iter().map(|i| i.text.clone()));
-    let text = Marked::join(sections, "\n\n");
-    (text.chars() <= OUTLINE_TEXT_MAX_CHARS).then(|| text.written())
+    let mut body = vec![Marked::from(chapter.heading.as_str())];
+    body.extend(chapter.items.iter().map(|i| i.text.clone()));
+    let body_text = Marked::join(body, "\n\n");
+    if body_text.chars() > OUTLINE_TEXT_MAX_CHARS - SINGLE_CHAPTER_TASK_LINE_RESERVE {
+        return None;
+    }
+    Some(Marked::join([meta.task_line.clone(), body_text], "\n\n").written())
 }
 
 fn fit_single_whole(meta: &OutlineMeta, chapters: &[WholeChapter]) -> Marked {
