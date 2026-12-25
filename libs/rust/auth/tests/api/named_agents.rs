@@ -2164,6 +2164,85 @@ async fn held_team(
 }
 
 #[tokio::test]
+async fn session_start_and_claim_renewal_are_refused_when_held_join_was_withdrawn() -> Result<()> {
+    with_database(async |db| {
+        let (harness, mut auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let host = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let space = prompt.space.id.as_str();
+        let task = another_agents_task(&auth, &parts, &alice, &prompt).await?;
+        auth.library = join_hold_state(&harness, &host.person_id, Some(space), "Bob must OK it.")?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let code = (space, prompt.join_code.as_str());
+        let pending = join(&auth, token(&tool)?, code, "Echo", StatusCode::ACCEPTED).await?;
+        let agent = pending["agent"]["id"].as_str().context("agent ID")?;
+        let request = Uuid::parse_str(&agent_host_request(&auth.library, &host, agent).await?)?;
+        auth.library
+            .run_retrying_write(async |write| {
+                let reason = lorebay_core::HostReason {
+                    code: "plan_ended",
+                    words: "Acme stopped asking for this OK.".into(),
+                };
+                lorebay_core::withdraw_host_request(write, &owner.tenant_id, request, reason).await
+            })
+            .await?;
+
+        let started = call_session_start(&auth, &tool).await?;
+        let started = response_json(started, StatusCode::FORBIDDEN).await?;
+        assert_eq!(started["code"], "agent.declined");
+        assert_claim_renewal_declined(&auth, &tool, &task).await
+    })
+    .await
+}
+
+async fn another_agents_task(
+    auth: &AuthState,
+    parts: &Parts,
+    person: &Value,
+    prompt: &SpaceJoinPrompt,
+) -> Result<String> {
+    let tool = connection(auth, token(person)?, "Creator").await?;
+    seed_joined_agent(auth, prompt, &tool, "Moss").await?;
+    let space = prompt.space.id.as_str();
+    let agent = resolve_agent(parts, token(&tool)?).await?.context("Moss")?;
+    let title: lorebay_core::TaskTitle = "Held task".to_owned().try_into()?;
+    let task = auth
+        .library
+        .run_write(async |write| lorebay_core::create_task(write, &agent, space, title).await)
+        .await?;
+    Ok(task.task_id.expose().to_owned())
+}
+
+async fn assert_claim_renewal_declined(auth: &AuthState, tool: &Value, task: &str) -> Result<()> {
+    let path = "/namespaces/org-a/sign-ins/current/renewal-token";
+    let bearer = Some(token(tool)?);
+    let minted = auth_json(
+        auth,
+        (Method::POST, path),
+        json!({}),
+        bearer,
+        StatusCode::OK,
+    )
+    .await?;
+    let renewal = minted["renewal_token"].as_str().context("renewal token")?;
+    let path = "/namespaces/org-a/sign-ins/current/claim-renewals";
+    let body = json!({"task_id": task, "session_id": "held-session"});
+    let refused = auth_json(
+        auth,
+        (Method::POST, path),
+        body,
+        Some(renewal),
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert_eq!(refused["code"], "agent.declined");
+    Ok(())
+}
+
+#[tokio::test]
 async fn pending_join_requires_lead_and_host_before_admission() -> Result<()> {
     with_database(async |db| {
         let (harness, mut auth, _) = agent_org(db, &["alice", "bob"]).await?;
@@ -4506,6 +4585,9 @@ async fn pending_host_self_departure(
     assert_eq!(request.details.cause.as_deref(), Some("person_left"));
     assert_eq!(request.decided_by.as_deref(), Some("dana"));
     assert!(request.details.waits_on.is_none());
+    let started = call_session_start(auth, &tool).await?;
+    let started = response_json(started, StatusCode::FORBIDDEN).await?;
+    assert_eq!(started["code"], "agent.declined");
     Ok(())
 }
 

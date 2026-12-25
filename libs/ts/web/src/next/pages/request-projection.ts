@@ -198,7 +198,7 @@ function buildTarget(
 }
 
 type Said = ReturnType<typeof decisionChannel> & {
-  actor: "you" | "someone" | "named";
+  actor: "you" | "named";
   name: string;
   when: string;
 };
@@ -247,11 +247,7 @@ function buildResolvedState(
   const res = req.resolution;
   if (!res) return {};
 
-  const isReader = Boolean(
-    ctx.reader &&
-    ((res.by && res.by.id === ctx.reader) ||
-      (!res.by && req.decided_by === ctx.reader)),
-  );
+  const isReader = Boolean(ctx.reader && res.by?.id === ctx.reader);
   const outcome: Outcome = {
     verb: operationVerb(res.decision) ?? "Resolved",
     actor: isReader ? undefined : res.by?.name,
@@ -259,14 +255,15 @@ function buildResolvedState(
     channel: res.channel,
     message: res.by ? undefined : res.outcome,
   };
-
-  const name = res.by?.name ?? req.decided_by;
   const when = clockAt(res.resolved_at, ctx);
+  // The server decided, so no person or channel can be named: its words are the receipt.
+  if (!res.by) return { outcome, receipt: { words: res.outcome, when } };
+
   const where = decisionChannel(res.channel);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : (name ?? null) === null ? "someone" : "named",
-    name: name ?? "",
+    actor: isReader ? "you" : "named",
+    name: res.by.name,
     when,
   };
   const pickedUp = req.receipts?.picked_up_at
