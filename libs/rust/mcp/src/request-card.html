@@ -426,7 +426,6 @@
           return Number.isFinite(parsed) ? parsed : undefined;
         }
         return typeof value === "number" &&
-          Number.isFinite(value) &&
           !Number.isNaN(new Date(value).getTime())
           ? value
           : undefined;

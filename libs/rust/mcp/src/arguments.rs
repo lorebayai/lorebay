@@ -27,6 +27,7 @@ use crate::catalog::ToolName;
 use crate::error::ToolError;
 use crate::idempotency::{WriteCall, keyed_write, take_key};
 use crate::registry::{RegisteredTool, ToolHandler};
+use crate::times;
 
 mod files;
 mod knowledge;
@@ -876,7 +877,9 @@ fn requested_include(values: &JsonObject) -> TaskIncludeRequest {
 }
 
 fn checkpoint_size(checkpoint: &Checkpoint) -> anyhow::Result<usize> {
-    Ok(serde_json::to_string(checkpoint)?.chars().count())
+    let mut value = serde_json::to_value(checkpoint)?;
+    times::convert_value(&mut value);
+    Ok(value.to_string().chars().count())
 }
 
 fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<InvalidField> {

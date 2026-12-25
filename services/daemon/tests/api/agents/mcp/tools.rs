@@ -1372,7 +1372,7 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
         expected.insert(0, newest["checkpoint"].clone());
         let (read, web) = read_previews(server, agent, &task, None).await;
         let preview = |kept| json!({"items":expected[..kept],"omitted":older + 1 - kept});
-        assert_eq!(read["outline"], preview(older));
+        assert_eq!(read["outline"], preview(kept));
         assert_eq!(without_marks(web["outline"].clone()), preview(kept));
         if excess == 0 {
             assert_eq!(web["outline"].to_string().chars().count(), 20_000);
