@@ -1,3 +1,4 @@
+import { matchesFoldedText } from "@lorebay/ui/format";
 import type { AgentActivity, AgentIdentity } from "@lorebay/ui/at-work-now";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { TrackRecordProps } from "@lorebay/ui/track-record";
@@ -94,7 +95,11 @@ export function groupFor(status: AgentStatus) {
   );
 }
 
-export function sortAgents(records: readonly AgentRecord[], order: AgentOrder) {
+export function sortAgents(
+  records: readonly AgentRecord[],
+  order: AgentOrder,
+  compare: (a: string, b: string) => number,
+) {
   return [...records].sort((first, second) => {
     if (order === "attention") {
       const rank =
@@ -102,7 +107,7 @@ export function sortAgents(records: readonly AgentRecord[], order: AgentOrder) {
         groups.findIndex((item) => item === groupFor(second.status));
       if (rank) return rank;
     }
-    return first.name.localeCompare(second.name);
+    return compare(first.name, second.name);
   });
 }
 
@@ -126,9 +131,7 @@ export function matchingAgents(
     !selections[key]?.length || selections[key].includes(value);
   return records.filter(
     (record) =>
-      record.name
-        .toLocaleLowerCase()
-        .includes(search.trim().toLocaleLowerCase()) &&
+      matchesFoldedText(record.name, search) &&
       includes("status", groupFor(record.status)?.key ?? "") &&
       (record.spaces.length
         ? record.spaces.some(({ id }) => includes("space", id))

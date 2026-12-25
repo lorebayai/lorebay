@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const ARRIVAL_KINDS: [&str; 15] = [
+const ARRIVAL_KINDS: [&str; 17] = [
     "handoff",
     "answer",
     "cancellation",
@@ -23,6 +23,8 @@ const ARRIVAL_KINDS: [&str; 15] = [
     "pursuit_released",
     "upstream_canceled",
     "check_flipped",
+    "plan_result",
+    "not_in_plan",
     "withdrawal",
 ];
 
@@ -409,6 +411,7 @@ fn knowledge_proposal() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceKnowledgeProposal::NewSummary).between(1, LINE_CEILING)),
         ))
+        .col(text(SpaceKnowledgeProposal::TextFolded).default(""))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .check((
             "space_knowledge_proposal_new_content_check",

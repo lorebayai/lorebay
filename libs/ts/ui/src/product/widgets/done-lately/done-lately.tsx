@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { CheckCheck, FileText } from "lucide-react";
 import { useState } from "react";
 import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
@@ -38,7 +39,6 @@ const orders = [
   { value: "newest", label: "Newest" },
   { value: "by-space", label: "By space" },
 ] as const;
-const bySpace = new Intl.Collator("en-US");
 const number = new Intl.NumberFormat("en-US");
 
 type Destination =
@@ -198,6 +198,7 @@ function DoneRows({
   limit: number;
   order: DoneLatelyOrder;
 }) {
+  const format = useFormats();
   const { start, end } = doneLatelyWeek(input.today);
   const inScope = doneLatelyScope(input.scopeIds);
   const thisWeek = (date: string, spaceId: string) => {
@@ -232,7 +233,7 @@ function DoneRows({
   ].slice(0, limit);
   // Group the displayed sample without promoting rows outside the size's cap.
   if (order === "by-space")
-    rows.sort((a, b) => bySpace.compare(a.space, b.space));
+    rows.sort((a, b) => format.compare(a.space, b.space));
   return (
     <ul
       className={styles.rows}

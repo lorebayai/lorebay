@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type { Translate } from "@lorebay/ui/messages";
 import { endOfDay, formats } from "@lorebay/ui/format";
 import {
@@ -100,6 +101,7 @@ import {
   resolutionOutcome,
   reversalBinding,
   updateActivity,
+  verbForRequest,
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
@@ -109,6 +111,13 @@ import { watchReadReturn } from "./use-fresh-read";
 const phoneMedia = "(width <= 760px)";
 const noHold = new Set<string>();
 const empty = {};
+const handOffReasonKeys = {
+  role_changed: "web.catchUp.inbox.reasonRoleChanged",
+  member_removed: "web.catchUp.inbox.reasonMemberRemoved",
+  member_left: "web.catchUp.inbox.reasonMemberLeft",
+  person_removed: "web.catchUp.inbox.reasonPersonRemoved",
+  person_left: "web.catchUp.inbox.reasonPersonLeft",
+} as const;
 type Older = "idle" | "loading" | "error" | "done";
 type ClientText =
   | {
@@ -1390,7 +1399,9 @@ export function InboxClient({
       }
       const hold = value.hold;
       const verb =
-        operationVerb(intent.operation) ?? t("web.catchUp.inbox.recorded");
+        (focusedRequest?.row
+          ? verbForRequest(focusedRequest.row, intent.operation)
+          : operationVerb(intent.operation)) ?? t("web.catchUp.inbox.recorded");
       const outcome: Outcome =
         intent.operation === "not_yet_goal"
           ? goalOutcome(t, intent.operation, {
@@ -1778,6 +1789,20 @@ export function InboxClient({
     if ("row" in item && item.row.state === "resolved")
       outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
+  const focusedProvenance: ProvenanceSegment[] = focusedRow
+    ? focusedRow.asker.kind === "agent"
+      ? [
+          {
+            kind: "agent",
+            name: focusedRow.asker.name,
+            harness: focusedRow.asker.vendor
+              ? { harness: focusedRow.asker.vendor.name }
+              : undefined,
+            forName: focusedRow.asker.sponsor.name,
+          },
+        ]
+      : [{ kind: "text", text: focusedRow.asker.name ?? "" }]
+    : [];
   const history =
     focusedRow &&
     [
@@ -1792,7 +1817,13 @@ export function InboxClient({
         actor: entry.by?.name,
         text: [
           [entry.from?.name, entry.to?.name].filter(Boolean).join(" → "),
-          entry.reason,
+          entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
+            ? t(
+                handOffReasonKeys[
+                  entry.reason as keyof typeof handOffReasonKeys
+                ],
+              )
+            : entry.reason,
         ]
           .filter(Boolean)
           .join(" · "),
@@ -2222,7 +2253,7 @@ export function InboxClient({
       spaces={spaces}
       actors={orgActors}
       org={orgActor}
-      provenance={empty}
+      provenance={focusedRow ? { [focusedRow.id]: focusedProvenance } : empty}
       readTime={(minutes) =>
         activityTime(locale, time, minutes, displayTimeZone)
       }

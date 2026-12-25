@@ -246,12 +246,17 @@ fn reminder<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<
     let due = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
     let since = waiting_since(request.waiting_since, due, &context.zone);
     let (asker, word) = (view.asker, view.kind_word);
+    let waits = if view.kind == ACHIEVEMENT {
+        format!("{asker} asks to confirm")
+    } else {
+        format!("{asker}'s {word}")
+    };
     let headline = Headline {
         subject: format!(
-            "Still waiting on you since {since}: {asker}'s {word} on {}",
+            "Still waiting on you since {since}: {waits} on {}",
             view.on()
         ),
-        heading: format!("Still waiting on you since {since}: {asker}'s {word}"),
+        heading: format!("Still waiting on you since {since}: {waits}"),
         holds_words: false,
     };
     Some((view, headline))
@@ -411,6 +416,16 @@ impl<'a> View<'a> {
         }
     }
 
+    fn quoted_words(&self) -> String {
+        let words = &self.request.words;
+        if self.kind != ACHIEVEMENT {
+            return format!("\"{}\"", format_email_quote(words, BODY_WORDS_LIMIT));
+        }
+        // The words are the goal's checks, which the asker didn't write.
+        let checks = format_email_quote(&one_line(words), BODY_WORDS_LIMIT);
+        format!("{} asks to confirm: \"{checks}\"", self.asker)
+    }
+
     fn text(&self, subject: String, holds_words: bool, context: &RenderContext) -> RenderedText {
         let request = self.request;
         let target = match (&request.target_key, self.in_space, &request.target_title) {
@@ -425,8 +440,7 @@ impl<'a> View<'a> {
         };
         let mut lines = vec![header];
         if !holds_words {
-            let quote = format_email_quote(&request.words, BODY_WORDS_LIMIT);
-            lines.push(format!("\"{quote}\""));
+            lines.push(self.quoted_words());
         }
         if self.kind == QUESTION && !request.options.is_empty() {
             lines.push(format!(

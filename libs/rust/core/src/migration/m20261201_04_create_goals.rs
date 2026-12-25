@@ -459,6 +459,7 @@ fn round() -> TableCreateStatement {
         .col(uuid(AgentId))
         .col(uuid(PersonId))
         .col(text(Headline))
+        .col(text_null(PlanReadBack))
         .col(timestamp_with_time_zone(CreatedAt))
         .index(
             Index::create()
@@ -499,6 +500,12 @@ fn round() -> TableCreateStatement {
         .check((
             "space_goal_round_headline_check",
             length(Headline).between(1, LINE_CEILING),
+        ))
+        .check((
+            "space_goal_round_plan_read_back_check",
+            Expr::col(PlanReadBack)
+                .is_null()
+                .or(length(PlanReadBack).between(1, TEXT_CEILING)),
         ))
         .to_owned()
 }

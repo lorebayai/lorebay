@@ -2,7 +2,6 @@ import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import type {
   FileCopy,
-  FileTombstone,
   FileViewRecord,
 } from "../views/spaces/files/file-view/file-record";
 import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
@@ -13,10 +12,6 @@ import { taskAddress } from "./task-address";
 import { downloadableText, recordsFor } from "./task-files";
 import { taskSample } from "./task";
 import { sampleFileAddress } from "./file-address";
-
-export function tombstoneWords(tombstone: FileTombstone) {
-  return `Deleted by ${tombstone.by} · ${tombstone.date} · ${tombstone.reason}`;
-}
 
 const crew = requiredFixture(
   world.spaces.find(({ id }) => id === "crew"),

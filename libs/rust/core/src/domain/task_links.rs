@@ -251,7 +251,7 @@ pub(super) async fn open_blockers(
 }
 
 /// Refuses more links than one plan may name, before any is looked up.
-pub(super) fn check_link_counts(
+pub(in crate::domain) fn check_link_counts(
     blocked_by: &[String],
     knowledge: &[String],
     most: usize,
@@ -285,6 +285,12 @@ pub(super) fn clean_brief(
         &mut brief,
         &format!("{}'s brief", format_key(KeyKind::Task, number)),
     );
+    check_brief(&brief)?;
+    Ok(brief)
+}
+
+/// Refuses a brief that isn't one line within its limit.
+pub(in crate::domain) fn check_brief(brief: &str) -> Result<(), TaskError> {
     let actual = brief.chars().count();
     if actual > BRIEF_MAX_CHARACTERS {
         return Err(TaskError::Validation {
@@ -298,11 +304,10 @@ pub(super) fn clean_brief(
             ),
         });
     }
-    validate_one_line(&brief, BRIEF_MAX_CHARACTERS).map_err(|error| TaskError::Text {
+    validate_one_line(brief, BRIEF_MAX_CHARACTERS).map_err(|error| TaskError::Text {
         field: "brief",
         error,
-    })?;
-    Ok(brief)
+    })
 }
 
 /// The row each reference names in this space, or `None`; refusing waits until the rows are locked.
@@ -321,6 +326,19 @@ pub(super) async fn resolve_blockers(
         Err(SpaceAccessError::NotFound) => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
+    let rows = tasks_by_reference(tx, &space, references).await?;
+    Ok(rows.into_iter().map(|row| row.map(|row| row.id)).collect())
+}
+
+/// The task each reference names in this space, in order, or `None`.
+pub(in crate::domain) async fn tasks_by_reference(
+    tx: &DatabaseTransaction,
+    space: &str,
+    references: &[String],
+) -> Result<Vec<Option<task::Model>>, DbErr> {
+    if references.is_empty() {
+        return Ok(Vec::new());
+    }
     let references: Vec<_> = references
         .iter()
         .map(|reference| ItemRef::parse(KeyKind::Task, reference))
@@ -340,8 +358,8 @@ pub(super) async fn resolve_blockers(
         })
         .collect();
     let repository = TaskRepository::builder().connection(tx).build();
-    let mut rows = repository.by_random_ids(&space, &random_ids).await?;
-    rows.extend(repository.by_numbers(&space, &numbers).await?);
+    let mut rows = repository.by_random_ids(space, &random_ids).await?;
+    rows.extend(repository.by_numbers(space, &numbers).await?);
     Ok(references
         .into_iter()
         .map(|reference| {
@@ -350,7 +368,7 @@ pub(super) async fn resolve_blockers(
                     ItemRef::Id(id) => decode_task_id(id) == Some(row.random_id),
                     ItemRef::Key(number) => number == row.number,
                 })
-                .map(|row| row.id)
+                .cloned()
         })
         .collect())
 }
@@ -385,26 +403,9 @@ pub(super) async fn insert_links(
     task: &task::Model,
     (blockers, entries): (&[task::Model], &[Uuid]),
 ) -> Result<(), TaskError> {
+    let links: Vec<_> = blockers.iter().map(|blocker| (task, blocker)).collect();
+    Box::pin(insert_blockers(write, &links)).await?;
     let tx = write.transaction();
-    Box::pin(
-        TaskBlockerRepository::builder()
-            .connection(tx)
-            .tenant_id(task.tenant_id)
-            .build()
-            .insert_many(
-                blockers
-                    .iter()
-                    .map(|row| blocker::ActiveModel {
-                        tenant_id: Set(task.tenant_id),
-                        space_id: Set(task.space_id),
-                        task_id: Set(task.id),
-                        blocked_by_id: Set(row.id),
-                        created_at: Set(task.created_at),
-                    })
-                    .collect(),
-            ),
-    )
-    .await?;
     Box::pin(
         TaskKnowledgeRepository::builder()
             .connection(tx)
@@ -425,15 +426,44 @@ pub(super) async fn insert_links(
             ),
     )
     .await?;
-    // The create answer carries no flags, so the planner hears of a canceled blocker.
-    let canceled: Vec<_> = blockers
+    Ok(())
+}
+
+/// Links each blocked task to one blocking it, both of one space.
+pub(super) async fn insert_blockers(
+    write: &mut Write<'_>,
+    links: &[(&task::Model, &task::Model)],
+) -> Result<(), TaskError> {
+    let Some((first, _)) = links.first() else {
+        return Ok(());
+    };
+    let rows = links
         .iter()
-        .filter(|blocker| blocker.state == "canceled")
-        .map(|blocker| (task, blocker.id))
+        .map(|(task, by)| blocker::ActiveModel {
+            tenant_id: Set(task.tenant_id),
+            space_id: Set(task.space_id),
+            task_id: Set(task.id),
+            blocked_by_id: Set(by.id),
+            created_at: Set(task.created_at),
+        })
+        .collect();
+    Box::pin(
+        TaskBlockerRepository::builder()
+            .connection(write.transaction())
+            .tenant_id(first.tenant_id)
+            .build()
+            .insert_many(rows),
+    )
+    .await?;
+    // The create answer carries no flags, so the planner hears of a canceled blocker.
+    let canceled: Vec<_> = links
+        .iter()
+        .filter(|(_, by)| by.state == "canceled")
+        .map(|&(task, by)| (task, by.id))
         .collect();
     Box::pin(queue_new_plan_notices(
         write,
-        &task.tenant_id.to_string(),
+        &first.tenant_id.to_string(),
         &canceled,
     ))
     .await?;

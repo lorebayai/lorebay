@@ -1,11 +1,17 @@
 "use client";
 
-import { count, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
+import { useTranslations } from "#translator";
+import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { useMemo } from "react";
 import { ChapterBody } from "./chapter-body";
 import { fileAtVersion, FilePanel, FilesPanel } from "./files-panel";
 import { HistoryPanel } from "./history-panel";
-import { checkpointTally, type TaskLiveChapter } from "./model";
+import {
+  checkpointTally,
+  childStatusLabel,
+  type TaskLiveChapter,
+  type TaskLiveScene,
+} from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame } from "./panel-frame";
 import { ProposalPanel } from "./proposal-panel";
@@ -24,11 +30,12 @@ function CheckpointPanel({
   view: TaskPanelContext;
   chapter: TaskLiveChapter;
 }) {
+  const t = useTranslations();
   return (
     <PanelFrame
       view={view}
       title={chapter.title}
-      context={[chapter.time, checkpointTally(chapter)]
+      context={[chapter.time, checkpointTally(t, chapter)]
         .filter(Boolean)
         .join(" · ")}
     >
@@ -44,16 +51,15 @@ function CheckpointPanel({
   );
 }
 
-export function TaskPanel(props: PanelProps) {
-  const { scene, target } = props;
-  const lookup = useMemo(() => {
-    const records = new Map<
+export function useTaskLiveLookup(scene: TaskLiveScene) {
+  const { records, latest } = useMemo(() => {
+    const recordMap = new Map<
       string,
       TaskPanelContext["records"] extends ReadonlyMap<string, infer Item>
         ? Item
         : never
     >();
-    const latest = new Map<
+    const latestMap = new Map<
       string,
       TaskPanelContext["latest"] extends ReadonlyMap<string, infer Item>
         ? Item
@@ -62,13 +68,13 @@ export function TaskPanel(props: PanelProps) {
     for (const chapter of scene.chapters) {
       for (const record of chapter.records) {
         const item = { record, chapter };
-        records.set(recordAddress(record.id, record.revision), item);
-        const previous = latest.get(record.id);
+        recordMap.set(recordAddress(record.id, record.revision), item);
+        const previous = latestMap.get(record.id);
         if (!previous || previous.record.revision <= record.revision)
-          latest.set(record.id, item);
+          latestMap.set(record.id, item);
       }
     }
-    return { records, latest };
+    return { records: recordMap, latest: latestMap };
   }, [scene.chapters]);
   const files = useMemo(() => {
     const index = new Map(scene.files.map((file) => [file.id, file]));
@@ -77,12 +83,23 @@ export function TaskPanel(props: PanelProps) {
         index.set(file.filename, file);
     return index;
   }, [scene.files]);
-  const view = { ...props, ...lookup, files };
+  return { records, latest, files };
+}
+
+export function TaskPanel(props: PanelProps) {
+  const t = useTranslations();
+  const { scene, target } = props;
+  const lookup = useTaskLiveLookup(scene);
+  const view = { ...props, ...lookup };
   switch (target.kind) {
     case "request": {
       if (props.requestCard)
         return (
-          <PanelFrame view={view} title="Request" context={scene.title}>
+          <PanelFrame
+            view={view}
+            title={t("web.outlines.panel.request")}
+            context={scene.title}
+          >
             {props.requestCard.card(target.id)}
           </PanelFrame>
         );
@@ -96,7 +113,7 @@ export function TaskPanel(props: PanelProps) {
     case "files":
       return <FilesPanel view={view} />;
     case "file": {
-      const file = files.get(target.id);
+      const file = lookup.files.get(target.id);
       return (
         file && (
           <FilePanel
@@ -140,7 +157,7 @@ export function TaskPanel(props: PanelProps) {
       ) : (
         <PanelFrame
           view={view}
-          title={count(chapter.notes.length, "note")}
+          title={t("web.outlines.menu.notes", { count: chapter.notes.length })}
           context={chapter.title}
         >
           <RecordList>
@@ -176,23 +193,26 @@ export function TaskPanel(props: PanelProps) {
               actor={view.actor(child.actor, child.harness)}
             >
               {" "}
-              · {child.status}
+              · {childStatusLabel(t, child.status)}
             </PersonLine>
           }
         >
           <p>{child.headline}</p>
           {child.waitingOn && (
-            <PersonLine
-              name={child.waitingOn}
-              actor={view.actor(child.waitingOn)}
-            >
-              {" "}
-              answers
-            </PersonLine>
+            <span>
+              {t.rich("web.outlines.panel.personAnswers", {
+                person: () => (
+                  <PersonLine
+                    name={child.waitingOn ?? ""}
+                    actor={view.actor(child.waitingOn ?? "")}
+                  />
+                ),
+              })}
+            </span>
           )}
           {child.href && (
             <PageLink href={child.href} navigate={view.onNavigate}>
-              Open live view
+              {t("web.outlines.menu.openLiveView")}
             </PageLink>
           )}
         </PanelFrame>
@@ -203,7 +223,11 @@ export function TaskPanel(props: PanelProps) {
         ({ id }) => view.answers[id]?.status !== "recorded",
       );
       return (
-        <PanelFrame view={view} title="Open questions" context={scene.title}>
+        <PanelFrame
+          view={view}
+          title={t("web.outlines.panel.openQuestions")}
+          context={scene.title}
+        >
           {waiting.length > 0 ? (
             <RecordList>
               {waiting.map((ask) => (
@@ -226,7 +250,7 @@ export function TaskPanel(props: PanelProps) {
               ))}
             </RecordList>
           ) : (
-            <p>No unanswered questions.</p>
+            <p>{t("web.outlines.panel.noUnanswered")}</p>
           )}
         </PanelFrame>
       );

@@ -543,16 +543,35 @@ async fn submit_batches(
         task,
     )
     .await?;
-    let settings = write.state().settings();
-    for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
-        (result.say, result.address) =
-            super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
-                .await?
-                .unzip();
-        append_rule_step_up_note(result, settings);
+    word_submissions(write, caller, &mut results, &rows).await?;
+    for (result, removed) in results.iter_mut().zip(removals) {
         result.removed = removed;
     }
     Ok(results)
+}
+
+async fn word_submissions(
+    write: &Write<'_>,
+    caller: &Caller,
+    results: &mut [SubmittedPersonRequest],
+    rows: &[person_request::Model],
+) -> Result<(), PersonRequestError> {
+    let settings = write.state().settings();
+    let shared = super::request_ask::answers_shared_channel(write, caller).await?;
+    for (result, row) in results.iter_mut().zip(rows) {
+        if !shared {
+            (result.say, result.address) = super::request_ask::waiting_words(
+                write,
+                caller,
+                row,
+                crate::RequestWordClass::Look,
+            )
+            .await?
+            .unzip();
+        }
+        append_rule_step_up_note(result, settings);
+    }
+    Ok(())
 }
 
 async fn pass_reopened_rule_parents(
@@ -1149,6 +1168,7 @@ async fn proposed_model(
         revised_at: None,
         new_path: changes.path,
         new_summary: changes.summary,
+        text_folded: String::new(),
         new_content: changes.content,
         new_rule: changes.rule,
         requested_by: require_stored_id(&caller.person_id)?,

@@ -1,14 +1,29 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useState } from "react";
 import { isReleased } from "../../../../capabilities";
-import { suggestionWithdrawal, type TaskLiveRecord } from "./model";
+import {
+  isolateText,
+  suggestionWithdrawal,
+  type TaskLiveRecord,
+} from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
+
+const maxSuggestionLength = 2000;
+
+const stageKeys = {
+  Sent: "web.outlines.suggest.stageSent",
+  "Picked up": "web.outlines.suggest.stagePickedUp",
+  Addressed: "web.outlines.suggest.stageAddressed",
+  Declined: "web.outlines.suggest.stageDeclined",
+} as const;
 
 export function SuggestPanel({
   view,
@@ -17,6 +32,8 @@ export function SuggestPanel({
   view: TaskPanelContext;
   anchor: TaskLiveRecord;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { scene, suggestion } = view;
   const [draft, setDraft] = useState("");
   const form = useId();
@@ -41,7 +58,7 @@ export function SuggestPanel({
     (view.address.version === undefined ||
       view.address.version === scene.version);
   const text = draft.trim();
-  const tooLong = Array.from(text).length > 2000;
+  const tooLong = Array.from(text).length > maxSuggestionLength;
   const actions = receipt ? (
     canWithdraw && withdrawal ? (
       <Button
@@ -52,7 +69,7 @@ export function SuggestPanel({
           view.close();
         }}
       >
-        Withdraw
+        {t("web.outlines.suggest.withdraw")}
       </Button>
     ) : undefined
   ) : canSend ? (
@@ -65,15 +82,26 @@ export function SuggestPanel({
         variant="primary"
         disabled={!text || tooLong}
       >
-        Send
+        {t("web.outlines.suggest.send")}
       </Button>
-      <p className={css.muted}>Reaches {scene.agent} at its next call.</p>
+      <p className={css.muted}>
+        {t.rich("web.outlines.suggest.reachesNextCall", {
+          agent: scene.agent,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
     </>
   ) : undefined;
   return (
     <PanelFrame
       view={view}
-      title={receipt ? "Suggestion" : `Suggest to ${scene.agent}`}
+      title={
+        receipt
+          ? t("web.outlines.suggest.title")
+          : t("web.outlines.menu.suggestTo", {
+              agent: isolateText(scene.agent),
+            })
+      }
       context={
         <span className={css.suggestionPerson}>
           <PersonLine
@@ -87,7 +115,10 @@ export function SuggestPanel({
       <div className={css.suggestReceipt}>
         <strong>{anchor.title}</strong>
         <span>
-          {anchor.id} · Revision&nbsp;{anchor.revision}
+          {t("web.outlines.task.revision", {
+            id: anchor.id,
+            revision: format.number(anchor.revision),
+          })}
         </span>
       </div>
       {receipt ? (
@@ -101,8 +132,11 @@ export function SuggestPanel({
           <p>
             <q>{receipt.text}</q>
           </p>
-          {stale && <strong>Outdated · the anchor has changed</strong>}
-          <ol className={css.receiptSteps} aria-label="Suggestion receipts">
+          {stale && <strong>{t("web.outlines.suggest.outdatedAnchor")}</strong>}
+          <ol
+            className={css.receiptSteps}
+            aria-label={t("web.outlines.suggest.receiptsLabel")}
+          >
             {receipt.receipts.map(({ stage, when, changed }) => {
               const record =
                 changed &&
@@ -111,10 +145,7 @@ export function SuggestPanel({
               return (
                 <li key={stage}>
                   <span>
-                    <strong>
-                      {stage === "Declined" ? "Not taken up" : stage}
-                    </strong>{" "}
-                    · {when}
+                    <strong>{t(stageKeys[stage])}</strong> · {when}
                   </span>
                   {record && (
                     <Button
@@ -158,7 +189,7 @@ export function SuggestPanel({
           }}
         >
           <label>
-            Your suggestion
+            {t("web.outlines.suggest.yourSuggestion")}
             <Textarea
               rows={4}
               required
@@ -172,13 +203,14 @@ export function SuggestPanel({
           </label>
           {tooLong && (
             <p id={error} role="status">
-              Suggestions hold up to 2,000 characters. Put longer text in a
-              Knowledge entry and link it.
+              {t("web.outlines.suggest.tooLong", {
+                limit: format.number(maxSuggestionLength),
+              })}
             </p>
           )}
         </form>
       ) : stale ? (
-        <p>This record has changed.</p>
+        <p>{t("web.outlines.suggest.recordChanged")}</p>
       ) : null}
       {stale && latest && latest.revision > anchor.revision && (
         <Button
@@ -192,7 +224,9 @@ export function SuggestPanel({
             });
           }}
         >
-          View revision {latest.revision}
+          {t("web.outlines.suggest.viewRevision", {
+            revision: format.number(latest.revision),
+          })}
         </Button>
       )}
     </PanelFrame>

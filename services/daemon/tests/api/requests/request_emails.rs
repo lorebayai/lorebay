@@ -505,6 +505,49 @@ async fn request_reminder_shows_chat_footer_when_readers_agent_can_relay() -> Re
 }
 
 #[tokio::test]
+async fn confirmation_reminder_asks_to_confirm_the_checks() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, sam) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let space = create_space_as(&server, &sam, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?;
+    let request = pass_every_check(&server, &sam, slug).await?;
+    backdate_request(&server, request, 5).await?;
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let mail = wait_for_reminder(&stub, "alice@example.com").await?;
+    let (subject, text) = (mail.subject.unwrap_or_default(), mail.text);
+    let text = text.context("the reminder has a text part")?;
+    ensure!(
+        subject.ends_with(": alice asks to confirm on Launch plan · Annual plans")
+            && text.contains("alice asks to confirm: \"Ready; Priced\"")
+            && !text.contains("confirm it's achieved"),
+        "{subject}\n{text}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+/// Sets a goal of the person's and passes its two checks; returns the request that opens.
+async fn pass_every_check(server: &Server, person: &Value, slug: &str) -> Result<Uuid> {
+    let goals = format!("{}/goals", namespace_space_path(slug));
+    let goal = json!({"title":"Launch plan", "outcome":"The team can use it",
+        "checks":[{"wording":"Ready"}, {"wording":"Priced"}], "due":"2099-12-31"});
+    let response = send_person(server, person, Method::POST, &goals, goal).await;
+    ensure!(response.status() == StatusCode::CREATED, "set goal failed");
+    let pass = json!({"verdict":"pass", "evidence":"https://ci.example.com/runs/1",
+        "wording_version":1});
+    for check in ["C-1", "C-2"] {
+        let path = format!("{goals}/G-1/checks/{check}/findings");
+        let response = send_person(server, person, Method::POST, &path, pass.clone()).await;
+        ensure!(response.status().is_success(), "finding failed");
+    }
+    let path = namespace_path("/requests?view=waiting");
+    let waiting = list_page_as(server, person, &path).await?;
+    let id = waiting["items"][0]["id"].as_str().context("no request")?;
+    Ok(Uuid::parse_str(id)?)
+}
+
+#[tokio::test]
 async fn question_waiting_email_shows_chat_footer_when_readers_agent_can_relay() -> Result<()> {
     let (issuer, stub, stub_url) = email_env().await?;
     let server = blocked_server(&issuer).await;

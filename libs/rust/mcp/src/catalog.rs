@@ -51,6 +51,7 @@ pub(crate) enum ToolName {
     GetSpace,
     GetTask,
     GetTaskHistory,
+    GetTaskOutline,
     JoinGoal,
     LinkFile,
     ListArrivals,
@@ -72,6 +73,7 @@ pub(crate) enum ToolName {
     ReturnTask,
     ReviewTask,
     RevisePersonRequest,
+    RevisePlan,
     SetPersonalContext,
     StartTask,
     UploadAgentFile,
@@ -112,6 +114,7 @@ impl ToolName {
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::GetTaskHistory => "get_task_history",
+            Self::GetTaskOutline => "get_task_outline",
             Self::JoinGoal => "join_goal",
             Self::LinkFile => "link_file",
             Self::ListArrivals => "list_arrivals",
@@ -130,6 +133,7 @@ impl ToolName {
             Self::ReturnTask => "return_task",
             Self::ReviewTask => "review_task",
             Self::RevisePersonRequest => "revise_request",
+            Self::RevisePlan => "revise_plan",
             Self::SetPersonalContext => "set_personal_context",
             Self::StartTask => "start_task",
             Self::UploadAgentFile => "upload_file",
@@ -176,7 +180,8 @@ pub(crate) fn tool_target(
         | ToolName::JoinGoal
         | ToolName::NotYetGoal
         | ToolName::PursueGoal
-        | ToolName::ReleaseGoal => {
+        | ToolName::ReleaseGoal
+        | ToolName::RevisePlan => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
         }
         ToolName::ListGoals => {
@@ -210,6 +215,7 @@ pub(crate) fn tool_target(
         | ToolName::FinishTask
         | ToolName::GetTask
         | ToolName::GetTaskHistory
+        | ToolName::GetTaskOutline
         | ToolName::LinkFile
         | ToolName::ProposeKnowledge
         | ToolName::ReturnTask
@@ -334,7 +340,7 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
 }
 
 pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    vec![
+    let mut tools = vec![
         list_spaces(),
         get_space(),
         list_members(),
@@ -349,6 +355,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_tasks(settings.core.tasks.done_shown_for),
         get_task(),
         get_task_history(),
+        get_task_outline(),
         add_checkpoint(),
         claim_task(),
         verify_task(),
@@ -362,15 +369,9 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
-        goals::get_goal(),
-        goals::list_goals(),
-        goals::pursue_goal(),
-        goals::join_goal(),
-        goals::release_goal(),
-        goals::add_finding(),
-        goals::add_round(),
-        goals::confirm_goal(),
-        goals::not_yet_goal(),
+    ];
+    tools.extend(goals::tools(&settings.core.tasks));
+    tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),
@@ -388,7 +389,8 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         knowledge::propose_personal_context(),
         list_arrivals(),
         get_link(),
-    ]
+    ]);
+    tools
 }
 
 fn get_link() -> (ToolName, Tool) {
@@ -431,7 +433,7 @@ fn list_spaces() -> (ToolName, Tool) {
 fn list_arrivals() -> (ToolName, Tool) {
     tool(
         ToolName::ListArrivals,
-        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
+        "List what arrived for this session since its last call: handoffs, answers, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, planned task results, tasks left out of a goal's plan, and waiting requests, oldest first. Pass the last arrival id received as seen to acknowledge up to that item; items after seen are replayed if a response was lost.",
         json!({"seen":{"type":"string", "format":"uuid", "description":"Last arrival id received by this session."}}),
         &[],
         true,
@@ -453,6 +455,22 @@ fn get_task_history() -> (ToolName, Tool) {
         ToolName::GetTaskHistory,
         "Read every checkpoint of a task by task_id, oldest first, each with headline, body, steps, chapter, agent, at, and result (the snapshot kept with that checkpoint when one was sent, with added and notes_since). count is the task's total checkpoints, not its steps. Follow next_cursor with cursor to read the next page.",
         paged(json!({"task_id":{"type":"string"}})),
+        &["task_id"],
+        true,
+    )
+}
+
+fn get_task_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTaskOutline,
+        "Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers \"Read the outline again.\" after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.",
+        json!({
+            "task_id": {"type":"string"},
+            "chapter": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "part": {"type":"integer", "minimum":1, "maximum":i64::MAX},
+            "revision": {"type":"string"},
+            "order": {"type":"string", "enum":["oldest", "newest"]}
+        }),
         &["task_id"],
         true,
     )

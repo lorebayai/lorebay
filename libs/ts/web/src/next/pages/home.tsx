@@ -235,14 +235,14 @@ async function HomePage() {
 
 export default withAreas(
   [
-    "agents",
-    "comments",
-    "files",
-    "goals",
-    "home",
-    "knowledge",
+    "ui.agents",
+    "web.comments",
+    "ui.files",
+    "ui.goals",
+    "web.home",
+    "web.knowledge",
     "requests",
-    "widgets",
+    "ui.widgets",
   ],
   HomePage,
 );

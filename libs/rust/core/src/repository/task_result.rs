@@ -4,13 +4,14 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    QuerySelect, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
 use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model};
+use crate::search_text::folded_text;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -205,7 +206,12 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         Ok(accepted)
     }
 
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        if model.headline.is_set() || model.next.is_set() || model.confidence_reason.is_set() {
+            let fields = [&model.headline, &model.next, &model.confidence_reason]
+                .map(|field| field.try_as_ref().and_then(Option::as_deref));
+            model.text_folded = Set(Some(folded_text(fields)));
+        }
         model.update(self.connection).await
     }
 

@@ -45,7 +45,12 @@ pub(super) enum RelayAct {
 }
 
 impl RelayAct {
-    pub(super) fn does(self) -> &'static str {
+    pub(super) fn does(self, target: RelayTarget<'_>) -> &'static str {
+        if self == Self::DeclineRequest
+            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
+        {
+            return "dismisses it";
+        }
         match self {
             Self::AcceptTask => "accepts it",
             Self::Answer | Self::NotYetGoal => "answers it",
@@ -57,7 +62,12 @@ impl RelayAct {
             Self::TakeBack => "takes it back",
         }
     }
-    fn verb(self) -> &'static str {
+    fn verb(self, target: RelayTarget<'_>) -> &'static str {
+        if self == Self::DeclineRequest
+            && matches!(target, RelayTarget::Request(row) if row.kind == "question")
+        {
+            return "dismissed";
+        }
         match self {
             Self::AcceptTask => "accepted",
             Self::Answer | Self::NotYetGoal => "answered",
@@ -222,7 +232,7 @@ pub(super) async fn relay_gate_at(
         "{} {why}, so {} {}{}.",
         words.prefix,
         words.person,
-        act.does(),
+        act.does(target),
         words.at()
     )))
 }
@@ -294,7 +304,7 @@ async fn refusal_words_at(
         .map_or_else(String::new, |number| {
             format!(" ({})", format_key(KeyKind::Request, number))
         });
-    let verb = act.verb();
+    let verb = act.verb(target);
     let prefix = match target {
         RelayTarget::Entry(_, entry) => {
             format!(

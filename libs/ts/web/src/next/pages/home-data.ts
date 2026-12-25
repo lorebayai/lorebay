@@ -243,19 +243,18 @@ const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
   agent: { group: "People and spaces" },
 };
 
-const requestKinds: Partial<Record<string, Activity["kind"]>> = {
-  question: "Question",
-  approval: "Approval",
-  proposal: "Review",
-  result: "Review",
-};
-
 // A request card names its kind only in the line that opened it.
-function requestKind(card: FeedCard) {
-  const opened = card.lines
-    .map(({ text }) => /^request opened: (\w+)/u.exec(text))
-    .find(Boolean);
-  return requestKinds[opened?.[1] ?? ""];
+function requestKind(card: FeedCard): Activity["kind"] | undefined {
+  for (const { kind, text } of card.lines) {
+    if (kind !== "request_opened") continue;
+    if (/^Asked for review of\b/u.test(text)) return "Review";
+    if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
+      return "Approval";
+    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
+    if (/^Proposed\b/u.test(text)) return "Review";
+    if (/^Asked\b/u.test(text)) return "Question";
+  }
+  return undefined;
 }
 
 function feedRow(

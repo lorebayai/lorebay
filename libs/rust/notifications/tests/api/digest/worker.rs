@@ -1103,7 +1103,7 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
 /// Alice's agent finishes "Ship it"; returns the event, addressed to her at the digest floor.
 async fn finished_task_event(db: &TestDatabase, harness: &InboxHarness) -> Result<Event> {
     harness.space("alice").await?;
-    finished_task(harness, "alice", None).await?;
+    finished_task(db, harness, "alice", None).await?;
     let mut event = until(async || {
         let events = read_events(db.database.connection(), Position::START, 100).await?;
         Ok(events

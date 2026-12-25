@@ -75,6 +75,15 @@ export function operationVerb(operation: string) {
     : undefined;
 }
 
+export function verbForRequest(
+  row: Pick<InboxRequest, "kind">,
+  operation: string,
+) {
+  if (row.kind === "question" && operation === "decline_request")
+    return "Dismissed";
+  return operationVerb(operation);
+}
+
 export function asRequestAddress(row: InboxRequest): InboxRequestAddress {
   return { id: row.id, space: row.space };
 }
@@ -172,7 +181,7 @@ export function decisionActions(
     { approve?: InboxDecisionBinding; decline?: InboxDecisionBinding }
   > = {};
   for (const decision of row.decisions) {
-    const verb = operationVerb(decision.operation);
+    const verb = verbForRequest(row, decision.operation);
     if (
       !verb ||
       !canInline(decision) ||
@@ -295,6 +304,7 @@ export function requestView(
     target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
+    taskFinished: row.task?.state === "done" || undefined,
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
     why: "why" in words ? words.why : undefined,
@@ -358,10 +368,16 @@ export function resolutionOutcome(
       channel,
       reason: outcome,
     });
+  const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
+  const answer =
+    resolution.by &&
+    resolution.outcome.trim().toLowerCase() === verb.toLowerCase()
+      ? ""
+      : resolution.outcome;
   return {
-    verb: operationVerb(resolution.decision) ?? "Resolved",
+    verb,
     actor: resolution.by?.name,
-    answer: resolution.outcome,
+    answer,
     channel: resolution.channel,
     message: resolution.by ? undefined : resolution.outcome,
   };
@@ -376,7 +392,12 @@ export function questionReceiptTrail(
   timeZone: string,
   focus?: Extract<InboxDetail, { kind: "request" }>,
 ): Receipt["trail"] {
-  if (row.verb !== "answer" || !row.resolution) return;
+  if (
+    row.verb !== "answer" ||
+    !row.resolution ||
+    row.resolution.decision === "decline_request"
+  )
+    return;
   const clock = (at: string) =>
     activityTime(locale, readAt, (readAt - Date.parse(at)) / minute, timeZone)
       .clock;

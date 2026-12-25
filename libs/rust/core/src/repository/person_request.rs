@@ -6,8 +6,8 @@ use lorebay_database::cursor_timestamp;
 use lorebay_types::{KeysetPosition, SortKey};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
-    SelectStatement, SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, IntoColumnRef, LockBehavior, LockType,
+    Order, Query, SelectStatement, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::DepartureSpaces;
-use super::knowledge::keyword_condition;
+use super::knowledge::folded_condition;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
@@ -95,6 +95,28 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             return Ok(Vec::new());
         }
         let query = self.holding_query(task_ids);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn effective_open_for_tasks(
+        &self,
+        task_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = Entity::find()
+            .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
+            .filter(Column::Kind.is_in(["question", "approval"]))
+            .filter(held_void_scope())
+            .order_by_desc(Column::Blocking)
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id);
         let status = self.status(&query, now).await?;
         query
             .filter(status.eq("pending"))
@@ -262,8 +284,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::update_many()
             .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::FromTaskDeleted, Expr::value(true))
+            .col_expr(Column::Blocking, Expr::value(false))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::FromTaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_blocking(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::Blocking, Expr::value(false))
+            .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -455,6 +490,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     ),
             )
             .to_owned();
+        let done_tasks = Query::select()
+            .column(space_task::Column::Id)
+            .from(space_task::Entity)
+            .and_where(space_task::Column::State.eq("done"))
+            .to_owned();
         Entity::find()
             .filter(held_void_scope())
             .filter(addressable_space((Entity, Column::SpaceId)))
@@ -462,6 +502,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 Condition::any()
                     .add(Column::FromTaskId.is_in(tasks.iter().copied()))
                     .add(Column::Id.in_subquery(joins))
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("question"))
+                            .add(Column::HostKind.is_null())
+                            .add(Column::FromTaskId.in_subquery(done_tasks))
+                            .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
+                            .add(Column::SpaceId.is_not_null())
+                            .add(spaces.filter(Column::TenantId, Column::SpaceId)),
+                    )
                     .add(
                         Condition::all()
                             // A goal's confirmation outlasts the agent whose finding asked for it.
@@ -844,15 +893,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
                         .equals((entry::Entity, entry::Column::Id)),
                 )
-                .cond_where(keyword_condition(
+                .cond_where(folded_condition(
                     self.connection.get_database_backend(),
                     keyword,
                     [
-                        (proposal::Entity, proposal::Column::NewPath).into(),
-                        (proposal::Entity, proposal::Column::NewDisplayName).into(),
-                        (proposal::Entity, proposal::Column::NewSummary).into(),
-                        (entry::Entity, entry::Column::Path).into(),
-                        (entry::Entity, entry::Column::DisplayName).into(),
+                        (proposal::Entity, proposal::Column::TextFolded).into_column_ref(),
+                        (entry::Entity, entry::Column::NameFolded).into_column_ref(),
                     ],
                 ));
             query = query.filter(Column::Id.in_subquery(matching.to_owned()));

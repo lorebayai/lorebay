@@ -520,7 +520,7 @@ async fn renamed_person_id(server: &Server, admin: &Value, username: &str) -> St
     timeout(TEST_TIMEOUT, found).await.unwrap()
 }
 
-fn person<'a>(people: &'a Value, username: &str) -> &'a Value {
+pub(crate) fn person<'a>(people: &'a Value, username: &str) -> &'a Value {
     let people = people.as_array().unwrap();
     people.iter().find(|p| p["username"] == username).unwrap()
 }

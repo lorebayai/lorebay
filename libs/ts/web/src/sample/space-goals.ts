@@ -481,8 +481,9 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
   ];
 }
 
-export const goalAddress = (spaceId: string, key: string) =>
-  routePath("goal", { namespace: world.org.slug, space: spaceId, key });
+export function goalAddress(spaceId: string, key: string) {
+  return routePath("goal", { namespace: world.org.slug, space: spaceId, key });
+}
 
 export function listGoalFixtures(
   state: string,

@@ -1,4 +1,4 @@
-import type { Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import { expect, test } from "../fixtures";
 import {
@@ -18,6 +18,35 @@ const sizes = {
 
 function answerForServer(route: Route) {
   return route.fulfill({ status: 530, body: "Origin is unreachable" });
+}
+
+/** Drops the connection in the page's next read of itself; `dropped` settles once it has. */
+async function cutNextPageRead(
+  page: Page,
+  relay: Awaited<ReturnType<typeof openRelay>>,
+) {
+  const { protocol, pathname } = new URL(page.url());
+  if (protocol === "http:") return { dropped: relay.cutNextRead(pathname) };
+  // The relay sees only ciphertext over TLS, so there the browser drops the read before sending it.
+  const { promise: dropped, resolve } = Promise.withResolvers<undefined>();
+  const isRead = (url: URL) =>
+    url.pathname === pathname && url.searchParams.has("_rsc");
+  let cut = false;
+  async function cutRead(route: Route) {
+    const headers = route.request().headers();
+    if (cut || !("rsc" in headers) || "next-router-prefetch" in headers) {
+      await route.continue();
+      return;
+    }
+    cut = true;
+    relay.cut();
+    await route.abort("connectionreset");
+    // Unrouting first would send the held read on: Playwright continues a removed handler's request.
+    await page.unroute(isRead, cutRead);
+    resolve(undefined);
+  }
+  await page.route(isRead, cutRead);
+  return { dropped };
 }
 
 for (const [size, viewport] of Object.entries(sizes)) {
@@ -59,7 +88,7 @@ for (const [size, viewport] of Object.entries(sizes)) {
       const offline = writer.getByText("You’re offline.");
 
       // Someone else's change makes the page read itself again, and the drop lands in that read.
-      const dropped = relay.cutNextRead(new URL(writer.url()).pathname);
+      const { dropped } = await cutNextPageRead(writer, relay);
       await createEntry(session, space, "about.md", "About", "Added at first.");
       await dropped;
       await expect(offline).toBeVisible();
@@ -82,6 +111,13 @@ for (const [size, viewport] of Object.entries(sizes)) {
       ).toBeVisible();
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");
+      // The confirmation's diff shows the text too; only the entry's own page has its menu.
+      await expect(
+        writer.getByRole("button", {
+          name: "More for Drop notes",
+          exact: true,
+        }),
+      ).toBeVisible();
       await knowledge.expectEntryText(written);
 
       // The server restarts behind a proxy, which answers 530 for it meanwhile.

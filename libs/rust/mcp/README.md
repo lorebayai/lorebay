@@ -54,7 +54,7 @@ in the call names one (Personal context tools and `list_goals` have their own
 `space_id` rules, and `ask_approval` with `operation` needs it). A Question
 with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
 Waiting when raised by its holder. Task reads list `waiting_requests`;
-resolving the last resumes it. `change_task` cannot set or clear Waiting;
+resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting;
 `finish_task` and `cancel_task` end a task. Knowledge proposals take no `wait`
 and leave task state alone.
 

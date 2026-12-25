@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import {
   AgentDepartureDialog,
   RegistryAgentFacts,
@@ -577,6 +578,7 @@ function RegistryScope({
   bringInHref,
   agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
+  const format = useFormats();
   const base = useContext(FrameWebBase);
   const rowId = useId();
   const [defaultFilters, setFilters] = useState<RegistryFilters>({});
@@ -608,7 +610,7 @@ function RegistryScope({
   const agents = (page ? uniqueAgentRows(result.items) : result.items).map(
     withReceipt,
   );
-  const options = page?.choices ?? registryChoices(agents);
+  const options = page?.choices ?? registryChoices(agents, format.compare);
   const shown = availability === "ready" || availability === "stale";
   const rawFilters = suppliedFilters ?? defaultFilters;
   const listedFilter = (id: keyof RegistryFilters) =>
