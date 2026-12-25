@@ -29,7 +29,7 @@ use crate::oidc_verifier::OutsideToken;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::session::SessionRepository;
-use crate::{AuthState, messages};
+use crate::{AuthState, Settings, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -118,12 +118,7 @@ pub(crate) async fn start_hosted_session(
         return Ok(recorded);
     }
 
-    let settings = &state.settings;
-    let skew = TimeDelta::from_std(settings.clock.skew).map_err(anyhow::Error::from)?;
-    let window = TimeDelta::from_std(settings.first_sign_in).map_err(anyhow::Error::from)?;
-    let Some(signed_in_at) = token.signed_in_at.filter(|time| {
-        (0..=9999).contains(&time.year()) && (-skew..=window).contains(&(now - *time))
-    }) else {
+    let Some(signed_in_at) = first_use_time(&state.settings, token.signed_in_at, now)? else {
         return Err(HostedSessionError::SessionEnded);
     };
     // Only a session this call records can gain a proof.
@@ -206,6 +201,19 @@ async fn commit_first_use(
         "hosted session creation",
     )
     .await
+}
+
+/// The provider's sign-in time, when a first use may still take it.
+fn first_use_time(
+    settings: &Settings,
+    signed_in_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, HostedSessionError> {
+    let skew = TimeDelta::from_std(settings.clock.skew).map_err(anyhow::Error::from)?;
+    let window = TimeDelta::from_std(settings.first_sign_in).map_err(anyhow::Error::from)?;
+    Ok(signed_in_at.filter(|time| {
+        (0..=9999).contains(&time.year()) && (-skew..=window).contains(&(now - *time))
+    }))
 }
 
 async fn find_recorded_session(

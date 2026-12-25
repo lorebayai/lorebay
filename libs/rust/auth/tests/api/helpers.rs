@@ -212,7 +212,7 @@ pub(super) struct AuthHarness {
     pub map: Arc<InMemoryAccountMap>,
     files_written: Arc<AtomicUsize>,
     /// The `sign_in` keys the next `configure` builds from.
-    #[builder(default)]
+    #[builder(default = SignInConfig::default())]
     pub sign_in: SignInConfig,
 }
 
