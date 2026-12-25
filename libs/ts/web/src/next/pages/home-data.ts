@@ -206,7 +206,7 @@ async function readWaiting(context: HomeContext) {
     ...answer.items.map((row, index) =>
       knowledgeBatch(row, queue[index] as Request, {
         id: context.personId,
-        name: "You",
+        name: "",
       }),
     ),
     ...answer.also_decide.map(
@@ -243,19 +243,18 @@ const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
   agent: { group: "People and spaces" },
 };
 
-const requestKinds: Partial<Record<string, Activity["kind"]>> = {
-  question: "Question",
-  approval: "Approval",
-  proposal: "Review",
-  result: "Review",
-};
-
 // A request card names its kind only in the line that opened it.
-function requestKind(card: FeedCard) {
-  const opened = card.lines
-    .map(({ text }) => /^request opened: (\w+)/u.exec(text))
-    .find(Boolean);
-  return requestKinds[opened?.[1] ?? ""];
+function requestKind(card: FeedCard): Activity["kind"] | undefined {
+  for (const { kind, text } of card.lines) {
+    if (kind !== "request_opened") continue;
+    if (/^Asked for review of\b/u.test(text)) return "Review";
+    if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
+      return "Approval";
+    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
+    if (/^Proposed\b/u.test(text)) return "Review";
+    if (/^Asked\b/u.test(text)) return "Question";
+  }
+  return undefined;
 }
 
 function feedRow(
@@ -377,13 +376,8 @@ function agentTools(
   agent: HomeAgent,
   context: HomeContext,
 ): ConnectedToolRecord[] {
-  const day = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: context.timeZone,
-  });
-  const date = (iso: string | null) =>
-    iso ? day.format(new Date(iso)) : undefined;
+  const { monthDay } = formats(context.locale, context.timeZone);
+  const date = (iso: string | null) => (iso ? monthDay(iso) : undefined);
   return item.sign_ins.map((signIn) => ({
     id: signIn.id,
     name: signIn.tool.name,

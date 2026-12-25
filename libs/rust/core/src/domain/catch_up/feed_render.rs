@@ -14,11 +14,12 @@ use super::feed_query::{
 };
 use super::mapping::scopes;
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
-    duplicate_entries, effective_requests, format_decline_reason, knowledge_decision_outcome,
-    request_blocking, request_wire_kind,
+    duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
+    knowledge_decision_outcome, request_blocking, request_wire_kind,
 };
 use crate::domain::request_decide::{decision_outcome, option_label};
 use crate::domain::request_notifications::{QuestionKey, question_key};
@@ -68,6 +69,7 @@ pub(super) async fn hydrate(
         access,
         changes.values().flatten(),
         cards.iter(),
+        &page_spaces,
         filters
             .space
             .as_ref()
@@ -153,16 +155,20 @@ struct ResolvedChange {
 struct Records {
     tasks: HashMap<Uuid, task::Model>,
     entries: HashMap<Uuid, knowledge::Model>,
+    proposal_entries: HashMap<Uuid, knowledge::Model>,
     versions: HashMap<Uuid, VersionIdentity>,
     results: HashMap<Uuid, result::Model>,
     requests: HashMap<Uuid, request::Model>,
+    request_proposals: HashMap<Uuid, Vec<Uuid>>,
     goals: HashMap<Uuid, goal::Model>,
+    spaces: HashMap<Uuid, String>,
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
     vendor_marks: HashMap<Uuid, AgentVendorMark>,
     verdicts: HashMap<Uuid, Vec<verdict::Model>>,
     proposals_by_decision: HashMap<Uuid, ProposalDecision>,
     relays_by_decision: HashMap<Uuid, relay::Model>,
+    relay_proposals: HashMap<Uuid, Uuid>,
     duplicates: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
@@ -266,6 +272,7 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model> + Clone,
         cards: impl Iterator<Item = &'a card::Model> + Clone,
+        page_spaces: &[FeedSpace],
         explicit_space: Option<Uuid>,
     ) -> Result<Self, FeedError> {
         let FeedAccess { tx, tenant, .. } = *access;
@@ -277,16 +284,8 @@ impl Records {
                 .filter(|card| card.anchor_kind == "task")
                 .map(|card| card.anchor_id),
         );
-        let agents = load_agents(
-            access,
-            refs("agent")
-                .map(|row| (row.space_id, row.record_id))
-                .chain(
-                    rows.clone()
-                        .filter_map(|row| Some((row.space_id, row.actor_agent_id?))),
-                ),
-        )
-        .await?;
+        let requests = load_requests(access, ids("request")).await?;
+        let agents = load_agents(access, agent_pairs(rows.clone(), &requests).into_iter()).await?;
         let people = ids("person")
             .chain(rows.clone().filter_map(|row| row.actor_person_id))
             .chain(agents.values().map(|member| member.account_id));
@@ -305,7 +304,11 @@ impl Records {
                 version_identities
             )),
             results: by_id!(load!(tx, tenant, delivered, result, Id)),
-            requests: load_requests(access, ids("request")).await?,
+            requests,
+            spaces: page_spaces
+                .iter()
+                .map(|space| (space.identity.id, space.identity.name.clone()))
+                .collect(),
             people: by_id!(load!(tx, tenant, people, person, Id)),
             agents,
             vendor_marks: load_vendor_marks(access, rows.clone()).await?,
@@ -314,6 +317,7 @@ impl Records {
             ..Self::default()
         };
         records.load_proposals(access, rows.clone()).await?;
+        records.load_proposal_entries(access).await?;
         let goals = records.requests.values().filter_map(|row| row.goal_id);
         records.goals = by_id!(load!(tx, tenant, goals, goal, Id));
         records
@@ -323,6 +327,30 @@ impl Records {
         scopes.push(tenant_scope(tenant));
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_proposal_entries(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let missing = self
+            .proposals_by_decision
+            .values()
+            .map(|proposal| proposal.knowledge_id)
+            .chain(self.request_proposals.values().flatten().copied())
+            .chain(
+                self.relays_by_decision
+                    .values()
+                    .filter_map(|relay| relay.knowledge_id),
+            )
+            .chain(self.relay_proposals.values().copied())
+            .filter(|id| !self.entries.contains_key(id));
+        let loaded = load!(access.tx, access.tenant, missing, knowledge, Id);
+        if loaded.is_empty() {
+            return Ok(());
+        }
+        let readable = readable_entries(access.state, access.tx, Some(access.caller), loaded)
+            .await
+            .map_err(FeedError::Internal)?;
+        self.proposal_entries = by_id!(readable);
+        Ok(())
     }
 
     fn scopes<'a>(
@@ -359,6 +387,19 @@ impl Records {
                 self.proposals_by_decision
                     .values()
                     .flat_map(proposal_scopes),
+            )
+            .chain(
+                self.relays_by_decision
+                    .values()
+                    .filter_map(|relay| relay.knowledge_id.map(record_scope)),
+            )
+            .chain(self.relay_proposals.values().copied().map(record_scope))
+            .chain(
+                self.request_proposals
+                    .values()
+                    .flatten()
+                    .copied()
+                    .map(record_scope),
             )
             .collect()
     }
@@ -424,6 +465,47 @@ impl Records {
             .into_iter()
             .map(|row| (row.id, row))
             .collect();
+        self.load_proposal_links(access).await?;
+        Ok(())
+    }
+
+    async fn load_proposal_links(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let relay_proposal_ids = self
+            .relays_by_decision
+            .values()
+            .filter(|relay| relay.knowledge_id.is_none())
+            .filter_map(|relay| relay.proposal_id)
+            .collect::<BTreeSet<_>>();
+        self.relay_proposals = load!(
+            access.tx,
+            access.tenant,
+            relay_proposal_ids,
+            proposal,
+            Id,
+            proposal_decisions
+        )
+        .into_iter()
+        .map(|row| (row.id, row.knowledge_id))
+        .collect();
+        let knowledge_requests = self
+            .requests
+            .values()
+            .filter(|request| request.kind == "knowledge")
+            .map(|request| request.id)
+            .collect::<BTreeSet<_>>();
+        for row in load!(
+            access.tx,
+            access.tenant,
+            knowledge_requests,
+            proposal,
+            RequestId,
+            proposal_decisions
+        ) {
+            self.request_proposals
+                .entry(row.request_id)
+                .or_default()
+                .push(row.knowledge_id);
+        }
         let duplicate_ids = self
             .proposals_by_decision
             .values()
@@ -435,7 +517,7 @@ impl Records {
             duplicate_entries(access.state, access.tx, Some(access.caller), &duplicate_ids)
                 .await?
                 .into_iter()
-                .map(|entry| (entry.id, entry.path))
+                .map(|entry| (entry.id, resolved_display_name(&entry)))
                 .collect();
         Ok(())
     }
@@ -541,31 +623,47 @@ impl Records {
             short_link: None,
         };
         let removed = self.words.cause(scopes(row)).is_some();
-        let (kind, words) = match row.record_kind.as_str() {
+        let (kind, text) = match row.record_kind.as_str() {
             "task" => self.task_words(row, &mut record, removed)?,
             "knowledge" => (
                 "knowledge",
                 self.knowledge_words(row, &mut record, removed)?,
             ),
             "request" => self.request_words(row, &mut record, (removed, settings))?,
-            "agent" if !removed => (
-                "people",
-                self.agent_for_reader(row.tenant_id, row.space_id, row.record_id)?,
-            ),
-            "person" if !removed => ("people", self.person(row.record_id)?.name),
+            "agent" => ("people", self.agent_line(row, removed)?),
+            "person" => ("people", self.person_line(row, removed)?),
             _ => ("people", "Removed".into()),
         };
-        let action = row.subkind.replace('_', " ");
         Some(FeedLine {
             kind,
             actor: (!removed).then(|| self.actor(row)).flatten(),
-            text: format!("{action}: {words}"),
+            text,
             at: wire_time(row.event_time.to_utc()),
             records: vec![record],
             counts: BTreeMap::from([(row.subkind.clone(), 1)]),
             changes: vec![row.change_id],
             folded: Vec::new(),
         })
+    }
+
+    fn agent_line(&self, row: &change::Model, removed: bool) -> Option<String> {
+        if removed {
+            return Some(removed_member_sentence(&row.subkind).into());
+        }
+        let name = self.agent_for_reader(row.tenant_id, row.space_id, row.record_id)?;
+        let by_other = row.actor_agent_id != Some(row.record_id)
+            && (row.actor_person_id.is_some() || row.actor_agent_id.is_some());
+        Some(member_sentence(&row.subkind, Some(&name), by_other))
+    }
+
+    fn person_line(&self, row: &change::Model, removed: bool) -> Option<String> {
+        if removed {
+            return Some(removed_member_sentence(&row.subkind).into());
+        }
+        let name = self.person(row.record_id)?.name;
+        let self_actor = row.actor_agent_id.is_none() && row.actor_person_id == Some(row.record_id);
+        let shown = (!self_actor).then_some(name.as_str());
+        Some(member_sentence(&row.subkind, shown, !self_actor))
     }
 
     fn task_words(
@@ -583,29 +681,52 @@ impl Records {
             "task_ended"
         };
         record.version = row.version_number;
-        if removed {
-            return Some((kind, "Removed".into()));
-        }
-        let words = if let Some((id, version)) = row.version_id.zip(row.version_number) {
-            if let Some(verdict) = verdict_kind(row) {
-                let version = format!("v{version}");
-                self.verdict_reason(row, id, verdict)
-                    .map_or_else(|| version.clone(), |reason| format!("{version} · {reason}"))
-            } else {
-                self.results
-                    .get(&id)
-                    .and_then(|result| result.headline.clone())
-                    .unwrap_or_else(|| task.title.clone())
-            }
+        let words = if removed {
+            removed_task_sentence(&row.subkind).into()
         } else {
-            match row.subkind.as_str() {
-                "task_failed" => task.failure_tried.clone(),
-                "task_canceled" => task.cancel_words.clone(),
-                _ => None,
-            }
-            .unwrap_or_else(|| task.title.clone())
+            self.live_task_sentence(row, task)
         };
         Some((kind, words))
+    }
+
+    fn live_task_sentence(&self, row: &change::Model, task: &task::Model) -> String {
+        if let Some((id, version)) = row.version_id.zip(row.version_number) {
+            if let Some(verdict) = verdict_kind(row) {
+                let verb = match row.subkind.as_str() {
+                    "verdict_accepted" => "Accepted",
+                    "verdict_declined" => "Declined",
+                    _ => "Returned",
+                };
+                return self.verdict_reason(row, id, verdict).map_or_else(
+                    || format!("{verb} v{version}"),
+                    |reason| format!("{verb} v{version} · {reason}"),
+                );
+            }
+            return self
+                .results
+                .get(&id)
+                .and_then(|result| result.headline.as_deref())
+                .filter(|headline| !headline.trim().is_empty())
+                .map_or_else(
+                    || "Delivered a result".into(),
+                    |headline| format!("Delivered {headline}"),
+                );
+        }
+        match row.subkind.as_str() {
+            "task_started" => "Started working".into(),
+            "task_ended" => "Stopped working".into(),
+            "task_failed" => task
+                .failure_tried
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map_or_else(|| "Task failed".into(), |tried| format!("Failed · {tried}")),
+            "task_canceled" => task
+                .cancel_words
+                .as_deref()
+                .filter(|text| !text.trim().is_empty())
+                .map_or_else(|| "Canceled".into(), |words| format!("Canceled · {words}")),
+            _ => task.title.clone(),
+        }
     }
 
     fn verdict_reason(&self, row: &change::Model, result: Uuid, kind: &str) -> Option<String> {
@@ -645,12 +766,18 @@ impl Records {
         record.version = row.version_number;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
         record.path = (!removed).then(|| entry.path.clone());
-        Some(
-            record
-                .path
-                .clone()
-                .unwrap_or_else(|| "Removed Knowledge entry".into()),
-        )
+        if removed {
+            return Some(removed_knowledge_sentence(&row.subkind).into());
+        }
+        let title = resolved_display_name(entry);
+        Some(match row.subkind.as_str() {
+            "knowledge_written" => format!("Wrote {title}"),
+            "knowledge_edited" => format!("Edited {title}"),
+            "knowledge_restored" => format!("Restored {title}"),
+            "knowledge_rule_changed" => format!("Changed rule {title}"),
+            "knowledge_approved" => format!("Approved {title}"),
+            _ => title,
+        })
     }
 
     fn identical_question(&self, line: &FeedLine) -> Option<(Option<Uuid>, QuestionKey)> {
@@ -686,30 +813,198 @@ impl Records {
             "request_opened"
         };
         let words = if removed {
-            "Removed".into()
-        } else if kind == "answer" {
-            self.answer(row, request)
-        } else {
-            let label = request_wire_kind(request);
-            let mut words = if request_blocking(request) {
-                format!("{label} · Blocking")
+            if kind == "answer" {
+                "Answered a removed request".into()
             } else {
-                label.to_owned()
-            };
-            // Result requests keep a snapshot of the headline. Name the version without quoting it.
-            if request.kind == "result" {
-                words.push_str(&format!(" v{}", request.target_version));
-            } else if let Some(prompt) = &request.prompt {
-                words.push_str(": ");
-                if let Some(goal) = request.goal_id.and_then(|id| self.goals.get(&id)) {
-                    let key = format_key(KeyKind::Goal, goal.number);
-                    words.push_str(&format!("{key} {}: ", goal.title));
-                }
-                words.push_str(prompt);
+                "Opened a removed request".into()
             }
-            words
+        } else if kind == "answer" {
+            self.answer_sentence(row, request)
+        } else {
+            self.request_opened_sentence(request)
         };
         Some((kind, words))
+    }
+
+    fn request_opened_sentence(&self, request: &request::Model) -> String {
+        let suffix = if request_blocking(request) {
+            " · Blocking"
+        } else {
+            ""
+        };
+        if request.kind == "agent_join" {
+            return match self.join_action(request) {
+                Some(action) => format!("Asked to approve {action}{suffix}"),
+                None => format!("Asked for approval{suffix}"),
+            };
+        }
+        let prompt = request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        if request.kind == "knowledge" {
+            return self.proposal_opened_sentence(request, prompt, suffix);
+        }
+        let goal_title = request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .map(|goal| goal.title.as_str());
+        match request_wire_kind(request) {
+            "result" => format!("Asked for review of v{}{suffix}", request.target_version),
+            "question" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => format!("Asked about {goal} · “{prompt}”{suffix}"),
+                (None, Some(prompt)) => format!("Asked “{prompt}”{suffix}"),
+                (Some(goal), None) => format!("Asked about {goal}{suffix}"),
+                (None, None) => format!("Asked a question{suffix}"),
+            },
+            "approval" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => {
+                    format!("Asked to approve {goal} · “{prompt}”{suffix}")
+                }
+                (None, Some(prompt)) => format!("Asked to approve “{prompt}”{suffix}"),
+                (Some(goal), None) => format!("Asked to approve {goal}{suffix}"),
+                (None, None) => format!("Asked for approval{suffix}"),
+            },
+            "achievement" => match (goal_title, prompt) {
+                (Some(goal), Some(prompt)) => {
+                    format!("Asked to confirm {goal} · {prompt}{suffix}")
+                }
+                (Some(goal), None) => format!("Asked to confirm {goal}{suffix}"),
+                (None, Some(prompt)) => format!("Asked to confirm “{prompt}”{suffix}"),
+                (None, None) => format!("Asked to confirm a goal{suffix}"),
+            },
+            _ => match prompt {
+                Some(prompt) => format!("Asked “{prompt}”{suffix}"),
+                None => format!("Opened a request{suffix}"),
+            },
+        }
+    }
+
+    fn proposal_opened_sentence(
+        &self,
+        request: &request::Model,
+        prompt: Option<&str>,
+        suffix: &str,
+    ) -> String {
+        let mut titles = Vec::new();
+        for id in self
+            .request_proposals
+            .get(&request.id)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(title) = self.entry_title(*id)
+                && !titles.contains(&title)
+            {
+                titles.push(title);
+            }
+        }
+        if titles.len() == 1 {
+            format!("Proposed {}{suffix}", titles[0])
+        } else if titles.len() > 1 {
+            format!(
+                "Proposed {} and {} more{suffix}",
+                titles[0],
+                titles.len() - 1
+            )
+        } else if let Some(prompt) = prompt {
+            format!("Proposed “{prompt}”{suffix}")
+        } else {
+            format!("Proposed a Knowledge change{suffix}")
+        }
+    }
+
+    fn join_action(&self, request: &request::Model) -> Option<String> {
+        let space_id = request.space_id?;
+        let agent_id = request.requester_agent_id?;
+        let agent = self.agent_for_reader(request.tenant_id, space_id, agent_id)?;
+        let space = self.words.visible(
+            [tenant_scope(request.tenant_id), space_scope(space_id)],
+            || self.spaces.get(&space_id).cloned(),
+        )??;
+        Some(join_approval_action(&agent, &space))
+    }
+
+    fn entry_title(&self, knowledge_id: Uuid) -> Option<String> {
+        let entry = self
+            .proposal_entries
+            .get(&knowledge_id)
+            .or_else(|| self.entries.get(&knowledge_id))?;
+        if entry.deleted_at.is_some() {
+            return None;
+        }
+        self.words.visible(
+            [
+                tenant_scope(entry.tenant_id),
+                space_scope(entry.space_id),
+                record_scope(entry.id),
+            ],
+            || resolved_display_name(entry),
+        )
+    }
+
+    fn answer_sentence(&self, row: &change::Model, request: &request::Model) -> String {
+        let answer = self.answer(row, request);
+        let prompt = request
+            .prompt
+            .as_deref()
+            .filter(|text| !text.trim().is_empty());
+        match request.kind.as_str() {
+            "question" => match prompt {
+                Some(prompt) => format!("Answered “{prompt}” · {answer}"),
+                None => format!("Answered a question · {answer}"),
+            },
+            "result" => format!("{answer} v{}", request.target_version),
+            "knowledge" => match self.proposal_title(row, request).as_deref().or(prompt) {
+                Some(title) if answer == "Approved" || answer == "Dismissed" => {
+                    format!("{answer} {title}")
+                }
+                Some(title) if answer == "Declined" => format!("Declined {title}"),
+                Some(title) => format!("Declined {title} · {answer}"),
+                None if answer == "Approved" || answer == "Dismissed" => {
+                    format!("{answer} a Knowledge proposal")
+                }
+                None if answer == "Declined" => "Declined a Knowledge proposal".into(),
+                None => format!("Declined a Knowledge proposal · {answer}"),
+            },
+            "agent_join" => match self.join_action(request) {
+                Some(action) => format!("{answer} {action}"),
+                None => format!("{answer} a request"),
+            },
+            "approval" => match prompt {
+                Some(prompt) => format!("{answer} “{prompt}”"),
+                None => format!("{answer} a request"),
+            },
+            _ => {
+                let goal = request
+                    .goal_id
+                    .and_then(|id| self.goals.get(&id))
+                    .map(|goal| goal.title.as_str());
+                match goal.or(prompt) {
+                    Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
+                    Some(title) => format!("{answer} {title}"),
+                    None => format!("{answer} a request"),
+                }
+            }
+        }
+    }
+
+    fn proposal_title(&self, row: &change::Model, request: &request::Model) -> Option<String> {
+        let id = stored_decision(row)?;
+        let knowledge_id = self
+            .proposals_by_decision
+            .get(&id)
+            .filter(|proposal| proposal.request_id == request.id)
+            .map(|proposal| proposal.knowledge_id)
+            .or_else(|| {
+                let relay = self.relays_by_decision.get(&id).filter(|relay| {
+                    relay.tenant_id == request.tenant_id && relay.request_id == Some(request.id)
+                })?;
+                relay
+                    .knowledge_id
+                    .or_else(|| self.relay_proposals.get(&relay.proposal_id?).copied())
+            })?;
+        self.entry_title(knowledge_id)
     }
 
     fn answer(&self, row: &change::Model, request: &request::Model) -> String {
@@ -828,6 +1123,21 @@ async fn load_requests(
         effective.extend(effective_requests(access.tx, chunk, now).await?);
     }
     Ok(by_id!(effective))
+}
+
+fn agent_pairs<'a>(
+    rows: impl Iterator<Item = &'a change::Model>,
+    requests: &HashMap<Uuid, request::Model>,
+) -> Vec<(Uuid, Uuid)> {
+    rows.flat_map(|row| {
+        let record = (row.record_kind == "agent").then_some((row.space_id, row.record_id));
+        let actor = row.actor_agent_id.map(|id| (row.space_id, id));
+        record.into_iter().chain(actor)
+    })
+    .chain(requests.values().filter_map(|row| {
+        (row.kind == "agent_join").then_some((row.space_id?, row.requester_agent_id?))
+    }))
+    .collect()
 }
 
 async fn load_agents(
@@ -958,6 +1268,50 @@ fn verdict_kind(row: &change::Model) -> Option<&'static str> {
     }
 }
 
+fn removed_member_sentence(subkind: &str) -> &'static str {
+    if subkind == "member_joined" {
+        "A removed member joined"
+    } else {
+        "A removed member left"
+    }
+}
+
+fn member_sentence(subkind: &str, name: Option<&str>, by_other: bool) -> String {
+    match (subkind, name) {
+        ("member_joined", Some(name)) => format!("{name} joined"),
+        ("member_joined", None) => "Joined".into(),
+        (_, Some(name)) if by_other => format!("{name} was removed"),
+        (_, Some(name)) => format!("{name} left"),
+        (_, None) => "Left".into(),
+    }
+}
+
+fn removed_task_sentence(subkind: &str) -> &'static str {
+    match subkind {
+        "task_started" => "Started a removed task",
+        "task_ended" => "Stopped working on a removed task",
+        "result_delivered" => "Delivered a removed result",
+        "verdict_accepted" => "Accepted a removed result",
+        "verdict_declined" => "Declined a removed result",
+        "task_returned" => "Returned a removed result",
+        "task_failed" => "A removed task failed",
+        "task_canceled" => "Canceled a removed task",
+        _ => "Removed",
+    }
+}
+
+fn removed_knowledge_sentence(subkind: &str) -> &'static str {
+    match subkind {
+        "knowledge_written" => "Wrote a removed Knowledge entry",
+        "knowledge_edited" => "Edited a removed Knowledge entry",
+        "knowledge_removed" => "Removed a Knowledge entry",
+        "knowledge_restored" => "Restored a removed Knowledge entry",
+        "knowledge_rule_changed" => "Changed a removed rule",
+        "knowledge_approved" => "Approved a removed Knowledge entry",
+        _ => "Removed Knowledge entry",
+    }
+}
+
 fn render_card(
     state: &LibraryState,
     records: &Records,
@@ -980,13 +1334,14 @@ fn render_card(
                 .contains(crate::SHORT_LINKS_SURFACE))
         .then(|| short_link_address(&state.settings().web_base, LinkKind::Space, &space.token)),
     });
-    let lines = rows
+    let pairs = rows
         .iter()
-        .filter_map(|row| records.line(state.settings(), row))
+        .filter_map(|row| Some((row, records.line(state.settings(), row)?)))
         .collect::<Vec<_>>();
-    if lines.is_empty() {
+    if pairs.is_empty() {
         return None;
     }
+    let lines = fold_approvals(pairs);
     Some(FeedCard {
         id: card.id,
         requested_ids: Vec::new(),
@@ -997,6 +1352,53 @@ fn render_card(
         count: rows.len(),
         lines: fold(records, lines),
     })
+}
+
+fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
+    let answer_decisions = pairs
+        .iter()
+        .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
+        .filter_map(|(row, _)| stored_decision(row))
+        .collect::<HashSet<_>>();
+    let mut lines: Vec<FeedLine> = Vec::with_capacity(pairs.len());
+    let mut by_decision: HashMap<Uuid, usize> = HashMap::new();
+    for (row, line) in pairs {
+        if row.subkind == "knowledge_approved"
+            && let Some(decision) = stored_decision(row)
+            && answer_decisions.contains(&decision)
+        {
+            if let Some(&idx) = by_decision.get(&decision) {
+                merge_into(&mut lines[idx], line);
+                continue;
+            }
+            by_decision.insert(decision, lines.len());
+        } else if line.kind == "answer"
+            && let Some(decision) = stored_decision(row)
+            && answer_decisions.contains(&decision)
+        {
+            if let Some(&idx) = by_decision.get(&decision) {
+                let mut merged = line;
+                merge_into(&mut merged, lines[idx].clone());
+                lines[idx] = merged;
+                continue;
+            }
+            by_decision.insert(decision, lines.len());
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+fn merge_into(target: &mut FeedLine, extra: FeedLine) {
+    for (kind, count) in extra.counts {
+        *target.counts.entry(kind).or_default() += count;
+    }
+    for record in extra.records {
+        if !target.records.contains(&record) {
+            target.records.push(record);
+        }
+    }
+    target.changes.extend(extra.changes);
 }
 
 fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
