@@ -132,7 +132,16 @@ const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
 
 export function namesOf(
-  item: KnowledgeProposalItem,
+  item: Pick<
+    KnowledgeProposalItem,
+    | "base_path"
+    | "base_name"
+    | "base_name_explicit"
+    | "new_path"
+    | "new_name"
+    | "clear_name"
+    | "target"
+  >,
   baseEntry?: KnowledgeEntry,
 ) {
   const basePath = item.base_path ?? item.target.path;
@@ -459,6 +468,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId,
   focusRequestKey,
   includeAllOpen,
+  stepUpReleased = false,
 }: {
   namespace: string;
   space: string;
@@ -468,6 +478,7 @@ export async function readKnowledgeReviewData({
   viewerPersonId?: string;
   focusRequestKey?: string;
   includeAllOpen: boolean;
+  stepUpReleased?: boolean;
 }): Promise<KnowledgeReviewData> {
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
@@ -737,8 +748,13 @@ export async function readKnowledgeReviewData({
           : {}),
         revision: String(item.revision),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
-        // A Rule change takes a step-up, and this server offers none.
-        ...(item.rule_change ? { unapprovable: true } : {}),
+        ...(item.rule_change
+          ? stepUpReleased && req.short_link
+            ? canApproveProposal(item)
+              ? { stepUp: { href: req.short_link } }
+              : {}
+            : { unapprovable: true }
+          : {}),
         ...(item.status === "pending" && !canApproveProposal(item)
           ? { noApproveDecision: true }
           : {}),

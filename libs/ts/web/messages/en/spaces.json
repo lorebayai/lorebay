@@ -47,5 +47,8 @@
     "stillPinned": "{name} is still pinned. {reason}",
     "notRestored": "{name} wasn’t pinned again. {reason}",
     "undoFailed": "Couldn’t pin it again. Try again."
+  },
+  "personalUpdates": {
+    "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
   }
 }

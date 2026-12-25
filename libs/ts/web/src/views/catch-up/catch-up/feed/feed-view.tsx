@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import type {
@@ -143,13 +144,23 @@ function FeedMore({
   earlier?: boolean;
   beforeLoad?: () => void;
 }) {
-  const changes = earlier ? "earlier changes" : "more changes";
+  const t = useTranslations();
   return (
     <LoadMore
       state={continuation.kind}
-      label={earlier ? "Earlier" : `Load ${changes}`}
-      loadingLabel={`Loading ${changes}`}
-      failedLabel={`Couldn’t load ${changes}.`}
+      label={
+        earlier ? t("web.catchUp.feed.earlier") : t("web.catchUp.feed.loadMore")
+      }
+      loadingLabel={
+        earlier
+          ? t("web.catchUp.feed.loadingEarlier")
+          : t("web.catchUp.feed.loadingMore")
+      }
+      failedLabel={
+        earlier
+          ? t("web.catchUp.feed.earlierFailed")
+          : t("web.catchUp.feed.moreFailed")
+      }
       onLoad={() => {
         if (continuation.kind === "end") return;
         beforeLoad?.();
@@ -160,13 +171,14 @@ function FeedMore({
 }
 
 export function FeedLoading() {
+  const t = useTranslations();
   return (
     <>
-      <PageHeader title="Feed" />
+      <PageHeader title={t("web.catchUp.feed.title")} />
       <div
         className={css.loading}
         role="status"
-        aria-label="Loading Feed"
+        aria-label={t("web.catchUp.feed.loading")}
         aria-busy="true"
       >
         <Skeleton className={css.loadingDate} />
@@ -205,6 +217,7 @@ function Decision({
   phone: boolean;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const { request, decide, outcome, onUndo, waitingLabel } = decision;
   return (
     <Card className={css.decision}>
@@ -212,7 +225,10 @@ function Decision({
       <p className={css.asker}>
         <AgentMark name={request.asker} harness={request.askerHarness} nested />
         <span>
-          asks · <bdi>{request.age}</bdi>
+          {t.rich("web.catchUp.feed.asksAge", {
+            age: request.age,
+            value: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </span>
       </p>
       <CardTitle level={3} variant="record">
@@ -235,6 +251,7 @@ function Decision({
 }
 
 export function FeedView(props: FeedViewProps) {
+  const t = useTranslations();
   const opener = useRef<HTMLElement>(null);
   const inheritedBase = useContext(FrameWebBase);
   const frameSpace = useContext(FrameSpaceScope);
@@ -367,8 +384,8 @@ export function FeedView(props: FeedViewProps) {
           />
         )}
         {(props.overflow || !!related?.length) && (
-          <section aria-label="More changes in your spaces">
-            <CardTitle>More changes in your spaces</CardTitle>
+          <section aria-label={t("web.catchUp.feed.moreInSpaces")}>
+            <CardTitle>{t("web.catchUp.feed.moreInSpaces")}</CardTitle>
             <div className={css.relatedLinks}>
               {related?.map(({ href, label }) => (
                 <Button
@@ -390,7 +407,7 @@ export function FeedView(props: FeedViewProps) {
         {props.listState === "no-match" && (
           <EmptyState
             reason="filtered"
-            title={<span role="status">No changes match</span>}
+            title={<span role="status">{t("web.catchUp.feed.noMatch")}</span>}
             description={null}
             action={
               <Button
@@ -400,15 +417,15 @@ export function FeedView(props: FeedViewProps) {
                   filter.onChange({});
                 }}
               >
-                Clear
+                {t("web.catchUp.feed.clear")}
               </Button>
             }
           />
         )}
         {props.listState === "empty" && (
           <PageListState
-            title="Nothing happened yet"
-            line="Changes that people and agents make in your spaces will appear here."
+            title={t("web.catchUp.feed.emptyTitle")}
+            line={t("web.catchUp.feed.emptyLine")}
             action={props.emptyAction}
           />
         )}
@@ -424,7 +441,12 @@ export function FeedView(props: FeedViewProps) {
               reason="seal"
               sealPose="approved"
               title={
-                scope ? `You’re caught up on ${scope}` : "You’re caught up"
+                scope
+                  ? t.rich("web.catchUp.feed.caughtUpScope", {
+                      scope,
+                      value: (chunks) => <bdi>{chunks}</bdi>,
+                    })
+                  : t("web.catchUp.feed.caughtUp")
               }
               description={null}
             />
@@ -434,8 +456,11 @@ export function FeedView(props: FeedViewProps) {
         )}
       </div>
       {rail && (
-        <aside className={css.rail} aria-label="Spaces in the feed">
-          <CardTitle>Spaces today</CardTitle>
+        <aside
+          className={css.rail}
+          aria-label={t("web.catchUp.feed.spacesAria")}
+        >
+          <CardTitle>{t("web.catchUp.feed.spacesToday")}</CardTitle>
           {rail.map(({ id, name, active, mark, unseen, select }) => (
             <Button
               key={id}
@@ -446,7 +471,9 @@ export function FeedView(props: FeedViewProps) {
             >
               {mark}
               {name}
-              {seen && unseen && <Dot tone="good" word="New" />}
+              {seen && unseen && (
+                <Dot tone="good" word={t("web.catchUp.feed.newDot")} />
+              )}
             </Button>
           ))}
         </aside>
@@ -483,7 +510,7 @@ export function FeedView(props: FeedViewProps) {
           }}
           trailingIcon={ChevronRight}
         >
-          Goal history
+          {t("web.catchUp.feed.goalHistory")}
         </Button>
       )}
     </div>
@@ -492,7 +519,12 @@ export function FeedView(props: FeedViewProps) {
   const recordActions = !!selected?.actions.length && (
     <Menu>
       <MenuTrigger
-        render={<IconButton icon={Ellipsis} label="Change actions" />}
+        render={
+          <IconButton
+            icon={Ellipsis}
+            label={t("web.catchUp.feed.changeActions")}
+          />
+        }
       />
       <MenuContent>
         {selected.actions.map(({ label, activate }) => (
@@ -539,8 +571,8 @@ export function FeedView(props: FeedViewProps) {
       if (!open) props.onSelect();
     },
     contentKey: selected?.id,
-    label: selected?.title ?? "Change",
-    closeLabel: "Close change",
+    label: selected?.title ?? t("web.catchUp.feed.change"),
+    closeLabel: t("web.catchUp.feed.closeChange"),
     returnFocus: opener,
     footer,
   };
@@ -548,7 +580,7 @@ export function FeedView(props: FeedViewProps) {
     <div className={css.page}>
       <PageHeader
         className={css.header}
-        title="Feed"
+        title={t("web.catchUp.feed.title")}
         actions={
           props.phone &&
           markAll && (
@@ -558,7 +590,7 @@ export function FeedView(props: FeedViewProps) {
               onClick={markAll}
               disabled={props.markAllDisabled}
             >
-              Mark all seen
+              {t("web.catchUp.feed.markAllSeen")}
             </Button>
           )
         }
@@ -576,7 +608,10 @@ export function FeedView(props: FeedViewProps) {
             defaultOpen={filter.phoneOpen}
             onOpenChange={filter.onOpenChange}
             getResultCount={filter.getCount}
-            labels={{ results: (count) => `${String(count)} cards` }}
+            labels={{
+              results: (count) =>
+                t("web.catchUp.feed.filterResults", { count }),
+            }}
           />
         ) : (
           <>
@@ -592,7 +627,7 @@ export function FeedView(props: FeedViewProps) {
               aria-expanded={filter.expanded}
               onClick={filter.onMore}
             >
-              More filters
+              {t("web.catchUp.feed.moreFilters")}
             </Button>
           </>
         )}
@@ -630,7 +665,7 @@ export function FeedView(props: FeedViewProps) {
                 onClick={markAll}
                 disabled={props.markAllDisabled}
               >
-                Mark all seen
+                {t("web.catchUp.feed.markAllSeen")}
               </Button>
             )}
           </div>
@@ -639,9 +674,9 @@ export function FeedView(props: FeedViewProps) {
       {props.receipt && <p role="status">{props.receipt}</p>}
       {props.retryRefresh && (
         <div>
-          <span role="status">Couldn’t refresh changes.</span>{" "}
+          <span role="status">{t("web.catchUp.feed.refreshFailed")}</span>{" "}
           <Button size="sm" variant="ghost" onClick={props.retryRefresh}>
-            Try again
+            {t("web.catchUp.feed.tryAgain")}
           </Button>
         </div>
       )}
@@ -665,19 +700,19 @@ export function FeedView(props: FeedViewProps) {
         {(shown, lifecycle) => (
           <ActionDialog
             {...lifecycle}
-            backLabel="Back to Feed"
-            title="Muted"
+            backLabel={t("web.catchUp.feed.backToFeed")}
+            title={t("web.catchUp.feed.mutedTitle")}
             phone={props.phone}
             onClose={() => {
               shown.onOpenChange(false);
             }}
           >
-            {shown.items.length === 0 && <p>No muted agents or goals here.</p>}
+            {shown.items.length === 0 && <p>{t("web.catchUp.feed.noMuted")}</p>}
             {shown.items.map(({ id, identity, onUnmute }) => (
               <div className={css.mute} key={id}>
                 {identity}
                 <Button size="page-action" variant="ghost" onClick={onUnmute}>
-                  Unmute
+                  {t("web.catchUp.feed.unmute")}
                 </Button>
               </div>
             ))}

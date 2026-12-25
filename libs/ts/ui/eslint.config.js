@@ -10,7 +10,6 @@ const unconverted = [
   //
   "src/patterns/**",
   //
-  "src/primitives/**",
   //
   //
   "src/product/widgets/**",
@@ -26,7 +25,6 @@ const unconverted = [
   //
   "src/product/requests/**",
   //
-  "src/product/files/**",
   //
   "src/product/spaces/**",
   //

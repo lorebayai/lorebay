@@ -55,6 +55,7 @@ export function SignInClient({
   action,
   entry,
   forExport,
+  fresh,
   methods,
   emailOnly,
   providers,
@@ -70,6 +71,7 @@ export function SignInClient({
   ) => Promise<SignInResult>;
   entry: AccountEntry;
   forExport?: SignInViewProps["forExport"];
+  fresh?: boolean;
   methods: AccountMethods;
   emailOnly: boolean;
   providers: readonly AccountProvider[];
@@ -150,6 +152,8 @@ export function SignInClient({
             key={entryEmail}
             entry={{ ...entry, email: entryEmail }}
             forExport={forExport}
+            fresh={fresh}
+            ended={notice === "session.ended"}
             initialDraft={{ login }}
             busy={busy}
             challenge={challenge}

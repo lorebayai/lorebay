@@ -29,6 +29,8 @@ export type MarkdownEditorProps = Omit<
   defaultMode?: "write" | "preview";
   placeholder?: string;
   readOnly?: boolean;
+  /** Marks the body as required. The form that holds it refuses an empty one. */
+  required?: boolean;
   variant?: "framed" | "inline";
 };
 
@@ -39,6 +41,7 @@ export function MarkdownEditor({
   defaultMode = "write",
   placeholder,
   readOnly = false,
+  required,
   variant = "framed",
   render,
   className,
@@ -97,7 +100,11 @@ export function MarkdownEditor({
 
   const body = (
     <>
-      <label className={styles.label} htmlFor={fieldId}>
+      <label
+        className={styles.label}
+        htmlFor={fieldId}
+        data-required={required || undefined}
+      >
         Body
       </label>
       <p id={hintId} className={styles.hint}>
@@ -219,6 +226,8 @@ export function MarkdownEditor({
             className={styles.text}
             id={fieldId}
             aria-describedby={hintId}
+            // A native `required` would block the send silently while Preview hides the field.
+            aria-required={required}
             placeholder={placeholder}
             readOnly={readOnly}
             spellCheck

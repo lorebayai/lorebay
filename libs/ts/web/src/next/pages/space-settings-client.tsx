@@ -13,6 +13,7 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { formats } from "@lorebay/ui/format";
 import { Notice } from "@lorebay/ui/notice";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -790,7 +791,7 @@ export function SpaceSettingsClient({
     }
   }
 
-  async function requestDeletion(confirmed?: { id: number; name: string }) {
+  function requestDeletion(confirmed?: { id: number; name: string }) {
     if (!mayDelete || inFlightRef.current) return;
     const active = deleteConfirmationRef.current;
     if (confirmed && (!active.open || active.id !== confirmed.id)) return;
@@ -809,47 +810,61 @@ export function SpaceSettingsClient({
       name: confirmed?.name,
     };
     let deleted = false;
-    try {
-      const result = await networkResult(() =>
-        deleteSpaceAction({
-          ...payload,
-          idempotencyKey: keyForWrite(slot, payload),
-        }),
-      );
-      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
-      if (!result.ok) {
-        const detail = result.detail ?? unavailableMessage;
+    const run = async () => {
+      try {
+        const result = await networkResult(() =>
+          deleteSpaceAction({
+            ...payload,
+            idempotencyKey: keyForWrite(slot, payload),
+          }),
+        );
+        clearKeyAfterResult(
+          slot,
+          result.ok,
+          result.ok ? undefined : result.code,
+        );
+        if (!result.ok) {
+          const detail = result.detail ?? unavailableMessage;
+          if (confirm) {
+            setConfirmation((current) =>
+              current?.kind === "delete"
+                ? { ...current, error: detail }
+                : current,
+            );
+          } else setRefusal(detail);
+        } else {
+          const id = deleteConfirmationRef.current.id + 1;
+          deleteConfirmationRef.current = { id, open: true };
+          setConfirmation({
+            kind: "delete",
+            id,
+            name: space.name,
+            counts: result.value.counts,
+          });
+        }
+      } catch (error) {
+        if (isRedirectError(error)) {
+          deleted = true;
+          throw error;
+        }
         if (confirm) {
           setConfirmation((current) =>
             current?.kind === "delete"
-              ? { ...current, error: detail }
+              ? { ...current, error: unavailableMessage }
               : current,
           );
-        } else setRefusal(detail);
-      } else if (result.value.kind === "preview") {
-        const id = deleteConfirmationRef.current.id + 1;
-        deleteConfirmationRef.current = { id, open: true };
-        setConfirmation({
-          kind: "delete",
-          id,
-          name: space.name,
-          counts: result.value.counts,
-        });
-      } else {
-        deleted = true;
-        startMove(() => {
-          const base = webBase.replace(/\/+$/u, "");
-          const href = routePath("namespace", { namespace: namespace.slug });
-          router.replace(new URL(base + href).pathname);
-          router.refresh();
-        });
+        } else {
+          setRefusal(unavailableMessage);
+        }
+      } finally {
+        if (!deleted) {
+          inFlightRef.current = false;
+          setPending(null);
+        }
       }
-    } finally {
-      if (!deleted) {
-        inFlightRef.current = false;
-        setPending(null);
-      }
-    }
+    };
+    if (confirm) startMove(run);
+    else void run();
   }
 
   const connectedToolLabel = joinPrompt?.connected_tool
@@ -1237,8 +1252,7 @@ export function SpaceSettingsClient({
           if (inFlightRef.current || details.returnValue === "confirm") {
             details.cancel();
           }
-          if (details.returnValue === "confirm")
-            void requestDeletion({ id, name });
+          if (details.returnValue === "confirm") requestDeletion({ id, name });
         },
         consequences: (
           <ul>
@@ -1434,7 +1448,7 @@ export function SpaceSettingsClient({
                 ref={deleteButton}
                 loading={pending?.kind === "delete-preview"}
                 onClick={() => {
-                  void requestDeletion();
+                  requestDeletion();
                 }}
               >
                 Delete…

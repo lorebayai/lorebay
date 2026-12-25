@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -24,7 +26,7 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   cleanPaste,
   customFolderPathSegments,
@@ -46,6 +48,19 @@ const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
+}
+
+/** The link targets a reader can't follow: neither a web address nor a live linked entry. */
+function deadLinks(body: string, linkedIds: ReadonlySet<string>) {
+  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`]*`/g, "");
+  return [...prose.matchAll(/(?<!!)\[[^[\]]+\]\(([^)\s]+)\)/g)]
+    .map(([, target = ""]) => target)
+    .filter((target) => {
+      if (/^https?:\/\//i.test(target)) return false;
+      if (target.startsWith("entry:"))
+        return !linkedIds.has(target.slice("entry:".length));
+      return true;
+    });
 }
 
 function conflictFields(initial: Draft, latest: EntryParts) {
@@ -238,6 +253,7 @@ export function EntryEditor({
   creating,
   canSetReviewDate,
   canMarkRule = true,
+  namesFolder = false,
 }: {
   draft: Draft;
   spaceName: string;
@@ -259,12 +275,26 @@ export function EntryEditor({
   creating: boolean;
   canSetReviewDate: boolean;
   canMarkRule?: boolean;
+  /** Opens with the field for a new folder's name. */
+  namesFolder?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [secrets, setSecrets] = useState(removedSecrets);
-  const [error, setError] = useState("");
+  const [refusal, setRefusal] = useState<{ reason: string }>();
+  const alert = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    // Centered, so that a phone's action bar never covers the reason.
+    alert.current?.scrollIntoView({ block: "center" });
+  }, [refusal]);
+  const refuse = (reason: string) => {
+    setRefusal({ reason });
+  };
   const [customFolders, setCustomFolders] = useState<string[]>([]);
-  const [newFolder, setNewFolder] = useState("");
-  const [namingFolder, setNamingFolder] = useState(false);
+  const [newFolder, setNewFolder] = useState(() =>
+    namesFolder && draft.folder !== initial.folder ? draft.folder : "",
+  );
+  const [namingFolder, setNamingFolder] = useState(namesFolder);
   const baseOptions = availableFolders.map((item) =>
     typeof item === "string"
       ? { key: item, label: item, path: undefined }
@@ -346,6 +376,11 @@ export function EntryEditor({
       : [];
   });
 
+  const unfollowable = deadLinks(
+    draft.body,
+    new Set(linked.map(({ slug }) => slug)),
+  );
+
   return (
     <form
       id={formId}
@@ -405,19 +440,19 @@ export function EntryEditor({
         event.preventDefault();
         if (!hasDraftChanges(draft, initial)) return;
         if (!draft.name.trim() || !draft.summary.trim() || !draft.body.trim()) {
-          setError("Add a title, a summary, and body text.");
+          refuse("Add a title, a summary, and body text.");
           return;
         }
-        if (namingFolder) {
-          setError(
-            newFolder.trim()
-              ? "Choose Use folder to place this entry in the new folder."
-              : "Enter a name for the new folder.",
-          );
+        if (namingFolder && !newFolder.trim()) {
+          refuse("Enter a name for the new folder.");
+          return;
+        }
+        if (namingFolder && draft.folderPath === undefined) {
+          refuse(t("web.knowledge.invalidFolderName"));
           return;
         }
         if (!draft.folder.trim()) {
-          setError("Choose a folder for this entry.");
+          refuse("Choose a folder for this entry.");
           return;
         }
         const intendedSlug = slugifyKnowledgeSegment(draft.name);
@@ -442,19 +477,19 @@ export function EntryEditor({
             );
           })
         ) {
-          setError(
-            "This entry’s path is taken. Choose a new name in its folder.",
+          refuse(
+            "This folder already has an entry with this title. Choose another title.",
           );
           return;
         }
         if (impact.restriction) return;
         if (conflict) {
-          setError(
+          refuse(
             "Read what changed and choose how to continue before publishing.",
           );
           return;
         }
-        setError("");
+        setRefusal(undefined);
         const name = cleanPaste(draft.name);
         const summary = cleanPaste(draft.summary);
         if (name.removed + summary.removed) {
@@ -472,8 +507,11 @@ export function EntryEditor({
               presentation={phone ? "sheet" : "popover"}
               value={selectedFolderKey || null}
               onValueChange={(value) => {
-                if (value === "new") setNamingFolder(true);
-                else if (typeof value === "string") {
+                if (value === "new") {
+                  setNewFolder("");
+                  setNamingFolder(true);
+                  update({ ...draft, folder: "", folderPath: undefined });
+                } else if (typeof value === "string") {
                   const picked = folderOptions.find(
                     (option) => option.key === value,
                   );
@@ -523,14 +561,6 @@ export function EntryEditor({
                 </SelectList>
               </SelectContent>
             </Select>
-            {creating &&
-              draft.name.trim() &&
-              draft.folder.trim() &&
-              !namingFolder && (
-                <p className={css.placement} id={placementId}>
-                  {placement}
-                </p>
-              )}
           </div>
           {canMarkRule && (
             <div className={css.editorChoice}>
@@ -556,6 +586,31 @@ export function EntryEditor({
             </div>
           )}
         </div>
+        {showLimit && (
+          <div className={css.rulesSlot}>
+            {impact.next >= 80 ? (
+              <div className={css.rulesMeter}>
+                <Meter
+                  value={Math.min(impact.next, 100)}
+                  tone={impact.restriction ? "danger" : "default"}
+                >
+                  <MeterLabel className={css.rulesMeterLabel}>
+                    {impact.text}
+                  </MeterLabel>
+                  <MeterTrack>
+                    <MeterIndicator />
+                  </MeterTrack>
+                </Meter>
+                {!impact.restriction && <p>{ruleNote(spaceName)}</p>}
+              </div>
+            ) : (
+              <p className={css.ruleCaption}>
+                {impact.text}
+                {draft.rule && ` · ${ruleNote(spaceName)}`}
+              </p>
+            )}
+          </div>
+        )}
         {namingFolder && (
           <div className={css.formGrid}>
             <label className={css.editField}>
@@ -563,7 +618,14 @@ export function EntryEditor({
               <Input
                 value={newFolder}
                 onChange={(event) => {
-                  setNewFolder(event.target.value);
+                  const name = event.target.value;
+                  setNewFolder(name);
+                  // The typed name is the choice, so Publish needs no press of Use folder.
+                  update({
+                    ...draft,
+                    folder: name.trim(),
+                    folderPath: customFolderPathSegments(name),
+                  });
                 }}
               />
             </label>
@@ -594,7 +656,7 @@ export function EntryEditor({
             maxRows={6}
             required
             value={draft.name}
-            placeholder="Entry title"
+            placeholder="Entry title *"
             onChange={(event) => {
               update({
                 ...draft,
@@ -629,51 +691,16 @@ export function EntryEditor({
               required
               maxLength={120}
               value={draft.summary}
-              placeholder="Summary"
+              placeholder="Summary *"
               onChange={(event) => {
                 update({ ...draft, summary: event.target.value });
               }}
             />
           </label>
         )}
-        {draft.summary.length >= 100 && (
-          <small>{draft.summary.length} of 120</small>
-        )}
-        {similar.length > 0 && (
-          <section className={css.similar} aria-labelledby={similarId}>
-            <h2 id={similarId}>Similar</h2>
-            <ul>
-              {similar.map(({ id, name, summary }) => (
-                <li key={id}>
-                  <strong>{name}</strong>
-                  <small>{summary}</small>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {showLimit &&
-          (impact.next >= 80 ? (
-            <div className={css.rulesMeter}>
-              <Meter
-                value={Math.min(impact.next, 100)}
-                tone={impact.restriction ? "danger" : "default"}
-              >
-                <MeterLabel className={css.rulesMeterLabel}>
-                  {impact.text}
-                </MeterLabel>
-                <MeterTrack>
-                  <MeterIndicator />
-                </MeterTrack>
-              </Meter>
-              {!impact.restriction && <p>{ruleNote(spaceName)}</p>}
-            </div>
-          ) : (
-            <p className={css.ruleCaption}>
-              {impact.text}
-              {draft.rule && ` · ${ruleNote(spaceName)}`}
-            </p>
-          ))}
+        <small data-hidden={draft.summary.length < 100 || undefined}>
+          {draft.summary.length} of 120
+        </small>
       </div>
       {conflict && (
         <ConflictSection
@@ -682,7 +709,7 @@ export function EntryEditor({
           draft={draft}
           phone={phone}
           onResolve={(keep) => {
-            setError("");
+            setRefusal(undefined);
             onResolveConflict?.(keep);
           }}
         />
@@ -697,8 +724,42 @@ export function EntryEditor({
         }}
         entries={linked}
         className={css.editorBody}
-        defaultMode="preview"
+        required
       />
+      {/* Notes that come and go as a person types sit below every field. */}
+      <div className={css.notes}>
+        {creating &&
+          draft.name.trim() &&
+          draft.folder.trim() &&
+          !namingFolder && (
+            <p className={css.placement} id={placementId}>
+              {placement}
+            </p>
+          )}
+        {similar.length > 0 && (
+          <section className={css.similar} aria-labelledby={similarId}>
+            <h2 id={similarId}>Similar</h2>
+            <ul>
+              {similar.map(({ id, name, summary }) => (
+                <li key={id}>
+                  <strong>{name}</strong>
+                  <small>{summary}</small>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+      {unfollowable.length > 0 && (
+        <p className={css.inlineNotice} role="status">
+          {t("web.knowledge.unfollowableLinks", {
+            links: format.list(
+              unfollowable.map((to) => `“${to}”`),
+              "and",
+            ),
+          })}
+        </p>
+      )}
       {secrets > 0 && (
         <p className={css.inlineNotice} role="status">
           {secrets} {secrets === 1 ? "secret" : "secrets"} removed from {path}.
@@ -780,9 +841,9 @@ export function EntryEditor({
           ) : null}
         </div>
       )}
-      {error && (
-        <p className={css.inlineNotice} role="alert">
-          {error}
+      {refusal && (
+        <p ref={alert} className={css.inlineNotice} role="alert">
+          {refusal.reason}
         </p>
       )}
     </form>

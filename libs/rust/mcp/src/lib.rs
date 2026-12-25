@@ -31,7 +31,7 @@ use lorebay_core::{
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
-use lorebay_types::Released;
+use lorebay_types::{Released, Surface};
 
 use arguments::Arguments;
 use error::{ToolError, timeout_notice_response, timeout_response};
@@ -653,9 +653,17 @@ fn ambiguous_space_error(choices: &[lorebay_core::AgentSpaceChoice]) -> ToolErro
 
 /// What every agent is told on connecting, ending with the page for the changes no tool makes.
 fn introduction(state: &LibraryState) -> String {
-    let web = state.settings().web_base.trim_end_matches('/');
+    let settings = state.settings();
+    let web = settings.web_base.trim_end_matches('/');
+    let my_agents = if settings.released.contains(Surface("my_agents")) {
+        format!(
+            " To disconnect an agent or a tool (such as after a lost laptop), or for a colleague to connect their own tool, give them My agents: {web}/agents?namespace=<organization>."
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "{LOREBAY_INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members."
+        "{LOREBAY_INTRODUCTION}\n\nNo tool changes who is in the organization or their organization role. When your person asks for that, give them the page that does it, not an approval, which changes nothing: {web}/<organization>/settings/members.{my_agents}"
     )
 }
 

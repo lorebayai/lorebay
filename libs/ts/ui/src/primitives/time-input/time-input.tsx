@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
+import { useFormats } from "../../format";
 import { Input, type InputProps } from "../input";
 import { cx } from "../../styles/cx";
 import styles from "./time-input.module.css";
@@ -35,13 +36,15 @@ const minutesPerDay = 24 * 60;
 const minutesPerPeriod = minutesPerDay / 2;
 const step = 15;
 
-function formatTime(value: number | null, clock: Clock) {
+function formatTime(
+  value: number | null,
+  clock: Clock,
+  clockTime: (hhmm: string) => string,
+) {
   if (value === null) return "";
 
-  const hours = Math.floor(value / 60);
-  const minutes = String(value % 60).padStart(2, "0");
-  if (clock === "24") return `${String(hours).padStart(2, "0")}:${minutes}`;
-  return `${String(hours % 12 || 12)}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+  const hhmm = `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+  return clock === "24" ? hhmm : clockTime(hhmm);
 }
 
 function parseTime(raw: string): number | null | undefined {
@@ -85,11 +88,12 @@ export function TimeInput({
   "aria-invalid": ariaInvalid,
   ...props
 }: TimeInputProps) {
+  const { clockTime } = useFormats();
   const [localValue, setLocalValue] = useState(defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const committed = value === undefined ? localValue : value;
-  const canonical = formatTime(committed, clock);
+  const canonical = formatTime(committed, clock, clockTime);
 
   function updateInvalid(next: boolean) {
     if (next === invalid) return;
@@ -116,7 +120,11 @@ export function TimeInput({
 
   function handleBlur(event: FocusEvent<HTMLInputElement>) {
     onBlur?.(event);
-    if (!event.defaultPrevented && !event.currentTarget.readOnly) {
+    if (
+      !event.defaultPrevented &&
+      !event.currentTarget.readOnly &&
+      draft !== null
+    ) {
       commit(event.currentTarget.value);
     }
   }
@@ -137,7 +145,8 @@ export function TimeInput({
     const input = event.currentTarget;
     if (event.key === "Enter") {
       event.preventDefault();
-      commit(input.value);
+      if (draft === null) accept(committed);
+      else commit(input.value);
       return;
     }
     if (event.key === "Escape" && (invalid || input.value !== canonical)) {
@@ -147,7 +156,7 @@ export function TimeInput({
       return;
     }
 
-    const typed = parseTime(input.value);
+    const typed = draft === null ? committed : parseTime(input.value);
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       accept(stepTime(typed ?? committed, event.key === "ArrowUp"));

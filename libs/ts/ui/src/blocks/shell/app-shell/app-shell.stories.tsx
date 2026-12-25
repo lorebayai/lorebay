@@ -237,7 +237,7 @@ function Example({
             <div className={styles.hero}>
               <h1>
                 {area === "home"
-                  ? "Good morning, Elena"
+                  ? "Hello, Elena"
                   : isScope
                     ? "Customer research"
                     : title}
