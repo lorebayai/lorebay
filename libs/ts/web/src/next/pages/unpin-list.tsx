@@ -122,15 +122,15 @@ export function UnpinList({
   async function undo({ pin }: Pick<Row, "pin">, at: number, until: number) {
     change({ pin, at, unpinned: true, pending: true, until });
     // A row with a write on its way counts as that write will leave it.
-    const removedBefore = rows
+    const before = rows
       .slice(0, at)
-      .filter((row) => Boolean(row.unpinned) !== Boolean(row.pending)).length;
+      .filter((row) => Boolean(row.unpinned) === Boolean(row.pending));
     const input = {
       ...scope,
       record: pin.id,
       version: pin.pinnedVersion,
       kind: pin.kind === "live-view" ? ("live-view" as const) : undefined,
-      place: Math.max(1, pin.place - removedBefore),
+      place: before.length + 1 + pin.hiddenBefore,
       idempotencyKey: newKey(),
       moveKey: newKey(),
     };

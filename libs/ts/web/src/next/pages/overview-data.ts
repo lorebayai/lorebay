@@ -361,32 +361,34 @@ async function readPins(context: OverviewContext) {
     }
   }
   type Pin = PinnedRecord & {
-    place: number;
+    hiddenBefore: number;
     pinnedBy: string;
     pinnedVersion?: number;
   };
-  return items.flatMap((item): Pin | never[] => {
+  const pins: Pin[] = [];
+  for (const item of items) {
     const { target, version, newer } = item;
     const record = {
       id: target.id,
       title: target.name,
       access: "open" as const,
-      place: item.place,
+      hiddenBefore: Math.max(0, item.place - 1 - pins.length),
       pinnedBy: item.pinned_by.name,
     };
-    if (target.kind === "entry")
-      return target.path
-        ? {
-            ...record,
-            kind: "entry",
-            href: page(context, "knowledge", { path: target.path }),
-          }
-        : [];
+    if (target.kind === "entry") {
+      if (target.path)
+        pins.push({
+          ...record,
+          kind: "entry",
+          href: page(context, "knowledge", { path: target.path }),
+        });
+      continue;
+    }
     if (target.kind === "live_view") {
       const task = liveViews.get(target.id);
-      if (!task) return [];
+      if (!task) continue;
       const agent = taskAgent(task);
-      return {
+      pins.push({
         ...record,
         kind: "live-view",
         href: page(context, "task_live", { key: target.key }),
@@ -396,18 +398,21 @@ async function readPins(context: OverviewContext) {
             ? { kind: "agent", ...agentMark(agent.id, agent.name) }
             : { kind: "person", name: task.person },
         summary: task.latest_checkpoint?.headline ?? task.state_reason ?? "",
-      };
+      });
+      continue;
     }
-    if (target.kind !== "file" && target.kind !== "link") return [];
+    if (target.kind !== "file" && target.kind !== "link") continue;
     const href = page(context, "file", { path: target.key });
-    if (target.kind === "link")
-      return {
+    if (target.kind === "link") {
+      pins.push({
         ...record,
         kind: "link",
         href,
         source: fileKindName(context.t, "link"),
-      };
-    return {
+      });
+      continue;
+    }
+    pins.push({
       ...record,
       kind: "file",
       pinnedVersion: version?.number,
@@ -424,8 +429,9 @@ async function readPins(context: OverviewContext) {
               : undefined,
           }
         : undefined,
-    };
-  });
+    });
+  }
+  return pins;
 }
 
 const sources = {
