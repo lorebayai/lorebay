@@ -17,6 +17,7 @@ export { call, stream, newIdempotencyKey, WebApiError } from "./caller";
 export { getConfig, type Config } from "./config";
 export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
+export { announceDeleted, type DeletedNotice } from "./deleted-notice";
 export { freshChallengeCookie } from "./fresh-challenge";
 export { coreRoles } from "./core-roles";
 export { readFrame, type FrameData } from "./frame";

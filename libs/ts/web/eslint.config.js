@@ -45,13 +45,11 @@ const unconverted = [
   //
   "src/next/pages/{agent,audit,members,my-agents}*",
   //
-  "src/views/catch-up/**",
-  //
   "src/views/home/**",
   //
   "src/shell/**",
   //
-  "src/next/pages/{connect-ai,feed,home,inbox,overview,use-setup-card}*",
+  "src/next/pages/{connect-ai,home,overview,use-setup-card}*",
   //
   "src/next/layouts/agent-panel.tsx",
   //

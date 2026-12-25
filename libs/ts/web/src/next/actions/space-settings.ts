@@ -1,5 +1,7 @@
 "use server";
 
+import { host } from "@host";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import {
@@ -13,8 +15,10 @@ import {
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import type { WebMessageKey } from "../../../messages";
-import { requestAddress } from "../../server/address";
+import { routePath } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { announceDeleted } from "../../server/deleted-notice";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import { answerAction } from "./answer-action";
@@ -136,18 +140,16 @@ export async function rotateJoinCodeAction(
 export async function deleteSpaceAction(
   input: z.input<typeof deleteSpaceSchema>,
 ): Promise<
-  SpaceSettingsActionResult<
-    { kind: "preview"; counts: SpaceDeletionPreview } | { kind: "deleted" }
-  >
+  SpaceSettingsActionResult<{ kind: "preview"; counts: SpaceDeletionPreview }>
 > {
   const checked = deleteSpaceSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...payload } = checked.data;
-  return spaceSettingsAnswer(async () => {
+  const result = await spaceSettingsAnswer(async () => {
     await ensureSettingsReleased();
     try {
       await call(deleteSpace, payload, { idempotencyKey });
-      return { kind: "deleted" };
+      return { kind: "deleted" as const };
     } catch (error) {
       if (
         payload.confirm ||
@@ -162,7 +164,23 @@ export async function deleteSpaceAction(
       if (!preview.success) {
         throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
       }
-      return { kind: "preview", counts: preview.data[0] };
+      return { kind: "preview" as const, counts: preview.data[0] };
     }
   });
+  if (result.ok && result.value.kind === "deleted") {
+    if (payload.name !== undefined) {
+      await announceDeleted(payload.name);
+    }
+    redirect(
+      webAddress(
+        host.bases,
+        routePath("namespace", { namespace: payload.namespace }),
+      ).href,
+      RedirectType.replace,
+    );
+  }
+  return result as SpaceSettingsActionResult<{
+    kind: "preview";
+    counts: SpaceDeletionPreview;
+  }>;
 }

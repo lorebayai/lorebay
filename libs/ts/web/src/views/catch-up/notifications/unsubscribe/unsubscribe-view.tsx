@@ -1,5 +1,8 @@
 "use client";
 
+import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Logo } from "@lorebay/ui/logo";
 import { Button } from "@lorebay/ui/button";
 import {
@@ -55,48 +58,56 @@ export type UnsubscribeViewProps = Settings &
     | { state: "loading" }
   );
 
-const copy = {
-  "waiting-on-you": {
-    name: "Request emails",
-    question: "Turn off request emails?",
-    confirm: "When off, requests still show in your Inbox.",
-    off: "Requests still show in your Inbox.",
-    kept: "Request emails follow your email settings.",
-    action: "Turn them off",
-    cancel: "Keep them on",
-    busy: "Turning them off…",
-    status: "are off",
-  },
-  digest: {
-    name: "The digest",
-    question: "Turn off the digest?",
-    confirm: "When off, updates still show in Lorebay.",
-    off: "Updates still show in Lorebay.",
-    kept: "The digest follows your email settings.",
-    action: "Turn it off",
-    cancel: "Keep it on",
-    busy: "Turning it off…",
-    status: "is off",
-  },
-} satisfies Record<
-  UnsubscribeCategory,
-  {
-    name: string;
-    question: string;
-    confirm: string;
-    off: string;
-    kept: string;
-    action: string;
-    cancel: string;
-    busy: string;
-    status: string;
+type CategoryCopy = {
+  offTitle: ReactNode;
+  question: string;
+  confirm: string;
+  off: string;
+  kept: string;
+  action: string;
+  cancel: string;
+  busy: string;
+};
+
+function categoryCopy(
+  t: Translate,
+  category: UnsubscribeCategory,
+): CategoryCopy {
+  const brand = t("brand");
+  const line = (chunks: ReactNode) => (
+    <span className={styles.receiptTitleLine}>{chunks}</span>
+  );
+  if (category === "waiting-on-you") {
+    return {
+      offTitle: t.rich("web.catchUp.unsubscribe.waitingOnYou.offTitle", {
+        line,
+      }),
+      question: t("web.catchUp.unsubscribe.waitingOnYou.question"),
+      confirm: t("web.catchUp.unsubscribe.waitingOnYou.confirm"),
+      off: t("web.catchUp.unsubscribe.waitingOnYou.off"),
+      kept: t("web.catchUp.unsubscribe.waitingOnYou.kept"),
+      action: t("web.catchUp.unsubscribe.waitingOnYou.action"),
+      cancel: t("web.catchUp.unsubscribe.waitingOnYou.cancel"),
+      busy: t("web.catchUp.unsubscribe.waitingOnYou.busy"),
+    };
   }
->;
+  return {
+    offTitle: t.rich("web.catchUp.unsubscribe.digest.offTitle", { line }),
+    question: t("web.catchUp.unsubscribe.digest.question"),
+    confirm: t("web.catchUp.unsubscribe.digest.confirm", { brand }),
+    off: t("web.catchUp.unsubscribe.digest.off", { brand }),
+    kept: t("web.catchUp.unsubscribe.digest.kept"),
+    action: t("web.catchUp.unsubscribe.digest.action"),
+    cancel: t("web.catchUp.unsubscribe.digest.cancel"),
+    busy: t("web.catchUp.unsubscribe.digest.busy"),
+  };
+}
 
 function OfflineNotice() {
+  const t = useTranslations();
   return (
     <Notice variant="tinted" tone="warning" role="alert">
-      You&apos;re offline, so nothing was sent. Try again when you&apos;re back.
+      {t("web.catchUp.unsubscribe.offline")}
     </Notice>
   );
 }
@@ -108,7 +119,7 @@ function TurnOff({
   submission,
   primary,
 }: Submission & {
-  words: (typeof copy)[UnsubscribeCategory];
+  words: CategoryCopy;
   primary?: boolean;
 }) {
   const button = (
@@ -131,6 +142,7 @@ function TurnOff({
 }
 
 export function UnsubscribeView(props: UnsubscribeViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const navigation = props.navigation;
@@ -147,17 +159,22 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
     : undefined;
   switch (props.state) {
     case "loading":
-      return <FocusedPageLoading label="Loading unsubscribe…" shape="form" />;
+      return (
+        <FocusedPageLoading
+          label={t("web.catchUp.unsubscribe.loading")}
+          shape="form"
+        />
+      );
     case "invalid":
       return (
         <FocusedPage
           fullScreen
           brand={<Logo />}
           titleSize="section"
-          title={<h1>This unsubscribe link doesn&apos;t work.</h1>}
+          title={<h1>{t("web.catchUp.unsubscribe.invalidTitle")}</h1>}
           description={
             <FocusedPageLead>
-              Change your email in Settings › Notifications.
+              {t("web.catchUp.unsubscribe.invalidDescription")}
             </FocusedPageLead>
           }
           actionLayout="stack"
@@ -168,7 +185,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
                 variant="primary"
                 render={<a href={settingsHref} onClick={followSettings} />}
               >
-                Open your email settings
+                {t("web.catchUp.unsubscribe.openSettings")}
               </Button>
             )
           }
@@ -181,7 +198,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
         props.keepHref,
         "unsubscribe",
       );
-      const words = copy[props.category];
+      const words = categoryCopy(t, props.category);
       const keep = (keepHref || props.onKeep || props.keepAction) && (
         <Button
           size="lg"
@@ -227,7 +244,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
     case "kept":
     case "off": {
       const kept = props.state === "kept";
-      const words = copy[props.category];
+      const words = categoryCopy(t, props.category);
       const offline = kept && props.submission === "offline";
       return (
         <FocusedPage
@@ -235,12 +252,9 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
           brand={<Logo />}
           title={
             kept ? (
-              <h1>Your email settings are unchanged.</h1>
+              <h1>{t("web.catchUp.unsubscribe.keptTitle")}</h1>
             ) : (
-              <h1>
-                <span className={styles.receiptTitleLine}>{words.name}</span>{" "}
-                <span className={styles.receiptTitleLine}>{words.status}</span>
-              </h1>
+              <h1>{words.offTitle}</h1>
             )
           }
           trust={
@@ -262,7 +276,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
                   size="lg"
                   render={<a href={settingsHref} onClick={followSettings} />}
                 >
-                  All your email settings
+                  {t("web.catchUp.unsubscribe.allSettings")}
                 </Button>
               )
             )
@@ -272,7 +286,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
             settingsHref && (
               <div className={styles.settings}>
                 <Link href={settingsHref} onClick={followSettings}>
-                  All your email settings
+                  {t("web.catchUp.unsubscribe.allSettings")}
                 </Link>
               </div>
             )
