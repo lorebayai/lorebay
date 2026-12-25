@@ -3,9 +3,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.knowledge",
-);
+export const generateMetadata = pageTitleMetadata("knowledge");
 
 import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";

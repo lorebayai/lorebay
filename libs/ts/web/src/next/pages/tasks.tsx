@@ -2,7 +2,7 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("web.shell.pageNames.tasks");
+export const generateMetadata = pageTitleMetadata("tasks");
 
 import { listInbox } from "../../api/notifications";
 import { listPeople } from "../../api/people";

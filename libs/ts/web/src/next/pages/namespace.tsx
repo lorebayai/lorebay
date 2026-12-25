@@ -1,13 +1,10 @@
 import { host } from "@host";
-import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.spaces") };
-}
+export const generateMetadata = pageTitleMetadata("spaces");
 
 import { getNamespacePersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";

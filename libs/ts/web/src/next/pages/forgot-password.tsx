@@ -21,9 +21,7 @@ import { ForgotPasswordClient } from "./forgot-password-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.forgot_password",
-);
+export const generateMetadata = authPageMetadata("forgot_password");
 
 const Page = withAuthPageRetry(async function ForgotPasswordPage() {
   const discovery = await readAccountDiscovery();

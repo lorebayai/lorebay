@@ -93,22 +93,26 @@ export async function MembersPageView({
         : Promise.resolve(new Map<string, SponsoredAgent[]>()),
     ]);
 
+    const personId =
+      typeof search.person === "string" && search.person
+        ? search.person
+        : undefined;
     const selectedPerson: RosterPerson | undefined = username
       ? (roster.items.find((person) => person.username === username) ??
         (await readMemberByUsername(namespace.slug, username)))
       : undefined;
-    if (username && !selectedPerson) {
-      const lookupId =
-        typeof search.person === "string" && search.person
-          ? search.person
-          : username;
+    if (
+      username &&
+      (!selectedPerson || (personId && selectedPerson.id !== personId))
+    ) {
+      const lookupId = personId ?? username;
       const renamed = await readMemberById(namespace.slug, lookupId).catch(
         (error: unknown) => {
           endSessionOnRefusal(error, address);
           return undefined;
         },
       );
-      if (renamed) {
+      if (renamed && renamed.username !== username) {
         const nextPath = routePath("member", {
           namespace: namespace.slug,
           username: renamed.username,
@@ -117,7 +121,7 @@ export async function MembersPageView({
         nextUrl.search = membersSearch(query).toString();
         return { kind: "redirect", href: nextUrl.href } as const;
       }
-      return { kind: "missing" } as const;
+      if (!selectedPerson) return { kind: "missing" } as const;
     }
 
     const people = selectedPerson

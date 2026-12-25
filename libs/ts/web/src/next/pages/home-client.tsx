@@ -504,15 +504,16 @@ export function HomeClient({
   }
 
   const [lostClosed, setLostClosed] = useState(false);
-  const lostBanner =
-    lostAccess && !lostClosed ? (
-      <LostAccessBanner
-        message={lostAccess.message}
-        onDismiss={() => {
-          setLostClosed(true);
-        }}
-      />
-    ) : null;
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner
+      message={lostAccess.message}
+      onDismiss={() => {
+        setLostClosed(true);
+      }}
+    />
+  ) : null;
+  const hasOpenBanner =
+    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
   const combinedBanner =
     lostBanner && inboxBanner ? (
       <>
@@ -540,6 +541,7 @@ export function HomeClient({
       phone={phone}
       mode={mode}
       inboxBanner={combinedBanner}
+      hasBanner={hasOpenBanner}
       homeEmpty={homeEmpty}
       emptyCard={
         start && (
@@ -553,8 +555,7 @@ export function HomeClient({
             line={held.inboxEmpty}
             onSteps={setStepsOpen}
             secondary={
-              Boolean(combinedBanner) ||
-              (mode === "ready" && reads.queue.length > 0)
+              hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
             }
           />
         )

@@ -1,12 +1,9 @@
 import { host } from "@host";
-import type { Metadata } from "next";
 import { Notice } from "@lorebay/ui/notice";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.feed") };
-}
+export const generateMetadata = pageTitleMetadata("feed");
 
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";

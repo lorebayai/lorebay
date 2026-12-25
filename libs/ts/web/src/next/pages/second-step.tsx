@@ -28,9 +28,7 @@ import { SecondStepClient } from "./second-step-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.sign_in_second_step",
-);
+export const generateMetadata = authPageMetadata("sign_in_second_step");
 
 const Page = withAuthPageRetry(async function SecondStepPage() {
   const access = await gate("second_step");

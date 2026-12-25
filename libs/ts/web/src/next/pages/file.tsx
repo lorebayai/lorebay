@@ -2,7 +2,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("web.shell.pageNames.file");
+export const generateMetadata = pageTitleMetadata("file");
 
 import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";

@@ -1,6 +1,5 @@
 import { host } from "@host";
-import type { Metadata } from "next";
-import { getLocale, getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
@@ -20,6 +19,7 @@ import {
 import { returnPath } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -27,10 +27,7 @@ import {
 import { withAreas } from "../messages";
 import { SignUpClient } from "./sign-up-client";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.sign_up"), referrer: "strict-origin" };
-}
+export const generateMetadata = authPageMetadata("sign_up");
 
 export async function SignUpPageContent({
   setup,

@@ -1,11 +1,8 @@
 import { host } from "@host";
-import type { Metadata } from "next";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.home") };
-}
+export const generateMetadata = pageTitleMetadata("home");
 
 import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";

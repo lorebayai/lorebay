@@ -66,7 +66,7 @@ const catalog = (root, locale) =>
   ]);
 
 // Read as whole objects, so no key of theirs is written out.
-const readWhole = ["web.shell.pageNames."];
+const readWhole = ["web.shell.pageNames.", "web.shell.pageTitles."];
 const problems = checkCatalogs(roots, locales);
 for (const file of globSync("libs/rust/*/messages/*/mail.ftl")) {
   for (const [index, line] of read(file).split(/\r?\n/).entries()) {

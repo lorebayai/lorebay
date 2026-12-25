@@ -3,7 +3,7 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("web.shell.pageNames.task");
+export const generateMetadata = pageTitleMetadata("task");
 
 import {
   getNamespacePersonRequest,

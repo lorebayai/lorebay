@@ -1,14 +1,11 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
-import type { Metadata } from "next";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.settings_security") };
-}
+export const generateMetadata = pageTitleMetadata("settings_security");
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { isReleased } from "../../capabilities";

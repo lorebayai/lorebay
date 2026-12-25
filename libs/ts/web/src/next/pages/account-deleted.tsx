@@ -7,9 +7,7 @@ import { AccountDeletedClient } from "./account-deleted-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.account_deleted",
-);
+export const generateMetadata = authPageMetadata("account_deleted");
 
 const Page = withAuthPageRetry(async function AccountDeletedPage() {
   const access = await gate("account_deleted");

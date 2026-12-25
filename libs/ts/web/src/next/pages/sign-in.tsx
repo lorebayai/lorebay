@@ -1,6 +1,3 @@
-import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
-
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -21,6 +18,7 @@ import {
 } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -28,10 +26,7 @@ import {
 import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.sign_in"), referrer: "strict-origin" };
-}
+export const generateMetadata = authPageMetadata("sign_in");
 
 function exportAsking(
   query: URLSearchParams,

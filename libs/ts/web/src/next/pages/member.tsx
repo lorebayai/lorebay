@@ -3,9 +3,7 @@ import { pageTitleMetadata } from "../page-metadata";
 import { MembersPageView } from "./members-page";
 import type { Search } from "./query-values";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.members",
-);
+export const generateMetadata = pageTitleMetadata("members");
 
 async function MemberPage({
   params,

@@ -3,9 +3,7 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.request",
-);
+export const generateMetadata = pageTitleMetadata("request");
 
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";

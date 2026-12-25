@@ -28,9 +28,7 @@ import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.sign_in_code",
-);
+export const generateMetadata = authPageMetadata("sign_in_code");
 
 const codeInput = getDeviceRequest.input.extend({ user_code: opaqueCode });
 

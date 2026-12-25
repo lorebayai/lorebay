@@ -3,9 +3,7 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.space_overview",
-);
+export const generateMetadata = pageTitleMetadata("space_overview");
 
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";

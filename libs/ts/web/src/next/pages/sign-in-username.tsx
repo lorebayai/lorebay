@@ -17,9 +17,7 @@ import { SignInUsernameClient } from "./sign-in-username-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.sign_in_username",
-);
+export const generateMetadata = authPageMetadata("sign_in_username");
 
 const Page = withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");

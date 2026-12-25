@@ -21,13 +21,14 @@ import { appRefusal } from "../auth/app-refusal";
 import { documentAddress, signInAddress } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { ConsentClient, ConsentWrongAccount } from "./consent-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("consent");
 
 const authorization = createSignIn.input.shape.request.options[0];
 type Authorization = z.output<typeof authorization>;

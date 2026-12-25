@@ -12,9 +12,7 @@ import { NewPasswordClient } from "./new-password-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.new_password",
-);
+export const generateMetadata = authPageMetadata("new_password");
 
 const Page = withAuthPageRetry(async function NewPasswordPage() {
   const access = await gate("new_password");

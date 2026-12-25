@@ -129,7 +129,7 @@ export const Settings: Story = {
         heading="Email preferences"
         description="Choose which emails you receive."
       >
-        <p>Email me at once when something waits on me.</p>
+        <p>Request emails are on when something waits on you.</p>
       </SettingsTray>
     </main>
   ),

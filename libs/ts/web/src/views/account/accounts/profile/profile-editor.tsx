@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Combobox,
@@ -28,6 +29,8 @@ import {
   useState,
   type SubmitEvent,
 } from "react";
+import type { Translate } from "@lorebay/ui/messages";
+import { isReservedRoot } from "../../../../routes/reserved";
 import { usernameWebBase } from "../sign-in/username-view";
 import { usernameRule } from "../sign-up/account-validation";
 import { profileFields, type ProfileField, type ProfileSave } from "./model";
@@ -40,16 +43,28 @@ import styles from "./profile-view.module.css";
 
 const letters = new Intl.Segmenter();
 
-function validate(field: ProfileField, value: string, invalidEmail: boolean) {
+function validate(
+  field: ProfileField,
+  value: string,
+  invalidEmail: boolean,
+  t: Translate,
+) {
   if (
     field === "name" &&
     (!value || Array.from(letters.segment(value)).length > 100)
   )
     return "Enter a name of 1 to 100 characters.";
   if (field === "username" && !slugShape.test(value)) {
-    const suggested = slugFromName(value);
+    const folded = slugFromName(value);
+    const suggested =
+      folded && isReservedRoot(folded)
+        ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
+        : folded;
     return suggested && suggested !== value
-      ? `${usernameRule} Try ${suggested}.`
+      ? t("web.account.profile.usernameSuggestion", {
+          rule: usernameRule,
+          suggestion: suggested,
+        })
       : usernameRule;
   }
   if (field === "email" && (!value || invalidEmail))
@@ -85,6 +100,7 @@ export function ProfileEditor({
   onSave: (value: string) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const id = useId();
   const control = useRef<HTMLInputElement | HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -149,7 +165,7 @@ export function ProfileEditor({
     if (saving) return;
     const next = draft.trim();
     const error =
-      validate(field, next, input.current?.validity.typeMismatch ?? false) ??
+      validate(field, next, input.current?.validity.typeMismatch ?? false, t) ??
       (field === "email" && next.toLowerCase() === value.toLowerCase()
         ? "Enter a different email address."
         : undefined);

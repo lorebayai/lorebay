@@ -1,11 +1,8 @@
 import { host } from "@host";
-import type { Metadata } from "next";
 import { getLocale, getTranslations } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.my_agents") };
-}
+export const generateMetadata = pageTitleMetadata("my_agents");
 
 import { listAgents, type AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";

@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
-import { getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
+
+import { webMessages } from "../../messages";
 import type shell from "../../messages/en/shell.json";
 
-export type PageNameKey = keyof (typeof shell)["pageNames"];
+export type PageTitleKey = keyof (typeof shell)["pageTitles"];
 
-export function pageTitleMetadata(
-  key: `web.shell.pageNames.${PageNameKey}`,
-): () => Promise<Metadata> {
+export function pageTitleMetadata(key: PageTitleKey): () => Promise<Metadata> {
   return async () => {
-    const t = await getTranslations();
-    return { title: t(key) };
+    const locale = await getLocale();
+    return { title: webMessages(locale).shell.pageTitles[key] };
   };
 }

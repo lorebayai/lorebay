@@ -27,9 +27,7 @@ import { UnsubscribeClient } from "./unsubscribe-client";
 
 import { authPageMetadata } from "../auth/auth-page";
 
-export const generateMetadata = authPageMetadata(
-  "web.shell.pageNames.unsubscribe",
-);
+export const generateMetadata = authPageMetadata("unsubscribe");
 
 async function settingsContext() {
   try {

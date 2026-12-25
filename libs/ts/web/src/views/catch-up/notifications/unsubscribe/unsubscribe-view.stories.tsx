@@ -80,20 +80,20 @@ export const DigestPhone: Story = {
 
 export const DigestOff: Story = {
   ...story("digest-off"),
-  name: "Digest is off",
+  name: "Summary email is off",
 };
 export const DigestOffPhone: Story = {
   ...story("digest-off", true),
-  name: "Digest is off on a phone",
+  name: "Summary email is off on a phone",
 };
 
 export const DigestOn: Story = {
   ...story("digest-on"),
-  name: "Digest settings are unchanged",
+  name: "Summary email settings are unchanged",
 };
 export const DigestOnPhone: Story = {
   ...story("digest-on", true),
-  name: "Digest settings are unchanged on a phone",
+  name: "Summary email settings are unchanged on a phone",
 };
 
 export const WorstCase: Story = { ...story("worst-case"), name: "Long token" };

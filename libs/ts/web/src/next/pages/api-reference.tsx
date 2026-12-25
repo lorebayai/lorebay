@@ -1,12 +1,9 @@
 import { host } from "@host";
-import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
+import { pageTitleMetadata } from "../page-metadata";
 
-export async function generateMetadata(): Promise<Metadata> {
-  const t = await getTranslations();
-  return { title: t("web.shell.pageNames.api_reference") };
-}
+export const generateMetadata = pageTitleMetadata("api_reference");
 
 import { getOpenApi } from "../../api/openapi";
 import { isReleased } from "../../capabilities";

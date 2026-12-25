@@ -3,9 +3,7 @@ import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.agent_registry",
-);
+export const generateMetadata = pageTitleMetadata("agent_registry");
 
 import { listAgents } from "../../api/agents";
 import { requestAddress } from "../../server/address";

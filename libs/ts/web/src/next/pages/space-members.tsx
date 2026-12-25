@@ -2,9 +2,7 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata(
-  "web.shell.pageNames.space_members",
-);
+export const generateMetadata = pageTitleMetadata("space_members");
 
 import type { Person } from "../../api/people";
 import { listSpaceRequests } from "../../api/space-members";

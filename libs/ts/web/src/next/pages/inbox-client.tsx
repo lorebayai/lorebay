@@ -2105,15 +2105,16 @@ export function InboxClient({
   }
 
   const [lostClosed, setLostClosed] = useState(false);
-  const lostBanner =
-    lostAccess && !lostClosed ? (
-      <LostAccessBanner
-        message={lostAccess.message}
-        onDismiss={() => {
-          setLostClosed(true);
-        }}
-      />
-    ) : null;
+  const lostBanner = lostAccess ? (
+    <LostAccessBanner
+      message={lostAccess.message}
+      onDismiss={() => {
+        setLostClosed(true);
+      }}
+    />
+  ) : null;
+  const hasOpenBanner =
+    Boolean(inboxBanner) || Boolean(lostAccess && !lostClosed);
   const combinedBanner =
     lostBanner && inboxBanner ? (
       <>
@@ -2140,6 +2141,7 @@ export function InboxClient({
         notificationGroups,
       )}
       inboxBanner={combinedBanner}
+      hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
       emptyCard={
         connect &&
@@ -2152,7 +2154,7 @@ export function InboxClient({
             phone={phone}
             route="inbox"
             line={inboxEmpty}
-            secondary={Boolean(combinedBanner)}
+            secondary={hasOpenBanner}
           />
         )
       }

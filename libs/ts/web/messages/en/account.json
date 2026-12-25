@@ -21,5 +21,8 @@
     "todayAt": "today at {time}",
     "yesterdayAt": "yesterday at {time}",
     "dateAt": "{date} at {time}"
+  },
+  "profile": {
+    "usernameSuggestion": "{rule} Try {suggestion}."
   }
 }

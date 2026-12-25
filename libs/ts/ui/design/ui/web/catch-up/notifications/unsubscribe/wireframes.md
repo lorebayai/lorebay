@@ -98,4 +98,4 @@ The person can turn the summary email off or open All your email settings.
 Stories in Storybook
 
 - Summary email settings are unchanged
-- Digest settings are unchanged on a phone
+- Summary email settings are unchanged on a phone
