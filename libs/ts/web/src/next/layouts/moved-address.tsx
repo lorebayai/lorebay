@@ -25,7 +25,7 @@ function holdsText(field: EventTarget) {
 export const MoveHeld = createContext(false);
 
 /** Acquires a hold on address-move reloads until the returned function runs. */
-export const HoldMove = createContext<() => () => void>(() => () => {});
+export { HoldMove } from "../../shell/hold-move";
 
 /** Starts a navigation that holds the move until React has drawn or dropped it. */
 export const StartMove = createContext(startTransition);
