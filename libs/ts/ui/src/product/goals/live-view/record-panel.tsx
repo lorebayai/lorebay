@@ -190,6 +190,7 @@ export function RecordRow({
   onClick,
   workRequest,
   description,
+  action,
 }: {
   title: ReactNode;
   line?: ReactNode;
@@ -197,6 +198,7 @@ export function RecordRow({
   onClick?: () => void;
   workRequest?: boolean;
   description?: string;
+  action?: ReactNode;
 }) {
   const descriptionId = useId();
   const children = (
@@ -209,26 +211,28 @@ export function RecordRow({
       {onClick && <Icon icon={ChevronRight} />}
     </>
   );
-  return (
-    <li>
-      {onClick ? (
-        <button
-          type="button"
-          className={css.row}
-          aria-describedby={description ? descriptionId : undefined}
-          data-work-request={workRequest || undefined}
-          onClick={onClick}
-        >
-          {children}
-          {description && (
-            <span id={descriptionId} hidden>
-              {description}
-            </span>
-          )}
-        </button>
-      ) : (
-        <div className={css.row}>{children}</div>
+  const content = onClick ? (
+    <button
+      type="button"
+      className={css.row}
+      aria-describedby={description ? descriptionId : undefined}
+      data-work-request={workRequest || undefined}
+      onClick={onClick}
+    >
+      {children}
+      {description && (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
       )}
+    </button>
+  ) : (
+    <div className={css.row}>{children}</div>
+  );
+  return (
+    <li className={action ? css.rowWithAction : undefined}>
+      {content}
+      {action}
     </li>
   );
 }

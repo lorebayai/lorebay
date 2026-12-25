@@ -25,6 +25,8 @@ export function LatestFilesShelf({
   onOpen,
   onFile,
   onProposal,
+  fileAction,
+  proposalAction,
 }: {
   files: readonly ShelfFile[];
   supporting: number;
@@ -34,8 +36,20 @@ export function LatestFilesShelf({
   onOpen: () => void;
   onFile: (id: string) => void;
   onProposal: () => void;
+  fileAction?: (file: ShelfFile) => ReactNode;
+  proposalAction?: ReactNode;
 }) {
   const t = useTranslations();
+  const proposalButton = proposal && (
+    <button className={css.proposal} type="button" onClick={onProposal}>
+      <Icon icon={Circle} />
+      <span>
+        <strong>{proposal.title}</strong>
+        <small>{proposal.target}</small>
+      </span>
+      <Icon icon={ChevronRight} />
+    </button>
+  );
   return (
     <section
       className={css.shelf}
@@ -56,22 +70,50 @@ export function LatestFilesShelf({
         )}
       </div>
       {files.length ? (
-        <div className={css.papers}>
-          {files.slice(0, 3).map((file) => (
-            <button
-              type="button"
-              className={css.paper}
-              key={file.id}
-              data-draft={file.draft || undefined}
-              onClick={() => {
-                onFile(file.id);
-              }}
-            >
-              <FileThumbnail preview={file.preview} draft={file.draft} />
-              <strong>{file.title}</strong>
-              {file.draft && <span>{t("ui.goals.taskCheckpoint.draft")}</span>}
-            </button>
-          ))}
+        <div
+          className={css.papers}
+          data-with-actions={fileAction ? "" : undefined}
+        >
+          {files.slice(0, 3).map((file) => {
+            const action = fileAction?.(file);
+            const card = (
+              <button
+                type="button"
+                className={css.paper}
+                key={file.id}
+                data-draft={file.draft || undefined}
+                data-row={action ? "" : undefined}
+                onClick={() => {
+                  onFile(file.id);
+                }}
+              >
+                <FileThumbnail preview={file.preview} draft={file.draft} />
+                {action ? (
+                  <span className={css.paperWords}>
+                    <strong>{file.title}</strong>
+                    {file.draft && (
+                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                    )}
+                  </span>
+                ) : (
+                  <>
+                    <strong>{file.title}</strong>
+                    {file.draft && (
+                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                    )}
+                  </>
+                )}
+              </button>
+            );
+            return action ? (
+              <div className={css.actionRow} key={file.id}>
+                {card}
+                {action}
+              </div>
+            ) : (
+              card
+            );
+          })}
         </div>
       ) : supporting === 0 ? (
         <p>{empty}</p>
@@ -87,16 +129,15 @@ export function LatestFilesShelf({
           <Icon icon={ChevronRight} />
         </Link>
       )}
-      {proposal && (
-        <button className={css.proposal} type="button" onClick={onProposal}>
-          <Icon icon={Circle} />
-          <span>
-            <strong>{proposal.title}</strong>
-            <small>{proposal.target}</small>
-          </span>
-          <Icon icon={ChevronRight} />
-        </button>
-      )}
+      {proposalButton &&
+        (proposalAction ? (
+          <div className={css.actionRow}>
+            {proposalButton}
+            {proposalAction}
+          </div>
+        ) : (
+          proposalButton
+        ))}
     </section>
   );
 }

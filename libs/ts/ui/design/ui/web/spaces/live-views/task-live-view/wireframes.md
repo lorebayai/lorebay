@@ -80,8 +80,31 @@ The pause card opens as a sheet with its actions at the foot. Choosing
 Publish together shows Undo for ten seconds. The answer records after the
 hold even if the page closes. Targets are at least 44 px.
 
+Each chapter (Now and each earlier checkpoint) and each object (record,
+child task, file and proposal) carries a trailing More button (`⋯`, 44 × 44)
+that opens a phone sheet listing every action the computer canvas offers on
+it, each item at least 44 px tall.
+
+```text
+┌────────────────────────────────────┐
+│ Now · Latest checkpoint       [⋯] │
+│ Drafted FAQ and welcome email      │
+│  • Decision record            [⋯] │
+│  • Child task                 [⋯] │
+├────────────────────────────────────┤
+│ Earlier chapters      Newest first │
+│ › Pulled refunds              [⋯] │
+├────────────────────────────────────┤
+│ Latest files                       │
+│ [thumb] help-center.md · draft[⋯] │
+│ ◌ Proposed Knowledge change   [⋯] │
+└────────────────────────────────────┘
+```
+
 Stories in Storybook
 
 - Task live view on a phone
 - Open question on a phone
 - Pin a task live view on a phone
+- Task live view chapter menu on a phone
+- Task live view object menu on a phone
