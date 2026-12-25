@@ -1916,7 +1916,8 @@ pub(super) async fn register_and_authorize_with(
         .as_str()
         .context("missing client_id")?
         .to_owned();
-    let code = authorize_registered_client(state, bearer, &client_id, &agent_name).await?;
+    let code =
+        authorize_registered_client(state, bearer, &client_id, &agent_name, OAUTH_REDIRECT).await?;
     Ok((client_id, code))
 }
 
@@ -1946,10 +1947,11 @@ pub(super) async fn authorize_registered_client(
     bearer: &str,
     client_id: &str,
     agent_name: &Value,
+    redirect: &str,
 ) -> Result<String> {
     let (consent_token, temporary_session) = consent_bearer(state, bearer).await?;
     let input = json!({
-        "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
+        "client_id": client_id, "redirect_uri": redirect,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
         "resource": format!("{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?)

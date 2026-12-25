@@ -169,6 +169,8 @@ export const consentStates = {
   "this-computer": "Returns to this computer",
   "unknown-terms": "Unknown data terms",
   "add-tool": "Add a tool to Harbor",
+  "add-tool-web": "Add a tool that returns to a website",
+  "add-tool-long-domain": "Add a tool with a long domain",
   "add-agent": "Add a second agent",
 
   canceled: "Canceled",
@@ -243,6 +245,14 @@ export const consentTools = {
     name: "Ledger",
     verified: false,
     returnsTo: { kind: "web", domain: "ledger.example" },
+  },
+  ledgerLongDomain: {
+    name: "Ledger",
+    verified: false,
+    returnsTo: {
+      kind: "web",
+      domain: "sign-in.reconciliation.finance-operations.ledger.example",
+    },
   },
   fromDocument: {
     name: "Claude",
