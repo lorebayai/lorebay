@@ -65,30 +65,29 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 
 export type AuthFlow =
   | { kind: "document"; href: string }
-  | { kind: "download"; href: string; continueHref: string }
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
 
-export function isDownloadAddress(target: URL): boolean {
-  const exportsPath = webAddress(host.bases, "/web/exports/").pathname;
-  const downloadsPath = webAddress(host.bases, "/web/downloads/").pathname;
-  return (
-    target.pathname.startsWith(exportsPath) ||
-    target.pathname.startsWith(downloadsPath)
+export function isExportDownloadAddress(target: URL): boolean {
+  return target.pathname.startsWith(
+    webAddress(host.bases, "/web/exports/").pathname,
   );
 }
 
-export function finishSignedIn(target: URL): AuthState<AuthFlow> {
-  if (isDownloadAddress(target))
-    return {
-      ok: true,
-      value: {
-        kind: "download",
-        href: target.href,
-        continueHref: returnAddress(routePath("start")).href,
-      },
-    };
-  redirect(target.href, RedirectType.replace);
+export function isDownloadAddress(target: URL): boolean {
+  return (
+    isExportDownloadAddress(target) ||
+    target.pathname.startsWith(
+      webAddress(host.bases, "/web/downloads/").pathname,
+    )
+  );
+}
+
+export function afterAuthAddress(target: URL): URL {
+  if (!isDownloadAddress(target)) return target;
+  const address = webAddress(host.bases, routePath("sign_in_download"));
+  address.searchParams.set("next", returnPath(target.pathname + target.search));
+  return address;
 }
 
 export function formText(form: FormData, name: string) {
@@ -146,7 +145,7 @@ export function localAuthDestination(
 }
 
 export function redirectAfterAuth(value: unknown): never {
-  redirect(returnAddress(value).href, RedirectType.replace);
+  redirect(afterAuthAddress(returnAddress(value)).href, RedirectType.replace);
 }
 
 /** The username page, which goes on to `next` once the username is confirmed. */
@@ -178,10 +177,10 @@ export async function signedInAddress(
   if (session.kind !== "signed_in") return target;
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
-    if (profile.username_confirmed) return target;
+    if (profile.username_confirmed) return afterAuthAddress(target);
   } catch (error) {
     // An unreadable profile must not stop a sign-in.
-    if (error instanceof WebApiError) return target;
+    if (error instanceof WebApiError) return afterAuthAddress(target);
     throw error;
   }
   return usernameAddress(next);
@@ -419,8 +418,9 @@ export async function localAuthAction(
   }
 
   if (answer.kind === "signed_in")
-    return finishSignedIn(
-      await signedInAddress(options.signedInNext ?? answer.next),
+    redirect(
+      (await signedInAddress(options.signedInNext ?? answer.next)).href,
+      RedirectType.replace,
     );
   if (answer.kind === "password_saved") {
     const next = await signedInAddress(routePath("start"));

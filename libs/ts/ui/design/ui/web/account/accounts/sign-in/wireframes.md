@@ -16,7 +16,10 @@ sign-in ended. Sign in again.” and keeps the destination. A refusal empties
 the password and keeps the rest.
 
 A sign-in asked for again before an export is titled Sign in again to export,
-and a signed-out export download Sign in to download this export.
+and a signed-out export download Sign in to download this export. After signing
+in for a download, the standalone page at `/sign-in/download` stops loading,
+shows Your download has started, starts the file download, and offers Go to
+Lorebay and Download again.
 
 Stories in Storybook
 
@@ -31,6 +34,8 @@ Stories in Storybook
 - Sign in again to export on a phone
 - Sign in to download an export
 - Sign in to download an export on a phone
+- Export download started
+- Export download started on a phone
 
 Each method the server offers draws its own part, and "or" separates two
 kinds of entry. A server with one method shows that method alone. Every

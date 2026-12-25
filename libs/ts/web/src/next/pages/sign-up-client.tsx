@@ -16,7 +16,6 @@ import {
 import type { SignUpResult } from "../actions/sign-up";
 import {
   DocumentContinuation,
-  DownloadStarted,
   HiddenFields,
   openAuthEntry,
   refusalNotice,
@@ -103,11 +102,6 @@ export function SignUpClient({
       (result?.resend === "failed" && !refusalOutdated(result, outdated)) ||
       (result?.ok === false && result.code === "unavailable"),
   };
-
-  if (value?.kind === "download")
-    return (
-      <DownloadStarted href={value.href} continueHref={value.continueHref} />
-    );
 
   return (
     <>

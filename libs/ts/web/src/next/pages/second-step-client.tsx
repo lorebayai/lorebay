@@ -19,7 +19,6 @@ import {
 import type { SecondStepResult } from "../actions/second-step";
 import {
   DocumentContinuation,
-  DownloadStarted,
   HiddenFields,
   refusalNotice,
   useHydrated,
@@ -191,13 +190,6 @@ export function SecondStepClient({
       />
     );
   }
-
-  if (value?.kind === "download")
-    return (
-      <SignOutGuard state={signOut}>
-        <DownloadStarted href={value.href} continueHref={value.continueHref} />
-      </SignOutGuard>
-    );
 
   return (
     <SignOutGuard state={signOut}>

@@ -342,7 +342,7 @@ export function DownloadStartedView({
           variant="primary"
           render={<a href={continueHref} />}
         >
-          {t("web.account.downloadStarted.continue")}
+          {t("web.account.downloadStarted.continue", { brand: t("brand") })}
         </Button>
       }
       secondaryAction={
