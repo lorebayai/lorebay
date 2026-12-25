@@ -3520,3 +3520,86 @@ export const OwnAgentContributor: Story = {
     await expect(page.getByRole("radio", { name: "Decline" })).toBeEnabled();
   },
 };
+
+function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
+  const working = taskSample("working", phone, false, false, []);
+  const waiting = taskSample("waiting", phone, false, false, []);
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>(working.tab);
+  const ask = waiting.scene.ask
+    ? {
+        ...waiting.scene.ask,
+        blocking: false,
+        forReader: true,
+        canDecide: true,
+      }
+    : undefined;
+  return (
+    <StoryAppFrame spaceId={working.scene.spaceId} title={working.scene.title}>
+      <TaskPageView
+        {...working}
+        scene={{
+          ...working.scene,
+          ask,
+          facts: [
+            ...working.scene.facts,
+            {
+              id: "wait-open-q",
+              label: "Open question",
+              value: "you",
+              sub: "R-31 · Doesn’t block task · Asked 25 min ago",
+              keepSub: true,
+            },
+          ],
+        }}
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        webBase="https://lorebay.example"
+        namespace={world.org.slug}
+        spaceId={working.scene.spaceId}
+        spaceSlug={working.scene.space}
+        taskId={working.scene.id}
+        taskKey={working.scene.key}
+        earlierVerdicts={[]}
+        reviewers={[]}
+        latestVersion={working.version}
+        tab={tab}
+        onTabChange={setTab}
+        previewFile={null}
+        onPreviewFileChange={noop}
+        onResultFileChange={noop}
+        onVersionChange={noop}
+        onChapterChange={noop}
+        decisionOpen={false}
+        onDecisionOpenChange={noop}
+        dialog={null}
+        onDialogChange={noop}
+        onStepUpChange={noop}
+        navigate={noop}
+        onRetry={noop}
+        onLatest={noop}
+        onVerdict={() => false}
+        onReview={noop}
+        onTest={noop}
+        onCancel={noop}
+        onAnswer={async () => {
+          await Promise.resolve();
+          return { ok: true };
+        }}
+        onUndoAnswer={async () => {
+          await Promise.resolve();
+          return { ok: true };
+        }}
+      />
+    </StoryAppFrame>
+  );
+}
+
+export const NonBlockingQuestion: Story = {
+  name: "Working task with open non-blocking question",
+  render: () => <NonBlockingQuestionStory />,
+};
+
+export const NonBlockingQuestionPhone: Story = {
+  name: "Working task with open non-blocking question · phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <NonBlockingQuestionStory phone />,
+};

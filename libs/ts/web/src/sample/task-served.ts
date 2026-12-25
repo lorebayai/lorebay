@@ -590,6 +590,7 @@ const servedPassagesTask = {
     id: "0195e8c2-8b44-7c5f-8b66-7c8d3f4b5e21",
     key: "R-81",
     kind: "review",
+    blocking: false,
     waits_on: { id: "elena", name: "Elena Ortiz" },
     asked_at: "2026-11-25T10:01:00Z",
   },

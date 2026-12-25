@@ -144,13 +144,24 @@ function waitFact(
   reader: string | undefined,
   clock: TaskClock,
   href?: string,
+  taskFinished?: boolean,
 ): Fact {
   const hold = waitingLabel(request, reader, clock);
+  const label = request.blocking
+    ? "Waiting on"
+    : request.kind === "question"
+      ? "Open question"
+      : "Open request";
+  const detail = taskFinished
+    ? "Task finished"
+    : request.blocking
+      ? hold.kind
+      : "Doesn’t block task";
   return {
     id: `wait-${request.id}`,
-    label: "Waiting on",
+    label,
     value: hold.recipient,
-    sub: [hold.key, hold.kind, `Asked ${hold.age} ago`].join(" · "),
+    sub: [hold.key, detail, `Asked ${hold.age} ago`].join(" · "),
     keepSub: true,
     who: hold.who,
     ...(href ? { href } : {}),
@@ -158,13 +169,14 @@ function waitFact(
 }
 
 export function oldestWaitingRequest(requests: readonly WaitingRequest[]) {
-  return requests.reduce<WaitingRequest | undefined>(
-    (first, request) =>
-      first && Date.parse(first.asked_at) <= Date.parse(request.asked_at)
-        ? first
-        : request,
-    undefined,
-  );
+  return requests.reduce<WaitingRequest | undefined>((first, request) => {
+    if (!first) return request;
+    if (first.blocking !== request.blocking)
+      return request.blocking ? request : first;
+    return Date.parse(first.asked_at) <= Date.parse(request.asked_at)
+      ? first
+      : request;
+  }, undefined);
 }
 
 function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
@@ -176,7 +188,6 @@ function selectedWaitingRequest(task: TaskDetail, primaryRequestId?: string) {
 }
 
 function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
-  if (task.state !== "waiting") return [];
   const selected = selectedWaitingRequest(task, primaryRequestId);
   return task.waiting_requests.length > 1 && selected
     ? task.waiting_requests.filter(({ id }) => id !== selected.id)
@@ -248,7 +259,9 @@ function waitingStatus(
       why: `Updated ${age(task.last_activity_at, clock)} ago`,
     };
   const hold = waitingLabel(selected, reader, clock);
-  const more = extraWaitingRequests(task, selected.id).length;
+  const more = extraWaitingRequests(task, selected.id).filter(
+    ({ blocking }) => blocking,
+  ).length;
   const why = [
     hold.key,
     hold.kind,
@@ -656,7 +669,7 @@ function waitingAsk(
   request: TaskRequestDetail | undefined,
   requestHref?: (key: string) => string | undefined,
 ): Ask | undefined {
-  if (task.state !== "waiting" || !request || !request.words) return undefined;
+  if (!request || !request.words) return undefined;
   const waitingItem = task.waiting_requests.find(({ id }) => id === request.id);
   if (!waitingItem) return undefined;
   const isReader = Boolean(reader && request.waits_on?.id === reader);
@@ -687,6 +700,7 @@ function waitingAsk(
       version,
       forReader: isReader,
       canDecide: isReader && version !== undefined,
+      blocking: waitingItem.blocking,
       who,
       harness,
       verb: "asked",
@@ -713,6 +727,7 @@ function waitingAsk(
       version,
       forReader: isReader,
       canDecide: isReader && version !== undefined,
+      blocking: waitingItem.blocking,
       who,
       harness,
       verb: "asked for approval",
@@ -933,6 +948,11 @@ export function projectTask(
       ...(!selectedRow && task.review_request
         ? [waitFact(task.review_request, reader, clock)]
         : []),
+      ...task.waiting_requests
+        .filter((req) => req.id !== task.review_request?.id)
+        .map((req) =>
+          waitFact(req, reader, clock, requestHref?.(req.key), true),
+        ),
       ...parentFacts(task, linkHrefs),
     ];
     const scene: Scene = {

@@ -272,20 +272,36 @@ export function readOnlyRequest(view: TaskView): WaitingAction | undefined {
   const unavailableReason = view.embedded && view.unavailableReason;
   const age = longAge(ask.age) ?? ask.age;
   const compactOtherParty = view.embedded && elsewhere && !unavailableReason;
-  const heading = forReader
-    ? view.availability === "read-only"
-      ? "Waiting on you · Read-only"
-      : "Waiting on you · View only"
-    : first
-      ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
-      : "Waiting for a decision";
-  const subtitle = forReader
-    ? view.availability === "read-only"
-      ? "Read-only"
-      : "View only"
-    : first
-      ? `Waiting on ${first}`
-      : "Waiting for a decision";
+  const nonBlockingLabel =
+    ask.kind === "answer" ? "Open question" : "Open request";
+  const heading =
+    ask.blocking === false
+      ? forReader
+        ? view.availability === "read-only"
+          ? `${nonBlockingLabel} · Read-only`
+          : `${nonBlockingLabel} · View only`
+        : nonBlockingLabel
+      : forReader
+        ? view.availability === "read-only"
+          ? "Waiting on you · Read-only"
+          : "Waiting on you · View only"
+        : first
+          ? `Waiting on ${first}${question && elsewhere ? ` · ${first} answers here` : ""}`
+          : "Waiting for a decision";
+  const subtitle =
+    ask.blocking === false
+      ? forReader
+        ? view.availability === "read-only"
+          ? `${nonBlockingLabel} · Read-only`
+          : `${nonBlockingLabel} · View only`
+        : nonBlockingLabel
+      : forReader
+        ? view.availability === "read-only"
+          ? "Read-only"
+          : "View only"
+        : first
+          ? `Waiting on ${first}`
+          : "Waiting for a decision";
   return {
     id: ask.id,
     actor: compactOtherParty ? (
@@ -408,7 +424,11 @@ export function currentAction(
         : "Answered"
       : ask.kind === "prompt"
         ? offerWords(t, view.scene.kind)
-        : (waitingOnReviewer ?? "Waiting on you");
+        : ask.blocking === false
+          ? ask.kind === "answer"
+            ? "Open question"
+            : "Open request"
+          : (waitingOnReviewer ?? "Waiting on you");
   return {
     id: ask.id,
     actor: view.embedded ? (

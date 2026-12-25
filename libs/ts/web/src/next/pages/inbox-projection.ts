@@ -75,6 +75,12 @@ export function operationVerb(operation: string) {
     : undefined;
 }
 
+function verbForRequest(row: InboxRequest, operation: string) {
+  if (row.kind === "question" && operation === "decline_request")
+    return "Dismissed";
+  return operationVerb(operation);
+}
+
 export function asRequestAddress(row: InboxRequest): InboxRequestAddress {
   return { id: row.id, space: row.space };
 }
@@ -172,7 +178,7 @@ export function decisionActions(
     { approve?: InboxDecisionBinding; decline?: InboxDecisionBinding }
   > = {};
   for (const decision of row.decisions) {
-    const verb = operationVerb(decision.operation);
+    const verb = verbForRequest(row, decision.operation);
     if (
       !verb ||
       !canInline(decision) ||
@@ -295,6 +301,7 @@ export function requestView(
     target,
     targetRequestId: row.key ?? undefined,
     blocking: row.blocking,
+    taskFinished: row.task?.state === "done" || undefined,
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
     why: "why" in words ? words.why : undefined,
@@ -359,7 +366,7 @@ export function resolutionOutcome(
       reason: outcome,
     });
   return {
-    verb: operationVerb(resolution.decision) ?? "Resolved",
+    verb: verbForRequest(row, resolution.decision) ?? "Resolved",
     actor: resolution.by?.name,
     answer: resolution.outcome,
     channel: resolution.channel,

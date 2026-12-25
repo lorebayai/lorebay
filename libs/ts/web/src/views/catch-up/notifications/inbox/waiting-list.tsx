@@ -152,7 +152,14 @@ export function WaitingList({
                       row,
                       <RequestByline
                         request={row}
-                        note={notes?.[row.id] ?? row.note}
+                        note={
+                          [
+                            row.taskFinished && t("web.requests.taskFinished"),
+                            notes?.[row.id] ?? row.note,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || undefined
+                        }
                       />,
                     ),
                   )}

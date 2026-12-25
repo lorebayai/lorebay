@@ -308,13 +308,21 @@ export function Foot({ view }: { view: TaskView }) {
             ? (view.waitingOnReviewer ?? "Waiting for reviewer")
             : ask.kind === "prompt"
               ? offerWords(t, view.scene.kind)
-              : "Waiting on you"
+              : ask.blocking === false
+                ? ask.kind === "answer"
+                  ? "Open question"
+                  : "Open request"
+                : "Waiting on you"
           : readOnlyAsk
-            ? forReader
-              ? "Waiting on you"
-              : first
-                ? `Waiting on ${first}`
-                : "Waiting for a decision"
+            ? readOnlyAsk.blocking === false
+              ? readOnlyAsk.kind === "answer"
+                ? "Open question"
+                : "Open request"
+              : forReader
+                ? "Waiting on you"
+                : first
+                  ? `Waiting on ${first}`
+                  : "Waiting for a decision"
             : view.taskConflictNotice && !view.receipt
               ? view.requestOutcomeKind === "pending"
                 ? "Still waiting"

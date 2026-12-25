@@ -59,6 +59,7 @@ export function waitingItem(request: OutlineRequest) {
     id: request.id,
     key: request.key ?? "",
     kind: request.kind,
+    blocking: request.blocking,
     waits_on: request.waits_on,
     asked_at: request.created_at,
   };

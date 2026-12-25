@@ -253,7 +253,13 @@ const row = ref.extend({
       version: positive,
     })
     .nullable(),
-  task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
+  task: z
+    .object({
+      task_id: z.string(),
+      key: z.string(),
+      state: z.string().optional(),
+    })
+    .nullable(),
   asked_at: time,
   due: time.nullable(),
   blocking: z.boolean(),
@@ -601,7 +607,13 @@ export const requestDetail = z.object({
   space: z
     .object({ id: z.string(), slug: z.string().min(1), name: z.string() })
     .nullable(),
-  task: z.object({ task_id: z.string(), key: z.string() }).nullable(),
+  task: z
+    .object({
+      task_id: z.string(),
+      key: z.string(),
+      state: z.string().optional(),
+    })
+    .nullable(),
   cause: z.string().nullable(),
   reason: z.string().nullable(),
   agent_join: z.object({ state: z.string() }).optional(),
