@@ -1,11 +1,11 @@
 use lorebay_core::{
     AskApproval, AskControlOperation, AskQuestion, AskedRequest, CallTarget, Caller,
     DecidedRequest, KnowledgeChanges, LibraryState, PersonRequest, PersonRequestError,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    RequestAnswer, RequestDecline, SpaceIdentity, SubmittedPersonRequest, TargetKind, Write,
-    WriteOperation, answer_request_in_namespace, approval_words, ask_approval,
-    ask_control_operation, ask_question, control_wait, decline_request_in_namespace,
-    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
+    SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
+    answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
+    control_wait, decline_request_in_namespace, list_knowledge, list_person_requests,
+    question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
     revise_person_request_by_id, rule_words, submit_person_request_with_space,
@@ -181,21 +181,14 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
-    let say = approval_words(state, caller, &request)
+    let worded = approval_words(state, caller, &request)
         .await?
-        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned))
-        .or_else(|| question_words(&request));
+        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
+    let say = match worded {
+        Some(say) => Some(say),
+        None => question_words(state, caller, &request).await?,
+    };
     request_result(with_say(value(request)?, say.as_deref()), space)
-}
-
-/// Said of a Question that still waits: who it asks and whose words answer it.
-fn question_words(request: &PersonRequest) -> Option<String> {
-    let details = &request.details;
-    let asked = details.waits_on.as_ref()?;
-    (details.kind == "question" && details.status == PersonRequestStatus::Pending).then(|| {
-        let name = &asked.name;
-        format!("This Question asks {name}; only {name}'s own words answer it.")
-    })
 }
 
 pub(super) async fn revise(

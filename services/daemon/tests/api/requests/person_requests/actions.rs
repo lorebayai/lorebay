@@ -136,6 +136,23 @@ async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
 }
 
 #[tokio::test]
+async fn get_request_gives_no_question_sentence_to_shared_channel() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &alice, REDIRECT_URI, Some(true)).await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"question":"Which?","wait":false});
+    let asked = call(&server, &bot.tokens, "ask_question", input).await;
+    let id = json!({"request_id":asked["id"]});
+    let read = call(&server, &bot.tokens, "get_request", id).await;
+    assert_eq!(read["status"], "pending", "{read}");
+    assert!(read["say"].is_null(), "{read}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ask_approval_gives_link_again_when_ask_is_repeated() {
     let server = Server::start().await;
     let alice = server.tokens().await;

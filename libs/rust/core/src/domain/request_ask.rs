@@ -30,7 +30,7 @@ use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, StepUpWait, TITLE_MAX_CHARACTERS,
+    PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS,
 };
 use crate::entity::{space, space_person_request, space_task};
 use crate::repository::{
@@ -531,6 +531,32 @@ pub async fn resent_approval_words(
     request: &PersonRequest,
 ) -> Result<Option<String>, PersonRequestError> {
     read_approval_words(state, caller, request, Answering::Ask).await
+}
+
+/// Said of a Question that still waits: who it asks and whose words answer it.
+pub async fn question_words(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<Option<String>, PersonRequestError> {
+    let details = &request.details;
+    let waits = details.kind == "question" && details.status == PersonRequestStatus::Pending;
+    let Some(asked) = details.waits_on.as_ref().filter(|_| waits) else {
+        return Ok(None);
+    };
+    let target = CallTarget::Object(TargetKind::Request, &details.id);
+    state
+        .run_read(caller, "get_request", target, async |handle| {
+            // A team bot's answer names no one.
+            let audience = state
+                .request_audience(handle.transaction(), caller)
+                .await
+                .map_err(audience_refusal)?;
+            let name = &asked.name;
+            Ok((audience != RequestAudience::SharedChannel)
+                .then(|| format!("This Question asks {name}; only {name}'s own words answer it.")))
+        })
+        .await
 }
 
 #[derive(Clone, Copy)]
