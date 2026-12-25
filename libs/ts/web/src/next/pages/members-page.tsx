@@ -4,7 +4,7 @@ import { getLocale } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
-import { requestAddress } from "../../server/address";
+import { requestAddress, webAddress } from "../../server/address";
 import { coreRoles } from "../../server/core-roles";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
@@ -97,31 +97,46 @@ export async function MembersPageView({
       typeof search.person === "string" && search.person
         ? search.person
         : undefined;
-    const selectedPerson: RosterPerson | undefined = username
-      ? (roster.items.find((person) => person.username === username) ??
-        (await readMemberByUsername(namespace.slug, username)))
-      : undefined;
-    if (
-      username &&
-      (!selectedPerson || (personId && selectedPerson.id !== personId))
-    ) {
-      const lookupId = personId ?? username;
-      const renamed = await readMemberById(namespace.slug, lookupId).catch(
-        (error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return undefined;
-        },
-      );
-      if (renamed && renamed.username !== username) {
-        const nextPath = routePath("member", {
-          namespace: namespace.slug,
-          username: renamed.username,
-        });
-        const nextUrl = new URL(nextPath, host.bases.web);
-        nextUrl.search = membersSearch(query).toString();
-        return { kind: "redirect", href: nextUrl.href } as const;
+    let selectedPerson: RosterPerson | undefined;
+    if (username) {
+      if (personId) {
+        const byId =
+          roster.items.find((person) => person.id === personId) ??
+          (await readMemberById(namespace.slug, personId));
+        if (!byId) return { kind: "missing" } as const;
+        if (byId.username !== username) {
+          const nextPath = routePath("member", {
+            namespace: namespace.slug,
+            username: byId.username,
+          });
+          const nextUrl = webAddress(host.bases, nextPath);
+          nextUrl.search = membersSearch(query).toString();
+          return { kind: "redirect", href: nextUrl.href } as const;
+        }
+        selectedPerson = byId;
+      } else {
+        selectedPerson =
+          roster.items.find((person) => person.username === username) ??
+          (await readMemberByUsername(namespace.slug, username));
+        if (!selectedPerson) {
+          const renamed = await readMemberById(namespace.slug, username).catch(
+            (error: unknown) => {
+              endSessionOnRefusal(error, address);
+              return undefined;
+            },
+          );
+          if (renamed && renamed.username !== username) {
+            const nextPath = routePath("member", {
+              namespace: namespace.slug,
+              username: renamed.username,
+            });
+            const nextUrl = webAddress(host.bases, nextPath);
+            nextUrl.search = membersSearch(query).toString();
+            return { kind: "redirect", href: nextUrl.href } as const;
+          }
+          return { kind: "missing" } as const;
+        }
       }
-      if (!selectedPerson) return { kind: "missing" } as const;
     }
 
     const people = selectedPerson

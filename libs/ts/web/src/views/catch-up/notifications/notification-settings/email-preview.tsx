@@ -39,19 +39,15 @@ function digestScheduleSummary(
 
 function EmailSender({ recipient }: { recipient: string }) {
   const t = useTranslations();
-  const brand = t("brand");
   return (
     <div className={styles.sender}>
       <Logo size="md" />
-      <div>
-        <strong>{brand}</strong>
-        <p>
-          {t.rich("web.catchUp.emailPreview.toRecipient", {
-            recipient,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-      </div>
+      <p>
+        {t.rich("web.catchUp.emailPreview.toRecipient", {
+          recipient,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
     </div>
   );
 }
