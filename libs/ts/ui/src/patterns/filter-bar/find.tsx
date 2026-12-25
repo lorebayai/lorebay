@@ -8,6 +8,8 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Button } from "../../primitives/button";
 import {
   Combobox,
@@ -85,6 +87,8 @@ export function FindNote({
   /** The status element, a `div` outside a combobox. */
   render?: (children: ReactNode) => ReactElement;
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const { status, items, hasMore } = found;
   const query = found.query.trim();
   const count = items.length;
@@ -107,7 +111,10 @@ export function FindNote({
     status === "idle" &&
     count > 0 && (
       <VisuallyHidden>
-        {`${String(count)} ${count === 1 ? "result" : "results"}`}
+        {t("ui.patterns.filterBar.results", {
+          count,
+          formatted: number(count, { useGrouping: false }),
+        })}
       </VisuallyHidden>
     )
   );
@@ -193,6 +200,7 @@ function FindResults({
   find: FilterFind;
   chosen: FilterOption | undefined;
 }) {
+  const t = useTranslations();
   const found = useFind(find, true);
   const { setQuery } = found;
   useImperativeHandle(ref, () => setQuery, [setQuery]);
@@ -254,7 +262,7 @@ function FindResults({
             found.reload();
           }}
         >
-          Try again
+          {t("ui.patterns.filterBar.tryAgain")}
         </Button>
       )}
     </>

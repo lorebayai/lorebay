@@ -12,6 +12,8 @@ import {
 } from "@ui-sdk/react/primitive";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Children, useState, type ReactNode } from "react";
+import { useTranslations } from "#translator";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { partClassName } from "../../styles/part-class-name";
 import styles from "./grouped-list.module.css";
@@ -37,13 +39,6 @@ export interface GroupedListLabels {
   showAll: string;
   showFewer: string;
 }
-
-const defaultLabels: GroupedListLabels = {
-  more: (count) => `+ ${count} more, oldest first`,
-  moreShown: (count) => `${count} more shown, oldest first`,
-  showAll: "Show all",
-  showFewer: "Show fewer",
-};
 
 export type GroupedListProps = Omit<PartProps<"div">, "children"> & {
   groups: readonly GroupedListGroup[];
@@ -72,15 +67,32 @@ function OverflowRows({
   rows: readonly ReactNode[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  labels: GroupedListLabels;
+  labels?: Partial<GroupedListLabels>;
 }) {
-  const count = String(rows.length);
+  const t = useTranslations();
+  const { number } = useFormats();
+  const count = number(rows.length, { useGrouping: false });
+  const moreText = labels?.more
+    ? labels.more(count)
+    : t("ui.patterns.groupedList.more", {
+        count: rows.length,
+        formatted: count,
+      });
+  const moreShownText = labels?.moreShown
+    ? labels.moreShown(count)
+    : t("ui.patterns.groupedList.moreShown", {
+        count: rows.length,
+        formatted: count,
+      });
+  const showAllText = labels?.showAll ?? t("ui.patterns.groupedList.showAll");
+  const showFewerText =
+    labels?.showFewer ?? t("ui.patterns.groupedList.showFewer");
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <div className={styles.more}>
-        <span>{open ? labels.moreShown(count) : labels.more(count)}</span>
+        <span>{open ? moreShownText : moreText}</span>
         <CollapsibleTrigger className={styles.moreTrigger}>
-          {open ? labels.showFewer : labels.showAll}
+          {open ? showFewerText : showAllText}
           <Icon
             icon={open ? ChevronLeft : ChevronRight}
             className={styles.moreIcon}
@@ -106,8 +118,9 @@ function Group({
 }: {
   group: GroupedListGroup;
   headingLevel: NonNullable<GroupedListProps["headingLevel"]>;
-  labels: GroupedListLabels;
+  labels: Partial<GroupedListLabels> | undefined;
 }) {
+  const { number } = useFormats();
   const { title, defaultOpen = true, disabled, collapsedSummary } = group;
   const rows = Children.toArray(group.rows);
   const [open, setOpen] = useState(defaultOpen);
@@ -128,7 +141,9 @@ function Group({
         <CollapsibleTrigger className={styles.trigger}>
           <Icon icon={ChevronRight} className={styles.chevron} />
           <span className={styles.title}>{title}</span>
-          <span className={styles.count}>{rows.length}</span>
+          <span className={styles.count}>
+            {number(rows.length, { useGrouping: false })}
+          </span>
           {collapsedSummary && (
             <span className={styles.summary}>{collapsedSummary}</span>
           )}
@@ -163,7 +178,6 @@ export function GroupedList({
   className,
   ...props
 }: GroupedListProps) {
-  const groupLabels = { ...defaultLabels, ...labels };
   return renderElement(
     "div",
     mergeProps(
@@ -182,7 +196,7 @@ export function GroupedList({
                 key={group.id}
                 group={group}
                 headingLevel={headingLevel}
-                labels={groupLabels}
+                labels={labels}
               />
             ))}
           </>

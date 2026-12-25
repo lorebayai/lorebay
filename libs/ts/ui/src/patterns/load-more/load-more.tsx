@@ -2,6 +2,7 @@
 
 import { announce } from "@ui-sdk/core";
 import { useEffect, useRef } from "react";
+import { useTranslations } from "#translator";
 import { Button } from "../../primitives/button";
 import { Notice } from "../../primitives/notice";
 import { cx } from "../../styles/cx";
@@ -29,9 +30,10 @@ export function LoadMore({
   label,
   loadingLabel,
   failedLabel,
-  endLabel = "End of list.",
+  endLabel,
   className,
 }: LoadMoreProps) {
+  const t = useTranslations();
   const focused = useRef(false);
   const end = useRef<HTMLParagraphElement>(null);
   const said = useRef<LoadMoreState | undefined>(undefined);
@@ -60,7 +62,7 @@ export function LoadMore({
     >
       {state === "end" ? (
         <p ref={end} className={styles.end} tabIndex={-1}>
-          {endLabel}
+          {endLabel ?? t("ui.patterns.loadMore.end")}
         </p>
       ) : (
         <>
@@ -72,7 +74,7 @@ export function LoadMore({
             pendingAnnouncement=""
             onClick={onLoad}
           >
-            {state === "failed" ? "Try again" : label}
+            {state === "failed" ? t("ui.patterns.loadMore.tryAgain") : label}
           </Button>
           {state === "failed" && <Notice tone="danger">{failedLabel}</Notice>}
         </>

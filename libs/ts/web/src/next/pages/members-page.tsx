@@ -93,26 +93,41 @@ export async function MembersPageView({
         : Promise.resolve(new Map<string, SponsoredAgent[]>()),
     ]);
 
+    const resumeParam =
+      typeof search.resume === "string" && search.resume.length > 0
+        ? search.resume
+        : undefined;
     const personId =
       typeof search.person === "string" && search.person
         ? search.person
         : undefined;
+    const missingResult = () =>
+      resumeParam !== undefined
+        ? ({
+            kind: "resume_missing",
+            namespaceSlug: namespace.slug,
+            resume: resumeParam,
+          } as const)
+        : ({ kind: "missing" } as const);
+    const renameRedirect = (nextUsername: string) => {
+      const nextPath = routePath("member", {
+        namespace: namespace.slug,
+        username: nextUsername,
+      });
+      const nextUrl = webAddress(host.bases, nextPath);
+      const nextSearch = membersSearch(query);
+      if (resumeParam !== undefined) nextSearch.set("resume", resumeParam);
+      nextUrl.search = nextSearch.toString();
+      return { kind: "redirect", href: nextUrl.href } as const;
+    };
     let selectedPerson: RosterPerson | undefined;
     if (username) {
       if (personId) {
         const byId =
           roster.items.find((person) => person.id === personId) ??
           (await readMemberById(namespace.slug, personId));
-        if (!byId) return { kind: "missing" } as const;
-        if (byId.username !== username) {
-          const nextPath = routePath("member", {
-            namespace: namespace.slug,
-            username: byId.username,
-          });
-          const nextUrl = webAddress(host.bases, nextPath);
-          nextUrl.search = membersSearch(query).toString();
-          return { kind: "redirect", href: nextUrl.href } as const;
-        }
+        if (!byId) return missingResult();
+        if (byId.username !== username) return renameRedirect(byId.username);
         selectedPerson = byId;
       } else {
         selectedPerson =
@@ -125,16 +140,9 @@ export async function MembersPageView({
               return undefined;
             },
           );
-          if (renamed && renamed.username !== username) {
-            const nextPath = routePath("member", {
-              namespace: namespace.slug,
-              username: renamed.username,
-            });
-            const nextUrl = webAddress(host.bases, nextPath);
-            nextUrl.search = membersSearch(query).toString();
-            return { kind: "redirect", href: nextUrl.href } as const;
-          }
-          return { kind: "missing" } as const;
+          if (renamed && renamed.username !== username)
+            return renameRedirect(renamed.username);
+          return missingResult();
         }
       }
     }
@@ -176,6 +184,7 @@ export async function MembersPageView({
 
     return {
       kind: "ready",
+      accountId: access.viewer?.userId ?? "",
       namespace,
       released: [...released],
       restrictedTo,
@@ -203,6 +212,14 @@ export async function MembersPageView({
   if (result.value.kind === "redirect") redirect(result.value.href);
   if (result.value.kind === "personal" || result.value.kind === "missing")
     notFound();
+  if (result.value.kind === "resume_missing") {
+    const target = webAddress(
+      host.bases,
+      routePath("members", { namespace: result.value.namespaceSlug }),
+    );
+    target.searchParams.set("resume", result.value.resume);
+    redirect(target.href);
+  }
 
   const data = result.value;
   return (
@@ -214,6 +231,7 @@ export async function MembersPageView({
           slug: data.namespace.slug,
           name: data.namespace.name,
         }}
+        accountId={data.accountId}
         viewerId={data.namespace.person_id ?? ""}
         roles={roles}
         hostRoleChanges={Boolean(adapter)}

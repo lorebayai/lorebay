@@ -152,7 +152,10 @@ export function AgentRegistryClient({
   );
   const statusDetails = Object.fromEntries(
     roster.items.flatMap((item): [string, RegistryStatusDetail][] => {
-      const who = item.waiting_on_name;
+      const who =
+        item.status === "blocked"
+          ? item.status_task?.key
+          : item.waiting_on_name;
       const since =
         item.status === "quiet" && item.last_write_at
           ? registryAge(item.last_write_at, roster.nowMs)

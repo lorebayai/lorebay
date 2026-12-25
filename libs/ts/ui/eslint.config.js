@@ -8,7 +8,7 @@ import { interfaceText } from "./eslint.interface-text.js";
 const unconverted = [
   //
   //
-  "src/patterns/**",
+  "src/patterns/{age-histogram,bar-list,bar-series,count-strip,dot-strip,figure,line-chart,map-graph,period-grid,stacked-bar,stat-figure,timeline-chart,widget-frame,widget-gallery,widget-grid}/**",
   //
   //
   //
@@ -18,8 +18,7 @@ const unconverted = [
   //
   "src/product/tasks/**",
   //
-  "src/product/goals/live-view/**",
-  "src/product/goals/target-readings/**",
+  "src/product/goals/live-view/{chapter-strip,chapters-road,goal-outline,goal-road-canvas,live-road-camera,now-chapter-card,overview-layout,overview-road,records,road-parts,station-art,task-road-canvas}.{ts,tsx}",
   //
   "src/product/knowledge/**",
   //

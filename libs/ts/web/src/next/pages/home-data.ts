@@ -312,7 +312,9 @@ async function readActivity(context: HomeContext) {
 const agentStates = {
   "Waiting on you": "Waiting",
   "Waiting on another person": "Waiting",
+  Failed: "Failed",
   Quiet: "Quiet",
+  "Blocked by a task": "Working",
   Working: "Working",
   Idle: "Idle",
 } as const;
