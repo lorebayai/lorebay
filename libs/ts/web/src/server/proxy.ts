@@ -501,7 +501,7 @@ export function createProxy(
       }
       for (const change of changes.cookies) response.cookies.set(change);
     }
-    if (preflight || changes || (isDocument && verified))
+    if (preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");
     response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);

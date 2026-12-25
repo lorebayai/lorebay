@@ -1,5 +1,6 @@
 "use client";
 
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -9,6 +10,7 @@ import {
   useSelectedLayoutSegments,
 } from "next/navigation";
 import {
+  Activity,
   startTransition,
   useCallback,
   useEffect,
@@ -89,6 +91,10 @@ import {
 } from "../../shell/offline-retry";
 import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
+import {
+  announceSignOut,
+  useSignOutListener,
+} from "../../shell/sign-out-signal";
 import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
 
 const railAreas = {
@@ -182,29 +188,15 @@ function sameRouteMatch(
   );
 }
 
-function signOutChannel(basePath: string): BroadcastChannel | undefined {
-  if (typeof BroadcastChannel === "undefined") return undefined;
-  try {
-    return new BroadcastChannel(`lorebay:sign-out:${basePath}`);
-  } catch {
-    return undefined;
-  }
-}
-
-function announceSignOut(basePath: string) {
-  const channel = signOutChannel(basePath);
-  if (!channel) return;
-  try {
-    channel.postMessage("signed_out");
-  } finally {
-    channel.close();
-  }
-}
-
-function countsAddress(base: string, namespace: { slug: string; id: string }) {
+function countsAddress(
+  base: string,
+  namespace: { slug: string; id: string },
+  reader: string,
+) {
   const url = new URL(base + "/web/counts");
   url.searchParams.set("namespace", namespace.slug);
   url.searchParams.set("namespace_id", namespace.id);
+  url.searchParams.set("reader", reader);
   return url;
 }
 
@@ -365,7 +357,7 @@ export default function FrameRoute({
   const [endingSession, setEndingSession] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const signingOut = useRef(false);
-  const ownSignOut = useRef<"none" | "pending" | "failed">("none");
+  const ownSignOut = useRef<"none" | "pending" | "redirected">("none");
   const signInHref = base + routePath("sign_in");
   const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
@@ -376,17 +368,15 @@ export default function FrameRoute({
         setRegisteredView(undefined);
         setEndingSession(true);
       });
-      window.location.replace(
-        destination === "sign_in" ? signInHref : window.location.href,
-      );
+      if (destination === "sign_in") window.location.replace(signInHref);
+      else window.location.reload();
     },
     [signInHref],
   );
+  useSignOutListener(basePath, () => {
+    leaveSignedOut("sign_in");
+  });
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
-  const offlineRef = useRef(offline);
-  useLayoutEffect(() => {
-    offlineRef.current = offline;
-  }, [offline]);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
   const askServer = useCallback(
     async (url: URL, signal?: AbortSignal) => {
@@ -400,7 +390,7 @@ export default function FrameRoute({
         response && !isUnansweredStatus(response.status) ? response : undefined;
       // Only an answer made for the server shows it's away; none at all may be the network.
       setOffline(answer ? false : response ? "away" : "offline");
-      if (answer) setRestoring(false);
+      if (answer?.ok) setRestoring(false);
       return answer;
     },
     [leaveSignedOut],
@@ -414,11 +404,12 @@ export default function FrameRoute({
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(
-      countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
+      countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
     ).then((response) => {
-      if (response) refreshPage(reread, change);
+      if (response && (response.ok || response.status === 404))
+        refreshPage(reread, change);
     });
-  }, [askServer, base, namespaceId, namespaceSlug, reread]);
+  }, [askServer, base, namespaceId, namespaceSlug, reader, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -431,10 +422,8 @@ export default function FrameRoute({
       window.removeEventListener("online", refresh);
     };
   }, [refresh]);
-  // Retry at growing intervals while offline or away, and at once when the tab is looked at.
   const isOffline = offline !== false;
   useEffect(() => {
-    if (!isOffline) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
     let delay = firstRetryMs;
@@ -452,6 +441,7 @@ export default function FrameRoute({
     function schedule() {
       if (
         stopped() ||
+        !isOffline ||
         document.visibilityState === "hidden" ||
         timer !== undefined ||
         active !== undefined
@@ -459,11 +449,11 @@ export default function FrameRoute({
         return;
       timer = setTimeout(() => {
         timer = undefined;
-        void probe();
+        void probe(true);
       }, delay);
     }
 
-    async function probe() {
+    async function probe(refreshOnAnswer: boolean) {
       if (
         stopped() ||
         document.visibilityState === "hidden" ||
@@ -474,79 +464,36 @@ export default function FrameRoute({
       timer = undefined;
       const controller = new AbortController();
       active = controller;
-      const change = noteChange();
+      const change = refreshOnAnswer ? noteChange() : undefined;
       const answer = await askServer(
-        countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
+        countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
         controller.signal,
       );
       if (active === controller) active = undefined;
       if (controller.signal.aborted || stopped()) return;
       if (answer) {
-        refreshPage(reread, change);
+        if (
+          refreshOnAnswer &&
+          change !== undefined &&
+          (answer.ok || answer.status === 404)
+        )
+          refreshPage(reread, change);
         return;
       }
       delay = nextRetryMs(delay);
       schedule();
     }
 
-    function look() {
-      if (document.visibilityState === "visible") {
-        delay = firstRetryMs;
-        void probe();
-      } else {
-        cancel();
-      }
-    }
-
-    schedule();
-    window.addEventListener("focus", look);
-    document.addEventListener("visibilitychange", look);
-    return () => {
-      disposed = true;
-      cancel();
-      window.removeEventListener("focus", look);
-      document.removeEventListener("visibilitychange", look);
-    };
-  }, [askServer, base, isOffline, namespaceId, namespaceSlug, reread]);
-  // Drop private content at once on sign-out in this browser, and recheck on return or Back.
-  useEffect(() => {
-    const channel = signOutChannel(basePath);
-    const onMessage = (event: MessageEvent<unknown>) => {
-      if (event.data === "signed_out") leaveSignedOut("sign_in");
-    };
-    channel?.addEventListener("message", onMessage);
-
-    let active: AbortController | undefined;
-    const stop = () => {
-      active?.abort();
-      active = undefined;
-    };
-    const checkSession = (force = false) => {
-      if (
-        signingOut.current ||
-        document.visibilityState === "hidden" ||
-        active !== undefined ||
-        (!force && offlineRef.current)
-      )
-        return;
-      const request = new AbortController();
-      active = request;
-      void askServer(
-        countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
-        request.signal,
-      ).finally(() => {
-        if (active === request) active = undefined;
-      });
-    };
     const onLook = () => {
-      checkSession();
+      delay = firstRetryMs;
+      void probe(isOffline);
     };
     const onVisibility = () => {
-      if (document.visibilityState === "visible") checkSession();
-      else stop();
+      if (document.visibilityState === "visible") onLook();
+      else cancel();
     };
     const onPageHide = (event: PageTransitionEvent) => {
-      stop();
+      cancel();
       if (event.persisted) {
         flushSync(() => {
           setRestoring(true);
@@ -558,28 +505,31 @@ export default function FrameRoute({
       flushSync(() => {
         setRestoring(true);
       });
-      checkSession(true);
+      delay = firstRetryMs;
+      void probe(isOffline);
     };
 
+    schedule();
     window.addEventListener("focus", onLook);
     window.addEventListener("popstate", onLook);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      stop();
-      channel?.removeEventListener("message", onMessage);
-      channel?.close();
+      disposed = true;
+      cancel();
       window.removeEventListener("focus", onLook);
       window.removeEventListener("popstate", onLook);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [askServer, base, basePath, leaveSignedOut, namespaceId, namespaceSlug]);
+  }, [askServer, base, isOffline, namespaceId, namespaceSlug, reader, reread]);
+  // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
   useEffect(
     () => () => {
-      if (ownSignOut.current === "pending") window.location.replace(signInHref);
+      if (ownSignOut.current === "redirected")
+        window.location.replace(signInHref);
     },
     [signInHref],
   );
@@ -698,7 +648,8 @@ export default function FrameRoute({
       return pendingPost.current.then(async () => {
         if (
           signingOut.current ||
-          (offline && !(await askServer(countsAddress(base, namespace))))
+          (offline &&
+            !(await askServer(countsAddress(base, namespace, reader))))
         ) {
           letGo();
           return;
@@ -740,6 +691,7 @@ export default function FrameRoute({
       pages,
       offline,
       askServer,
+      reader,
     ],
   );
 
@@ -807,9 +759,11 @@ export default function FrameRoute({
       if (status === 404) leaveLostNamespace();
       else window.location.replace(window.location.href);
     };
-    void askServer(countsAddress(base, namespace), signal).then((response) => {
-      if (response) finish(response.status);
-    });
+    void askServer(countsAddress(base, namespace, reader), signal).then(
+      (response) => {
+        if (response) finish(response.status);
+      },
+    );
   };
   const liveOutline = useLiveOutline(livePage, {
     base,
@@ -907,7 +861,7 @@ export default function FrameRoute({
         if (!shellHints.has(kind)) return;
       }
 
-      const url = countsAddress(base, namespace);
+      const url = countsAddress(base, namespace, reader);
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
@@ -1186,14 +1140,20 @@ export default function FrameRoute({
       liveOutline.session?.stop();
       setRegisteredView(undefined);
       setEndingSession(true);
-      announceSignOut(basePath);
       startTransition(async () => {
         await pendingPost.current;
         try {
           await signOut();
         } catch (error) {
-          if (isDroppedConnection(error)) ownSignOut.current = "failed";
-          throw error;
+          if (isRedirectError(error)) {
+            ownSignOut.current = "redirected";
+            announceSignOut(basePath);
+            throw error;
+          }
+          signingOut.current = false;
+          ownSignOut.current = "none";
+          setEndingSession(false);
+          setOffline(isDroppedConnection(error) ? "offline" : "away");
         }
       });
     },
@@ -1270,30 +1230,36 @@ export default function FrameRoute({
     </CurrentNamespace.Provider>
   );
   if (endingSession) return null;
-  if (restoring)
-    return offline ? (
-      <ServerAway value={offline === "away"}>
-        <OfflineNotice onRetry={refresh} />
-      </ServerAway>
-    ) : null;
   return (
-    <PageRoutesContext.Provider value={pages}>
-      <AppNavigateScope.Provider value={navigate}>
-        <AppRefreshScope.Provider value={refresh}>
-          <StartMove value={startMove}>
-            <HoldMove value={holdMove}>
-              <MoveHeld
-                value={
-                  offline !== false || following > 0 || moving || heldMoves > 0
-                }
-              >
-                <DropMovedNotice />
-                <ServerAway value={offline === "away"}>{shell}</ServerAway>
-              </MoveHeld>
-            </HoldMove>
-          </StartMove>
-        </AppRefreshScope.Provider>
-      </AppNavigateScope.Provider>
-    </PageRoutesContext.Provider>
+    <>
+      {restoring && offline && (
+        <ServerAway value={offline === "away"}>
+          <OfflineNotice onRetry={refresh} />
+        </ServerAway>
+      )}
+      <Activity mode={restoring ? "hidden" : "visible"}>
+        <PageRoutesContext.Provider value={pages}>
+          <AppNavigateScope.Provider value={navigate}>
+            <AppRefreshScope.Provider value={refresh}>
+              <StartMove value={startMove}>
+                <HoldMove value={holdMove}>
+                  <MoveHeld
+                    value={
+                      offline !== false ||
+                      following > 0 ||
+                      moving ||
+                      heldMoves > 0
+                    }
+                  >
+                    <DropMovedNotice />
+                    <ServerAway value={offline === "away"}>{shell}</ServerAway>
+                  </MoveHeld>
+                </HoldMove>
+              </StartMove>
+            </AppRefreshScope.Provider>
+          </AppNavigateScope.Provider>
+        </PageRoutesContext.Provider>
+      </Activity>
+    </>
   );
 }

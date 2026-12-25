@@ -1,6 +1,13 @@
 "use client";
 
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useId, useState } from "react";
+
+import {
+  announceSignOut,
+  signOutTarget,
+  useSignOutRedirect,
+} from "../../shell/sign-out-signal";
 
 import {
   ConsentView,
@@ -22,7 +29,44 @@ type Namespace = Omit<OrgOption, "letter"> & {
   readOnly: boolean;
 };
 
+function wrapSwitchAccount(
+  basePath: string,
+  action: (form: FormData) => Promise<void>,
+) {
+  return async (form: FormData) => {
+    try {
+      await action(form);
+    } catch (error) {
+      if (isRedirectError(error)) announceSignOut(basePath);
+      throw error;
+    }
+  };
+}
+
+export function ConsentWrongAccount({
+  webBase,
+  message,
+  action,
+}: {
+  webBase: string;
+  message: string;
+  action: (form: FormData) => Promise<void>;
+}) {
+  const hydrated = useHydrated();
+  const { basePath, signInHref } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(basePath, signInHref);
+  if (signedOut) return null;
+  return (
+    <ConsentView
+      state="wrong_account"
+      message={message}
+      action={hydrated ? wrapSwitchAccount(basePath, action) : action}
+    />
+  );
+}
+
 export function ConsentClient({
+  webBase,
   request,
   tool,
   namespaces,
@@ -31,6 +75,7 @@ export function ConsentClient({
   action,
   switchAccount,
 }: {
+  webBase: string;
   request: ConsentRequest;
   tool: ConsentTool;
   namespaces: readonly Namespace[];
@@ -44,6 +89,8 @@ export function ConsentClient({
 }) {
   const id = useId();
   const hydrated = useHydrated();
+  const { basePath, signInHref } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(basePath, signInHref);
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
   const initialNamespace =
@@ -51,6 +98,7 @@ export function ConsentClient({
   const [posting, setPosting] = useState<ConsentPostDestination>(
     () => result?.draft?.posting ?? "private",
   );
+  if (signedOut) return null;
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;
@@ -89,7 +137,9 @@ export function ConsentClient({
       <ConsentView
         state="wrong_account"
         message={result.detail}
-        action={switchAccount}
+        action={
+          hydrated ? wrapSwitchAccount(basePath, switchAccount) : switchAccount
+        }
       />
     );
   if (result?.ok === false && result.refusal)

@@ -1,6 +1,13 @@
 "use client";
 
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import {
+  announceSignOut,
+  signOutTarget,
+  useSignOutRedirect,
+} from "../../shell/sign-out-signal";
 
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import {
@@ -44,32 +51,40 @@ type ConfirmAction = (
 ) => Promise<ConfirmSetupLinkResult>;
 
 async function submitConfirmation(
+  basePath: string,
   action: ConfirmAction,
   previous: ConfirmSetupLinkResult | null,
   form: FormData,
 ): Promise<ConfirmSetupLinkResult> {
   const key = submissionKey(form, previous?.key);
-  if (form.get("switchAccount") !== "yes") form.set("idempotencyKey", key);
-  const response = await networkResult(async () => ({
-    ok: true as const,
-    value: await action(previous, form),
-  }));
+  const switching = form.get("switchAccount") === "yes";
+  if (!switching) form.set("idempotencyKey", key);
+  const response = await networkResult(async () => {
+    try {
+      return { ok: true as const, value: await action(previous, form) };
+    } catch (error) {
+      if (switching && isRedirectError(error)) announceSignOut(basePath);
+      throw error;
+    }
+  });
   return response.ok
     ? response.value
     : {
         ...response,
-        key: form.get("switchAccount") === "yes" ? previous?.key : key,
+        key: switching ? previous?.key : key,
         draft: previous?.ok || previous?.draft === "sent" ? "sent" : undefined,
       };
 }
 
 export function SetupLinkClient({
+  webBase,
   initial,
   initialRefusal,
   canSend,
   acceptAction,
   confirmAction,
 }: {
+  webBase: string;
   initial?: OfferDraft;
   initialRefusal?: SetupLinkRefusal;
   canSend: boolean;
@@ -77,6 +92,8 @@ export function SetupLinkClient({
   confirmAction: ConfirmAction;
 }) {
   const hydrated = useHydrated();
+  const { basePath, signInHref } = signOutTarget(webBase);
+  const signedOut = useSignOutRedirect(basePath, signInHref);
   const join = useAuthSubmission(
     hydrated
       ? (previous, form) =>
@@ -86,7 +103,8 @@ export function SetupLinkClient({
   );
   const send = useAuthSubmission(
     hydrated
-      ? (previous, form) => submitConfirmation(confirmAction, previous, form)
+      ? (previous, form) =>
+          submitConfirmation(basePath, confirmAction, previous, form)
       : confirmAction,
   );
   const [switchPressed, setSwitchPressed] = useState(false);
@@ -127,6 +145,7 @@ export function SetupLinkClient({
     };
   }, []);
 
+  if (signedOut) return null;
   if (picked && revision !== undefined && picked.revision !== revision)
     setPicked({ revision, ids: selected });
 

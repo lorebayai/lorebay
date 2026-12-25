@@ -8,14 +8,29 @@ import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
 import { getViewer } from "../../server/session";
 import { requestLocale } from "../../server/request-locale";
-import { emptyResponse, privateHeaders, readFailure } from "./response";
+import {
+  busyResponse,
+  emptyResponse,
+  privateHeaders,
+  readFailure,
+} from "./response";
 
 const switcherSpaces = z.array(z.uuid()).min(1).max(100);
+const sessionRefusalCodes: ReadonlySet<string> = new Set([
+  "session.ended",
+  "auth.unauthorized",
+  "caller.account_stopped",
+  "caller.account_deleted",
+  "session.second_step_required",
+]);
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    if (!(await getViewer())) return emptyResponse(401);
+    const viewer = await getViewer();
+    if (!viewer) return emptyResponse(401);
     const query = new URL(request.url).searchParams;
+    const reader = query.get("reader");
+    if (reader !== null && reader !== viewer.userId) return emptyResponse(401);
     const namespace = liveSlug.safeParse(query.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
     const spaces = query.getAll("spaces");
@@ -54,6 +69,12 @@ export async function GET(request: Request): Promise<Response> {
     );
     return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
+    if (error instanceof WebApiError && error.kind === "problem") {
+      if (sessionRefusalCodes.has(error.code)) return emptyResponse(401);
+      const busy = busyResponse(error);
+      if (busy) return busy;
+      if (error.status === 403) return emptyResponse(403);
+    }
     return readFailure(error);
   }
 }
