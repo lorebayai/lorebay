@@ -134,14 +134,21 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             <q dir="auto">{scene.verdictRelayQuote}</q>
           </>
         )}
-        {notMe && (
-          <>
-            {" "}
-            <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-              Not me
-            </Button>
-          </>
-        )}
+        {notMe &&
+          (phone ? (
+            <div>
+              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+                Not me
+              </Button>
+            </div>
+          ) : (
+            <>
+              {" "}
+              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+                Not me
+              </Button>
+            </>
+          ))}
       </>
     ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.

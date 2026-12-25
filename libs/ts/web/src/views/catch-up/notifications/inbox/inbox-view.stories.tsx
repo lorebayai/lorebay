@@ -124,18 +124,23 @@ export const ServedTakenBackVerdict: Story = {
     initialRequest: relayedTakenBackVerdictId,
   },
   name: "All · a taken-back relayed verdict, as served",
-  play: async ({ canvas }) => {
-    const matches = await canvas.findAllByText(
-      new RegExp(`taken back by ${world.me.name}`, "i"),
-    );
-    await expect(matches).toHaveLength(1);
+  play: async ({ canvas, canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const pane =
+      canvas.queryByRole("region", { name: "Selected record" }) ??
+      (await body.findByRole("dialog"));
     await expect(
-      canvas.getAllByText(
+      within(pane).getAllByText(
+        new RegExp(`taken back by ${world.me.name}`, "i"),
+      ),
+    ).toHaveLength(1);
+    await expect(
+      within(pane).getByText(
         new RegExp(
           `\u2068${world.me.name}\u2069 said “\u2068The tone is right, ship it`,
         ),
       ),
-    ).not.toHaveLength(0);
+    ).toBeVisible();
   },
 };
 
