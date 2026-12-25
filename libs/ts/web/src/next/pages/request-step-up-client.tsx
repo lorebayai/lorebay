@@ -4,7 +4,7 @@ import { useTranslations } from "#translator";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
@@ -38,6 +38,26 @@ export function RequestStepUpClient({
   const approveKeys = useRef(new Map<string, string>());
   const modelRef = useRef<RuleStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
+  const permissions = useMemo(
+    () => new Set(model.navigation.permissions),
+    [model.navigation.permissions],
+  );
+  const navigation = useMemo(
+    () => ({
+      released,
+      namespace: model.namespaceSlug,
+      permissions,
+      restrictedTo: model.navigation.restrictedTo,
+      spaces: model.navigation.spaces,
+    }),
+    [
+      model.namespaceSlug,
+      model.navigation.restrictedTo,
+      model.navigation.spaces,
+      permissions,
+      released,
+    ],
+  );
 
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
@@ -74,6 +94,7 @@ export function RequestStepUpClient({
       modelRef.current.changes.map((item) => [item.id, item]),
     );
     modelRef.current = next;
+    setRefreshFailed(false);
     setModel(next);
     setCards((current) => {
       const updated: Record<string, RuleStepUpCardState> = { ...current };
@@ -142,6 +163,7 @@ export function RequestStepUpClient({
         hash: change.hash,
         stepUpKey: newIdempotencyKey(),
         approveKey: approveKeyFor(change),
+        shown: modelRef.current.changes.map((item) => item.id),
         ...(password ? { password } : {}),
       }),
     );
@@ -154,7 +176,7 @@ export function RequestStepUpClient({
         refusal: {
           code: result.code,
           detail:
-            result.detail ??
+            refusalText(t, result) ??
             t("web.requests.stepUp.approveUnavailable", { brand: t("brand") }),
         },
       }));
@@ -231,6 +253,7 @@ export function RequestStepUpClient({
         proposal: change.id,
         hash: change.hash,
         idempotencyKey: newIdempotencyKey(),
+        shown: modelRef.current.changes.map((item) => item.id),
         dismiss,
         selectedId,
         text,
@@ -244,7 +267,7 @@ export function RequestStepUpClient({
         refusal: {
           code: result.code,
           detail:
-            result.detail ??
+            refusalText(t, result) ??
             t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
         },
       }));
@@ -310,7 +333,7 @@ export function RequestStepUpClient({
         online={!offline}
         refreshFailed={refreshFailed}
         cards={cards}
-        navigation={{ released, namespace: model.namespaceSlug }}
+        navigation={navigation}
         onRetryOnline={() => {
           setOffline(!navigator.onLine);
         }}
