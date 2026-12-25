@@ -16,6 +16,7 @@ import {
 import { notFound } from "next/navigation";
 
 import { getLink } from "../../api/keys";
+import { isReleased } from "../../capabilities";
 import { fileVersionParam, getSpaceFile } from "../../api/files";
 import { getNamespace } from "../../api/namespaces";
 import {
@@ -73,6 +74,9 @@ import {
 } from "./notice-namespace";
 import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
+import { Messages } from "../messages";
+import { readRuleStepUp } from "../../server/request-step-up";
+import { RequestStepUpClient } from "./request-step-up-client";
 import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
 
@@ -625,6 +629,22 @@ export default async function LinkNoticePage() {
   const page = await guardedRead(address, async () => {
     await requireViewer(address);
     const access = await gate(match.id);
+    if (match.id === "request_link" && match.params.token) {
+      const released = await readReleasedSurfaces();
+      if (
+        isReleased("step_up", released) &&
+        isReleased("short_links", released)
+      ) {
+        const ruleStepUp = await readRuleStepUp(match.params.token);
+        if (ruleStepUp) {
+          return {
+            kind: "rule_step_up" as const,
+            model: ruleStepUp,
+            webBase: host.bases.web,
+          };
+        }
+      }
+    }
     await followStandIn(match, parsed.searchParams);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const requestQuery =
@@ -640,7 +660,7 @@ export default async function LinkNoticePage() {
               access.kind === "open" && audience === "space_lead",
             );
     const notice = await finishNotice(found, full.pathname);
-    return { namespace, notice, moved };
+    return { kind: "notice" as const, namespace, notice, moved };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
     return (
@@ -660,6 +680,16 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />,
     );
+  if (page.value.kind === "rule_step_up") {
+    return (
+      <Messages areas={["requests", "knowledge"]}>
+        <RequestStepUpClient
+          initial={page.value.model}
+          webBase={page.value.webBase}
+        />
+      </Messages>
+    );
+  }
   const { namespace, notice, moved } = page.value;
   // An address that names no thing is told apart by the title alone.
   const heading =
