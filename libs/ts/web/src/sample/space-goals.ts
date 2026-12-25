@@ -173,7 +173,7 @@ const newGoal = fixture(
     due: "Dec 12",
     budget: 400,
     prompt: {
-      text: "Work on Gather Crew customer questions in Crew launch:\nlorebay.example.com/g/3vb8yt6c",
+      text: "Work on G-301 in crew:\nlorebay.example.com/g/3vb8yt6c",
       label: "Copy a prompt for Lark",
     },
     outcome:

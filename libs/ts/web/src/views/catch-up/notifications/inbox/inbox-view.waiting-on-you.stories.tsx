@@ -694,7 +694,13 @@ export const ConfirmResearchGoal: Story = {
     await userEvent.click(
       await canvas.findByRole("button", { name: /Confirm achieved/i }),
     );
-    await expect(await canvas.findByText(/confirmed Achieved/i)).toBeVisible();
+    await expect(
+      await canvas.findByText(
+        (_content, element) =>
+          element?.getAttribute("role") === "status" &&
+          /confirmed Achieved/i.test(element.textContent),
+      ),
+    ).toBeVisible();
     const goal = canvas.getByRole("link", { name: "G-2 Q4 customer stories" });
     await expect(goal).toHaveAttribute(
       "href",

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "../../../primitives/button";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
@@ -35,6 +36,22 @@ export type QueueRowProps = Omit<PartProps<"div">, "children" | "id"> & {
   variant?: "compact";
 };
 
+const activityKindKeys = {
+  Question: "ui.requests.activityKind.question",
+  Approval: "ui.requests.activityKind.approval",
+  Review: "ui.requests.activityKind.review",
+  Result: "ui.requests.activityKind.result",
+  Task: "ui.requests.activityKind.task",
+  Goal: "ui.requests.activityKind.goal",
+  "Goal decision": "ui.requests.activityKind.goalDecision",
+  Space: "ui.requests.activityKind.space",
+  Org: "ui.requests.activityKind.org",
+  Knowledge: "ui.requests.activityKind.knowledge",
+  Comment: "ui.requests.activityKind.comment",
+  Reply: "ui.requests.activityKind.reply",
+  Security: "ui.requests.activityKind.security",
+} as const satisfies Record<ActivityKind, string>;
+
 export function QueueRow({
   id,
   kind,
@@ -55,6 +72,7 @@ export function QueueRow({
   render,
   ...props
 }: QueueRowProps) {
+  const t = useTranslations();
   const content =
     variant === "compact" ? (
       <>
@@ -85,7 +103,7 @@ export function QueueRow({
         <KindMark actor={actor} kind={kind} className={css.mark} />
         <span className={css.indexInside}>
           <span className={css.indexMeta}>
-            {kind}
+            {t(activityKindKeys[kind])}
             <span>
               <bdi>{when}</bdi>
             </span>
@@ -155,10 +173,10 @@ export function QueueRow({
                 variant="ghost"
                 className={css.queueUndo}
                 size="sm"
-                aria-label={`Undo ${id}`}
+                aria-label={t("ui.requests.queueRow.undoItem", { id })}
                 onClick={onUndo}
               >
-                Undo
+                {t("ui.requests.queueRow.undo")}
               </Button>
             )}
           </>

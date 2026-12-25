@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { SignInProvider } from "../../../blocks/auth/oauth-buttons";
 import { SettingsRow } from "../../../patterns/settings-row";
@@ -142,6 +143,8 @@ function canConfirm(
   );
 }
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 export function SignInMethods({
   providers,
   methods,
@@ -153,6 +156,7 @@ export function SignInMethods({
   onReauthenticate,
   onChange,
 }: SignInMethodsProps) {
+  const t = useTranslations();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [changing, setChanging] = useState<SignInMethodChange | null>(null);
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
@@ -222,16 +226,27 @@ export function SignInMethods({
     if (operation.current !== active) return;
     operation.current = null;
     setChanging(null);
-    const done = change.action === "link" ? "is linked" : "unlinked";
     toaster.dismiss();
     if (changed) {
-      toaster(`${name} ${done}.`, {
-        dismissible: false,
-      });
+      toaster(
+        t(
+          change.action === "link"
+            ? "ui.account.signInMethods.linkedToast"
+            : "ui.account.signInMethods.unlinkedToast",
+          { name: isolate(name) },
+        ),
+        { dismissible: false },
+      );
     } else {
-      toaster(`Couldn't ${change.action} ${name}. Try again.`, {
-        type: "error",
-      });
+      toaster(
+        t(
+          change.action === "link"
+            ? "ui.account.signInMethods.linkErrorToast"
+            : "ui.account.signInMethods.unlinkErrorToast",
+          { name: isolate(name) },
+        ),
+        { type: "error" },
+      );
     }
   }
 
@@ -300,7 +315,9 @@ export function SignInMethods({
   }
 
   const passwordLabel =
-    methods.password === null ? "Set a password" : "Change password";
+    methods.password === null
+      ? t("ui.account.signInMethods.setPassword")
+      : t("ui.account.signInMethods.changePassword");
   const available = availableMethods(choices);
 
   return (
@@ -309,11 +326,13 @@ export function SignInMethods({
         <SettingsRow
           variant={variant}
           leading={<ProviderMark method={{ kind: "password" }} decorative />}
-          label="Password"
+          label={t("ui.account.signInMethods.password")}
           value={
             methods.password === null
-              ? "Not set"
-              : `Changed ${methods.password}`
+              ? t("ui.account.signInMethods.notSet")
+              : t("ui.account.signInMethods.changed", {
+                  date: methods.password,
+                })
           }
           action={
             <Button ref={passwordAction} onClick={onPassword}>
@@ -326,8 +345,22 @@ export function SignInMethods({
           const address = linkedAddress(methods, provider);
           const busy = changing?.provider === provider;
           const linking = busy && changing.action === "link";
-          const label = address === null ? "Link" : "Unlink";
-          const busyLabel = linking ? "Linking" : "Unlinking";
+          const actionKind = busy
+            ? linking
+              ? "linking"
+              : "unlinking"
+            : address === null
+              ? "link"
+              : "unlink";
+          const actionText = t(
+            busy
+              ? linking
+                ? "ui.account.signInMethods.linking"
+                : "ui.account.signInMethods.unlinking"
+              : address === null
+                ? "ui.account.signInMethods.link"
+                : "ui.account.signInMethods.unlink",
+          );
           const locked = available.length === 1 && address !== null;
 
           return (
@@ -350,14 +383,23 @@ export function SignInMethods({
                 busy ? (
                   <span className={styles.waiting} role="status">
                     <Spinner />
-                    {linking ? `Waiting for ${name}` : `Unlinking ${name}`}
+                    <span>
+                      {t.rich(
+                        linking
+                          ? "ui.account.signInMethods.waitingLink"
+                          : "ui.account.signInMethods.waitingUnlink",
+                        {
+                          name: () => <bdi>{name}</bdi>,
+                        },
+                      )}
+                    </span>
                   </span>
                 ) : (
-                  (address ?? "Not linked")
+                  (address ?? t("ui.account.signInMethods.notLinked"))
                 )
               }
               {...(locked && !busy
-                ? { reason: "You can't unlink your only way to sign in." }
+                ? { reason: t("ui.account.signInMethods.onlyWay") }
                 : {
                     action: (
                       <Button
@@ -373,7 +415,10 @@ export function SignInMethods({
                           if (element) actions.current.set(provider, element);
                           else actions.current.delete(provider);
                         }}
-                        aria-label={`${busy ? busyLabel : label} ${name}`}
+                        aria-label={t("ui.account.signInMethods.actionLabel", {
+                          action: actionKind,
+                          name: isolate(name),
+                        })}
                         disabled={
                           changing !== null ||
                           (available.length === 0 && !recentSignIn)
@@ -387,7 +432,7 @@ export function SignInMethods({
                           );
                         }}
                       >
-                        {busy ? busyLabel : label}
+                        {actionText}
                       </Button>
                     ),
                   })}
@@ -422,17 +467,22 @@ export function SignInMethods({
             <>
               <div className={styles.dialogHeader}>
                 <DialogTitle className={styles.dialogTitle}>
-                  Sign in again to {confirmation.change.action}{" "}
-                  {providers.find(
-                    ({ id }) => id === confirmation.change.provider,
-                  )?.name ?? confirmation.change.provider}
+                  {t.rich("ui.account.signInMethods.dialogTitle", {
+                    action: confirmation.change.action,
+                    name: () => (
+                      <bdi>
+                        {providers.find(
+                          ({ id }) => id === confirmation.change.provider,
+                        )?.name ?? confirmation.change.provider}
+                      </bdi>
+                    ),
+                  })}
                 </DialogTitle>
                 <DialogDescription className={styles.dialogDescription}>
-                  Your last sign-in here was {lastSignIn}.{" "}
-                  {confirmation.change.action === "link"
-                    ? "Linking"
-                    : "Unlinking"}{" "}
-                  needs a fresh sign-in.
+                  {t("ui.account.signInMethods.dialogDescription", {
+                    lastSignIn,
+                    action: confirmation.change.action,
+                  })}
                 </DialogDescription>
               </div>
               <div className={styles.options}>
@@ -454,9 +504,15 @@ export function SignInMethods({
                       <span className={styles.optionLabel}>
                         {verifying && <Spinner />}
                         <ProviderMark method={method} decorative />
-                        {method.kind === "password"
-                          ? "Use your password"
-                          : `Continue with ${signInMethodLabel(method)}`}
+                        <span>
+                          {method.kind === "password"
+                            ? t("ui.account.signInMethods.usePassword")
+                            : t.rich("ui.account.signInMethods.continueWith", {
+                                name: () => (
+                                  <bdi>{signInMethodLabel(method, t)}</bdi>
+                                ),
+                              })}
+                        </span>
                       </span>
                     </Button>
                   );
@@ -464,12 +520,12 @@ export function SignInMethods({
               </div>
               {confirmation.error && (
                 <p className={styles.error} role="alert">
-                  Couldn't verify your sign-in. Try again.
+                  {t("ui.account.signInMethods.verifyError")}
                 </p>
               )}
               <div className={styles.dialogFooter}>
                 <DialogClose render={<Button variant="ghost" />}>
-                  Cancel
+                  {t("ui.account.signInMethods.cancel")}
                 </DialogClose>
               </div>
             </>
