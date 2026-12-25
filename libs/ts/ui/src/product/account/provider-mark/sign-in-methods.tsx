@@ -383,14 +383,16 @@ export function SignInMethods({
                 busy ? (
                   <span className={styles.waiting} role="status">
                     <Spinner />
-                    {t.rich(
-                      linking
-                        ? "ui.account.signInMethods.waitingLink"
-                        : "ui.account.signInMethods.waitingUnlink",
-                      {
-                        name: () => <bdi>{name}</bdi>,
-                      },
-                    )}
+                    <span>
+                      {t.rich(
+                        linking
+                          ? "ui.account.signInMethods.waitingLink"
+                          : "ui.account.signInMethods.waitingUnlink",
+                        {
+                          name: () => <bdi>{name}</bdi>,
+                        },
+                      )}
+                    </span>
                   </span>
                 ) : (
                   (address ?? t("ui.account.signInMethods.notLinked"))
@@ -502,13 +504,15 @@ export function SignInMethods({
                       <span className={styles.optionLabel}>
                         {verifying && <Spinner />}
                         <ProviderMark method={method} decorative />
-                        {method.kind === "password"
-                          ? t("ui.account.signInMethods.usePassword")
-                          : t.rich("ui.account.signInMethods.continueWith", {
-                              name: () => (
-                                <bdi>{signInMethodLabel(method, t)}</bdi>
-                              ),
-                            })}
+                        <span>
+                          {method.kind === "password"
+                            ? t("ui.account.signInMethods.usePassword")
+                            : t.rich("ui.account.signInMethods.continueWith", {
+                                name: () => (
+                                  <bdi>{signInMethodLabel(method, t)}</bdi>
+                                ),
+                              })}
+                        </span>
                       </span>
                     </Button>
                   );

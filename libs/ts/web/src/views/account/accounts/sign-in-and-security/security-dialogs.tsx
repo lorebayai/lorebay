@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
@@ -64,8 +63,6 @@ function Actions({
     </>
   );
 }
-
-const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function AuthenticatorField({
   label,
@@ -716,7 +713,6 @@ export function SecurityOverlay({
   onSubmit: (action: SecuritySubmission) => void;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const presentation = phone ? "sheet" : "dialog";
   const busySignOut =
     (dialog.kind === "sign-out" || dialog.kind === "sign-out-browser") &&
@@ -820,7 +816,7 @@ export function SecurityOverlay({
                           ),
                           content: t(
                             "web.account.security.signOut.allTokensEnd",
-                            { count: format.number(tokenCount) },
+                            { count: tokenCount },
                           ),
                         },
                       ]
@@ -856,8 +852,8 @@ export function SecurityOverlay({
           dismissible={!dialog.busy}
           onOpenChange={close}
           tone="danger"
-          title={t("web.account.security.signOut.browserTitle", {
-            name: isolate(dialog.session.name),
+          title={t.rich("web.account.security.signOut.browserTitle", {
+            name: () => <bdi>{dialog.session.name}</bdi>,
           })}
           description={t("web.account.security.signOut.browserDescription")}
           consequences={
@@ -900,7 +896,6 @@ export function SecurityOverlay({
       );
     case "provider": {
       const { id, name } = dialog.provider;
-      const isolatedName = isolate(name);
       const submit = () => {
         onSubmit({
           kind: "provider",
@@ -915,8 +910,8 @@ export function SecurityOverlay({
             presentation={presentation}
             onOpenChange={close}
             tone="danger"
-            title={t("web.account.security.provider.unlinkTitle", {
-              name: isolatedName,
+            title={t.rich("web.account.security.provider.unlinkTitle", {
+              name: () => <bdi>{name}</bdi>,
             })}
             description={
               dialog.address
@@ -932,12 +927,15 @@ export function SecurityOverlay({
                     name: () => <bdi>{name}</bdi>,
                   })
             }
-            cancelLabel={t("web.account.security.provider.keepLinked", {
-              name: isolatedName,
+            cancelLabel={t.rich("web.account.security.provider.keepLinked", {
+              name: () => <bdi>{name}</bdi>,
             })}
-            confirmLabel={t("web.account.security.provider.unlinkConfirm", {
-              name: isolatedName,
-            })}
+            confirmLabel={t.rich(
+              "web.account.security.provider.unlinkConfirm",
+              {
+                name: () => <bdi>{name}</bdi>,
+              },
+            )}
             onConfirm={submit}
           />
         );
@@ -947,8 +945,8 @@ export function SecurityOverlay({
           appearance="form"
           phone={phone}
           onClose={onClose}
-          title={t("web.account.security.provider.linkTitle", {
-            name: isolatedName,
+          title={t.rich("web.account.security.provider.linkTitle", {
+            name: () => <bdi>{name}</bdi>,
           })}
           description={t.rich("web.account.security.provider.linkDescription", {
             name: () => <bdi>{name}</bdi>,

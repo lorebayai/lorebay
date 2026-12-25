@@ -536,11 +536,11 @@ function TokensBody({
           open
           tone="danger"
           presentation={compact ? "full" : "dialog"}
-          title={t(
+          title={t.rich(
             token
               ? "web.account.tokens.revokeTitle"
               : "web.account.tokens.signOutTitle",
-            { name: isolate(selected.name) },
+            { name: () => <bdi>{selected.name}</bdi> },
           )}
           description={t.rich(
             token

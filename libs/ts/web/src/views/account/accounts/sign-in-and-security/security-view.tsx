@@ -243,7 +243,7 @@ export function SecurityView({
               description={
                 required
                   ? t("web.account.security.twoStep.requiredBy", {
-                      org: requiredBy,
+                      org: isolate(required),
                     })
                   : undefined
               }
@@ -287,7 +287,7 @@ export function SecurityView({
                     variant="sign-in"
                     label={t("web.account.security.twoStep.backupCodes")}
                     value={t("web.account.security.twoStep.backupCodesLeft", {
-                      count: format.number(authenticator.backupCodesLeft),
+                      count: authenticator.backupCodesLeft,
                       total: format.number(10),
                     })}
                     action={

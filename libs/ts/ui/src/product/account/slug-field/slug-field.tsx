@@ -41,7 +41,8 @@ export interface SlugFieldProps {
   label: string;
   /** The server address before the slug, including its trailing slash. */
   prefix: string;
-  addressOwner: string;
+  /** Plain name of the organization or owner; omit for the reader's own address. */
+  addressOwner?: string;
   hint: string;
   checkAvailability: (
     slug: string,
@@ -87,7 +88,7 @@ function feedback(
   result: CheckResult,
   slug: string,
   prefix: string,
-  addressOwner: string,
+  addressOwner: string | undefined,
   hasSuggestions: boolean,
 ) {
   const address = () => (
@@ -96,11 +97,7 @@ function feedback(
       {slug}
     </LtrValue>
   );
-  const quoted = () => (
-    <>
-      &quot;<LtrValue className={styles.mono}>{slug}</LtrValue>&quot;
-    </>
-  );
+  const slugValue = () => <LtrValue className={styles.mono}>{slug}</LtrValue>;
   switch (result.status) {
     case "checking":
       return { text: t("ui.account.slugField.checking") };
@@ -112,10 +109,12 @@ function feedback(
     case "saved":
       return {
         icon: CircleCheck,
-        text: t.rich("ui.account.slugField.saved", {
-          owner: addressOwner,
-          address,
-        }),
+        text: addressOwner
+          ? t.rich("ui.account.slugField.savedOwner", {
+              name: () => <bdi>{addressOwner}</bdi>,
+              address,
+            })
+          : t.rich("ui.account.slugField.saved", { address }),
       };
     case "taken":
       return {
@@ -124,14 +123,14 @@ function feedback(
           hasSuggestions
             ? "ui.account.slugField.takenSuggestions"
             : "ui.account.slugField.taken",
-          { quoted },
+          { slug: slugValue },
         ),
       };
     case "reserved":
       return {
         icon: CircleX,
         text: t.rich("ui.account.slugField.reserved", {
-          quoted,
+          slug: slugValue,
           brand: t("brand"),
         }),
       };
