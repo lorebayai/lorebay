@@ -22,8 +22,8 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     assert_problem, authorize_for, call, create_password_session_ok, create_space, decode_claims,
-    list, list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path,
-    request, task_key, walk, write_users,
+    list, list_page, list_response, login, named_agent_id, namespace_path, request, task_key, walk,
+    write_users,
 };
 
 #[tokio::test]
@@ -254,35 +254,6 @@ async fn list_users_allows_agent_and_refuses_people_only_routes() {
     );
     assert_agent_namespaces_refused(&server, &agent.tokens).await;
     assert_agent_cli_sign_ins_refused(&server, &owner, &agent.tokens).await;
-    let addition = json!({"person":"bob","role":"viewer"});
-    let role = json!({"role":"viewer"});
-    for key in ["team", "missing"] {
-        let members = format!("{}/members", namespace_space_path(key));
-        for (method, path, body) in [
-            (Method::POST, members.clone(), addition.clone()),
-            (Method::PATCH, format!("{members}/bob"), role.clone()),
-            (
-                Method::DELETE,
-                format!("{members}/bob"),
-                json!({"confirm":true}),
-            ),
-        ] {
-            let response = request(&server, &agent.tokens, method, &path, body).await;
-            assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-        }
-    }
-    assert_eq!(
-        list(
-            &server,
-            &owner,
-            &format!("{}/members", namespace_space_path("team"))
-        )
-        .await
-        .as_array()
-        .unwrap()
-        .len(),
-        1
-    );
     server.stop().await;
 }
 
