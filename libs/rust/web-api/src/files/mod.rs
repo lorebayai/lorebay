@@ -4,7 +4,7 @@ use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::{get, post};
 use lorebay_core::{INLINE_STORE_LIMIT, PART_SIZE_LIMIT};
-use lorebay_http::{RouteLimits, apply_limits, idempotency_layer};
+use lorebay_http::{BodyWhole, RouteLimits, apply_limits, idempotency_layer};
 
 use crate::WebApiState;
 
@@ -45,7 +45,7 @@ pub fn routes<S: WebApiState>() -> Router<S> {
         ),
         RouteLimits::builder()
             .body_limit(PART_SIZE_LIMIT as usize)
-            .body_whole(None)
+            .body_whole(BodyWhole::Unbounded)
             .media_types(vec!["application/octet-stream"])
             .build(),
     );

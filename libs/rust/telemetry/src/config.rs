@@ -1,4 +1,6 @@
-use lorebay_config::Group;
+use std::time::Duration;
+
+use lorebay_config::{DURATION_RANGE, DurationText, Group};
 use serde::Deserialize;
 use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
@@ -18,9 +20,9 @@ pub struct Config {
     /// The collector's OTLP/HTTP base URL. Export is disabled when absent.
     #[builder(default = None)]
     pub otlp_endpoint: Option<Url>,
-    /// The interval in milliseconds between exports of buffered data.
+    /// The time between exports of buffered data, `1s` to `3650d`; `10s` by default.
     #[builder(default = None)]
-    pub export_interval_ms: Option<u64>,
+    pub export_every: Option<DurationText>,
 }
 
 /// The log format serialized as `json` or `text` in configuration.
@@ -52,25 +54,32 @@ impl Default for Config {
             log_filter: DEFAULT_LOG_FILTER.into(),
             log_format: LogFormat::default(),
             otlp_endpoint: None,
-            export_interval_ms: None,
+            export_every: None,
         }
     }
 }
 
 impl Config {
-    /// Checks `log_filter` and `export_interval_ms` through `group`.
+    /// Checks `log_filter` and `export_every` through `group`.
     pub fn check(&self, group: &mut Group<'_>) {
         if EnvFilter::try_new(&self.log_filter).is_err() {
             group.refuse("log_filter", "a valid tracing filter directive");
         }
-        group.count(
-            "export_interval_ms",
-            self.export_interval_ms,
-            DEFAULT_EXPORT_INTERVAL_MS,
-            1..,
-        );
+        self.export_every(group);
+    }
+
+    /// Reads `export_every` through `group`.
+    pub(crate) fn export_every(&self, group: &mut Group<'_>) -> Duration {
+        group
+            .duration(
+                "export_every",
+                self.export_every.as_ref(),
+                DEFAULT_EXPORT_EVERY,
+                DURATION_RANGE,
+            )
+            .value
     }
 }
 
-pub(crate) const DEFAULT_EXPORT_INTERVAL_MS: u64 = 10_000;
+const DEFAULT_EXPORT_EVERY: Duration = Duration::from_secs(10);
 const DEFAULT_LOG_FILTER: &str = "info";

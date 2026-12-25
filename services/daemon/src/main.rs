@@ -73,7 +73,7 @@ async fn serve_host() -> Result<()> {
         let address = config
             .internal_listen_address
             .context("missing internal_listen_address")?;
-        return readiness(address).await;
+        return readiness(address, config.readiness_timeout()).await;
     }
     let command = match args.command {
         Some(Command::Server(command)) => command,

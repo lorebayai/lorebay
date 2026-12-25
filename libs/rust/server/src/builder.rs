@@ -802,7 +802,8 @@ impl ServerBuilder {
             .concat(),
         )
         .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
-        .map_err(purge_failure)?;
+        .map_err(purge_failure)?
+        .with_write_time(core.write_time);
         self.parts.insert(erasure);
         Ok(())
     }
@@ -1141,12 +1142,10 @@ impl ServerBuilder {
     }
 
     async fn migrate(&mut self) -> Result<DatabaseOptions> {
-        let url = self
-            .config
-            .database_url
-            .clone()
+        let options = self
+            .parts
+            .get::<DatabaseOptions>()
             .context("missing database_url")?;
-        let options = DatabaseOptions::from_url(url)?;
         let migrations = options
             .connect_for_migrations()
             .await

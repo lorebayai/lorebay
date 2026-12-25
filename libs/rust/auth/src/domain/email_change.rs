@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use lorebay_core::{AccountCall, CallerError, WriteOperation};
@@ -23,9 +23,6 @@ use crate::account_store::{AccountChangeError, EmailChange, EmailChangeReason};
 use crate::entity::{account, account_email_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
-
-pub(crate) const CLAIM_TTL_MILLIS: i64 = 30_000;
-pub(crate) const STORE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const PENDING_TTL: TimeDelta = TimeDelta::hours(24);
 
@@ -112,6 +109,7 @@ pub(crate) async fn request_email_change(
         SettledWrite::Replayed(pending_id) => return Ok(pending_id),
     };
     let task_state = state.clone();
+    let store_timeout = state.settings.quick_request_timeout;
     // Spawn so a dropped HTTP request does not cancel an in-flight store call or its claim cleanup.
     let task = tokio::spawn(async move {
         let account = input.account_id.to_string();
@@ -124,7 +122,7 @@ pub(crate) async fn request_email_change(
             input.key,
             EmailChangeReason::Profile,
         );
-        let outcome = match timeout(STORE_TIMEOUT, call).await {
+        let outcome = match timeout(store_timeout, call).await {
             Ok(result) => result,
             Err(_) => Err(AccountChangeError::Unsettled),
         };
@@ -218,7 +216,9 @@ async fn acquire_in_tx(
         .await??;
     let claim = HostedClaim::builder()
         .id(primary_key())
-        .expires_at(stored_time(now_millis + CLAIM_TTL_MILLIS)?)
+        .expires_at(stored_time(
+            now_millis + state.settings.change_claim_millis(),
+        )?)
         .build();
     set_claim(transaction, input.account_id, Some(claim)).await?;
     Ok(WriteDecision::Commit(PreparedWrite::empty(ActiveClaim {

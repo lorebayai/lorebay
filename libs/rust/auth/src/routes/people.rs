@@ -8,7 +8,7 @@ use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
+    ApiTime, HttpLimits, IdempotencyError, IdempotencyKey, ProblemResponse, malformed,
     payload_too_large, server_internal, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -195,10 +195,11 @@ async fn read_remove_person_request(
     state: &AuthState,
 ) -> Result<RemovePersonRequest, ProblemResponse> {
     let headers = request.headers().clone();
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let limits = HttpLimits::of(request.extensions());
+    DefaultBodyLimit::max(limits.body_limit).apply(&mut request);
     let bytes = Bytes::from_request(request, state).await.map_err(|error| {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            payload_too_large(DEFAULT_BODY_LIMIT)
+            payload_too_large(limits.body_limit)
         } else {
             malformed()
         }
@@ -208,6 +209,7 @@ async fn read_remove_person_request(
     }
     let mut request = Request::new(Body::from(bytes));
     *request.headers_mut() = headers;
+    request.extensions_mut().insert(limits);
     let body: Value = read_json(request, state)
         .await
         .map_err(AuthProblem::into_problem)?;

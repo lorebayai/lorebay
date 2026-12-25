@@ -27,7 +27,6 @@ use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
 const GOALS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals";
-const GOAL_BODY_LIMIT: usize = 1_048_576;
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
@@ -463,7 +462,7 @@ pub(crate) async fn set<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<SetRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<SetRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<Goal>>), ApiProblem> {
     let space = if key.is_some() {
         lorebay_core::read_space(state.library(), &caller, &path.space)

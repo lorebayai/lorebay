@@ -20,7 +20,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::tombstones::{
-    TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
+    CLOCK_MARGIN, TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
 };
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{
@@ -34,7 +34,6 @@ use crate::{
 };
 
 const JOURNAL_BATCH: u64 = 100;
-const MARK_LAG: Duration = Duration::from_secs(2);
 const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);
 const ENTRY_VERSION: u8 = 1;
 const NAME_TIME_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
@@ -424,6 +423,7 @@ async fn pending_batch<C: ConnectionTrait>(
 }
 
 pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), StorageError> {
+    let lag = database.write_time() + CLOCK_MARGIN;
     database
         .write(async |tx| {
             let now = database_time(tx).await?;
@@ -438,7 +438,7 @@ pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), 
             } else {
                 None
             };
-            let lagged = SystemTime::from(now) - MARK_LAG;
+            let lagged = SystemTime::from(now) - lag;
             let mark: DateTimeWithTimeZone =
                 DateTimeUtc::from(oldest.map_or(lagged, |oldest| oldest.min(lagged))).into();
             let result = marks::Entity::update_many()
@@ -595,7 +595,8 @@ async fn apply_entry(
         if erasure.scope.kind != ScopeKind::PersonalContext {
             erase_key(tx, &erasure, now).await?;
         }
-        record_tombstone(tx, &erasure, form.id, TombstoneStamp { id, created_at }).await?;
+        let stamp = TombstoneStamp { id, created_at };
+        record_tombstone(tx, &erasure, form.id, stamp, registry.purge_delay()).await?;
     }
     Ok(true)
 }

@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::{GOAL_BODY_LIMIT, keyed_goal_path};
+use super::keyed_goal_path;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -84,7 +84,7 @@ pub(crate) async fn add<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<CheckPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<FindingRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<FindingRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<RecordedFinding>>), ApiProblem> {
     let (path, ids) = if key.is_some() {
         keyed_path(&state, &caller, path).await?

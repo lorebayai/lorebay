@@ -446,9 +446,6 @@ fn seal_token(read: &OutlineRead<'_>, token: &RevisionToken) -> Result<String, T
 }
 
 fn open_token(read: &OutlineRead<'_>, encoded: &str) -> Result<RevisionToken, TaskError> {
-    if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
-        return Err(reset_revision());
-    }
     let mut bytes = URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| reset_revision())?;
