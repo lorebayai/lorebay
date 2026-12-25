@@ -50,10 +50,12 @@ import {
   type DecisionCapture,
 } from "../../requests/step-up/step-up-view";
 import { useLiveLinkCopy } from "../task-live-view/panel-frame";
+import { OutlineCardMenu } from "../outline-menu";
 import { LiveViewActors } from "./actors";
 import { CatchUp } from "./catch-up";
 import { DetailSheet } from "./detail";
 import { FocusedConfirmation } from "./focused-confirmation";
+import { GoalChapterMenu, GoalStepMenu } from "./goal-outline-menus";
 import { NowCard } from "./now-card";
 import { ChapterRecords } from "./chapter-panel";
 import { Opened } from "./panels";
@@ -763,6 +765,7 @@ function LiveSurface({
   const [standaloneCopyAttempt, setStandaloneCopyAttempt] = useState(0);
   const [earlier, setEarlier] = useState(false);
   const [mode, setMode] = useState(initialMode);
+  const [suggestTarget, setSuggestTarget] = useState<string>();
   const upstream = {
     scene: rawScene,
     standing: rawStanding,
@@ -996,6 +999,7 @@ function LiveSurface({
 
   function open(target: Open, origin?: HTMLElement) {
     if (!canOpen(target)) return;
+    setSuggestTarget(undefined);
     if (!selected) {
       const active = origin ?? document.activeElement;
       if (active instanceof HTMLElement) opener.current = active;
@@ -1024,7 +1028,13 @@ function LiveSurface({
       null
     );
   }
+  function openSuggest(target: Open, id: string, origin?: HTMLElement) {
+    if (!canOpen(target)) return;
+    open(target, origin);
+    setSuggestTarget(id);
+  }
   function close() {
+    setSuggestTarget(undefined);
     returnAfterClose.current = true;
     onAddressChange((current) => ({ ...current, open: undefined }));
   }
@@ -1294,17 +1304,58 @@ function LiveSurface({
                   actorByName={(name) => actors[name] ?? { name }}
                   phone={phone}
                   open={open}
+                  chapterAction={
+                    phone
+                      ? (chapter) => (
+                          <GoalChapterMenu
+                            chapter={chapter}
+                            view={view}
+                            open={open}
+                          />
+                        )
+                      : undefined
+                  }
+                  stepAction={
+                    phone
+                      ? (step) => (
+                          <GoalStepMenu
+                            step={step}
+                            view={view}
+                            open={open}
+                            onSuggest={openSuggest}
+                          />
+                        )
+                      : undefined
+                  }
                   renderNow={(chapter) => (
-                    <NowCard
-                      view={view}
-                      chapter={chapter}
-                      open={open}
-                      rowsVisible={short ? 2 : 3}
-                      outline
-                    />
+                    <OutlineCardMenu
+                      menu={
+                        phone ? (
+                          <GoalChapterMenu
+                            chapter={chapter}
+                            view={view}
+                            open={open}
+                          />
+                        ) : undefined
+                      }
+                    >
+                      <NowCard
+                        view={view}
+                        chapter={chapter}
+                        open={open}
+                        onSuggest={openSuggest}
+                        rowsVisible={short ? 2 : 3}
+                        outline
+                      />
+                    </OutlineCardMenu>
                   )}
                   renderChapter={(chapter) => (
-                    <ChapterRecords chapter={chapter} view={view} open={open} />
+                    <ChapterRecords
+                      chapter={chapter}
+                      view={view}
+                      open={open}
+                      onSuggest={openSuggest}
+                    />
                   )}
                 />
               </div>
@@ -1417,14 +1468,19 @@ function LiveSurface({
                   <div>
                     <LiveViewActors value={actors}>
                       <Opened
-                        view={
-                          shown.kind === "request"
-                            ? { ...view, openRequest: requestFor(shown.id) }
-                            : view
-                        }
+                        view={{
+                          ...view,
+                          initialSuggestion:
+                            initialSuggestion ||
+                            ("id" in shown && shown.id === suggestTarget),
+                          ...(shown.kind === "request"
+                            ? { openRequest: requestFor(shown.id) }
+                            : undefined),
+                        }}
                         target={shown}
                         close={close}
                         open={open}
+                        onSuggest={openSuggest}
                         returnFocus={returnFocus}
                         lifecycle={lifecycle}
                       />

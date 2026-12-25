@@ -1,1 +1,32 @@
-{}
+{
+  "menu": {
+    "actionsFor": "Actions for {title}",
+    "openChapter": "All records",
+    "showRecords": "Show records",
+    "hideRecords": "Hide records",
+    "previousChapter": "Previous chapter",
+    "nextChapter": "Next chapter",
+    "copyLink": "Copy link",
+    "copied": "Copied",
+    "notes": "{count, plural, one {# note} other {# notes}}",
+    "suggestTo": "Suggest to {agent}",
+    "latestFiles": "Latest files",
+    "openPlan": "Open plan",
+    "openTasks": "Open tasks",
+    "openRecord": "Open record",
+    "openDetails": "Open details",
+    "openTask": "Open task",
+    "previousTask": "Previous task",
+    "nextTask": "Next task",
+    "openLiveView": "Open live view",
+    "openFileLink": "Open file link",
+    "openNamed": "Open {title}",
+    "viewResult": "View result",
+    "download": "Download",
+    "reviewProposal": "Review proposal",
+    "openRequest": "Open request",
+    "openCheck": "Open check",
+    "openStep": "Open step",
+    "chapterLinkManual": "Task Live chapter link to copy by hand"
+  }
+}

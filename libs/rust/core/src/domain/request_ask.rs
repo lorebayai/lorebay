@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::slice::from_ref;
 
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
@@ -76,7 +76,7 @@ pub struct ApprovalValue {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskQuestion {
-    #[serde(default, deserialize_with = "non_null_string")]
+    #[serde(default, deserialize_with = "present")]
     #[builder(default = None, setter(strip_option))]
     pub to: Option<String>,
     pub question: String,
@@ -100,7 +100,7 @@ pub struct AskQuestion {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskApproval {
-    #[serde(default, deserialize_with = "non_null_string")]
+    #[serde(default, deserialize_with = "present")]
     #[builder(default = None, setter(strip_option))]
     pub to: Option<String>,
     pub action: String,
@@ -1029,12 +1029,6 @@ async fn opening(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
-}
-
-fn non_null_string<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;

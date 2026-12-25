@@ -1,8 +1,9 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use lorebay_http::present;
 use lorebay_messages::message;
 use sea_orm::{DatabaseTransaction, DbErr};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -49,7 +50,8 @@ pub(super) enum MemberChange {
 #[serde(deny_unknown_fields)]
 struct AskedAdd {
     person: String,
-    #[serde(default, deserialize_with = "given_role")]
+    /// A role left out takes the default; `null` is refused as the person's own call refuses it.
+    #[serde(default, deserialize_with = "present")]
     role: Option<SpaceRole>,
 }
 
@@ -640,11 +642,6 @@ fn named_role(arguments: &Value) -> Result<Option<SpaceRole>, PersonRequestError
     let role = arguments.get("role").map(SpaceRole::deserialize);
     role.transpose()
         .map_err(|error| invalid("arguments", agent_only(error.to_string())))
-}
-
-/// A role left out takes the default; `null` is refused as the person's own call refuses it.
-fn given_role<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SpaceRole>, D::Error> {
-    SpaceRole::deserialize(deserializer).map(Some)
 }
 
 fn reference<'a>(field: &'static str, value: &'a str) -> Result<&'a str, PersonRequestError> {

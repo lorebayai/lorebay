@@ -19,8 +19,8 @@ use lorebay_core::{
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
-    malformed, payload_too_large, server_internal,
+    ApiQuery, ApiTime, DEFAULT_BODY_LIMIT, IdempotencyKey, Page, PageQuery, ProblemResponse,
+    RouteCall, malformed, payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
@@ -785,9 +785,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
     type Rejection = ProblemResponse;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         let mut query = Self::default();
         let mut seen_all = false;
         for (name, value) in values {
