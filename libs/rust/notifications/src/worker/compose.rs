@@ -323,7 +323,8 @@ impl DeliveryWorker {
         let now = self.now();
         if now >= row.expires_at {
             Some(Resolution::failed(Reason::Expired))
-        } else if now >= row.next_attempt_at {
+        } else if now + self.settings.emails.provider_timeout >= row.next_attempt_at {
+            // A send that can outlive its claim could go out again under the next one.
             Some(Resolution::Discarded)
         } else {
             None

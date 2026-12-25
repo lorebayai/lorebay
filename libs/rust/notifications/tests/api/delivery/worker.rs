@@ -856,6 +856,7 @@ async fn worker_fails_without_sending_when_captured_address_is_invalid() -> Resu
             owed: record,
             address: "bad\raddress@example.test",
             sender: Uuid::nil(),
+            read_ends_at: None,
         });
         let mut notice = declaration(
             CONFIRM,
@@ -908,6 +909,7 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
             owed: record_id,
             address: CONFIRM_ADDRESS,
             sender: event.actor.as_ref().context("missing sender")?.person_id,
+            read_ends_at: None,
         });
         let notice = confirm_record_notice(authority.clone());
         let (mut ended, ended_id) = addressed_event()?;
@@ -954,6 +956,38 @@ async fn addressed_retry_rereads_action_and_ended_record_skips() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn send_does_not_start_when_claim_ends_within_provider_timeout() -> Result<()> {
+    with_database(async |db| {
+        let (event, record_id) = addressed_event()?;
+        let start = event.occurred_at;
+        let clock = Arc::new(TestClock::new(start));
+        // 5 seconds of the 120-second claim are left, and a send may take 10.
+        let authority = Arc::new(RecordAuthority {
+            attempt: AtomicUsize::new(0),
+            owed: record_id,
+            address: CONFIRM_ADDRESS,
+            sender: event.actor.as_ref().context("missing sender")?.person_id,
+            read_ends_at: Some((clock.clone(), start + TimeDelta::seconds(115))),
+        });
+        let notice = confirm_record_notice(authority.clone());
+        seed_tenant(db, event.tenant_id.context("missing tenant")?).await?;
+        let directory = Directory::default();
+        queue_mail(db, vec![notice.clone()], &directory, &clock, &[event]).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(vec![notice])?, settings).await?;
+        let read =
+            until(async || Ok((authority.attempt.load(Ordering::SeqCst) == 1).then_some(()))).await;
+        // Stopping waits for the attempt in flight.
+        jobs.stop().await;
+        read?;
+        assert!(notifier.emails().is_empty());
+        Ok(())
+    })
+    .await
+}
+
 fn confirm_record_notice(authority: Arc<RecordAuthority>) -> NotificationType {
     let mut notice = declaration(
         CONFIRM,
@@ -988,6 +1022,8 @@ struct RecordAuthority {
     owed: Uuid,
     address: &'static str,
     sender: Uuid,
+    /// Moves the clock there while the message is read, as a slow read would.
+    read_ends_at: Option<(Arc<TestClock>, DateTime<Utc>)>,
 }
 
 impl TypeHandler for RecordAuthority {
@@ -1029,6 +1065,9 @@ impl AddressRead for RecordAuthority {
             );
             if record != self.owed {
                 return Ok(AddressedSend::Ended);
+            }
+            if let Some((clock, end)) = &self.read_ends_at {
+                clock.set(*end);
             }
             let attempt = self.attempt.fetch_add(1, Ordering::SeqCst) + 1;
             let mut url = context
