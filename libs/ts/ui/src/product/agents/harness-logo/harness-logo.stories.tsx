@@ -13,7 +13,11 @@ import { Tray, TrayHeader } from "../../../primitives/tray";
 import { cx } from "../../../styles/cx";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { agent, space, world } from "../../story-data/world";
-import { HarnessLogo, type HarnessLogoProps } from "./harness-logo";
+import {
+  HarnessLogo,
+  resolveHarness,
+  type HarnessLogoProps,
+} from "./harness-logo";
 import styles from "./harness-logo-stories.module.css";
 
 const meta = {
@@ -270,13 +274,15 @@ export const SameName: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const codexButton = canvas.getByRole("button", { name: "Codex" });
-    await expect(codexButton).toBeVisible();
+    const otherTool = resolveHarness(scout.harness).name;
+    const otherButton = canvas.getByRole("button", { name: otherTool });
+    await expect(otherButton).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Codex" })).toBeNull();
     const verified = canvas.getByRole("button", { name: "Verified tool" });
     await expect(verified).toBeVisible();
     verified.focus();
     await expect(verified).toHaveFocus();
-    await userEvent.hover(codexButton);
+    await userEvent.hover(otherButton);
   },
 };
 

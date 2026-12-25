@@ -1012,10 +1012,12 @@ export const NamespaceMenuDialog: Story = {
       name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
     });
     await userEvent.click(trigger);
-    const item = await page.findByRole("menuitem", { name: "Edit label" });
+    const item = await page.findByRole("menuitem", { name: "Edit label…" });
     await userEvent.click(item);
     const dialog = await page.findByRole("dialog", { name: "Edit label" });
-    await expect(dialog).toBeVisible();
+    await waitFor(async () => {
+      await expect(dialog).toBeVisible();
+    });
     await waitFor(async () => {
       await expect(page.queryByRole("menu")).toBeNull();
     });

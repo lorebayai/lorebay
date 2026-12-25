@@ -152,8 +152,8 @@ async function openAndSearchTimeZone({
     type: (target: Element, text: string) => Promise<void>;
   };
 }) {
-  const trigger = within(canvasElement).getByRole("combobox", {
-    name: "Time zone",
+  const trigger = within(canvasElement).getByRole("button", {
+    name: /Time zone/u,
   });
   await userEvent.click(trigger);
   const body = within(canvasElement.ownerDocument.body);

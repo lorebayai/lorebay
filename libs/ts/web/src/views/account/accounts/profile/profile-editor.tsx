@@ -103,6 +103,7 @@ export function ProfileEditor({
   const [edited, setEdited] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
   const [zoneQuery, setZoneQuery] = useState("");
+  const [zoneButton, setZoneButton] = useState<HTMLButtonElement | null>(null);
   const zoneOptions = useMemo(
     () =>
       field === "zone"
@@ -212,19 +213,20 @@ export function ProfileEditor({
             <ComboboxTrigger
               ref={(node) => {
                 control.current = node;
+                setZoneButton(node);
               }}
               className={[styles.control, styles.zoneTrigger]
                 .filter(Boolean)
                 .join(" ")}
-              aria-labelledby={id}
+              aria-labelledby={`${id} ${id}-value`}
               aria-describedby={message ? `${id}-error` : undefined}
               aria-invalid={!!message || undefined}
             >
-              <span className={styles.zoneValue}>
+              <span id={`${id}-value`} className={styles.zoneValue}>
                 <ComboboxValue />
               </span>
             </ComboboxTrigger>
-            <ComboboxContent aria-label={label}>
+            <ComboboxContent anchor={zoneButton} aria-label={label}>
               <ComboboxInput
                 autoFocus
                 aria-label="Find a time zone"
