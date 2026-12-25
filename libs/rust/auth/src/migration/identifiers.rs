@@ -24,7 +24,6 @@ pub(super) enum AgentSignIn {
     FirstUsedAt,
     Id,
     Kind,
-    LastRefusedName,
     LastUsedAt,
     OauthClientId,
     Posts,
