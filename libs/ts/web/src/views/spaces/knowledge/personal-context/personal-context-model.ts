@@ -1,3 +1,4 @@
+import type { WebMessageKey } from "../../../../messages";
 import type { ActionResult } from "../../../../shell/action-result";
 
 export const personalContextLimit = 2000;
@@ -62,6 +63,7 @@ export type PersonalContextResult<T = undefined> =
       ok: false;
       code: string;
       detail?: string;
+      messageKey?: WebMessageKey;
       fields?: Partial<Record<"path" | "summary", string>>;
     };
 

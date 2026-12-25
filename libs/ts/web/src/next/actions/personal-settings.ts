@@ -5,6 +5,7 @@ import { z } from "zod";
 import { changeProfile, deleteSession } from "../../api/accounts";
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
+import type { WebMessageKey } from "../../messages";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
@@ -19,6 +20,7 @@ export type ProfileActionResult =
       ok: false;
       code: string;
       detail?: string;
+      messageKey?: WebMessageKey;
       suggestion?: string;
     };
 
@@ -164,6 +166,7 @@ export async function updateProfileAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
     suggestion,
   };
 }
@@ -217,6 +220,7 @@ export async function deleteSessionAction(raw: {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 

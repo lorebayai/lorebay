@@ -64,6 +64,7 @@ async function actionAnswer<T>(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 

@@ -12,6 +12,7 @@ import {
 } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
+import type { WebMessageKey } from "../../messages";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -74,6 +75,7 @@ export type SpaceSettingsActionResult<T> =
       readonly ok: false;
       readonly code: string;
       readonly detail?: string;
+      readonly messageKey?: WebMessageKey;
       readonly field?: string;
     };
 
@@ -90,6 +92,7 @@ async function spaceSettingsAnswer<T>(
     ok: false,
     code: result.code,
     detail: fieldError?.detail ?? result.detail,
+    messageKey: result.messageKey,
     field: fieldError?.field,
   };
 }

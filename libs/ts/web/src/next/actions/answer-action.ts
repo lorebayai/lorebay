@@ -1,19 +1,23 @@
 import "server-only";
 
+import type { WebMessageKey } from "../../messages";
 import { requestAddress } from "../../server/address";
 import { WebApiError, type WebApiFieldError } from "../../server/caller";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
-import type { ActionResult } from "../../shell/action-result";
+import {
+  signInUnreachableKey,
+  type ActionResult,
+} from "../../shell/action-result";
 
 /** Runs an action's work: a refusal becomes its answer, and an ended session leaves the page. */
-export async function answerAction<T>(
+export async function answerAction<T, K extends string = never>(
   run: () => Promise<T>,
-  unavailable: string,
+  unavailable: string | { detail: string; messageKey: K },
 ): Promise<
-  ActionResult<T> & {
+  ActionResult<T, NoInfer<K> | WebMessageKey> & {
     fieldErrors?: WebApiFieldError[];
     suggestion?: string;
   }
@@ -27,13 +31,18 @@ export async function answerAction<T>(
         ok: false,
         code: "unavailable",
         detail: "Lorebay couldn't reach sign-in. Try again.",
+        messageKey: signInUnreachableKey,
       };
     if (!(error instanceof WebApiError)) throw error;
     if (error.kind !== "problem" || error.status >= 500)
       return {
         ok: false,
         code: "unavailable",
-        detail: error.detail ?? unavailable,
+        ...(error.detail !== undefined
+          ? { detail: error.detail }
+          : typeof unavailable === "string"
+            ? { detail: unavailable }
+            : unavailable),
       };
     return {
       ok: false,

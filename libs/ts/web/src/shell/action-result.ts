@@ -1,6 +1,15 @@
-/** The value or refusal returned to the browser by a Server Action. */
-export type ActionResult<T = undefined> =
-  { ok: true; value: T } | { ok: false; code: string; detail?: string };
+import type { Translate } from "@lorebay/ui/messages";
+
+import type { WebMessageKey } from "../../messages";
+
+/**
+ * The value or refusal returned to the browser by a Server Action. When
+ * `messageKey` is set, `detail` carries its English text; a Host passes its own
+ * message keys as `K`.
+ */
+export type ActionResult<T = undefined, K extends string = WebMessageKey> =
+  | { ok: true; value: T }
+  | { ok: false; code: string; detail?: string; messageKey?: K };
 
 /** Makes the UUIDv7 idempotency key for one submission. */
 export function newIdempotencyKey(): string {
@@ -19,6 +28,24 @@ export function newIdempotencyKey(): string {
 
 export const connectionMissing =
   "You appear to be offline. Reconnect and try again.";
+export const connectionMissingKey =
+  "web.shell.actionResult.offline" as const satisfies WebMessageKey;
+export const signInUnreachableKey =
+  "web.shell.actionResult.signInUnreachable" as const satisfies WebMessageKey;
+
+/** A refusal's words: the web's own by key, an API refusal's as the server wrote it. */
+export function refusalText(
+  t: Translate,
+  refusal: {
+    messageKey?: Parameters<Translate>[0];
+    detail?: string;
+    message?: string;
+  },
+) {
+  return refusal.messageKey
+    ? t(refusal.messageKey, { brand: t("brand") })
+    : (refusal.detail ?? refusal.message);
+}
 
 /** Whether a status says the server didn't answer: a proxy numbers its own from 502 up. */
 export function isUnansweredStatus(status: number) {
@@ -38,6 +65,10 @@ export function isDroppedConnection(error: unknown) {
 /** What a write that threw shows; only for writes that keep their idempotency key until answered. */
 export function thrownWrite(error: unknown) {
   return isDroppedConnection(error)
-    ? { kind: "refused" as const, message: connectionMissing }
+    ? {
+        kind: "refused" as const,
+        message: connectionMissing,
+        messageKey: connectionMissingKey,
+      }
     : { kind: "unknown" as const };
 }
