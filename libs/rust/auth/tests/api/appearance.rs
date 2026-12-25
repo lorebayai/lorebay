@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 use axum::http::{Method, StatusCode};
@@ -16,10 +16,12 @@ use uuid::Uuid;
 use super::helpers::{auth_json, auth_request_with_headers, response_json, with_database};
 use super::profile_sessions::{hosted_token, org_free_account, register_browser};
 
+type RecordedAsk = (WriteOperation, Option<Uuid>, Option<String>);
+
 #[derive(Default)]
 struct RecordingEntitlements {
     refuse: AtomicBool,
-    seen: Mutex<Vec<(WriteOperation, Option<Uuid>, Option<String>)>>,
+    seen: Mutex<Vec<RecordedAsk>>,
 }
 
 impl Entitlements for RecordingEntitlements {
@@ -34,7 +36,7 @@ impl Entitlements for RecordingEntitlements {
         };
         self.seen
             .lock()
-            .unwrap()
+            .unwrap_or_else(PoisonError::into_inner)
             .push((ask.operation, account, ask.space_id.map(str::to_owned)));
         let answer = if self.refuse.load(Ordering::SeqCst) {
             Allowance::Refused(
@@ -193,7 +195,11 @@ async fn change_appearance_writes_nothing_when_entitlements_refuse() -> Result<(
         .await?;
         assert_eq!(after_refusal["theme"], "device");
         assert_eq!(after_refusal["revision"], 0);
-        let seen = entitlements.seen.lock().unwrap().clone();
+        let seen = entitlements
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].0, WriteOperation::ChangeAppearance);
         assert!(seen[0].1.is_some());
