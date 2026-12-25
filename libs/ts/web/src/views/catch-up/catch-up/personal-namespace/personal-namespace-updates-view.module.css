@@ -1,0 +1,21 @@
+.page {
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+  inline-size: min(100%, 720px);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding-block: var(--space-xs) var(--space-3xl);
+}
+
+.section {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.heading {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+}

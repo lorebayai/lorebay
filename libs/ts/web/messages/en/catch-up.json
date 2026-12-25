@@ -4,5 +4,10 @@
   "moreFinished": "Load more finished tasks",
   "loadingFinished": "Loading more finished tasks",
   "finishedFailed": "Couldn’t load more finished tasks.",
-  "finishedEnd": "No more finished tasks."
+  "finishedEnd": "No more finished tasks.",
+  "personalUpdates": {
+    "heading": "Inbox updates",
+    "emptyTitle": "No Inbox updates yet.",
+    "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+  }
 }
