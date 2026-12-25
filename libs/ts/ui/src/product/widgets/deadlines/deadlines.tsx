@@ -25,6 +25,7 @@ import {
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
+import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./deadlines.module.css";
 
 export type DeadlinePerson = {
@@ -88,25 +89,15 @@ export type DeadlinesProps = Omit<
     | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 };
 
-const name = "Deadlines";
-const emptyState = {
-  kind: "empty",
-  message: "No deadlines in 4 weeks.",
-  illustration: <TimelineChartDraft />,
-} as const;
-const digits = new Intl.NumberFormat("en-US");
 const windowDays = 28;
 const phoneDays = 7;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 const healthMarkers: Partial<Record<StatusState<"goal">, TimelineChartHealth>> =
   {
     on: "success",
     risk: "warning",
     off: "danger",
   };
-
-function countLabel(count: number) {
-  return `${digits.format(count)} ${count === 1 ? "deadline" : "deadlines"}`;
-}
 
 function firstName(name: string) {
   return name.trim().split(/\s+/u)[0] ?? "";
@@ -150,6 +141,7 @@ function waitsOnReader(
 }
 
 function chartItem(
+  t: Translate,
   record: DeadlineRecord,
   viewer?: string,
   viewerId?: string,
@@ -159,21 +151,35 @@ function chartItem(
     const recipientName = record.recipient.trim();
     const mine =
       recipientName !== "" && waitsOnReader(record, viewer, viewerId);
-    const recipient = mine ? "you" : firstName(recipientName);
+    const recipient = firstName(recipientName);
+    const statusViewer = mine ? recipientName : undefined;
     return {
       ...item,
       kind: "point",
       due: record.due,
       time: record.time,
-      owner: ownerMark(record.asker, `${record.asker.name} asks ${recipient}`),
+      owner: ownerMark(
+        record.asker,
+        t("ui.widgets.deadlines.asksRecipient", {
+          mine: mine ? "yes" : "no",
+          asker: isolate(record.asker.name),
+          recipient: isolate(recipient),
+        }),
+      ),
       state: {
-        label: recipient ? `Waiting on ${recipient}` : "Waiting",
+        label:
+          resolveStatusLabel(t, {
+            object: "request",
+            state: "waiting",
+            who: record.recipient,
+            viewer: statusViewer,
+          })?.label ?? "",
         content: (
           <StatusLabel
             object="request"
             state="waiting"
             who={record.recipient}
-            viewer={mine ? recipientName : undefined}
+            viewer={statusViewer}
           />
         ),
       },
@@ -215,12 +221,11 @@ function timelineTakeaway(
   );
   if (overdue) {
     return {
-      takeaway: (
-        <>
-          <bdi>{overdue.record.title}</bdi> is{" "}
-          {relativeDue(t, overdue.due, today)}.
-        </>
-      ),
+      takeaway: t.rich("ui.widgets.deadlines.overdueTakeaway", {
+        title: overdue.record.title,
+        due: relativeDue(t, overdue.due, today),
+        v: (chunks) => <bdi>{chunks}</bdi>,
+      }),
     };
   }
 
@@ -229,26 +234,36 @@ function timelineTakeaway(
     .filter(({ due }) => due === today)
     .map(({ record }) => record)
     .filter((record) => record.kind === "request")
-    .sort((a, b) => a.time.localeCompare(b.time))[0];
+    .sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))[0];
   const next = ordered.find(({ record }) => record.kind !== "request");
   if (nextRequest) {
     return {
-      takeaway: `A request is due today, by ${formats(locale).clockTime(nextRequest.time)}.`,
+      takeaway: t("ui.widgets.deadlines.requestDueToday", {
+        time: formats(locale).clockTime(nextRequest.time),
+      }),
       continuation: next
-        ? `Then ${next.record.title}, ${relativeDue(t, next.due, today)}.`
+        ? t.rich("ui.widgets.deadlines.thenDue", {
+            title: next.record.title,
+            due: relativeDue(t, next.due, today),
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })
         : undefined,
     };
   }
 
   const first = ordered[0];
   return {
-    takeaway: `${countLabel(rows.length)} in 4 weeks.`,
-    continuation: first ? (
-      <>
-        <bdi>{first.record.title}</bdi> is first,{" "}
-        {relativeDue(t, first.due, today)}.
-      </>
-    ) : undefined,
+    takeaway: t.rich("ui.widgets.deadlines.leadCount", {
+      count: rows.length,
+      s: (chunks) => chunks,
+    }),
+    continuation: first
+      ? t.rich("ui.widgets.deadlines.firstDue", {
+          title: first.record.title,
+          due: relativeDue(t, first.due, today),
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })
+      : undefined,
   };
 }
 
@@ -266,6 +281,12 @@ export function Deadlines({
 }: DeadlinesProps) {
   const t = useTranslations();
   const locale = useLocale();
+  const name = t("ui.widgets.deadlines.title");
+  const emptyState = {
+    kind: "empty",
+    message: t("ui.widgets.deadlines.empty"),
+    illustration: <TimelineChartDraft />,
+  } as const;
   const day = calendarDay(today);
   const scheduled = records
     .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
@@ -283,10 +304,10 @@ export function Deadlines({
         ? scheduled.slice(0, 8)
         : scheduled;
   const chartItems = rows.map(({ record }) =>
-    chartItem(record, viewer, viewerId),
+    chartItem(t, record, viewer, viewerId),
   );
   const noRowsState = scheduled.length
-    ? { ...emptyState, message: "Only standing deadlines in 4 weeks." }
+    ? { ...emptyState, message: t("ui.widgets.deadlines.onlyStanding") }
     : emptyState;
   const frameState =
     state?.kind === "empty"
@@ -303,7 +324,10 @@ export function Deadlines({
       body = (
         <>
           <p className={styles.lead} dir="auto">
-            {countLabel(rows.length)} <span>in 4 weeks.</span>
+            {t.rich("ui.widgets.deadlines.leadCount", {
+              count: rows.length,
+              s: (chunks) => <span>{chunks}</span>,
+            })}
           </p>
           <TimelineChart
             name={name}
@@ -321,14 +345,14 @@ export function Deadlines({
       body = (
         <>
           <TimelineChart
-            name="Next deadline"
+            name={t("ui.widgets.deadlines.nextDeadline")}
             items={chartItems}
             today={today}
             variant="agenda"
             agendaLimit={1}
           />
           <p className={styles.phoneCount}>
-            {digits.format(dueSoon)} due in the next 7 days
+            {t("ui.widgets.deadlines.dueNext7Days", { count: dueSoon })}
           </p>
         </>
       );
@@ -336,7 +360,7 @@ export function Deadlines({
       body = (
         <Figure
           className={styles.figure}
-          name="Deadlines, the next 4 weeks"
+          name={t("ui.widgets.deadlines.figureName")}
           {...timelineTakeaway(t, locale, rows, day)}
           table={timelineChartTable(t, chartItems, { today, locale })}
         >
@@ -361,7 +385,7 @@ export function Deadlines({
       state={frameState}
       seeAll={
         size !== "S" && seeAll
-          ? { ...seeAll, label: "See all deadlines" }
+          ? { ...seeAll, label: t("ui.widgets.deadlines.seeAll") }
           : undefined
       }
       loadingPlaceholder={
