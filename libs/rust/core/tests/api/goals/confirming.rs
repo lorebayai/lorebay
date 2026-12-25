@@ -1527,53 +1527,60 @@ async fn keyed_repeat_refuses_posts_and_unattended_sign_ins() {
                 "request.relay_not_allowed"
             );
         }
-        r.state
-            .run_write(async |w| {
-                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await
-            })
-            .await
-            .unwrap();
-        let rev = relay_preview_rev(&r.state, &r.juno).await;
-        let c_key = confirm_key(&r.juno, &goal_id, json!({"revision": rev, "quote": "Yes"}));
-        let confirm = GoalConfirm {
-            quote: Some("Yes".into()),
-            ..confirming(rev)
-        };
-        let c_call = |caller| WriteCall {
-            caller,
-            operation: WriteOperation::ConfirmGoal,
-            target: CallTarget::Object(TargetKind::Goal, goal_id.as_str()),
-            keyed: Some(&c_key),
-        };
-        write_once(&r.state, c_call(&r.juno), async |w| {
-            let out = confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await?;
-            Ok::<_, anyhow::Error>((
-                out,
-                RecordedOutcome {
-                    status: 200,
-                    result_ids: vec![goal.id],
-                    erasure_entry_id: None,
-                },
+        assert_keyed_confirm_repeat_refused(&r, &goal_id, goal.id, [&posted, &unattended]).await;
+    })
+    .await;
+}
+
+async fn assert_keyed_confirm_repeat_refused(
+    r: &RelayTeam,
+    goal_id: &str,
+    goal_uuid: Uuid,
+    blocked: [&Caller; 2],
+) {
+    r.state
+        .run_write(async |w| lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", pass()).await)
+        .await
+        .unwrap();
+    let rev = relay_preview_rev(&r.state, &r.juno).await;
+    let c_key = confirm_key(&r.juno, goal_id, json!({"revision": rev, "quote": "Yes"}));
+    let confirm = GoalConfirm {
+        quote: Some("Yes".into()),
+        ..confirming(rev)
+    };
+    let c_call = |caller| WriteCall {
+        caller,
+        operation: WriteOperation::ConfirmGoal,
+        target: CallTarget::Object(TargetKind::Goal, goal_id),
+        keyed: Some(&c_key),
+    };
+    write_once(&r.state, c_call(&r.juno), async |w| {
+        let out = confirm_goal(w, &r.juno, at("G-1"), confirm.clone()).await?;
+        Ok::<_, anyhow::Error>((
+            out,
+            RecordedOutcome {
+                status: 200,
+                result_ids: vec![goal_uuid],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await
+    .unwrap();
+    for caller in blocked {
+        let err = write_once(&r.state, c_call(caller), async |_| {
+            Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!(
+                "repeat should not run"
             ))
         })
         .await
+        .err()
         .unwrap();
-        for blocked in [&posted, &unattended] {
-            let err = write_once(&r.state, c_call(blocked), async |_| {
-                Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!(
-                    "repeat should not run"
-                ))
-            })
-            .await
-            .err()
-            .unwrap();
-            assert_eq!(
-                err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
-                "request.relay_not_allowed"
-            );
-        }
-    })
-    .await;
+        assert_eq!(
+            err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
+            "request.relay_not_allowed"
+        );
+    }
 }
 
 async fn setup_held_not_yet(f: &Fixture, r: &RelayTeam, extra_keys: &[&str]) {
