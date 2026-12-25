@@ -47,7 +47,6 @@ import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
-import { firstRetryMs, nextRetryMs } from "../../live/page-reads";
 import { liveStreamAddress } from "../../live/scope";
 import {
   useLiveOutline,
@@ -93,6 +92,7 @@ import { OfflineNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
   announceSignOut,
+  useSessionWatch,
   useSignOutListener,
 } from "../../shell/sign-out-signal";
 import { CurrentLiveView, CurrentNamespace } from "./current-namespace";
@@ -424,116 +424,32 @@ export default function FrameRoute({
     };
   }, [refresh]);
   const isOffline = offline !== false;
-  useEffect(() => {
-    if (endingSession) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let active: AbortController | undefined;
-    let delay = firstRetryMs;
-    let disposed = false;
-
-    const stopped = () => disposed || signingOut.current;
-
-    function cancel() {
-      clearTimeout(timer);
-      timer = undefined;
-      active?.abort();
-      active = undefined;
-    }
-
-    function schedule() {
-      if (
-        stopped() ||
-        !isOffline ||
-        document.visibilityState === "hidden" ||
-        timer !== undefined ||
-        active !== undefined
-      )
-        return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void probe(true);
-      }, delay);
-    }
-
-    async function probe(refreshOnAnswer: boolean) {
-      if (
-        stopped() ||
-        document.visibilityState === "hidden" ||
-        active !== undefined
-      )
-        return;
-      clearTimeout(timer);
-      timer = undefined;
-      const controller = new AbortController();
-      active = controller;
-      const change = noteChange();
-      const answer = await askServer(
-        countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
-        controller.signal,
-      );
-      if (active === controller) active = undefined;
-      if (controller.signal.aborted || stopped()) return;
-      if (answer) {
-        if (refreshOnAnswer || answer.status === 403 || answer.status === 404)
-          refreshPage(reread, change);
-        return;
-      }
-      delay = nextRetryMs(delay);
-      schedule();
-    }
-
-    const onLook = () => {
-      delay = firstRetryMs;
-      void probe(isOffline);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") onLook();
-      else cancel();
-    };
-    const onPageHide = (event: PageTransitionEvent) => {
-      cancel();
-      if (event.persisted) {
-        flushSync(() => {
-          setRestoring(true);
-        });
-      }
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
+  useSessionWatch({
+    enabled: !endingSession,
+    watchPopstate: true,
+    shouldRetry: isOffline,
+    checkOnMount: restoring,
+    stopped: () => signingOut.current,
+    onHide: () => {
       flushSync(() => {
         setRestoring(true);
       });
-      delay = firstRetryMs;
-      void probe(isOffline);
-    };
-
-    if (restoring && !isOffline) void probe(false);
-    else schedule();
-    window.addEventListener("focus", onLook);
-    window.addEventListener("popstate", onLook);
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      disposed = true;
-      cancel();
-      window.removeEventListener("focus", onLook);
-      window.removeEventListener("popstate", onLook);
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("pageshow", onPageShow);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [
-    askServer,
-    base,
-    endingSession,
-    isOffline,
-    namespaceId,
-    namespaceSlug,
-    reader,
-    reread,
-    restoring,
-  ]);
+    },
+    onLook: async (signal, fromRetry) => {
+      const change = noteChange();
+      const answer = await askServer(
+        countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
+        signal,
+      );
+      if (signal.aborted || signingOut.current) return false;
+      if (answer) {
+        if (fromRetry || answer.status === 403 || answer.status === 404)
+          refreshPage(reread, change);
+        return true;
+      }
+      return false;
+    },
+  });
   // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
   useEffect(
     () => () => {

@@ -3,13 +3,12 @@
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useId, useState } from "react";
 
-import { ServerAway } from "../../shell/offline-retry";
+import { SignOutGuard } from "../../shell/sign-out-guard";
 import {
   announceSignOut,
   signOutTarget,
   useSignOutRedirect,
 } from "../../shell/sign-out-signal";
-import { OfflineNotice } from "../../shell/state-view";
 
 import {
   ConsentView,
@@ -61,18 +60,14 @@ export function ConsentWrongAccount({
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
-  if (signOut.hidden)
-    return signOut.offline ? (
-      <ServerAway value={signOut.offline === "away"}>
-        <OfflineNotice onRetry={signOut.retry} />
-      </ServerAway>
-    ) : null;
   return (
-    <ConsentView
-      state="wrong_account"
-      message={message}
-      action={hydrated ? wrapSwitchAccount(basePath, action) : action}
-    />
+    <SignOutGuard state={signOut}>
+      <ConsentView
+        state="wrong_account"
+        message={message}
+        action={hydrated ? wrapSwitchAccount(basePath, action) : action}
+      />
+    </SignOutGuard>
   );
 }
 
@@ -113,12 +108,6 @@ export function ConsentClient({
   const [posting, setPosting] = useState<ConsentPostDestination>(
     () => result?.draft?.posting ?? "private",
   );
-  if (signOut.hidden)
-    return signOut.offline ? (
-      <ServerAway value={signOut.offline === "away"}>
-        <OfflineNotice onRetry={signOut.retry} />
-      </ServerAway>
-    ) : null;
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;
@@ -133,8 +122,18 @@ export function ConsentClient({
       (chosenNamespace === undefined &&
         draftNamespace !== undefined &&
         draftNamespace !== namespace));
+  const choices = {
+    options: namespaces.map((option) => ({
+      ...option,
+      letter: option.initial,
+    })),
+    value: reviewing ? (draftNamespace ?? namespace) : namespace,
+    onChange: setNamespace,
+    review: reviewing,
+  };
+  let body;
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
-    return (
+    body = (
       <>
         <DocumentContinuation href={outcome.href} showFallback={false} />
         <ConsentView
@@ -146,14 +145,14 @@ export function ConsentClient({
         />
       </>
     );
-  if (result?.ok === false && result.code === "not_found.generic")
-    return <ConsentView state="lapsed" />;
-  if (
+  else if (result?.ok === false && result.code === "not_found.generic")
+    body = <ConsentView state="lapsed" />;
+  else if (
     result?.ok === false &&
     result.code === "sign_in.wrong_account" &&
     result.detail
   )
-    return (
+    body = (
       <ConsentView
         state="wrong_account"
         message={result.detail}
@@ -162,54 +161,46 @@ export function ConsentClient({
         }
       />
     );
-  if (result?.ok === false && result.refusal)
-    return <ConsentView state="refused" {...result.refusal} />;
-
-  const choices = {
-    options: namespaces.map((option) => ({
-      ...option,
-      letter: option.initial,
-    })),
-    value: reviewing ? (draftNamespace ?? namespace) : namespace,
-    onChange: setNamespace,
-    review: reviewing,
-  };
-  return (
-    <ConsentView
-      state="prompt"
-      tool={tool}
-      request={request}
-      org={org}
-      namespacePick={namespaces.length > 1 ? choices : undefined}
-      readOnly={org?.readOnly}
-      myAgents={myAgents}
-      posting={
-        declaredPosting
-          ? { kind: "declared", value: declaredPosting }
-          : { kind: "choose", value: posting, onChange: setPosting }
-      }
-      busy={pending}
-      refusal={
-        result?.ok === false
-          ? (result.detail ?? "We couldn’t make that decision. Try again.")
-          : undefined
-      }
-      onConfirm={() => {}}
-      onCancel={() => {}}
-      form={{
-        id,
-        action: formAction,
-        onSubmit,
-        fields: (
-          <HiddenFields
-            values={{
-              namespace: namespace || undefined,
-              posting: hydrated ? posting : undefined,
-            }}
-          />
-        ),
-        native: !hydrated,
-      }}
-    />
-  );
+  else if (result?.ok === false && result.refusal)
+    body = <ConsentView state="refused" {...result.refusal} />;
+  else
+    body = (
+      <ConsentView
+        state="prompt"
+        tool={tool}
+        request={request}
+        org={org}
+        namespacePick={namespaces.length > 1 ? choices : undefined}
+        readOnly={org?.readOnly}
+        myAgents={myAgents}
+        posting={
+          declaredPosting
+            ? { kind: "declared", value: declaredPosting }
+            : { kind: "choose", value: posting, onChange: setPosting }
+        }
+        busy={pending}
+        refusal={
+          result?.ok === false
+            ? (result.detail ?? "We couldn’t make that decision. Try again.")
+            : undefined
+        }
+        onConfirm={() => {}}
+        onCancel={() => {}}
+        form={{
+          id,
+          action: formAction,
+          onSubmit,
+          fields: (
+            <HiddenFields
+              values={{
+                namespace: namespace || undefined,
+                posting: hydrated ? posting : undefined,
+              }}
+            />
+          ),
+          native: !hydrated,
+        }}
+      />
+    );
+  return <SignOutGuard state={signOut}>{body}</SignOutGuard>;
 }

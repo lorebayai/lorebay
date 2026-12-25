@@ -1,8 +1,15 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 
+import { latestNavigation } from "../live/navigation-start";
 import { firstRetryMs, nextRetryMs } from "../live/page-reads";
 import { routePath } from "../routes";
 import { isUnansweredStatus } from "./action-result";
@@ -70,8 +77,128 @@ export function useSignOutListener(
   }, [basePath]);
 }
 
+export function useSessionWatch({
+  enabled = true,
+  watchPopstate = false,
+  shouldRetry,
+  checkOnMount = false,
+  stopped,
+  onHide,
+  onLook,
+}: {
+  enabled?: boolean;
+  watchPopstate?: boolean;
+  shouldRetry: boolean;
+  checkOnMount?: boolean;
+  stopped: () => boolean;
+  onHide?: () => void;
+  onLook: (signal: AbortSignal, fromRetry: boolean) => Promise<boolean>;
+}): () => void {
+  const lookEvent = useEffectEvent(onLook);
+  const hideEvent = useEffectEvent(() => {
+    onHide?.();
+  });
+  const stoppedEvent = useEffectEvent(stopped);
+  const retryRef = useRef<() => void>(() => {});
+  const retry = useCallback(() => {
+    retryRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active: AbortController | undefined;
+    let delay = firstRetryMs;
+    let disposed = false;
+
+    const isStopped = () => disposed || stoppedEvent();
+
+    function cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+      active?.abort();
+      active = undefined;
+    }
+
+    function schedule() {
+      if (
+        isStopped() ||
+        !shouldRetry ||
+        document.visibilityState === "hidden" ||
+        timer !== undefined ||
+        active !== undefined
+      )
+        return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void probe(true);
+      }, delay);
+    }
+
+    async function probe(fromRetry: boolean) {
+      if (
+        isStopped() ||
+        document.visibilityState === "hidden" ||
+        active !== undefined
+      )
+        return;
+      clearTimeout(timer);
+      timer = undefined;
+      const controller = new AbortController();
+      active = controller;
+      const answered = await lookEvent(controller.signal, fromRetry);
+      if (active === controller) active = undefined;
+      if (controller.signal.aborted || isStopped()) return;
+      if (!answered) {
+        delay = nextRetryMs(delay);
+        schedule();
+      }
+    }
+
+    const handleLook = () => {
+      delay = firstRetryMs;
+      void probe(shouldRetry);
+    };
+    retryRef.current = handleLook;
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") handleLook();
+      else cancel();
+    };
+    const handlePageHide = (event: PageTransitionEvent) => {
+      cancel();
+      if (event.persisted) hideEvent();
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hideEvent();
+      handleLook();
+    };
+
+    if (checkOnMount && !shouldRetry) void probe(false);
+    else schedule();
+    window.addEventListener("focus", handleLook);
+    if (watchPopstate) window.addEventListener("popstate", handleLook);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      disposed = true;
+      cancel();
+      retryRef.current = () => {};
+      window.removeEventListener("focus", handleLook);
+      if (watchPopstate) window.removeEventListener("popstate", handleLook);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [checkOnMount, enabled, shouldRetry, watchPopstate]);
+
+  return retry;
+}
+
 export type SignOutState = {
-  hidden: boolean;
+  signedOut: boolean;
+  restoring: boolean;
   offline: false | "offline" | "away";
   retry: () => void;
 };
@@ -83,137 +210,59 @@ export function useSignOutRedirect(
   const returnPath = options?.returnPath;
   const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
   const reader = options?.reader;
-  const [hidden, setHidden] = useState(false);
+  const signedOutRef = useRef(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const [restoring, setRestoring] = useState(
+    () => reader !== undefined && latestNavigation().kept === true,
+  );
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
-  const retryRef = useRef<() => void>(() => {});
-  const retry = () => {
-    retryRef.current();
-  };
+
   useSignOutListener(basePath, () => {
+    if (signedOutRef.current) return;
+    signedOutRef.current = true;
     flushSync(() => {
-      setHidden(true);
+      setSignedOut(true);
     });
     window.location.replace(signInHref);
   });
-  useEffect(() => {
-    if (reader === undefined) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let active: AbortController | undefined;
-    let delay = firstRetryMs;
-    let signedOut = false;
-    let disposed = false;
-    let needRetry = false;
 
-    const stopped = () => disposed || signedOut;
-
-    const cancel = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      active?.abort();
-      active = undefined;
-    };
-
-    const schedule = () => {
-      if (
-        stopped() ||
-        !needRetry ||
-        document.visibilityState === "hidden" ||
-        timer !== undefined ||
-        active !== undefined
-      )
-        return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        check();
-      }, delay);
-    };
-
-    const check = () => {
-      if (stopped() || document.visibilityState === "hidden" || active) return;
-      clearTimeout(timer);
-      timer = undefined;
-      const controller = new AbortController();
-      active = controller;
+  const retry = useSessionWatch({
+    enabled: reader !== undefined && !signedOut,
+    shouldRetry: offline !== false,
+    checkOnMount: restoring,
+    stopped: () => signedOutRef.current,
+    onHide: () => {
+      flushSync(() => {
+        setRestoring(true);
+      });
+    },
+    onLook: async (signal) => {
+      if (reader === undefined) return true;
       const url = new URL(base + "/web/counts");
       url.searchParams.set("reader", reader);
-      void fetch(url, { signal: controller.signal })
-        .then((response) => {
-          if (controller.signal.aborted || stopped()) return;
-          if (response.status === 401) {
-            signedOut = true;
-            flushSync(() => {
-              setHidden(true);
-            });
-            if (returnPath !== undefined)
-              window.location.replace(
-                new URL(returnPath, new URL(base).origin).href,
-              );
-            else window.location.reload();
-            return;
-          }
-          if (!isUnansweredStatus(response.status)) {
-            needRetry = false;
-            setOffline(false);
-            setHidden(false);
-            return;
-          }
-          needRetry = true;
-          setOffline("away");
-          delay = nextRetryMs(delay);
-        })
-        .catch(() => {
-          if (controller.signal.aborted || stopped()) return;
-          needRetry = true;
-          setOffline("offline");
-          delay = nextRetryMs(delay);
-        })
-        .finally(() => {
-          if (active === controller) active = undefined;
-          schedule();
-        });
-    };
-
-    retryRef.current = () => {
-      delay = firstRetryMs;
-      check();
-    };
-    const onLook = () => {
-      delay = firstRetryMs;
-      check();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") onLook();
-      else cancel();
-    };
-    const onPageHide = (event: PageTransitionEvent) => {
-      cancel();
-      if (event.persisted) {
+      const response = await fetch(url, { signal }).catch(() => undefined);
+      if (signal.aborted || signedOutRef.current) return false;
+      if (response?.status === 401) {
+        signedOutRef.current = true;
         flushSync(() => {
-          setHidden(true);
+          setSignedOut(true);
         });
+        if (returnPath !== undefined)
+          window.location.replace(
+            new URL(returnPath, new URL(base).origin).href,
+          );
+        else window.location.reload();
+        return false;
       }
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      flushSync(() => {
-        setHidden(true);
-      });
-      onLook();
-    };
+      if (response && !isUnansweredStatus(response.status)) {
+        setOffline(false);
+        setRestoring(false);
+        return true;
+      }
+      setOffline(response ? "away" : "offline");
+      return false;
+    },
+  });
 
-    window.addEventListener("focus", onLook);
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      disposed = true;
-      cancel();
-      retryRef.current = () => {};
-      window.removeEventListener("focus", onLook);
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("pageshow", onPageShow);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [base, reader, returnPath]);
-  return { hidden, offline, retry };
+  return { signedOut, restoring, offline, retry };
 }

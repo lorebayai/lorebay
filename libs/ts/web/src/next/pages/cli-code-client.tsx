@@ -2,9 +2,8 @@
 
 import { useState } from "react";
 
-import { ServerAway } from "../../shell/offline-retry";
+import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
-import { OfflineNotice } from "../../shell/state-view";
 import {
   CliCodeLapsedView,
   CliCodeView,
@@ -92,49 +91,49 @@ function CliDecision({
       namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
       (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
   );
-  if (signOut.hidden)
-    return signOut.offline ? (
-      <ServerAway value={signOut.offline === "away"}>
-        <OfflineNotice onRetry={signOut.retry} />
-      </ServerAway>
-    ) : null;
-  if (result?.ok)
-    return result.value === "confirm" ? (
-      <CliSignedInView device={device} freshSignIn={step !== undefined} />
-    ) : (
-      <CliNotSignedInView step={step} />
-    );
-  if (result?.code === "not_found.generic") return <CliCodeLapsedView />;
   const native = !hydrated && namespaces.length > 1;
   const onConfirm = () => {};
   const confirmation = step ? { step, onConfirm } : { onConfirm };
   return (
-    <CliSignInView
-      {...confirmation}
-      code={code}
-      device={device}
-      email={email}
-      expires={utcTime(expires)}
-      namespace={namespace}
-      namespaces={namespaces}
-      busy={pending}
-      refusal={
-        result?.code === "sign_in.locked"
-          ? lockedNotice(result)
-          : result
-            ? (result.detail ?? "We couldn’t make that decision. Try again.")
-            : undefined
-      }
-      controls={{
-        action: formAction,
-        onSubmit,
-        hidden: !step && !native && (
-          <HiddenFields values={{ namespace: namespace || undefined }} />
-        ),
-      }}
-      native={native}
-      onNamespaceChange={setNamespace}
-      onCancel={() => {}}
-    />
+    <SignOutGuard state={signOut}>
+      {result?.ok ? (
+        result.value === "confirm" ? (
+          <CliSignedInView device={device} freshSignIn={step !== undefined} />
+        ) : (
+          <CliNotSignedInView step={step} />
+        )
+      ) : result?.code === "not_found.generic" ? (
+        <CliCodeLapsedView />
+      ) : (
+        <CliSignInView
+          {...confirmation}
+          code={code}
+          device={device}
+          email={email}
+          expires={utcTime(expires)}
+          namespace={namespace}
+          namespaces={namespaces}
+          busy={pending}
+          refusal={
+            result?.code === "sign_in.locked"
+              ? lockedNotice(result)
+              : result
+                ? (result.detail ??
+                  "We couldn’t make that decision. Try again.")
+                : undefined
+          }
+          controls={{
+            action: formAction,
+            onSubmit,
+            hidden: !step && !native && (
+              <HiddenFields values={{ namespace: namespace || undefined }} />
+            ),
+          }}
+          native={native}
+          onNamespaceChange={setNamespace}
+          onCancel={() => {}}
+        />
+      )}
+    </SignOutGuard>
   );
 }

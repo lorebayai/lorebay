@@ -63,7 +63,8 @@ export async function GET(request: Request): Promise<Response> {
   } catch (error) {
     if (error instanceof WebApiError && error.kind === "problem") {
       if (sessionRefusalCodes.has(error.code)) return emptyResponse(401);
-      if (error.status === 403) return emptyResponse(403);
+      if (error.status === 402 || error.status === 403)
+        return emptyResponse(403);
     }
     return readFailure(error);
   }
