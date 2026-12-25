@@ -5,6 +5,12 @@
   "loadingFinished": "Loading more finished tasks",
   "finishedFailed": "Couldn’t load more finished tasks.",
   "finishedEnd": "No more finished tasks.",
+  "personalUpdates": {
+    "heading": "Inbox updates",
+    "emptyTitle": "No Inbox updates yet.",
+    "seeAllInInbox": "See all in Inbox",
+    "loading": "Loading Inbox updates…"
+  },
   "feed": {
     "title": "Feed",
     "loading": "Loading Feed",
