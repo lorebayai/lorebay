@@ -389,12 +389,36 @@ fn link_output(body: Value) -> Outcome {
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
         .collect();
+    if let Some(short) = body["short_link"].as_str() {
+        values.insert(1, Field::SingleLine("Short link", short.to_owned()));
+    }
     if let Some(state) = body["state"].as_str() {
         values.push(Field::SingleLine("State", state.to_owned()));
     }
     if let Some(summary) = body["summary"].as_str() {
         values.push(Field::SingleLine("Summary", summary.to_owned()));
     }
+    push_link_metadata(link, &mut values);
+    values.push(Field::SingleLine(
+        "Agent name",
+        display_field(&body, "agent_name"),
+    ));
+    values.push(Field::SingleLine(
+        "Task",
+        display_value(&body["task"]["key"]),
+    ));
+    values.push(Field::SingleLine(
+        "Created at",
+        display_time(&body["created_at"]),
+    ));
+    values.push(Field::SingleLine(
+        "Completed at",
+        display_time(&body["completed_at"]),
+    ));
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn push_link_metadata(link: &Value, values: &mut Vec<Field>) {
     values.push(Field::SingleLine(
         "Address",
         display_value(&link["address"]),
@@ -426,23 +450,6 @@ fn link_output(body: Value) -> Outcome {
         "Recorded for",
         display_value(&link["recorded_for_name"]),
     ));
-    values.push(Field::SingleLine(
-        "Agent name",
-        display_field(&body, "agent_name"),
-    ));
-    values.push(Field::SingleLine(
-        "Task",
-        display_value(&body["task"]["key"]),
-    ));
-    values.push(Field::SingleLine(
-        "Created at",
-        display_time(&body["created_at"]),
-    ));
-    values.push(Field::SingleLine(
-        "Completed at",
-        display_time(&body["completed_at"]),
-    ));
-    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 fn format_audience(audience: &Value) -> String {

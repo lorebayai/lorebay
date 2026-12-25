@@ -14,11 +14,11 @@ organizations.
 Lorebay's MCP tools are named here by their bare names, such as
 `add_checkpoint`; follow the descriptions and argument schemas the server
 returns. A server may list more tools for more features: use the tools the
-server lists and follow each tool's description. When your person pastes a Lorebay link, open it with `get_link`. When you tell
-your person about a task, file or entry, give them its `short_link` from the
-answer. When the server answers "This
-Lorebay server doesn't support <feature>.", say that sentence as written and
-never work around it.
+server lists and follow each tool's description. When your person pastes a
+Lorebay link, open it with `get_link`. When you tell your person about a task,
+file or entry, give them its `short_link` from the answer. When the server
+answers "This Lorebay server doesn't support <feature>.", say that sentence as
+written and never work around it.
 
 When your person asks for a change no tool makes, such as who is in the
 organization or their organization role, give them the web address of the page

@@ -1408,6 +1408,47 @@ async fn person_short_links_open_across_namespaces_and_hide_foreign_objects() {
         let opened: Value = alice_res.json().await.unwrap();
         assert_eq!(opened["kind"], kind);
         assert_eq!(opened[id_key], item[id_key]);
+        let compare_res = browser_request(
+            &server,
+            &alice_session,
+            Method::GET,
+            &format!("/v1/namespaces/alice/links/{token}?compare=1..2"),
+        )
+        .send()
+        .await
+        .unwrap();
+        if kind == "task" {
+            assert_eq!(
+                assert_problem(compare_res, StatusCode::NOT_FOUND, "not_found.generic").await,
+                unknown,
+                "{kind} compare"
+            );
+        } else {
+            assert_eq!(compare_res.status(), StatusCode::OK, "{kind} compare");
+            let compared: Value = compare_res.json().await.unwrap();
+            assert_eq!(compared["kind"], kind);
+            assert_eq!(compared[id_key], item[id_key]);
+            for bad in [
+                "?compare=bad",
+                "?compare=0..2",
+                &format!("{query}&compare=1..2"),
+            ] {
+                let bad_res = browser_request(
+                    &server,
+                    &alice_session,
+                    Method::GET,
+                    &format!("/v1/namespaces/alice/links/{token}{bad}"),
+                )
+                .send()
+                .await
+                .unwrap();
+                assert_eq!(
+                    assert_problem(bad_res, StatusCode::NOT_FOUND, "not_found.generic").await,
+                    unknown,
+                    "{kind} {bad}"
+                );
+            }
+        }
         let bob_err = assert_problem(
             browser_request(
                 &server,

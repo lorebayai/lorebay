@@ -1272,7 +1272,7 @@ async fn seed_core_read_fixture(
             };
             db_insert! { tx, "space_knowledge";
                 "id" => kw, "tenant_id" => org, "space_id" => s1, "number" => 1_i64, "path" => "doc.md",
-                "rule" => false, "deleted_at" => Some(now), "created_at" => now, "updated_at" => now
+                "link_token" => "k0000001", "rule" => false, "deleted_at" => Some(now), "created_at" => now, "updated_at" => now
             };
             let erasures = [(kw, ErasureCause::Removal), (pg, ErasureCause::Deletion)].map(|(id, c)| {
                 let sc = Scope::builder().kind(ScopeKind::Record).id(id).build();
