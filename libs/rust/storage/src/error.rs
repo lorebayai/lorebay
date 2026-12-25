@@ -32,8 +32,8 @@ pub enum StorageError {
     InvalidRange { range: Range<u64>, plain_len: u64 },
     #[error("invalid scope chain: {0}")]
     InvalidScope(String),
-    #[error("the erasure journal mark is more than 41 days old")]
-    JournalMarkExpired { mark: SystemTime },
+    #[error("the erasure journal mark is more than {} days old", limit.as_secs() / 86_400)]
+    JournalMarkExpired { mark: SystemTime, limit: Duration },
     #[error("key file {}: {reason}", path.display())]
     KeyFile { path: PathBuf, reason: String },
     #[error("the key provider refused the key")]

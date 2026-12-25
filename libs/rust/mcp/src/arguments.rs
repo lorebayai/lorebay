@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
 use serde::de::DeserializeOwned;
@@ -20,7 +21,7 @@ use lorebay_core::{
     TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
     VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
-use lorebay_http::{IdempotencyKey, KeyedWrite, PageSizes};
+use lorebay_http::{KeyedWrite, PageSizes};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
@@ -75,10 +76,10 @@ impl Arguments {
         caller: &Caller,
         tool: &Tool,
         values: Option<JsonObject>,
-        (resolved_space, pages): (Option<String>, PageSizes),
+        (resolved_space, pages, kept): (Option<String>, PageSizes, Duration),
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
-        let key = take_key(tool, &mut values)?;
+        let key = take_key(tool, &mut values, kept)?;
         let keyed = key
             .map(|key| keyed_write(caller, tool, key, &values, resolved_space.as_deref()))
             .transpose()?;
@@ -1062,7 +1063,7 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
     if name == "idempotency_key"
         && !value
             .as_str()
-            .is_some_and(|key| IdempotencyKey::parse_any(key).is_some())
+            .is_some_and(|key| Uuid::parse_str(key).is_ok())
     {
         return Some(format!("`{name}` must be a UUID."));
     }

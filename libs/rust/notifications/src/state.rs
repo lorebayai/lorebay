@@ -11,8 +11,8 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::{
-    Config, DEFAULT_DIGEST_TIMER, DigestTimer, Notifier, RecipientDirectory, TypeRegistry,
-    UnsubscribeKeys,
+    Config, DEFAULT_DIGEST_TIMER, DigestTimer, NotificationHistory, Notifier, RecipientDirectory,
+    TypeRegistry, UnsubscribeKeys,
 };
 
 /// What the Inbox, notification settings, and unsubscribe routes share.
@@ -24,6 +24,8 @@ pub struct NotificationsState {
     pub database: Database,
     #[builder(default = DEFAULT_DIGEST_TIMER)]
     pub digest_timer: Duration,
+    #[builder(default = NotificationHistory::default())]
+    pub history: NotificationHistory,
     pub directory: Arc<dyn RecipientDirectory>,
     pub library: LibraryState,
     pub notifier: Arc<dyn Notifier>,
@@ -69,6 +71,11 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .database(parts.get::<Database>().context("missing Database")?)
         .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
+        .history(
+            parts
+                .get::<NotificationHistory>()
+                .context("missing NotificationHistory")?,
+        )
         .directory(
             parts
                 .get::<Arc<dyn RecipientDirectory>>()

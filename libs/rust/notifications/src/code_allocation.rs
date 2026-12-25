@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
-use chrono::{DateTime, Days, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::sea_query::{Expr, OnConflict, Query};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter,
@@ -77,7 +78,7 @@ pub(crate) async fn lock_counted_accounts(
 pub(crate) async fn assign_codes(
     transaction: &DatabaseTransaction,
     requests: &[CodeRequest],
-    now: DateTime<Utc>,
+    (now, rest): (DateTime<Utc>, Duration),
 ) -> Result<HashMap<Uuid, String>, DbErr> {
     let mut assigned = reserved_codes(transaction, requests.iter()).await?;
     let mut seen = HashSet::new();
@@ -92,9 +93,10 @@ pub(crate) async fn assign_codes(
         }
     }
 
+    let rest = TimeDelta::from_std(rest).map_err(|error| DbErr::Custom(error.to_string()))?;
     let mut accounts = load_accounts(transaction, pending).await?;
     for batch in accounts.chunks_mut(QUERY_BATCH) {
-        assign_pending(transaction, batch, &mut assigned).await?;
+        assign_pending(transaction, batch, (&mut assigned, rest)).await?;
         save_counters(transaction, batch, now).await?;
     }
     Ok(assigned)
@@ -146,7 +148,6 @@ const MIN_LENGTH: i16 = 4;
 const MAX_LENGTH: i16 = 8;
 const DRAWS_PER_LENGTH: u8 = 8;
 const CROWDING_DIVISOR: i64 = 1024;
-const INITIAL_HOLD: Days = Days::new(180);
 // With four binds per inserted row, batches stay below 999 SQL parameters.
 const QUERY_BATCH: usize = 200;
 // Lookups bind only the update ID and fit the entire normal prefix in one query.
@@ -250,7 +251,7 @@ async fn load_accounts<'a>(
 async fn assign_pending(
     transaction: &DatabaseTransaction,
     accounts: &mut [AccountCodes<'_>],
-    assigned: &mut HashMap<Uuid, String>,
+    (assigned, rest): (&mut HashMap<Uuid, String>, TimeDelta),
 ) -> Result<(), DbErr> {
     let mut active: Vec<_> = accounts.iter_mut().collect();
     while !active.is_empty() {
@@ -269,7 +270,7 @@ async fn assign_pending(
         });
         let mut inserted = HashSet::new();
         for batch in draws.chunks(QUERY_BATCH) {
-            inserted.extend(insert_draws(transaction, batch).await?);
+            inserted.extend(insert_draws(transaction, batch, rest).await?);
         }
         let conflicts = draws
             .iter()
@@ -333,13 +334,14 @@ async fn recount_crowded(
 async fn insert_draws(
     transaction: &DatabaseTransaction,
     draws: &[(&CodeRequest, String)],
+    rest: TimeDelta,
 ) -> Result<HashSet<Uuid>, DbErr> {
     let rows = draws
         .iter()
         .map(|(request, code)| {
             let held_until = request
                 .occurred_at
-                .checked_add_days(INITIAL_HOLD)
+                .checked_add_signed(rest)
                 .ok_or_else(|| DbErr::Custom("update code hold date is out of range".into()))?;
             Ok(code::ActiveModel {
                 account_id: Set(request.account_id),

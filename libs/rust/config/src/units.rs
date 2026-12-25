@@ -2,16 +2,19 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::{RangeBounds, RangeInclusive};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::checks::{Checked, Group, Written, sealed};
 
 /// The range of a duration that has none of its own, `1s` to `3650d`.
 pub const DURATION_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
+/// The longest time anything is kept; a longer setting keeps it this long.
+// A cutoff further back falls before the dates the databases and `chrono` can compare.
+pub const LONGEST_KEPT: Duration = Duration::from_secs(1_000 * 365 * 86_400);
 
 /// A duration as written: a whole number with `ms`, `s`, `m`, `h` or `d`; `Group::duration` reads it.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct DurationText(String);
 

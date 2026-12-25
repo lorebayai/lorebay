@@ -209,7 +209,7 @@ async fn journal_mark_older_than_41_days_is_refused() {
     let error = reapply_journal(&fixture.db.runtime, &*store, &fixture.registry)
         .await
         .unwrap_err();
-    let StorageError::JournalMarkExpired { mark: refused } = error else {
+    let StorageError::JournalMarkExpired { mark: refused, .. } = error else {
         panic!("{error:?}")
     };
     assert_eq!(refused, aged);
@@ -246,6 +246,7 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
             .await
             .capabilities()
             .erasure_journal
+            .is_some()
     );
     let store = journal_store(&service, Some(service.bucket()), Some(service.bucket())).await;
     assert!(matches!(
@@ -285,7 +286,7 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
 async fn append_journal_retries_conflicts_before_confirming_entry() {
     let server = MockServer::start().await;
     let store = accepted_journal_store(&server).await;
-    assert!(store.capabilities().erasure_journal);
+    assert!(store.capabilities().erasure_journal.is_some());
     let conflict = ResponseTemplate::new(409).set_body_raw(
         "<Error><Code>ConditionalRequestConflict</Code></Error>",
         "application/xml",
@@ -366,7 +367,7 @@ async fn journal_connect_refuses_failed_lock_check() {
                 capture.text()
             );
         } else {
-            assert!(!result.unwrap().capabilities().erasure_journal);
+            assert!(result.unwrap().capabilities().erasure_journal.is_none());
         }
         let logs = capture.text();
         assert!(logs.contains("ERROR"), "{logs}");
@@ -450,7 +451,7 @@ async fn compliance_store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
         .unwrap();
     let store = journal_store(service, Some(&bucket), Some(service.bucket())).await;
     assert!(
-        store.capabilities().erasure_journal,
+        store.capabilities().erasure_journal.is_some(),
         "compliance bucket has no erasure journal"
     );
     store
@@ -802,7 +803,7 @@ async fn assert_refused_configurations(service: &TestObjectStore) {
         .await
         .unwrap();
     let short = service
-        .locked_bucket(LockMode::Compliance, 1)
+        .locked_bucket(LockMode::Compliance, 30)
         .await
         .unwrap();
     let compliance = service
@@ -819,7 +820,7 @@ async fn assert_refused_configurations(service: &TestObjectStore) {
         let store = journal_store(service, journal, Some(service.bucket()))
             .with_subscriber(capture.dispatch.clone())
             .await;
-        assert!(!store.capabilities().erasure_journal);
+        assert!(store.capabilities().erasure_journal.is_none());
         let logs = capture.text();
         assert!(logs.contains("ERROR"), "{logs}");
         assert!(
@@ -831,7 +832,7 @@ async fn assert_refused_configurations(service: &TestObjectStore) {
     let store = journal_store(service, Some(&compliance), None)
         .with_subscriber(capture.dispatch.clone())
         .await;
-    assert!(!store.capabilities().erasure_journal);
+    assert!(store.capabilities().erasure_journal.is_none());
     let logs = capture.text();
     assert!(logs.contains("ERROR"), "{logs}");
     assert!(logs.contains("storage.s3.bucket"), "{logs}");

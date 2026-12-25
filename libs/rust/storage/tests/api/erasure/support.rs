@@ -12,10 +12,10 @@ use lorebay_jobs::{
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Erasure, ErasureCause, ErasureParts,
-    ErasureRecord, ErasureRegistry, JournalPage, KeyRange, Location, LocationOwner, Part,
-    PurgeClass, PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
-    Upload, erase, purge_functions, record_bytes,
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, DeletionLate, Erasure, ErasureCause,
+    ErasureParts, ErasureRecord, ErasureRegistry, JournalPage, KeyRange, Location, LocationOwner,
+    Part, PurgeClass, PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind,
+    StorageError, Upload, erase, purge_functions, record_bytes,
 };
 use lorebay_types::Clock;
 use opentelemetry::metrics::MeterProvider;
@@ -143,7 +143,7 @@ impl Fixture {
             self.registry.clone(),
             self.clock.clone(),
             SdkMeterProvider::default().meter("storage-tests"),
-            &StorageSettings::default(),
+            (&StorageSettings::default(), DeletionLate::default()),
         )
     }
 

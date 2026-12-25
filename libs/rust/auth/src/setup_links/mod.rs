@@ -166,7 +166,7 @@ impl SetupLinkError {
             Self::Changed => PERSON_SETUP_LINK_CHANGED.code,
             Self::Ended => SETUP_LINK_ENDED.code,
             Self::Idempotency(IdempotencyError::InProgress) => IDEMPOTENCY_IN_PROGRESS.code,
-            Self::Idempotency(IdempotencyError::KeyExpired) => IDEMPOTENCY_KEY_EXPIRED.code,
+            Self::Idempotency(IdempotencyError::KeyExpired(_)) => IDEMPOTENCY_KEY_EXPIRED.code,
             Self::Idempotency(IdempotencyError::KeyReused) => IDEMPOTENCY_KEY_REUSED.code,
             Self::Idempotency(IdempotencyError::Database(_)) | Self::Internal(_) => {
                 SERVER_INTERNAL.code

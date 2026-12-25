@@ -335,7 +335,7 @@ impl From<IdempotencyError> for ToolError {
     fn from(error: IdempotencyError) -> Self {
         let code = match error {
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
-            IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+            IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
             IdempotencyError::Database(_) | IdempotencyError::TooManyItems => {
                 return Self::unexpected(&error);

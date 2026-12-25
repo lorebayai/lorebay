@@ -14,9 +14,9 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
-    KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
-    PurgeJob, ReadGuard, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind,
+    Config, DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey,
+    KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location,
+    PurgeClass, PurgeJob, ReadGuard, RootCache, Scope, ScopeChain, ScopeKey, ScopeKeys, ScopeKind,
     StorageError, TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase,
     erase_export_keys, lock_scope_for_publish, open, purge_functions, queue_erased_bytes,
     record_bytes, seal,
@@ -401,7 +401,7 @@ async fn key_is_not_made_under_an_erased_scope() {
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),
-        &StorageSettings::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     sleep(Duration::from_secs(3)).await;
     clock.advance(Duration::from_secs(3));
@@ -438,7 +438,7 @@ async fn purge_functions_remove_scope_keys_and_keep_siblings() {
         registry,
         clock.clone(),
         SdkMeterProvider::default().meter("storage-tests"),
-        &StorageSettings::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     let mut cases = Vec::new();
     for index in 0..5 {
@@ -1126,7 +1126,7 @@ async fn queue_erased_bytes_expedites_reserved_upload() {
         registry,
         Arc::new(TestClock::at(now)),
         SdkMeterProvider::default().meter("storage-tests"),
-        &StorageSettings::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     drain(&job, &fixture.runtime, &fixture.database).await;
     assert!(matches!(

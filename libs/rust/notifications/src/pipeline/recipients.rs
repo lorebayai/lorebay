@@ -153,7 +153,7 @@ fn prepare_projection<'a>(
         return None;
     }
     let (projection, policy) = Projection::for_event(notice, event)?;
-    let delivery = DeliveryEffects::new(notice, &policy, &settings.notifier);
+    let delivery = DeliveryEffects::new(notice, &policy, settings);
     if policy.update_kind.is_none() && delivery.pace.is_none() && !delivery.relay.enabled() {
         return None;
     }

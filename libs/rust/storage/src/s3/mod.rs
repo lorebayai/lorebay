@@ -9,6 +9,8 @@ use lorebay_types::Secret;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
+use journal::JournalBucket;
+
 use crate::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
 };
@@ -38,7 +40,7 @@ pub struct S3Config {
 pub struct S3BlobStore {
     client: Client,
     bucket: Result<String, &'static str>,
-    journal_bucket: Option<String>,
+    journal: Option<JournalBucket>,
     journal_timeout: Duration,
 }
 
@@ -64,7 +66,7 @@ impl S3BlobStore {
             (Some(_), Some(key)) => Err(key),
             (Some(bucket), None) => Ok(bucket.clone()),
         };
-        let journal_bucket = if bucket.is_ok() {
+        let journal = if bucket.is_ok() {
             journal::check_lock(&client, config.journal_bucket.as_deref(), journal_timeout).await?
         } else {
             None
@@ -72,7 +74,7 @@ impl S3BlobStore {
         Ok(Self {
             client,
             bucket,
-            journal_bucket,
+            journal,
             journal_timeout,
         })
     }
@@ -93,8 +95,9 @@ impl S3BlobStore {
 
     fn journal_bucket(&self) -> Result<&str, StorageError> {
         self.bucket()?;
-        self.journal_bucket
-            .as_deref()
+        self.journal
+            .as_ref()
+            .map(|journal| journal.name.as_str())
             .ok_or(StorageError::Unsupported("erasure journal"))
     }
 }
@@ -103,7 +106,7 @@ impl BlobStore for S3BlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: true,
-            erasure_journal: self.journal_bucket.is_some(),
+            erasure_journal: self.journal.as_ref().map(|journal| journal.lock),
         }
     }
 

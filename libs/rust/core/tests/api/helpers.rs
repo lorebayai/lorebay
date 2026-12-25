@@ -536,6 +536,7 @@ pub struct Gates {
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
     pub task_timers: Option<lorebay_core::TaskSettings>,
     pub request_reminder: Option<Duration>,
+    pub changes_kept: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
     pub begin_finished: Option<Arc<Notify>>,
@@ -795,7 +796,7 @@ impl BlobStore for JournalingBlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: false,
-            erasure_journal: true,
+            erasure_journal: Some(Duration::from_secs(42 * 86_400)),
         }
     }
     fn append_journal<'a>(&'a self, name: &'a str, entry: Bytes) -> BlobFut<'a, ()> {
@@ -1509,6 +1510,9 @@ fn test_settings(gates: &mut Gates) -> LibrarySettings {
     core.tasks = gates.task_timers.take().unwrap_or_default();
     if let Some(reminder) = gates.request_reminder.take() {
         core.requests.remind_after = reminder;
+    }
+    if let Some(kept) = gates.changes_kept.take() {
+        core.changes_kept = kept;
     }
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,

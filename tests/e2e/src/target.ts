@@ -28,7 +28,7 @@ export const coreTimers = [
   "timers.digest",
   "timers.sign_in_unused",
   "timers.sign_in_disconnect",
-  "timers.sign_in_retention",
+  "history.advanced.ended_sign_ins",
   "timers.oauth_client_unused",
 ] as const;
 

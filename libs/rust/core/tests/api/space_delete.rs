@@ -25,8 +25,8 @@ use lorebay_core::{
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    ErasureCause, ErasureRecord, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest, Root,
-    Scope, ScopeKind, reapply_journal,
+    DeletionLate, ErasureCause, ErasureRecord, ErasureRegistry, PurgeClass, PurgeFunction,
+    PurgeRequest, Root, Scope, ScopeKind, reapply_journal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait, Value};
@@ -860,7 +860,7 @@ async fn purge_space_and_tenant(
         space_purge_registry(port, EventLog::new(Vec::new(), EventWake::default())),
         Root::new("lorebay").unwrap(),
         clock,
-        &StorageSettings::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     let runner = run_jobs(store, &f.state, jobs).await;
     wait_for_purges(f, true).await;

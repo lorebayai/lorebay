@@ -9,8 +9,7 @@ use lorebay_auth::{
 };
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
-use lorebay_http::PageSizes;
-use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, PageSizes, TargetNamespace};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_types::Parts;
 use std::future::pending;
@@ -1516,7 +1515,8 @@ async fn create_space_as_named_answers_its_key_again() -> Result<()> {
         let key = lorebay_auth::named_space_key(
             &unnamed,
             &json!({"name":"Campaign"}),
-            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("UUIDv7")?,
             lorebay_http::RouteCall::builder()
                 .method("tools/call")
                 .route("create_space")
@@ -1559,7 +1559,8 @@ async fn create_space_replay_with_different_agent_refuses_key_reused() -> Result
         let key = lorebay_auth::named_space_key(
             &base,
             &json!({"name":"Campaign"}),
-            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("UUIDv7")?,
             lorebay_http::RouteCall::builder()
                 .method("tools/call")
                 .route("create_space")
@@ -1980,7 +1981,8 @@ fn named_space_key_for(
     Ok(lorebay_auth::named_space_key(
         unnamed,
         &json!({"name": name}),
-        lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+        lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+            .context("UUIDv7")?,
         lorebay_http::RouteCall::builder()
             .method("tools/call")
             .route("create_space")
@@ -3816,7 +3818,9 @@ fn test_join_key(
     input: &JoinSpaceInput,
     at: SystemTime,
 ) -> Result<lorebay_http::KeyedWrite> {
-    let key = lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?;
+    let key =
+        lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+            .context("UUIDv7")?;
     let tenant_id = Some(Uuid::parse_str(&agent.tenant_id)?);
     let route = lorebay_http::RouteCall::builder()
         .method("tools/call")
@@ -6523,6 +6527,8 @@ async fn sweep_auth_retention(
 ) -> Result<()> {
     let leases: Arc<dyn lorebay_jobs::JobLeases> =
         Arc::new(lorebay_jobs::InProcessLeases::default());
+    let mut numbers = super::helpers::settings(&long_lived_auth_config())?;
+    numbers.ended_sign_ins = window;
     let runner = JobRunner::start(
         lorebay_jobs::RunnerSettings::builder()
             .database(auth.database.clone())
@@ -6530,7 +6536,10 @@ async fn sweep_auth_retention(
             .roles(vec![lorebay_jobs::ProcessRole::Work])
             .parts(harness.parts.clone())
             .build(),
-        jobs(lorebay_auth::retention_rules(window), harness.clock.clone()),
+        jobs(
+            lorebay_auth::retention_rules(&numbers),
+            harness.clock.clone(),
+        ),
     )
     .await?;
     let mut widened = auth.clone();
@@ -6672,7 +6681,9 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
         long_lived_auth_config(),
     )
     .await?;
-    let rules = lorebay_auth::retention_rules(ninety_days);
+    let mut numbers = super::helpers::settings(&long_lived_auth_config())?;
+    numbers.ended_sign_ins = ninety_days;
+    let rules = lorebay_auth::retention_rules(&numbers);
     let session_rule = rules
         .iter()
         .find(|rule| rule.table == "session" && rule.age_column == "ended_at")
@@ -7062,7 +7073,8 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         let create_key = lorebay_auth::create_space_key(
             &caller,
             &json!({"name":"Agent space"}),
-            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("UUIDv7")?,
             lorebay_http::RouteCall::builder()
                 .method("tools/call")
                 .route("create_space")
@@ -7390,7 +7402,10 @@ async fn purge_deleted_spaces(harness: &AuthHarness, db: &TestDatabase) -> Resul
         registry,
         lorebay_storage::Root::new("lorebay")?,
         harness.clock.clone(),
-        &StorageSettings::default(),
+        (
+            &StorageSettings::default(),
+            lorebay_storage::DeletionLate::default(),
+        ),
     );
     let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
     let pending = Query::select()

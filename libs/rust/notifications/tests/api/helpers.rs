@@ -41,10 +41,10 @@ use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
     DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory,
-    RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types,
-    inbox_routes, routes, settings_routes,
+    NotificationCandidate, NotificationFacts, NotificationHistory, NotificationReadKind,
+    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
+    RecipientDirectory, RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys,
+    core_types, inbox_routes, routes, settings_routes,
 };
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -100,8 +100,14 @@ impl TestDatabase {
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
+        self.runner_settings_keeping(NotificationHistory::default())
+    }
+
+    pub fn runner_settings_keeping(&self, history: NotificationHistory) -> RunnerSettings {
         let mut parts = Parts::default();
         parts.insert(self.library.clone());
+        parts.insert(lorebay_core::Settings::default());
+        parts.insert(history);
         RunnerSettings::builder()
             .parts(Arc::new(parts))
             .database(self.database.clone())
@@ -425,7 +431,7 @@ impl InboxHarness {
         Ok(InboxApp {
             auth: self.auth.clone(),
             notifications: NotificationsState::builder()
-                .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
+                .bus(Arc::new(InProcessLiveBus::new(100)) as Arc<dyn LiveBus>)
                 .clock(self.auth.clock.clone())
                 .database(self.auth.database.clone())
                 .directory(directory)

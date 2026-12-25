@@ -43,9 +43,9 @@ JOURNEY_SETTINGS = {
         "digest": "60s",
         "sign_in_unused": "300s",
         "sign_in_disconnect": "600s",
-        "sign_in_retention": "600s",
         "oauth_client_unused": "300s",
     },
+    "history": {"advanced": {"ended_sign_ins": "600s"}},
 }
 
 

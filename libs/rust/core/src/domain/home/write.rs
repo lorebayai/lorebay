@@ -343,7 +343,7 @@ pub async fn change_home_pins(
     actor.saved(write, Some(&row), scopes).await
 }
 
-/// Logs the kind of an item opened from Home, which retention keeps 14 days.
+/// Logs the kind of an item opened from Home, which retention keeps for `history.catch_up`.
 pub async fn add_home_open(
     write: &mut Write<'_>,
     caller: &Caller,

@@ -26,8 +26,8 @@ use super::{BYTES, database_error, database_time, scope_kind};
 use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
 use crate::entity::{erasure_entries, erasure_tombstones};
 use crate::{
-    BlobStore, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction,
-    PurgeRequest, Scope, Settings, StorageError,
+    BlobStore, DeletionLate, ErasureCause, ErasureParts, ErasureRegistry, KeyRange, PurgeClass,
+    PurgeFunction, PurgeRequest, Scope, Settings, StorageError,
 };
 
 const PURGE_INTERVAL: Duration = Duration::from_secs(1);
@@ -35,8 +35,6 @@ const PURGE_INTERVAL: Duration = Duration::from_secs(1);
 const LEAST_CLAIM_TIME: Duration = Duration::from_secs(20);
 const SPLIT_ROWS: u64 = 10_000;
 const ROUND_CHUNKS: usize = 1_000;
-const HOUR_ALERT: Duration = Duration::from_secs(30 * 60);
-const DAY_ALERT: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// Polls due rows every second in each work process after purge functions and owners are registered.
 #[derive(Clone)]
@@ -44,6 +42,7 @@ pub struct PurgeJob {
     store: Arc<dyn BlobStore>,
     registry: ErasureRegistry,
     clock: Arc<dyn Clock>,
+    late: DeletionLate,
     overdue: Counter<u64>,
     alerted: Arc<Mutex<HashSet<Uuid>>>,
     storage_timeout: Duration,
@@ -51,17 +50,19 @@ pub struct PurgeJob {
 
 impl PurgeJob {
     /// Uses the context's bounded writes; `Clock` controls claims and alerts, the database controls due times.
+    /// A deletion `late` past due is logged.
     pub fn new(
         store: Arc<dyn BlobStore>,
         registry: ErasureRegistry,
         clock: Arc<dyn Clock>,
         meter: Meter,
-        settings: &Settings,
+        (settings, late): (&Settings, DeletionLate),
     ) -> Self {
         Self {
             store,
             registry,
             clock,
+            late,
             overdue: meter.u64_counter("lorebay.storage.purge.overdue").build(),
             alerted: Arc::new(Mutex::new(HashSet::new())),
             storage_timeout: settings.storage_timeout,
@@ -214,7 +215,7 @@ impl PurgeJob {
         context
             .step(move_mark(
                 context.database(),
-                self.store.capabilities().erasure_journal,
+                self.store.capabilities().erasure_journal.is_some(),
             ))
             .await?;
         Ok(true)
@@ -267,7 +268,7 @@ impl PurgeJob {
             .order_by_asc(P::DueAt)
             .order_by_asc(P::Id)
             .limit(1);
-        if self.store.capabilities().erasure_journal {
+        if self.store.capabilities().erasure_journal.is_some() {
             query = query.filter(journaled());
         }
         if tx.get_database_backend() == DbBackend::Postgres {
@@ -475,7 +476,11 @@ impl PurgeJob {
     }
     async fn alert(&self, database: &DatabaseConnection) -> Result<(), StorageError> {
         let mut overdue = HashSet::new();
-        for (class, threshold) in [(PurgeClass::Hour, HOUR_ALERT), (PurgeClass::Day, DAY_ALERT)] {
+        let thresholds = [
+            (PurgeClass::Hour, self.late.first),
+            (PurgeClass::Day, self.late.urgent),
+        ];
+        for (class, threshold) in thresholds {
             let oldest = Rows::find()
                 .filter(P::Class.eq(class.as_str()))
                 .filter(P::DoneAt.is_null())

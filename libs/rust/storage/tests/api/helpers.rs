@@ -156,7 +156,7 @@ impl BlobStore for StallingAborts {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: true,
-            erasure_journal: false,
+            erasure_journal: None,
         }
     }
 

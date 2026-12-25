@@ -502,10 +502,11 @@ impl McpServer {
         let Some(arguments) = arguments else {
             return Ok(None);
         };
+        let kept = self.state.settings().core.write_replay;
         let Some(key) = arguments
             .get(idempotency::KEY_ARGUMENT)
             .and_then(Value::as_str)
-            .and_then(IdempotencyKey::parse_any)
+            .and_then(|key| IdempotencyKey::parse_any(key, kept))
         else {
             return Ok(None);
         };
@@ -609,9 +610,17 @@ impl McpServer {
                 {
                     *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
                 }
-                let space = (resolved_space, self.state.settings().core.pages);
-                let arguments =
-                    Arguments::parse(caller, &tool.definition, request.arguments, space)?;
+                let settings = self.state.settings();
+                let arguments = Arguments::parse(
+                    caller,
+                    &tool.definition,
+                    request.arguments,
+                    (
+                        resolved_space,
+                        settings.core.pages,
+                        settings.core.write_replay,
+                    ),
+                )?;
                 tools::call(&self.state, &self.streams, caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {

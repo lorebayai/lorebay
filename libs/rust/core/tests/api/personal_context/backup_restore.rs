@@ -11,8 +11,8 @@ use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob, Scope, ScopeKind,
-    covering_tombstones, erase, journal_entry, reapply_journal,
+    DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
+    Scope, ScopeKind, covering_tombstones, erase, journal_entry, reapply_journal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -116,7 +116,7 @@ impl Snaps {
             self.reg.clone(),
             clk,
             m,
-            &StorageSettings::default(),
+            (&StorageSettings::default(), DeletionLate::default()),
         ));
         let ls = Arc::new(InProcessLeases::default()) as Arc<dyn JobLeases>;
         let roles = vec![ProcessRole::Work];

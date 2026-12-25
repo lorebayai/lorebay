@@ -8,34 +8,34 @@ use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
 use uuid::Uuid;
 
-use crate::LibraryState;
 use crate::domain::live_database_now;
 use crate::entity::{export, export_contents as contents};
+use crate::{LibraryState, Settings};
 
 const EXPORT_RETENTION_LEASE: LeaseKey = LeaseKey::new(20);
 
 /// Seen-state and Home-open retention rules use precise timestamps for their cutoff.
-pub fn retention_rules() -> Vec<RetentionRule> {
+pub fn retention_rules(settings: &Settings) -> Vec<RetentionRule> {
     vec![
         RetentionRule::builder()
             .table("seen_change")
             .age_column("event_time")
-            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .window(settings.catch_up)
             .build(),
         RetentionRule::builder()
             .table("seen_position")
             .age_column("created_at")
-            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .window(settings.catch_up)
             .build(),
         RetentionRule::builder()
             .table("last_look")
             .age_column("looked_at")
-            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .window(settings.catch_up)
             .build(),
         RetentionRule::builder()
             .table("home_open")
             .age_column("opened_at")
-            .window(Duration::from_secs(14 * 24 * 60 * 60))
+            .window(settings.catch_up)
             .build(),
         RetentionRule::builder()
             .table("space_step_up")

@@ -39,7 +39,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
     ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
+use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_messages::{Catalogs, HostCatalogs};
 use lorebay_notifications::{
@@ -49,8 +49,8 @@ use lorebay_notifications::{
 use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys, StorageError,
-    default_blob_store, default_key_provider, purge_functions, reapply_journal,
+    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys,
+    StorageError, default_blob_store, default_key_provider, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
@@ -726,9 +726,7 @@ impl ServerBuilder {
             notification_consumers(&self.parts, bus, directory, &instances)?;
         let consumers = [
             oss_consumers(
-                self.parts
-                    .get::<DigestTimer>()
-                    .context("missing DigestTimer")?,
+                &self.parts,
                 bus,
                 &entitlements,
                 &clock,
@@ -737,7 +735,7 @@ impl ServerBuilder {
                     .get::<Arc<dyn PreviewRenderer>>()
                     .context("missing PreviewRenderer")?
                     .kinds(),
-            ),
+            )?,
             notification_log_consumers,
             take(&mut self.consumers),
         ]
@@ -835,10 +833,15 @@ impl ServerBuilder {
             .get::<Arc<ServerConfirmLinkReader>>()
             .context("missing confirm link reader")?
             .bind(database.clone())?;
+        let live = self
+            .parts
+            .get::<lorebay_live::Settings>()
+            .context("missing live Settings")?;
         let bus = default_live_bus(
             &self.config.live,
             database.clone(),
             self.config.database_url.clone(),
+            live.queued_changes,
         )?;
         self.parts.insert(bus.clone());
         let web_base = self
@@ -874,11 +877,9 @@ impl ServerBuilder {
             .context("missing ErasureRegistry")?;
         self.build_jobs(blobs, &erasure, root.clone())?;
         let wake = self.parts.get::<EventWake>().context("missing EventWake")?;
-        let replay = self.parts.get::<Replay>().context("missing Replay")?;
         let revisions = Arc::new(database.clone());
-        self.parts.insert(
-            Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, replay).await?,
-        );
+        self.parts
+            .insert(Hub::start_with_revisions(bus, wake, hub_stop.clone(), revisions, live).await?);
         Ok(erasure)
     }
 
@@ -1050,12 +1051,16 @@ impl ServerBuilder {
             .parts
             .get::<lorebay_storage::Settings>()
             .context("missing storage Settings")?;
+        let late = self
+            .parts
+            .get::<DeletionLate>()
+            .context("missing DeletionLate")?;
         self.jobs.extend(lorebay_storage::jobs(
             blobs.clone(),
             erasure.clone(),
             root,
             clock,
-            &storage,
+            (&storage, late),
         ));
         check_server_jobs(&self.jobs)
     }

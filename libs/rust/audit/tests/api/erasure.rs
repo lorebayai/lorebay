@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate};
+use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, AuditRetention};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventWake, FactName, Hint, OWNER_AUTHORIZED, RecordRef,
     Scope as LiveScope, keep_moment_facts, register_positions,
@@ -486,7 +486,9 @@ impl Scenario {
         .into_iter()
         .map(|kind| (kind.to_owned(), vec![1]))
         .collect::<BTreeMap<_, _>>();
-        let consumer = Arc::new(AuditConsumer::new(gate, kinds).with_bus(recording.clone()));
+        let consumer = Arc::new(
+            AuditConsumer::new(gate, kinds, AuditRetention::default()).with_bus(recording.clone()),
+        );
         let registered: Arc<dyn ChangeConsumer> = consumer.clone();
         register_positions(&fixture.database, from_ref(&registered)).await?;
         Ok(Self {

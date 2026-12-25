@@ -246,7 +246,7 @@ async fn assert_local_contract(stores: &Stores) -> anyhow::Result<()> {
     assert_failed_open_is_retried().await?;
     assert_linked_storage_root().await?;
     let store = &stores.local;
-    assert!(!store.capabilities().erasure_journal);
+    assert!(store.capabilities().erasure_journal.is_none());
     assert!(matches!(
         store.create("objects/../escaped", Bytes::new()).await,
         Err(StorageError::InvalidLocation(_))

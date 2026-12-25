@@ -1047,7 +1047,7 @@ async fn load_refuses_a_wrong_agent_sign_in_limit() {
                 "agent_sign_in_limit": 0,
                 "agent_sign_in_rate_limit": 0,
             },
-            "timers": {"sign_in_retention": "0s"},
+            "history": {"advanced": {"ended_sign_ins": "0s"}},
         })
         .to_string(),
     )
@@ -1060,7 +1060,7 @@ async fn load_refuses_a_wrong_agent_sign_in_limit() {
     for line in [
         "identity.agent_sign_in_limit is 0. Allowed: 1 or more.",
         "identity.agent_sign_in_rate_limit is 0. Allowed: 1 or more.",
-        "timers.sign_in_retention is \"0s\". Allowed: 1s to 3650d.",
+        "history.advanced.ended_sign_ins is \"0s\". Allowed: 1s to 3650d.",
     ] {
         assert!(message.contains(line), "{message}");
     }
@@ -1092,6 +1092,40 @@ async fn load_refuses_wrong_task_times_beside_an_old_timer_name() {
         "tasks.claim_lease is \"48h\". Allowed: 24h or less, because tasks.lapse is 24h.",
         "tasks.advanced.quiet_factor is -1. Allowed: 1 to 20.",
         "timers.lapse isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_wrong_history_numbers() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "capacity": {"advanced": {"database": {"write_time": "5s"}}},
+            "history": {"catch_up": "100d", "advanced": {"short_code_rest": "60d"}},
+            "live": {"advanced": {"reload": {"after": "5s"}}},
+            "timers": {"sign_in_retention": "1h"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "history.catch_up is \"100d\". Allowed: 90d or less, because history.changes is 90d.",
+        "history.advanced.short_code_rest is \"60d\". Allowed: 90d or more, because history.changes is 90d.",
+        "live.advanced.reload.after is \"5s\". Allowed: more than 5500ms, because capacity.advanced.database.write_time is 5s.",
+        "timers.sign_in_retention isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");
     }

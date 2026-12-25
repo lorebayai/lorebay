@@ -13,12 +13,14 @@ use lorebay_core::{
     Position, Presence, read_events,
 };
 use lorebay_database::{Database, RetentionRule};
-use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode};
+use lorebay_jobs::{
+    Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode, RunnerSettings,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
-    NotificationConsumer, NotificationRetentionJob, core_types, find_update, list_deliveries,
-    list_inbox, mark_read, parse_update_code, retention_rules,
+    NotificationConsumer, NotificationHistory, NotificationRetentionJob, core_types, find_update,
+    list_deliveries, list_inbox, mark_read, parse_update_code, retention_rules,
 };
 use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -40,7 +42,7 @@ use super::pipeline::{Directory, account_event, commit_part, consumer, hints_for
 async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<()> {
     with_database(async |db| {
         let now = AT.parse::<DateTime<Utc>>()?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let account = Uuid::from_u128(2);
         let (marker, source) = aged_source(db, now).await?;
         let producer = retention_producer(now, bus.clone())?;
@@ -179,7 +181,7 @@ async fn advance_floor(
 async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let producer = consumer(core_types(), Directory::default(), bus.clone(), 0)?;
         db.register(producer.clone()).await?;
         let now = AT.parse::<DateTime<Utc>>()?;
@@ -223,11 +225,18 @@ async fn retention_creates_no_code_counter_when_account_has_none() -> Result<()>
         let (account, tenant, space) = (Uuid::from_u128(1), Uuid::from_u128(42), Uuid::now_v7());
         seed_tenant_people(db, tenant, &[Uuid::from_u128(10_000)]).await?;
         insert_updates(db, (account, tenant), space, 1).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let mut stream = bus.subscribe().await?;
 
-        let swept_at = AT.parse::<DateTime<Utc>>()? + TimeDelta::days(91);
-        sweep(db, bus, swept_at, None).await?;
+        let history = NotificationHistory::builder()
+            .changes(Duration::from_secs(30 * 86_400))
+            .build();
+        let at = AT.parse::<DateTime<Utc>>()?;
+        let kept = db.runner_settings_keeping(history);
+        sweep_with_clock(kept, bus.clone(), at + TimeDelta::days(29), None, None).await?;
+        assert_eq!(space_updates(db, account, tenant, space).await?.len(), 1);
+        let kept = db.runner_settings_keeping(history);
+        sweep_with_clock(kept, bus, at + TimeDelta::days(31), None, None).await?;
         assert!(
             space_updates(db, account, tenant, space).await?.is_empty(),
             "the sweep removes the expired update"
@@ -249,7 +258,7 @@ async fn retention_creates_no_code_counter_when_account_has_none() -> Result<()>
 #[tokio::test]
 async fn retention_releases_reservation_when_hold_ends() -> Result<()> {
     with_database(async |db| {
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let now = AT.parse::<DateTime<Utc>>()?;
         let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
         sweep(db, bus.clone(), now, None).await?;
@@ -274,13 +283,13 @@ async fn retention_releases_reservation_when_hold_ends() -> Result<()> {
 #[tokio::test]
 async fn retention_holds_code_when_deletion_commits_after_publication_starts() -> Result<()> {
     with_database(async |db| {
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
         let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
         let during_publish = now + TimeDelta::days(2);
         sweep_with_clock(
-            db, bus.clone(), now, Some(during_publish), Some(BusFailure::Drain),
+            db.runner_settings(), bus.clone(), now, Some(during_publish), Some(BusFailure::Drain),
         ).await?;
         assert!(
             find_update(db.database.connection(), account, &prior.code).await?.is_none(),
@@ -312,7 +321,7 @@ async fn retention_holds_code_when_deletion_commits_after_publication_starts() -
 async fn retention_preserves_read_state_and_code_when_generation_survives() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
         let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
@@ -362,7 +371,7 @@ async fn retention_preserves_read_state_and_code_when_generation_survives() -> R
 async fn retention_rolls_back_deletion_and_hint_when_publication_fails() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
         let (_, _, prior) = late_update(db, bus.clone(), now).await?;
@@ -390,7 +399,7 @@ async fn retention_rolls_back_deletion_and_hint_when_publication_fails() -> Resu
 async fn retention_drains_committed_hint_when_sweep_is_empty() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
         let (_, _, prior) = late_update(db, bus.clone(), now).await?;
@@ -575,11 +584,11 @@ pub(super) async fn sweep(
     now: DateTime<Utc>,
     failure: Option<BusFailure>,
 ) -> Result<()> {
-    sweep_with_clock(db, bus, now, None, failure).await
+    sweep_with_clock(db.runner_settings(), bus, now, None, failure).await
 }
 
 async fn sweep_with_clock(
-    db: &TestDatabase,
+    settings: RunnerSettings,
     bus: Arc<InProcessLiveBus>,
     now: DateTime<Utc>,
     during_publish: Option<DateTime<Utc>>,
@@ -595,11 +604,8 @@ async fn sweep_with_clock(
     });
     let job = NotificationRetentionJob::new(bus.clone(), clock);
     let (errors, mut failed) = mpsc::unbounded_channel();
-    let jobs = JobRunner::start(
-        db.runner_settings(),
-        vec![Arc::new(ObservedRetention { job, errors })],
-    )
-    .await?;
+    let jobs =
+        JobRunner::start(settings, vec![Arc::new(ObservedRetention { job, errors })]).await?;
     let finished = timeout(WAIT, async {
         tokio::select! {
             () = bus.finished.notified() => Ok(None),

@@ -116,7 +116,8 @@ pub struct BlobPage {
 #[builder(field_defaults(setter(into)))]
 pub struct BlobStoreCapabilities {
     pub conditional_writes: bool,
-    pub erasure_journal: bool,
+    /// How long the store's erasure journal keeps an entry locked; `None` offers no journal.
+    pub erasure_journal: Option<Duration>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

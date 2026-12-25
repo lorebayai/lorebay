@@ -1392,7 +1392,7 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
     email_consumer(
         core_types(),
         directory.clone(),
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         Arc::new(TestClock::new(AT.parse()?)),
         vec![
             EmailClass::Activity,

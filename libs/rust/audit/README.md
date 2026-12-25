@@ -7,8 +7,8 @@ none under a deleted tenant, account, space, record or file.
 `list_audit_entries` and `count_hidden_audit_entries` read filtered entries
 through `AuditQuery`, newest first. `routes()` and `openapi()` serve
 `GET /v1/namespaces/{namespace}/audit-events` as keyset-paginated JSON or
-streamed `text/csv` exports. The crate provides a 400-day retention rule based
-on when events occurred.
+streamed `text/csv` exports. The crate provides a retention rule based on when
+events occurred, 400 days unless `AuditRetention` says another time.
 
 ## Usage
 

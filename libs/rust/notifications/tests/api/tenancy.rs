@@ -231,7 +231,7 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
         let producer = email_consumer(
             core_types(),
             directory.clone(),
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Activity, EmailClass::Transactional],
         )?;

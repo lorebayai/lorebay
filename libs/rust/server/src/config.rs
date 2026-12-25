@@ -11,7 +11,7 @@ use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_http::{HttpLimits, HttpSettings};
 use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
-use lorebay_live::{LiveBusBackend, Replay};
+use lorebay_live::LiveBusBackend;
 use lorebay_messages::{Catalogs, Locale};
 use lorebay_notifications::DigestTimer;
 use lorebay_types::{Bases, HashKey, Parts, Secret, parse_http_origin};
@@ -22,8 +22,9 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::capacity::ServerLimits;
+use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
-use crate::{Capacity, Timers, bases, catalogs};
+use crate::{Capacity, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -78,6 +79,8 @@ pub struct ServerConfig {
     pub tasks: lorebay_core::TasksConfig,
     /// How long requests wait, and how many are shown.
     pub requests: lorebay_core::RequestsConfig,
+    /// How long each record is kept.
+    pub history: History,
     pub timers: Timers,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
@@ -192,17 +195,15 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let replay = self.live.check(&mut group.group("live"));
-        let core = self.check_core(group, write_time.value, &http);
-        let mut identity = self.identity.check(&mut group.group("identity"));
-        self.capacity
-            .auth()
-            .check(&mut group.group("capacity"), &mut identity);
-        identity.quick_request_timeout = http.quick_request_timeout;
-        identity.storage_timeout = storage.storage_timeout;
-        identity.provider_timeout = storage.provider_timeout;
+        let live = self.live.check(&mut group.group("live"), &write_time);
+        let mut core = self.check_core(group, write_time.value, &http);
+        let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
         let server = self.capacity.check_server(&mut group.group("capacity"));
+        let history = self
+            .history
+            .check(&mut group.group("history"), &mut core, &mut identity);
+        core.viewers_asked = live.viewers_asked;
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
         let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
@@ -219,16 +220,19 @@ impl ServerConfig {
         self.check_bases_and_origins(group);
         let tab_renewed_every = self.check_previews(&mut group.group("previews"));
         self.check_default_language(catalogs, group);
+        let mut limits = http.limits;
+        limits.write_replay = history.write_replay;
         Built {
             agent_timers,
             core,
             database,
             digest,
-            http: http.limits,
+            history,
+            http: limits,
             identity,
             jobs,
+            live,
             mcp,
-            replay,
             server,
             storage,
             tab_renewed_every,
@@ -252,6 +256,23 @@ impl ServerConfig {
             .core()
             .check(&mut group.group("capacity"), &mut core);
         core
+    }
+
+    /// Auth's section, with the capacity numbers other sections give it.
+    fn check_identity(
+        &self,
+        group: &mut Group<'_>,
+        http: &HttpSettings,
+        storage: &lorebay_storage::Settings,
+    ) -> lorebay_auth::Settings {
+        let mut identity = self.identity.check(&mut group.group("identity"));
+        self.capacity
+            .auth()
+            .check(&mut group.group("capacity"), &mut identity);
+        identity.quick_request_timeout = http.quick_request_timeout;
+        identity.storage_timeout = storage.storage_timeout;
+        identity.provider_timeout = storage.provider_timeout;
+        identity
     }
 
     pub(crate) fn check_listeners(&self, group: &mut Group<'_>) {
@@ -445,11 +466,12 @@ pub(crate) struct Built {
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
     digest: DigestTimer,
+    history: BuiltHistory,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
     jobs: JobLimits,
+    live: lorebay_live::Settings,
     mcp: lorebay_mcp::Settings,
-    replay: Replay,
     server: ServerLimits,
     storage: lorebay_storage::Settings,
     tab_renewed_every: TabRenewedEvery,
@@ -464,11 +486,12 @@ impl Built {
             parts.insert(database);
         }
         parts.insert(self.digest);
+        self.history.insert_into(parts);
         parts.insert(self.http);
         parts.insert(self.identity);
         parts.insert(self.jobs);
+        parts.insert(self.live);
         parts.insert(self.mcp);
-        parts.insert(self.replay);
         parts.insert(self.server);
         parts.insert(self.storage);
         parts.insert(self.tab_renewed_every);
