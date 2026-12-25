@@ -34,6 +34,7 @@ import {
 } from "./inbox-projection";
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
 import { PersonalNamespaceUpdatesClient } from "./personal-namespace-client";
+import { PersonalUpdatesLoading } from "../../views/catch-up/catch-up/personal-namespace/personal-namespace-updates-view";
 import {
   directorySpace,
   namespaceQuery,
@@ -160,6 +161,7 @@ async function PersonalUpdates({
     return {
       rows,
       unreadIds: rows.filter((row) => row.unread).map((row) => row.id),
+      hasMore: Boolean(data.cursor),
       readAt: data.readAt,
       timeZone,
       locale,
@@ -173,18 +175,26 @@ async function PersonalUpdates({
     };
   });
   if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SpacePageFailure
         address={address}
-        detail={
-          result.detail ??
-          "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
-        }
+        detail={result.detail ?? t("web.catchUp.personalUpdates.errorDetail")}
       />
     );
   }
-  const { rows, unreadIds, readAt, timeZone, locale, navigation, orgActor } =
-    result.value;
+  const {
+    rows,
+    unreadIds,
+    hasMore,
+    readAt,
+    timeZone,
+    locale,
+    navigation,
+    orgActor,
+  } = result.value;
+  const inboxAll = inboxAddress(namespace.slug);
+  inboxAll.searchParams.set("view", "all");
   return (
     <PersonalNamespaceUpdatesClient
       key={viewStateKey(namespace.id)}
@@ -197,7 +207,8 @@ async function PersonalUpdates({
       locale={locale}
       navigation={navigation}
       webBase={host.bases.web}
-      inboxHref={inboxAddress(namespace.slug).href}
+      hasMore={hasMore}
+      inboxHref={inboxAll.href}
     />
   );
 }
@@ -318,7 +329,7 @@ async function NamespacePage({
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <Suspense fallback={<NamespaceLoading />}>
+        <Suspense fallback={<PersonalUpdatesLoading />}>
           <PersonalUpdates
             namespace={namespace}
             viewerId={viewerId}

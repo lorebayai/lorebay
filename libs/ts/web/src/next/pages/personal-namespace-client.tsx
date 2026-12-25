@@ -19,6 +19,7 @@ export function PersonalNamespaceUpdatesClient({
   locale,
   navigation,
   webBase,
+  hasMore,
   inboxHref,
 }: {
   title: string;
@@ -30,6 +31,7 @@ export function PersonalNamespaceUpdatesClient({
   locale: string;
   navigation: RouteNavigation;
   webBase: string;
+  hasMore?: boolean;
   inboxHref?: string;
 }) {
   const router = useRouter();
@@ -53,6 +55,7 @@ export function PersonalNamespaceUpdatesClient({
       navigation={pushed}
       webBase={webBase}
       phone={phone}
+      hasMore={hasMore}
       inboxHref={inboxHref}
     />
   );

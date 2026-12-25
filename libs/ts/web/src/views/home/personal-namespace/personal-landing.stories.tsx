@@ -318,10 +318,12 @@ export const OfflineCachedPhone: Story = {
 export const Updates: Story = {
   ...story("updates", "Inbox updates"),
   name: "Inbox updates",
+  args: { initial: "updates", location: "home" },
 };
 export const UpdatesPhone: Story = {
   ...story("updates", "Inbox updates", true),
   name: "Inbox updates on a phone",
+  args: { initial: "updates", phone: true, location: "home" },
 };
 export const WorstCase: Story = {
   ...story("worst-case", "Long names and address"),
@@ -644,7 +646,7 @@ export const ScopedOfflineRetry: Story = {
           restrictedTo: ["namespace", "home"],
         }}
       >
-        <PersonalLandingStory initial="offline-cached" />
+        <PersonalLandingStory initial="offline-cached" location="home" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   ),

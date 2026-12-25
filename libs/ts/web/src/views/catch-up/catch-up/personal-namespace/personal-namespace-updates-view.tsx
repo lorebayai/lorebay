@@ -3,7 +3,10 @@
 import { useTranslations } from "#translator";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import type { KindActor } from "@lorebay/ui/kind-mark";
+import { Link } from "@lorebay/ui/link";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext, useId } from "react";
 import {
   AppFrame,
@@ -13,6 +16,7 @@ import {
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   allowedRouteHref,
+  followRouteLink,
   routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
@@ -36,9 +40,28 @@ export type PersonalNamespaceUpdatesViewProps = {
   navigation: RouteNavigation;
   webBase?: string;
   phone?: boolean;
+  hasMore?: boolean;
   inboxHref?: string;
   frame?: Omit<AppFrameProps, "children" | "area">;
 };
+
+export function PersonalUpdatesLoading() {
+  const t = useTranslations();
+  return (
+    <div className={styles.page} aria-busy="true" role="status">
+      <VisuallyHidden>
+        {t("web.catchUp.personalUpdates.loading")}
+      </VisuallyHidden>
+      <Skeleton className={styles.loadingTitle} aria-hidden="true" />
+      <Skeleton className={styles.loadingHeading} aria-hidden="true" />
+      <div className={styles.loadingRows} aria-hidden="true">
+        <Skeleton className={styles.loadingRow} />
+        <Skeleton className={styles.loadingRow} />
+        <Skeleton className={styles.loadingRow} />
+      </div>
+    </div>
+  );
+}
 
 function PersonalUpdatesBody({
   title,
@@ -50,6 +73,7 @@ function PersonalUpdatesBody({
   navigation,
   webBase,
   phone = false,
+  hasMore = false,
   inboxHref,
 }: Omit<PersonalNamespaceUpdatesViewProps, "frame">) {
   const t = useTranslations();
@@ -60,6 +84,19 @@ function PersonalUpdatesBody({
     inboxHref,
     "inbox",
   );
+  const end =
+    hasMore && resolvedInbox ? (
+      <div className={styles.endLink}>
+        <Link
+          href={resolvedInbox}
+          onClick={(event) => {
+            followRouteLink(event, resolvedInbox, navigation.onNavigate);
+          }}
+        >
+          {t("web.catchUp.personalUpdates.seeAllInInbox")}
+        </Link>
+      </div>
+    ) : undefined;
   return (
     <section className={styles.page} data-phone={phone || undefined}>
       <PageHeader title={title} />
@@ -78,18 +115,9 @@ function PersonalUpdatesBody({
             readTime={readTime}
             unread={unread}
             readPending={noPending}
-            rowHref={(item) =>
-              allowedRouteHref(
-                webBase ?? "",
-                navigation,
-                item.href,
-                undefined,
-                {
-                  spaceId: item.space,
-                },
-              ) ?? resolvedInbox
-            }
+            rowHref={() => resolvedInbox}
             onNavigate={navigation.onNavigate}
+            end={end}
           />
         ) : (
           <EmptyState

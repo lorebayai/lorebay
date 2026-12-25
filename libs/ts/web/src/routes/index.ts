@@ -397,7 +397,15 @@ const sharedRoutes = {
     built: true,
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["spaces", "knowledge", "requests", "members", "agents", "tenant"],
+    hints: [
+      "spaces",
+      "knowledge",
+      "requests",
+      "members",
+      "agents",
+      "tenant",
+      "inbox",
+    ],
   },
   namespace_settings: {
     path: "/[namespace]/settings",

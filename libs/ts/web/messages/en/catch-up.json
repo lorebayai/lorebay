@@ -8,6 +8,8 @@
   "personalUpdates": {
     "heading": "Inbox updates",
     "emptyTitle": "No Inbox updates yet.",
-    "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
+    "errorDetail": "Your updates couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page.",
+    "seeAllInInbox": "See all in Inbox",
+    "loading": "Loading Inbox updates…"
   }
 }

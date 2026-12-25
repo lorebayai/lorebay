@@ -19,3 +19,28 @@
   color: var(--color-on-surface);
   font: var(--type-headline-md);
 }
+
+.endLink {
+  padding: var(--space-sm);
+}
+
+.loadingTitle {
+  inline-size: min(55%, 15rem);
+  block-size: var(--space-xl);
+}
+
+.loadingHeading {
+  inline-size: 9rem;
+  block-size: 1.5rem;
+}
+
+.loadingRows {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.loadingRow {
+  inline-size: 100%;
+  block-size: 3.75rem;
+  border-radius: var(--radius-md);
+}
