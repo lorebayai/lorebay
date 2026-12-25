@@ -160,7 +160,7 @@ if args[:2] == ["member", "list"]:
     with urllib.request.urlopen({origin!r} + "/members", timeout=3.0) as resp:
         for row in json.loads(resp.read()):
             print(json.dumps(row))
-elif args[1] in ("list", "outline"):
+elif args[1] in ("list", "history"):
     if (state / "worked").exists():
         print(json.dumps(record))
 else:

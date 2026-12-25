@@ -18,22 +18,24 @@ use lorebay_core::{
     TaskEnding, TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput,
     TaskFlag, TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
     TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskNote,
-    TaskOutlineInput, TaskRead, TaskReason, TaskResult, TaskResultDraft, TaskResultInput,
-    TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary, TaskTarget,
-    TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson, TaskWrite,
-    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason, TaskResult, TaskResultDraft,
+    TaskResultInput, TaskResultVersion, TaskReturnTag, TaskReviewState, TaskState, TaskSummary,
+    TaskTarget, TaskTextError, TaskTitle, TaskVerdict, TaskVerdictOutcome, TaskVerdictPerson,
+    TaskWrite, TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
-    read_task_outline, read_task_verdict, read_verified_item, record_task_opening_if_needed,
-    resolve_result_passages, return_task as core_return_task, review_task, verify_task,
+    read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
+    record_task_opening_if_needed, resolve_result_passages, return_task as core_return_task,
+    review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, malformed, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::message;
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
@@ -48,11 +50,12 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::files::{LinkRecordResponse, SpaceFileResponse};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::pagination::{api_items, api_page, page_options};
 use crate::person_requests::PersonRequestResponse;
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
-use crate::task_outline::{OutlineOrderParam, TaskOutlineResponse};
+use crate::task_outline::{OutlineOrderParam, TaskOutlineAnswer};
 use crate::times::{api_time, optional_time};
 
 const DEFAULT_TASK_PAGE_LIMIT: u8 = 20;
@@ -3029,12 +3032,15 @@ pub(crate) async fn history<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
         ("chapter" = Option<i64>, Query, minimum = 1, description = "One chapter number, including its body and records"),
-        ("since" = Option<String>, Query, description = "A saved outline revision. An unusable revision requires a fresh outline. Changes without an event, such as a renewed claim, held pick, passed deadline, or Host rule change, appear on a read without since."),
+        ("since" = Option<String>, Query, description = "A saved outline revision, without text=true. An unusable revision requires a fresh outline. Changes without an event, such as a renewed claim, held pick, passed deadline, or Host rule change, appear on a read without since."),
         ("order" = inline(Option<OutlineOrderParam>), Query, description = "oldest (default) or newest"),
         PageQuery,
+        ("text" = Option<bool>, Query, description = "true gives the outline as text of at most 8,000 characters, without since, limit or cursor"),
+        ("part" = Option<i64>, Query, minimum = 1, description = "With text=true, one part of a text in parts; part 2 and later need revision"),
+        ("revision" = Option<String>, Query, description = "With text=true, the revision a text answer gave, to read a part of it. It isn't a since value."),
     ),
     responses(
-        (status = 200, body = TaskOutlineResponse),
+        (status = 200, description = "The typed outline, or with text=true its text", body = TaskOutlineAnswer),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -3053,7 +3059,37 @@ pub(crate) async fn outline<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     ApiQuery(query): ApiQuery<Vec<(String, String)>>,
-) -> Result<Json<TaskOutlineResponse>, ApiProblem> {
+) -> Result<Json<TaskOutlineAnswer>, ApiProblem> {
+    let library = state.library();
+    let task = path.task.expose();
+    let as_text = match outline_form(&query) {
+        Ok(as_text) => as_text,
+        Err(field) => {
+            // Access comes before arguments, so a task out of reach stays not found.
+            let input = TaskOutlineInput::builder().build();
+            read_task_outline(library, &caller, &path.space, task, input).await?;
+            let detail = message!(
+                messages,
+                "web-api-validation-failed-outline-argument",
+                field = lorebay_messages::Value::Text(field.to_owned())
+            );
+            return Err(ApiProblem::invalid(field, "invalid", detail));
+        }
+    };
+    if as_text {
+        let target = TaskTarget {
+            path_space: Some(&path.space),
+            task_id: task,
+        };
+        let input = TaskOutlineTextInput::builder()
+            .chapter(page_argument(&query, "chapter"))
+            .part(page_argument(&query, "part"))
+            .revision(page_argument(&query, "revision"))
+            .order(page_argument(&query, "order"))
+            .build();
+        let text = read_task_outline_text(library, &caller, target, input).await?;
+        return Ok(Json(TaskOutlineAnswer::Text(text.into())));
+    }
     let input = TaskOutlineInput::builder()
         .since(page_argument(&query, "since"))
         .chapter(page_argument(&query, "chapter"))
@@ -3061,15 +3097,30 @@ pub(crate) async fn outline<S: WebApiState>(
         .limit(page_argument(&query, "limit"))
         .cursor(page_argument(&query, "cursor"))
         .build();
-    let outline = read_task_outline(
-        state.library(),
-        &caller,
-        &path.space,
-        path.task.expose(),
-        input,
-    )
-    .await?;
-    Ok(Json(outline.try_into()?))
+    let outline = read_task_outline(library, &caller, &path.space, task, input).await?;
+    Ok(Json(TaskOutlineAnswer::Records(Box::new(
+        outline.try_into()?,
+    ))))
+}
+
+/// Whether the query asks for the text, or the argument that the asked form doesn't take.
+fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
+    let sent = |name: &str| query.iter().any(|(key, _)| key == name);
+    let as_text = match page_argument(query, "text") {
+        None => false,
+        Some(PageArgument::Text(value)) if value == "false" => false,
+        Some(PageArgument::Text(value)) if value == "true" => true,
+        Some(_) => return Err("text"),
+    };
+    let others: &[&str] = if as_text {
+        &["since", "limit", "cursor"]
+    } else {
+        &["part", "revision"]
+    };
+    match others.iter().find(|name| sent(name)) {
+        Some(name) => Err(name),
+        None => Ok(as_text),
+    }
 }
 
 #[utoipa::path(

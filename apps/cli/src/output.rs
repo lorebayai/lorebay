@@ -120,6 +120,11 @@ impl Outcome {
         self
     }
 
+    /// A record whose human form is its own lines.
+    pub fn text(body: Value, text: String) -> Self {
+        Self::new(body, PlainText(text))
+    }
+
     pub fn plain(text: String) -> Self {
         let mut outcome = Self::new(json!(text), PlainText(text));
         outcome.shape = JsonShape::Plain;
