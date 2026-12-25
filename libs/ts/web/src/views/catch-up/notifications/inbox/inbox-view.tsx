@@ -20,6 +20,7 @@ import { CheckCheck } from "lucide-react";
 import {
   useCallback,
   useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -43,6 +44,7 @@ import {
   type AppFrameProps,
 } from "../../../../shell/app-frame";
 import { useBackStep } from "../../../../shell/back-step";
+import { HoldMove } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -417,6 +419,9 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  const holdMove = useContext(HoldMove);
+  const holdDraft = Object.values(written).some((text) => text !== "");
+  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
   // A recorded answer ends its draft, so a reversed one opens empty.
   const spent = Object.keys(written).filter(
     (id) => written[id] && outcomes[id] && !heldPicks[id],
@@ -1436,7 +1441,10 @@ function InboxContent(projection: InboxViewProps) {
                       ) : view.count ? null : view.emptyCard &&
                         !(view.emptyCardIsOffer && also.length) ? (
                         view.emptyCard
-                      ) : view.inboxBanner ? null : resolvedToday.length ||
+                      ) : (view.hasBanner ??
+                        Boolean(
+                          view.inboxBanner,
+                        )) ? null : resolvedToday.length ||
                         view.newWork?.some(({ id }) => view.unread.has(id)) ? (
                         <EmptyState
                           placement="inline"

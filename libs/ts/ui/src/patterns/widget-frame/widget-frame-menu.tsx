@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Toolbar,
   ToolbarButton,
@@ -14,6 +15,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
+import type { Translate } from "../../../messages";
 import { Icon } from "../../icon";
 import { DrawerTrigger } from "../../primitives/drawer";
 import { IconButton } from "../../primitives/icon-button";
@@ -69,21 +71,23 @@ export interface WidgetFrameMenuLabels {
   sizes: Record<WidgetFrameDesktopSize, string>;
 }
 
-export const widgetFrameMenuLabels: WidgetFrameMenuLabels = {
-  options: (title) => `${title} options`,
-  order: "Order",
-  addToHome: "Add to my Home",
-  moveUp: "Move up",
-  moveDown: "Move down",
-  first: "First",
-  last: "Last",
-  size: "Size",
-  sizes: {
-    S: "S, a third of a row",
-    M: "M, two thirds of a row",
-    L: "L, a full row",
-  },
-};
+export function widgetFrameMenuLabels(t: Translate): WidgetFrameMenuLabels {
+  return {
+    options: (title) => t("ui.patterns.widgetFrame.options", { title }),
+    order: t("ui.patterns.widgetFrame.order"),
+    addToHome: t("ui.patterns.widgetFrame.addToHome"),
+    moveUp: t("ui.patterns.widgetFrame.moveUp"),
+    moveDown: t("ui.patterns.widgetFrame.moveDown"),
+    first: t("ui.patterns.widgetFrame.first"),
+    last: t("ui.patterns.widgetFrame.last"),
+    size: t("ui.patterns.widgetFrame.size"),
+    sizes: {
+      S: t("ui.patterns.widgetFrame.sizeSmall"),
+      M: t("ui.patterns.widgetFrame.sizeMedium"),
+      L: t("ui.patterns.widgetFrame.sizeLarge"),
+    },
+  };
+}
 
 const sizes = ["S", "M", "L"] as const;
 
@@ -96,8 +100,9 @@ export function WidgetFrameMenu({
   size: WidgetFrameSize;
   title: string;
 }) {
+  const t = useTranslations();
   const hasOrder = order != null && order.options.length > 0;
-  const text = { ...widgetFrameMenuLabels, ...labels };
+  const text = { ...widgetFrameMenuLabels(t), ...labels };
   const label = text.options(title);
   const trigger = <IconButton size="sm" label={label} icon={Ellipsis} />;
 

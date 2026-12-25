@@ -9,13 +9,15 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
+import { pageTitleMetadata, type PageTitleKey } from "../page-metadata";
 import { noticeWayBack } from "../pages/notice-namespace";
 import { StripCode } from "./auth-forms";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 
-export function generateMetadata(): Metadata {
-  return { referrer: "strict-origin" };
+export function authPageMetadata(key: PageTitleKey): () => Promise<Metadata> {
+  const title = pageTitleMetadata(key);
+  return async () => ({ ...(await title()), referrer: "strict-origin" });
 }
 
 export function withAuthPageRetry<Args extends unknown[]>(

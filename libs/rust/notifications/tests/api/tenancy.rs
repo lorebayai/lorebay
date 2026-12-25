@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
@@ -11,7 +11,7 @@ use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
     EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationFacts, NotificationReader,
     RecipientDirectory, RenderedEmail, RenderedText, RowPlace, TypeRegistry, UpdateKind,
-    core_types, list_inbox, with_moment_facts,
+    core_types, list_deliveries, list_inbox, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer};
+use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
@@ -53,9 +53,9 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
         (
             "person.removed",
             "tenancy.removed_from_org",
-            NotificationClass::Activity { category: None },
+            NotificationClass::Transactional,
             RowPlace::PersonalNamespace,
-            EmailRule::Never,
+            access_email.clone(),
         ),
         (
             "tenant.deleted",
@@ -79,6 +79,56 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn removal_queues_mail_only_when_someone_else_removes_person() -> Result<()> {
+    with_database(async |db| {
+        let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
+        let (template, mut directory) = fan_out(1)?;
+        let actor = Some(Uuid::now_v7());
+        let tenant = template.tenant_id.context("missing org")?;
+        let mut left = tenancy_moment(
+            "person.removed",
+            "RemovePerson",
+            tenant,
+            actor,
+            json!({"left": true}),
+        )?;
+        left.recipients = template.recipients.clone();
+        let mut removed = left.clone();
+        removed.id = Uuid::now_v7();
+        removed.metadata.insert("left".into(), json!(false));
+        directory
+            .personal
+            .insert(ACCOUNT, (Uuid::now_v7(), Uuid::now_v7()));
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        directory
+            .zones
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(ACCOUNT, "Europe/Berlin".into());
+        seed_directory(db, Some(tenant), &directory).await?;
+
+        queue_mail(
+            db,
+            core_types(),
+            &directory,
+            &clock,
+            &[left, removed.clone()],
+        )
+        .await?;
+
+        let queued = list_deliveries(db.database.connection(), ACCOUNT).await?;
+        let keys: Vec<_> = queued.into_iter().map(|row| row.source_key).collect();
+        assert_eq!(
+            keys,
+            [format!("event:{}", removed.id)],
+            "a leave is the reader's own act"
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[test]
@@ -217,14 +267,14 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
     .await
 }
 
-/// A removal no mail told of, since the deletion's own email keeps the deletion out of the digest.
+/// A leave, which is never mailed: the deletion's own email keeps the deletion out of the digest.
 fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
     let mut removal = tenancy_moment(
         "person.removed",
         "RemovePerson",
         deletion.tenant_id.context("missing org")?,
         deletion.actor.as_ref().map(|actor| actor.person_id),
-        json!({}),
+        json!({"left": true}),
     )?;
     removal.recipients = deletion.recipients.clone();
     removal.occurred_at = deletion.occurred_at;
@@ -265,8 +315,8 @@ fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
         (&digest.html, "href=\"https://lorebay.example.com/team/\""),
     ] {
         assert!(
-            part.contains("You were removed from Cartography by Sam"),
-            "a digest page renders the unread removal from the moment's kept names"
+            part.contains("You left Cartography"),
+            "a digest page renders the unread departure from the moment's kept names"
         );
         assert!(!part.contains(DELETION), "the deletion was already mailed");
         assert!(

@@ -39,12 +39,12 @@ use lorebay_jobs::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, Channel, CurrentNotification, Delivery, DeliverySettings,
-    DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier, NotificationCandidate,
-    NotificationFacts, NotificationHistory, NotificationReadKind, NotificationReader,
-    NotificationSource, NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory,
-    RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types,
-    inbox_routes, routes, settings_routes,
+    AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
+    DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier,
+    NotificationCandidate, NotificationFacts, NotificationHistory, NotificationReadKind,
+    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
+    RecipientDirectory, RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys,
+    core_types, inbox_routes, routes, settings_routes,
 };
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
@@ -1175,6 +1175,12 @@ impl RecipientDirectory for TestNotificationDirectory {
         a: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
         Box::pin(async move { Ok(account_time_zones_in(tx, a).await?) })
+    }
+    fn account_stops<'a>(
+        &'a self,
+        _: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountStop>>> {
+        Box::pin(ready(Ok(HashMap::new())))
     }
     fn languages<'a>(
         &'a self,

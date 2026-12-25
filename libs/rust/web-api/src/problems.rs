@@ -8,7 +8,7 @@ use lorebay_core::{
     KnowledgeInputError, PersonRequestError, PersonalContextError, PinError, Refusal, SearchError,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceLayoutError, SpaceMemberError,
     TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
-    TaskTextError, TenantError,
+    TaskTextError, TenantError, ViewChoiceError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -325,6 +325,14 @@ impl From<SearchError> for ApiProblem {
 
 impl From<HomeError> for ApiProblem {
     fn from(error: HomeError) -> Self {
+        error
+            .problem()
+            .map_or_else(|| Self::internal(&error), Into::into)
+    }
+}
+
+impl From<ViewChoiceError> for ApiProblem {
+    fn from(error: ViewChoiceError) -> Self {
         error
             .problem()
             .map_or_else(|| Self::internal(&error), Into::into)

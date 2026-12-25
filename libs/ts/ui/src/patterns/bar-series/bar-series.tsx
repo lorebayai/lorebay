@@ -8,6 +8,7 @@ import {
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../messages";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { FigureMark, FigureMarks, type FigureTableData } from "../figure";
 import styles from "./bar-series.module.css";
@@ -54,17 +55,11 @@ type BarSeriesTableOptions = Pick<BarSeriesProps, "unit" | "latestLabel"> & {
   valueColumn?: string;
 };
 
-const amounts = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-
-function formatValue(unit: BarSeriesUnit, value: number) {
+function formatTableValue(t: Translate, unit: BarSeriesUnit, value: number) {
   if (typeof unit === "function") return unit(value);
-  if (unit === "money") return dollars.format(value);
-  const number = amounts.format(value);
-  return unit === "gb" ? `${number} GB` : number;
+  if (unit === "money") return t("ui.patterns.barSeries.money", { value });
+  if (unit === "gb") return t("ui.patterns.barSeries.gb", { value });
+  return t("ui.patterns.barSeries.amount", { value });
 }
 
 function periodLabel(t: Translate, point: BarSeriesPoint, latest: string) {
@@ -106,7 +101,7 @@ export function barSeriesTable(
           point,
           index === points.length - 1 ? latestLabel : "",
         ),
-        value: formatValue(unit, point.value),
+        value: formatTableValue(t, unit, point.value),
       },
     })),
   };
@@ -207,7 +202,20 @@ export function BarSeries({
   ...props
 }: BarSeriesProps) {
   const t = useTranslations();
+  const { locale, money, number } = useFormats();
   const latestLabel = givenLatestLabel ?? t("ui.patterns.barSeries.today");
+  const formatValue = (value: number) => {
+    if (typeof unit === "function") return unit(value);
+    if (unit === "money") return money(value);
+    if (unit === "gb")
+      return number(value, {
+        style: "unit",
+        unit: "gigabyte",
+        unitDisplay: "short",
+        maximumFractionDigits: 1,
+      });
+    return number(value, { maximumFractionDigits: 1 });
+  };
   const axisRef = useRef<HTMLDivElement>(null);
   const word = size === "word";
   const hasPositiveValue = points.some(({ value }) => value > 0);
@@ -250,7 +258,9 @@ export function BarSeries({
   const averagePosition =
     reference === undefined ? undefined : percentage(reference, top);
   const averageText =
-    reference === undefined ? undefined : `avg ${formatValue(unit, reference)}`;
+    reference === undefined
+      ? undefined
+      : t("ui.patterns.barSeries.average", { value: formatValue(reference) });
 
   const chart = draft ? (
     <div className={styles.columns} dir="ltr">
@@ -282,7 +292,7 @@ export function BarSeries({
       >
         {points.map((point, index) => {
           const isLast = index === last;
-          const value = formatValue(unit, point.value);
+          const value = formatValue(point.value);
           const printed =
             !word &&
             hasPositiveValue &&
@@ -337,7 +347,9 @@ export function BarSeries({
             <span key={point.id}>
               <span dir="auto">
                 {index === last && latestLabel
-                  ? latestLabel.charAt(0).toUpperCase() + latestLabel.slice(1)
+                  ? locale.startsWith("en")
+                    ? latestLabel.charAt(0).toUpperCase() + latestLabel.slice(1)
+                    : latestLabel
                   : (point.tick ?? point.label)}
               </span>
             </span>
@@ -353,7 +365,9 @@ export function BarSeries({
       {
         className: cx(styles.series, className),
         role: draft ? "img" : undefined,
-        "aria-label": draft ? `${name}: nothing yet` : undefined,
+        "aria-label": draft
+          ? t("ui.patterns.barSeries.empty", { name })
+          : undefined,
         "data-size": size,
         "data-variant": variant,
         "data-draft": draft || undefined,

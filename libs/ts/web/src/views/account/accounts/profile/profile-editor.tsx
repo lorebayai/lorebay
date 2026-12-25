@@ -21,7 +21,7 @@ import {
 import { useFormats } from "@lorebay/ui/format";
 import { Input } from "@lorebay/ui/input";
 import type { Translate } from "@lorebay/ui/messages";
-import { SlugInput } from "@lorebay/ui/slug-field";
+import { SlugInput, slugFromName, slugShape } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useEffect,
@@ -31,6 +31,7 @@ import {
   useState,
   type SubmitEvent,
 } from "react";
+import { isReservedRoot } from "../../../../routes/reserved";
 import { usernameWebBase } from "../sign-in/username-view";
 import type { ProfileField, ProfileSave } from "./model";
 import {
@@ -53,8 +54,20 @@ function validate(
     (!value || Array.from(letters.segment(value)).length > 100)
   )
     return t("web.account.profile.editor.invalidName");
-  if (field === "username" && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
-    return t("web.account.profile.editor.usernameRule");
+  if (field === "username" && !slugShape.test(value)) {
+    const rule = t("web.account.profile.editor.usernameRule");
+    const folded = slugFromName(value);
+    const suggested =
+      folded && isReservedRoot(folded)
+        ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
+        : folded;
+    return suggested && suggested !== value
+      ? t("web.account.profile.usernameSuggestion", {
+          rule,
+          suggestion: suggested,
+        })
+      : rule;
+  }
   if (field === "email" && (!value || invalidEmail))
     return t("web.account.profile.editor.invalidEmail");
 }

@@ -1,3 +1,4 @@
+import { matchesFoldedText } from "../../format/search-text";
 import { ListChecks } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useOverflowProps } from "../../styles/overflow";
@@ -232,9 +233,7 @@ export function FilterExample({
   function matching(value: FilterSelections) {
     return source.filter(
       (task) =>
-        `${task.key} ${task.title}`
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()) &&
+        matchesFoldedText(`${task.key} ${task.title}`, query) &&
         definitions.every(
           ({ id, of }) => !value[id]?.length || value[id].includes(of(task)),
         ),

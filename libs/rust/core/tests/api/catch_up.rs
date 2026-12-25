@@ -43,8 +43,8 @@ use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, org_member, target, uid,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, org_member, target,
+    uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -3204,4 +3204,80 @@ async fn void_relayed_decision(
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn feed_names_joined_agent_with_its_person_to_others() {
+    with_postgres(check_joined_agent_line).await;
+    with_sqlite(async |fixture, _| check_joined_agent_line(fixture).await).await;
+}
+
+async fn check_joined_agent_line(fixture: &Fixture) {
+    let (sam, harbor) = sams_harbor(fixture).await;
+    let agent = harbor.agent_id().unwrap();
+    index_feed(fixture, 1, |record| record.id == agent).await;
+
+    let others = feed_texts(fixture, &fixture.person).await;
+    let own = feed_texts(fixture, &sam).await;
+
+    let named = "member joined: sam's Harbor".to_owned();
+    assert!(others.contains(&named), "{others:?}");
+    assert!(own.contains(&"member joined: Harbor".to_owned()), "{own:?}");
+}
+
+#[tokio::test]
+async fn feed_folded_line_names_other_persons_agent_with_its_person() {
+    with_postgres(check_folded_agent_line).await;
+    with_sqlite(async |fixture, _| check_folded_agent_line(fixture).await).await;
+}
+
+async fn check_folded_agent_line(fixture: &Fixture) {
+    let (sam, harbor) = sams_harbor(fixture).await;
+    let task = new_task(&fixture.state, &harbor, "Suppliers").await;
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &harbor, target(&task), super::ended()).await)
+        .await
+        .unwrap();
+    index_feed(fixture, 2, |record| record.kind == "task").await;
+
+    let others = feed_texts(fixture, &fixture.person).await;
+    let own = feed_texts(fixture, &sam).await;
+
+    let named = "sam's Harbor · 2 changes".to_owned();
+    assert!(others.contains(&named), "{others:?}");
+    assert!(own.contains(&"Harbor · 2 changes".to_owned()), "{own:?}");
+}
+
+/// Sam, a member of the space, with a tool named Harbor in it.
+async fn sams_harbor(fixture: &Fixture) -> (Caller, Caller) {
+    fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let owner = &fixture.person;
+    let (sam, _) = org_member(&fixture.state, &resolver, owner, "sam", &[SPACE]).await;
+    let harbor = fixture.agent_named(&sam, "Harbor").await;
+    (sam, harbor)
+}
+
+async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRef) -> bool) {
+    let matches = |event: &Event| event.refs.record.as_ref().is_some_and(&wanted);
+    let events = wait_for_events(&fixture.database, minimum, matches)
+        .await
+        .unwrap();
+    let events: Vec<_> = events.into_iter().filter(matches).collect();
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, &events)
+        .await
+        .unwrap();
+}
+
+async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
+    let filters = FeedFilters::default();
+    let position = FeedPosition::default();
+    let page = list_feed(&fixture.state, reader, "team", filters, position)
+        .await
+        .unwrap();
+    let lines = page.items.into_iter().flat_map(|card| card.lines);
+    lines.map(|line| line.text).collect()
 }

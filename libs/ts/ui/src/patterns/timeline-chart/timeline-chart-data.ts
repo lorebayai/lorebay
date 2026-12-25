@@ -52,19 +52,6 @@ export type TimelineChartItem = TimelineChartItemBase &
   );
 
 const millisecondsPerDay = 86400000;
-const monthAndDay = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-const month = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  timeZone: "UTC",
-});
-const weekday = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  timeZone: "UTC",
-});
 
 export function calendarDay(date: string) {
   return Date.parse(date) / millisecondsPerDay;
@@ -74,15 +61,32 @@ export function isoDay(day: number) {
   return new Date(day * millisecondsPerDay).toISOString().slice(0, 10);
 }
 
-export function formatDay(day: number) {
-  return monthAndDay.format(day * millisecondsPerDay);
+export function formatDay(day: number, locale: string) {
+  return formats(locale, "UTC").monthDay(day * millisecondsPerDay);
 }
 
-export function agendaDate(day: number, today: number) {
+export function formatDayTime(day: number, hhmm: string, locale: string) {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+  if (!match) return `${formatDay(day, locale)} ${hhmm}`;
+  const timestamp =
+    day * millisecondsPerDay +
+    (Number(match[1]) * 60 + Number(match[2])) * 60_000;
+  return formats(locale, "UTC").dateTime(timestamp, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function agendaDate(day: number, today: number, locale: string) {
   const timestamp = day * millisecondsPerDay;
   const elapsed = day - today;
   return {
-    top: (elapsed >= 0 && elapsed < 7 ? weekday : month).format(timestamp),
+    top: formats(locale, "UTC").dateTime(
+      timestamp,
+      elapsed >= 0 && elapsed < 7 ? { weekday: "short" } : { month: "short" },
+    ),
     bottom: new Date(timestamp).getUTCDate(),
   };
 }
@@ -200,16 +204,19 @@ export function resolveItem(
         : calendarDay(item.due);
   const date =
     item.kind === "point"
-      ? `${formatDay(due)} ${formats(locale).clockTime(item.time)}`
+      ? formatDayTime(due, item.time, locale)
       : item.kind === "recurring" && !item.next
         ? ""
-        : formatDay(due);
+        : formatDay(due, locale);
   const relative = labels.relative(due - today);
   const periodDescriptions =
     item.kind === "recurring"
-      ? item.periods
-          .map(({ label, appearance }) => labels.outcomes[appearance](label))
-          .join(", ")
+      ? formats(locale).list(
+          item.periods.map(({ label, appearance }) =>
+            labels.outcomes[appearance](label),
+          ),
+          "comma",
+        )
       : "";
   return {
     item,
@@ -277,7 +284,10 @@ export function timelineChartTable(
         cells: {
           label: weekly ? `${name} · ${text.periodEnds}` : name,
           due: weekly
-            ? entry.ends.map(formatDay).join(", ")
+            ? formats(locale).list(
+                entry.ends.map((day) => formatDay(day, locale)),
+                "comma",
+              )
             : item.kind === "recurring"
               ? [item.cadence, item.summary, entry.periodDescriptions]
                   .filter(Boolean)

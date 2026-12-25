@@ -40,7 +40,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `/web/sign-out` (`sign-out` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
@@ -78,7 +78,7 @@ When account creation returns a session, `handOffSignUp` sets its cookies and co
 What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area>.json` here and in `@lorebay/ui`, for the languages the root `locales.json` lists. Root lint compares each with English, fails on a key that is missing, unused or read outside its area, and limits the compressed size a page is sent.
 
 - A key is `<package>.<area>.<component>.<name>` in camelCase. A file reads only its own package and area’s keys (the table below, where “by name” means the files of `next/pages/`, `next/actions/`, `tables/` and `server/`, and the most specific entry wins), and `brand`, as full literals, with no namespace. Words from another area come through a function its owner exports, which takes the translator.
-- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. Outside production, a missing message throws.
+- The browser gets the base areas on every page: `primitives`, `patterns`, `blocks`, `brand` and `shared` from `@lorebay/ui`, and `shell` from here. A page or layout adds the areas it draws with `withAreas` from `@lorebay/web/next/messages`, a Host's own included. An entry may name its package, such as `"ui.goals"` or `"web.goals"`, to send only that package’s messages; a bare name sends both. Outside production, a missing message throws.
 - Components import `useTranslations` from `#translator`; async server components use `getTranslations` from `next-intl/server`.
 - Client components print dates, numbers and lists with `useFormats()` from `@lorebay/ui/format`, in the page's language and the person's time zone.
 - Server code calls `formats(await getLocale(), await readFrameTimeZone())` instead: on the server, the hook knows no time zone and prints UTC.

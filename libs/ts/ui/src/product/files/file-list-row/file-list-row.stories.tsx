@@ -6,13 +6,14 @@ import { useState } from "react";
 import { PageHeader } from "../../../patterns/page-header";
 import { taskFileMedia, world } from "../../story-data/world";
 import type { FileKind } from "../file-thumbnail";
-import { FileListRow } from "./file-list-row";
+import { FileListRow, type FileStatusTone } from "./file-list-row";
 
 const examples: ReadonlyArray<{
   kind: FileKind;
   title: string;
   words: string;
   mark?: string;
+  markTone?: FileStatusTone;
   warning?: boolean;
 }> = [
   { kind: "document", title: "Crew FAQ", words: "Plan table, answers 4 and 9" },
@@ -22,6 +23,7 @@ const examples: ReadonlyArray<{
     title: "Plan sheet check",
     words: "Version 1 · Support by plan",
     mark: "Checked",
+    markTone: "checked",
   },
   {
     kind: "deck",
@@ -74,46 +76,49 @@ function FileRows({
   return (
     <>
       <ul aria-label="Files">
-        {examples.map(({ kind, title, words, mark, warning }, index) => (
-          <FileListRow
-            key={kind}
-            id={kind}
-            title={
-              long && index === 0
-                ? `Handoff · ${world.worstCase.longNonLatinName}`
-                : title
-            }
-            description={words}
-            cover={{
-              kind,
-              image:
-                kind === "image"
-                  ? taskFileMedia.photo
-                  : kind === "video"
-                    ? taskFileMedia.poster
-                    : undefined,
-              preview: kind === "archive" ? "none" : undefined,
-              monogram: "R",
-            }}
-            mark={mark}
-            warning={warning}
-            phone={phone}
-            onOpen={() => {
-              setPicked(title);
-            }}
-            action={
-              kind === "link"
-                ? undefined
-                : {
-                    label: "Download",
-                    icon: Download,
-                    onSelect: () => {
-                      setPicked(`Downloaded ${title}`);
-                    },
-                  }
-            }
-          />
-        ))}
+        {examples.map(
+          ({ kind, title, words, mark, markTone, warning }, index) => (
+            <FileListRow
+              key={kind}
+              id={kind}
+              title={
+                long && index === 0
+                  ? `Handoff · ${world.worstCase.longNonLatinName}`
+                  : title
+              }
+              description={words}
+              cover={{
+                kind,
+                image:
+                  kind === "image"
+                    ? taskFileMedia.photo
+                    : kind === "video"
+                      ? taskFileMedia.poster
+                      : undefined,
+                preview: kind === "archive" ? "none" : undefined,
+                monogram: "R",
+              }}
+              mark={mark}
+              markTone={markTone}
+              warning={warning}
+              phone={phone}
+              onOpen={() => {
+                setPicked(title);
+              }}
+              action={
+                kind === "link"
+                  ? undefined
+                  : {
+                      label: "Download",
+                      icon: Download,
+                      onSelect: () => {
+                        setPicked(`Downloaded ${title}`);
+                      },
+                    }
+              }
+            />
+          ),
+        )}
         <FileListRow
           id="draft"
           title="Help center article"

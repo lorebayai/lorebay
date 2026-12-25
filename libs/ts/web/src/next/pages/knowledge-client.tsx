@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -296,6 +298,7 @@ function KnowledgeWorkspace({
   needsTool,
   hostBanner,
 }: WorkspaceProps) {
+  const t = useTranslations();
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone();
@@ -337,9 +340,10 @@ function KnowledgeWorkspace({
     () => allEntries.filter(({ removed }) => !removed),
     [allEntries],
   );
+  const format = useFormats();
   const folderOptions = useMemo(
-    () => knowledgeFolderOptions(resolved.root),
-    [resolved.root],
+    () => knowledgeFolderOptions(resolved.root, format.compare),
+    [resolved.root, format.compare],
   );
   const folderByEntryId = useMemo(
     () =>
@@ -1215,9 +1219,11 @@ function KnowledgeWorkspace({
       {hostBanner}
       {olderVersion && entryHref && (
         <Notice variant="tinted" tone="info">
-          Version {olderVersion.viewing}.{" "}
+          {t("web.knowledge.viewingVersion", { version: olderVersion.viewing })}{" "}
           {olderVersion.removal ??
-            `Version ${String(olderVersion.latest)} is in force.`}{" "}
+            t("web.knowledge.versionInForce", {
+              version: olderVersion.latest,
+            })}{" "}
           <UiLink
             variant="prose"
             render={<Link href={entryHref} />}
@@ -1225,7 +1231,7 @@ function KnowledgeWorkspace({
               followRouteLink(event, entryHref, navigate);
             }}
           >
-            View current version
+            {t("web.knowledge.viewCurrentVersion")}
           </UiLink>
         </Notice>
       )}
@@ -1322,7 +1328,7 @@ function KnowledgeWorkspace({
       baseHref: knowledgeBase,
       webBase,
       navigation: scene.navigation,
-      folders: knowledgeFolderOptions(resolved.root),
+      folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
         previewLibrary(resolved.root, changing, decisions, settledBodies),

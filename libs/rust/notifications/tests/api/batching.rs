@@ -17,7 +17,7 @@ use super::helpers::{TestClock, append_positioned, seed_directory, with_database
 use super::pipeline::{commit_part, fan_out};
 use super::retention::sweep_ages;
 
-const ASKED: &str = "test.asked";
+pub(super) const ASKED: &str = "test.asked";
 
 #[tokio::test]
 async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
@@ -149,7 +149,7 @@ fn assert_summary(rows: &[DeliveryIntent], start: DateTime<Utc>) -> Result<()> {
     Ok(())
 }
 
-fn batch_declaration() -> NotificationType {
+pub(super) fn batch_declaration() -> NotificationType {
     declaration(
         ASKED,
         NotificationClass::Activity {
@@ -181,7 +181,7 @@ async fn project_ineligible(
     Ok(())
 }
 
-fn asked(template: &Event, agent: Uuid, at: DateTime<Utc>) -> Result<Event> {
+pub(super) fn asked(template: &Event, agent: Uuid, at: DateTime<Utc>) -> Result<Event> {
     let mut event = template.clone();
     event.id = Uuid::now_v7();
     event.kind = ASKED.into();

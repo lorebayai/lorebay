@@ -62,26 +62,6 @@ export function filesSearchParams(query: {
   return params;
 }
 
-const fileKindLabels: Readonly<Record<string, string>> = {
-  image: "Image",
-  svg: "SVG",
-  pdf: "PDF",
-  markdown: "Markdown",
-  plain_text: "Plain text",
-  csv: "CSV",
-  json: "JSON",
-  document: "Document",
-  slides: "Slides",
-  spreadsheet: "Spreadsheet",
-  video: "Video",
-  audio: "Audio",
-  page: "Page",
-  archive: "Archive",
-  code: "Code",
-  other: "Other",
-  link: "Link",
-};
-
 const fileKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
   image: "web.files.filesData.kindImage",
   svg: "web.files.filesData.kindSvg",
@@ -101,11 +81,6 @@ const fileKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
   other: "web.files.filesData.kindOther",
   link: "web.files.filesData.kindLink",
 };
-
-// TODO(#1424): remove once overview-data.ts switches to fileKindLabel.
-export function spaceFileKindLabel(kind: string): string {
-  return fileKindLabels[kind] ?? "Document";
-}
 
 export function fileKindLabel(t: Translate, kind: string): string {
   const key = fileKindKeys[kind];

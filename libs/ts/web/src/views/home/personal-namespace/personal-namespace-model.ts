@@ -30,6 +30,8 @@ export type PersonalLandingProps = PersonalLandingState & {
   emptyCard?: ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
+  /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
+  hasBanner?: boolean;
   homeEmpty?: ReactNode;
   spacesTabEmpty?: ReactNode;
 };

@@ -186,8 +186,8 @@ const agents = world.agents.filter(({ name }) =>
 
 const sheet: FileThumbnailPreview = {
   kind: "sheet",
-  rows: "4",
-  cols: "3",
+  rows: 4,
+  cols: 3,
   cells: [
     ["Plan", "Users", "Phone"],
     ["Starter", "5", "No"],

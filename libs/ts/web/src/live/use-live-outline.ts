@@ -70,7 +70,7 @@ function createSession(page: LiveOutlinePage, base: string) {
   };
   let lifecycle: "idle" | "attached" | "detached" | "disposed" = "idle";
   let reportRefusal: (() => void) | undefined;
-  let order: Order = "newest";
+  let order: Order = page.order ?? "newest";
   let following = false;
   let pages = 1;
   let pauseFrom: Snapshot | undefined;

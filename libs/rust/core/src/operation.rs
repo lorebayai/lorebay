@@ -291,6 +291,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Lists the sponsor's connected agents with a live, unexpired tool sign-in
+    /// and no refusal or disconnection in this tenant, as `(agent_id, name)`.
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor_person_id: Uuid,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -449,6 +461,7 @@ pub const PINS_SURFACE: Surface = Surface("pins");
 pub const SEARCH_BY_KEY_SURFACE: Surface = Surface("search_by_key");
 pub const SEARCH_BY_NAME_SURFACE: Surface = Surface("search_by_name");
 pub const HOME_SURFACE: Surface = Surface("home");
+pub const LIVE_VIEW_SURFACE: Surface = Surface("live_view");
 pub const OVERVIEW_SURFACE: Surface = Surface("overview");
 pub const SUGGESTIONS_SURFACE: Surface = Surface("suggestions");
 pub const FIGURES_SURFACE: Surface = Surface("figures");
@@ -705,6 +718,18 @@ impl LibraryState {
             .await
     }
 
+    pub(crate) async fn connected_agents_for_sponsor(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> InterfaceResult<Vec<(Uuid, String)>> {
+        self.caller
+            .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         Ok(lorebay_types::unix_millis(self.clock.now())?)
     }
@@ -723,6 +748,10 @@ impl LibraryState {
 
     pub(crate) fn task_outline_key(&self) -> [u8; 32] {
         self.hash_key.keyed_digest("task_outline", "v1")
+    }
+
+    pub(crate) fn task_outline_text_key(&self) -> [u8; 32] {
+        self.hash_key.keyed_digest("task_outline_text", "v1")
     }
 
     pub(crate) fn upload_address_mac(&self, store: Uuid, sign_in: Uuid) -> [u8; 32] {
@@ -2573,13 +2602,15 @@ impl<'a> Write<'a> {
         self.records.len()
     }
 
-    /// Adds `metadata` to every event of the records made after the first `from`.
+    /// Adds `metadata` to the events of this write's caller in the records after the first `from`.
     pub(crate) fn add_record_metadata(
         &mut self,
         from: usize,
         metadata: &BTreeMap<String, serde_json::Value>,
     ) {
-        for record in self.records.iter_mut().skip(from) {
+        // A holder's decision that this write settles or takes back is recorded as theirs.
+        let own = |record: &&mut OperationWriteRecord| record.caller == self.caller;
+        for record in self.records.iter_mut().skip(from).filter(own) {
             record.metadata.extend(metadata.clone());
             for transition in &mut record.work_transitions {
                 transition.metadata.extend(metadata.clone());
@@ -3219,6 +3250,7 @@ pub enum WriteOperation {
     ChangeSpaceTemplate,
     ChangeTask,
     ChangeTenant,
+    ChangeViewChoice,
     ClaimTask,
     CompleteAgentFile,
     ConfirmGoal,

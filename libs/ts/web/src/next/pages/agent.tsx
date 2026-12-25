@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { getAgent } from "../../api/agents";
 import { decodeSegment } from "../../routes/web-address";
@@ -22,6 +23,8 @@ import { type AgentsSearch } from "./agents-data";
 import { readAgentPageFacts } from "./agents-enrichment";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("agent");
 
 export type AgentParams = { name: string };
 export type AgentLayout = "page" | "panel";

@@ -44,6 +44,7 @@ suggestion that fills it. The time zone comes from the device, and a field
 asks for it only when the server refuses that one.
 
 - Choose a username while signing up
+- Username suggested from any script while signing up
 - Username taken while signing up
 - Username taken while signing up on a phone
 - Time zone the server can’t use

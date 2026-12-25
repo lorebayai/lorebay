@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -26,6 +27,8 @@ import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
 import css from "../decision-shell/decision-shell.module.css";
 import { ReasonDecision } from "./reason-decision";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 type GoalDecisionSubject = {
   spaceId: string;
@@ -190,6 +193,7 @@ function ScopedConfirmation({
   pending,
   submit,
 }: ConfirmAchievedViewProps & ReturnType<typeof useGoalDecisionSubmission>) {
+  const t = useTranslations();
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [deferring, setDeferring] = useState(false);
   const [returning, setReturning] = useState(false);
@@ -218,10 +222,12 @@ function ScopedConfirmation({
   if (deferring && mayDefer)
     return (
       <ReasonDecision
-        title="Not yet"
-        label="What remains?"
-        submit="Keep goal open"
-        hint={`Your reason goes to ${agent} at its next call.`}
+        title={t("web.goals.confirmAchieved.notYetTitle")}
+        label={t("web.goals.confirmAchieved.whatRemains")}
+        submit={t("web.goals.confirmAchieved.keepGoalOpen")}
+        hint={t("web.goals.confirmAchieved.notYetHint", {
+          agent: isolate(agent),
+        })}
         context={context}
         phone={phone}
         focused={focused}
@@ -248,7 +254,11 @@ function ScopedConfirmation({
     );
   return (
     <DecisionShell
-      title={review ? "Review checks & confirm" : "Confirm achieved"}
+      title={
+        review
+          ? t("web.goals.confirmAchieved.reviewTitle")
+          : t("web.goals.confirmAchieved.title")
+      }
       context={context}
       phone={phone}
       focused={focused}
@@ -273,11 +283,13 @@ function ScopedConfirmation({
                 );
             }}
           >
-            Confirm achieved
+            {t("web.goals.confirmAchieved.title")}
           </Button>
           {review && remaining > 0 && (
             <span role="status" className={css.footNote}>
-              {remaining} to check
+              {t("web.goals.confirmAchieved.remainingToCheck", {
+                count: remaining,
+              })}
             </span>
           )}
           {mayDefer && (
@@ -290,7 +302,7 @@ function ScopedConfirmation({
                 setDeferring(true);
               }}
             >
-              Not yet…
+              {t("web.goals.confirmAchieved.notYetAction")}
             </Button>
           )}
           <Cancel phone={phone} onClick={onClose} />
@@ -300,10 +312,13 @@ function ScopedConfirmation({
       {notice}
       {!exact && (
         <Notice tone="stale">
-          The goal changed. Read the current checks before deciding.
+          {t("web.goals.confirmAchieved.goalChanged")}
         </Notice>
       )}
-      <ul className={css.list} aria-label="Goal checks">
+      <ul
+        className={css.list}
+        aria-label={t("web.goals.confirmAchieved.goalChecksLabel")}
+      >
         {preview.checks.map((check) => (
           <ProofCheck
             key={check.key}
@@ -329,7 +344,7 @@ function ScopedConfirmation({
         <p key={index}>{effect}</p>
       ))}
       {!!preview.spend.length && (
-        <section aria-label="Reported spend">
+        <section aria-label={t("web.goals.confirmAchieved.reportedSpendLabel")}>
           {preview.spend.map((line, index) => (
             <p key={index}>{line}</p>
           ))}

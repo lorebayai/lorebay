@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "../../../format";
 import { Bot, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../../icon";
@@ -427,6 +428,7 @@ export function MyAgents({
     setAnnouncement("Answer undone.");
   }
 
+  const format = useFormats();
   const frameOrder = orders.find(
     ({ value }) => value === menu?.order?.value,
   )?.value;
@@ -470,7 +472,7 @@ export function MyAgents({
           ? activity(b.agent) - activity(a.agent)
           : 0) ||
         a.group - b.group ||
-        a.agent.name.localeCompare(b.agent.name),
+        format.compare(a.agent.name, b.agent.name),
     );
   const counts = groups.map((label, index) => ({
     id: label,

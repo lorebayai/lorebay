@@ -135,6 +135,23 @@ const taskGroup = z.object({
   next_cursor: z.string().nullable(),
 });
 
+export const taskListPrompt = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("connect"),
+    label: z.string(),
+    connected_tool: z.string().nullable(),
+    join_prompt: z.string().nullable(),
+    connect_message: z.string().nullable(),
+    connect_step: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("copy"),
+    agent: z.object({ id: z.string(), name: z.string() }).nullable(),
+    label: z.string(),
+    text: z.string(),
+  }),
+]);
+
 export const listTasks = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks",
@@ -152,6 +169,7 @@ export const listTasks = {
     items: z.array(taskSummary),
     next_cursor: z.string().nullable(),
     groups: z.array(taskGroup).optional(),
+    prompt: taskListPrompt.optional(),
   }),
   surface: "web_api",
   caller: "web_session",
