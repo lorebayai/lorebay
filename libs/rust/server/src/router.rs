@@ -102,6 +102,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",
+    "/v1/me/appearance",
     "/v1/me/account",
     "/v1/me/bot-checks",
     "/v1/me/notification-settings",
@@ -252,6 +253,21 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
                 lorebay_web_api::view_choice_routes(),
                 state,
                 LIVE_VIEW_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
+        ))
+        .merge(verified_internal_routes(
+            state,
+            WEB_API_SURFACE,
+            gate_any(
+                lorebay_auth::appearance_routes(),
+                state,
+                &[
+                    Surface("appearance"),
+                    Surface("single_key_shortcuts"),
+                    Surface("profile"),
+                ],
+                Surface("appearance"),
                 Some(WEB_API_SURFACE),
             ),
         ))
@@ -634,6 +650,7 @@ fn transport(state: &AppState) -> Router<AppState> {
         MCP_SURFACE,
         Some(MCP_SURFACE),
     )
+    .merge(lorebay_mcp::slug_routes())
 }
 
 fn private_headers(router: Router) -> Router {
@@ -675,6 +692,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         || home
         || views
         || layout
+        || path == "/v1/me/appearance"
         || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {

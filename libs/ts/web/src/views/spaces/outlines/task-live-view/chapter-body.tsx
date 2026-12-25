@@ -1,7 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
-  count,
   DetailRequestRow,
   DetailSurface,
   type RoadActor,
@@ -13,8 +13,10 @@ import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { useState, type ReactNode } from "react";
 import { OutlineActionRow } from "../outline-menu";
 import {
+  childStatusLabel,
+  laneCodes,
   laneFor,
-  lanes,
+  laneLabel,
   type TaskLiveChapter,
   type TaskLiveChild,
   type TaskLiveRecord,
@@ -45,18 +47,20 @@ export function ChapterBody({
   recordAction,
   childAction,
 }: ChapterBodyProps) {
+  const t = useTranslations();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const events = chapter.records.filter(({ kind }) => !laneFor(kind));
   function group(
+    key: string,
     name: string,
     records: readonly TaskLiveRecord[],
     limit: number,
     dated = false,
   ) {
-    const more = expanded.has(name);
+    const more = expanded.has(key);
     if (!records.length) return null;
     return (
-      <section key={name} className={css.recordGroup}>
+      <section key={key} className={css.recordGroup}>
         <h3>{name}</h3>
         {(more ? records : records.slice(0, limit)).map((record) => (
           <div key={`${record.id}:${String(record.revision)}`}>
@@ -88,14 +92,16 @@ export function ChapterBody({
             density="compact"
             onClick={() => {
               const next = new Set(expanded);
-              if (more) next.delete(name);
-              else next.add(name);
+              if (more) next.delete(key);
+              else next.add(key);
               setExpanded(next);
             }}
           >
             {more
-              ? "Show fewer"
-              : `Show ${String(records.length - limit)} more`}
+              ? t("web.outlines.chapter.showFewer")
+              : t("web.outlines.chapter.showMore", {
+                  count: records.length - limit,
+                })}
           </Button>
         )}
       </section>
@@ -103,30 +109,30 @@ export function ChapterBody({
   }
   const groups = [];
   let remaining = preview ?? 6;
-  for (const lane of lanes) {
+  for (const lane of laneCodes) {
     const records = chapter.records.filter(
       ({ kind }) => laneFor(kind) === lane,
     );
     const limit =
       preview === undefined ? 6 : Math.min(remaining, records.length);
     if (preview !== undefined) remaining -= limit;
-    if (limit > 0) groups.push(group(lane, records, limit));
+    if (limit > 0) groups.push(group(lane, laneLabel(t, lane), records, limit));
   }
   const { state } = chapter;
   if (state === "loading")
     return (
       <p className={css.muted} role="status">
-        Loading this chapter…
+        {t("web.outlines.chapter.loading")}
       </p>
     );
   if (state === "unavailable")
-    return <p className={css.muted}>This chapter isn’t available.</p>;
+    return <p className={css.muted}>{t("web.outlines.chapter.unavailable")}</p>;
   if (state)
     return (
       <div className={css.failed} role="alert">
-        <p>Couldn’t load this chapter.</p>
+        <p>{t("web.outlines.chapter.loadFailed")}</p>
         <Button size="page-action" density="compact" onClick={state.retry}>
-          Retry
+          {t("web.outlines.chapter.retry")}
         </Button>
       </div>
     );
@@ -144,9 +150,15 @@ export function ChapterBody({
       )}
       <div>
         {events.length ? (
-          group("Key events", events, preview ?? 6, true)
+          group(
+            "events",
+            t("web.outlines.chapter.keyEvents"),
+            events,
+            preview ?? 6,
+            true,
+          )
         ) : (
-          <p className={css.muted}>No key events in this chapter.</p>
+          <p className={css.muted}>{t("web.outlines.chapter.noKeyEvents")}</p>
         )}
       </div>
       <div>
@@ -161,19 +173,19 @@ export function ChapterBody({
               open({ kind: "notes", id: chapter.id });
             }}
           >
-            {count(chapter.notes.length, "note")}
+            {t("web.outlines.menu.notes", { count: chapter.notes.length })}
           </Button>
         )}
         {preview === undefined && childrenAtChapter.length > 0 && (
           <section className={css.recordGroup}>
-            <h3>Child tasks</h3>
+            <h3>{t("web.outlines.chapter.childTasks")}</h3>
             {childrenAtChapter.map((child) => (
               <OutlineActionRow key={child.id} action={childAction?.(child)}>
                 <DetailRequestRow
                   actor={actor(child.actor, child.harness)}
                   title={child.title}
                   label={child.title}
-                  taskRecord={{ meta: child.status }}
+                  taskRecord={{ meta: childStatusLabel(t, child.status) }}
                   onClick={() => {
                     open({ kind: "child", id: child.id });
                   }}

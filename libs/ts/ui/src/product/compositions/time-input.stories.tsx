@@ -77,7 +77,7 @@ function ReminderSettings({
       <Card size="tight" className={styles.card}>
         <div className={styles.digest}>
           <label htmlFor={`${id}-digest`} className={styles.label}>
-            Daily digest at
+            Summary email at
           </label>
           <TimeInput
             id={`${id}-digest`}
@@ -100,7 +100,7 @@ function ReminderSettings({
         )}
         {noDigest && (
           <p id={`${id}-empty`} className={styles.note}>
-            No digest until you add a time.
+            No summary email until you add a time.
           </p>
         )}
       </Card>
@@ -212,7 +212,7 @@ export const Invalid: Story = {
   ...Set,
   play: async ({ canvasElement }) => {
     const digest = within(canvasElement).getByRole("textbox", {
-      name: "Daily digest at",
+      name: "Summary email at",
     });
     await fireEvent.input(digest, { target: { value: "25:00" } });
     await fireEvent.keyDown(digest, { key: "Enter" });

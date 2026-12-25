@@ -12,6 +12,7 @@ use bollard::query_parameters::{
 use bollard::{API_DEFAULT_VERSION, Docker};
 use bytes::BytesMut;
 use futures_util::{Stream, StreamExt, TryStreamExt};
+use lorebay_config::Checks;
 use lorebay_renderer::{
     Facts, FileKind, PreviewKind, PreviewRenderer, RenderRequest, RenderStream, RendererClient,
     RenditionKind, SIDECAR_KINDS, SandboxConfig, SandboxRuntime, SidecarConfig, read_pack,
@@ -58,6 +59,11 @@ pub struct RunningFixture {
 
 impl TestSidecar {
     pub async fn start(image: &str, max_concurrent: usize) -> Result<Self> {
+        Self::with_sandbox(Self::sandbox(image, max_concurrent).await?).await
+    }
+
+    /// Sandboxes on the local engine, under `runsc` where it has one.
+    pub async fn sandbox(image: &str, max_concurrent: usize) -> Result<SandboxConfig> {
         let docker = docker_engine()?;
         let has_runsc = docker
             .info()
@@ -74,21 +80,25 @@ impl TestSidecar {
             .compose_stack(!has_runsc)
             .image(image)
             .docker_host(DOCKER_HOST)
-            .max_concurrent(max_concurrent)
+            .max_concurrent(i64::try_from(max_concurrent)?)
             .build();
-        Self::with_sandbox(sandbox).await
+        Ok(sandbox)
     }
 
     pub async fn with_sandbox(sandbox: SandboxConfig) -> Result<Self> {
+        Self::configured(SidecarConfig::builder().sandbox(sandbox).build()).await
+    }
+
+    /// Checks `config` as the binary does, then serves it on a free port.
+    pub async fn configured(config: SidecarConfig) -> Result<Self> {
+        let mut checks = Checks::new(Vec::new());
+        let settings = config.check(&mut checks.root());
+        checks.finish()?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let base = Url::parse(&format!("http://{address}"))?;
-        let config = SidecarConfig::builder()
-            .listen_address(address)
-            .sandbox(sandbox)
-            .build();
         let (stopped, shutdown) = watch::channel(false);
-        let server = tokio::spawn(serve_sidecar(config, listener, shutdown));
+        let server = tokio::spawn(serve_sidecar(settings, listener, shutdown));
         Ok(Self {
             base,
             stopped,

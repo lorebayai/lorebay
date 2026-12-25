@@ -31,6 +31,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     TaskResultRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
 };
+use crate::search_text::folded_text;
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
     messages,
@@ -312,6 +313,10 @@ pub(super) async fn insert_verified_items(
             tenant_id: Set(tenant_id),
             task_result_id: Set(result_id),
             number: Set((index + 1) as i64),
+            text_folded: Set(Some(folded_text([
+                Some(item.what.as_str()),
+                item.evidence.as_deref(),
+            ]))),
             what: Set(item.what),
             agent_outcome: Set(item.outcome.as_str().to_owned()),
             evidence: Set(item.evidence),

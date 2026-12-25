@@ -31,7 +31,7 @@ export const OutlineChapterMenuPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const trigger = await page.findByRole("button", {
-      name: "Actions for Matched all three files to the plan sheet",
+      name: "Actions for \u2068Matched all three files to the plan sheet\u2069",
     });
     await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
       44,

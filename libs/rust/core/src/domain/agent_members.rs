@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
+use super::agent_only;
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -42,8 +43,8 @@ pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum AgentMembershipError {
-    #[error("{0}")]
-    AmbiguousAgent(String),
+    #[error("{}", self.message().english())]
+    AmbiguousAgent(Message),
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -52,28 +53,75 @@ pub enum AgentMembershipError {
     Idempotency(#[from] lorebay_http::IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error(
-        "This join code isn't valid. If you already joined the space, you need no code: call get_session_start. Otherwise copy the join prompt again from the space."
-    )]
+    #[error("{}", self.message().english())]
     InvalidCode,
-    #[error("Choose a tool: {}.", crate::JOIN_PROMPT_TOOLS.join(", "))]
+    #[error("{}", self.message().english())]
     InvalidTool,
-    #[error("The agent or request was not found.")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("This agent has not joined that space. Use the code of a space it has joined.")]
+    #[error("{}", self.message().english())]
     NotJoined,
-    #[error("{0}")]
-    NotWaiting(String),
-    #[error("An owner or admin of the space must decide this join.")]
+    #[error("{}", self.message().english())]
+    NotWaiting {
+        agent: String,
+        /// The space asked about; none where the decision named no space.
+        space: Option<String>,
+    },
+    #[error("{}", self.message().english())]
     PermissionRequired,
-    #[error("{0}")]
-    SeveralWaiting(String),
+    #[error("{}", self.message().english())]
+    SeveralWaiting(Message),
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
-    #[error("Your sponsor isn't in this space. An owner or admin can add them back.")]
+    #[error("{}", self.message().english())]
     SponsorNotMember,
-    #[error("{0}")]
-    Withdrawn(String),
+    #[error("{}", self.message().english())]
+    Withdrawn(Message),
+}
+
+impl AgentMembershipError {
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AmbiguousAgent(detail)
+            | Self::SeveralWaiting(detail)
+            | Self::Withdrawn(detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Idempotency(error) => error.message(),
+            Self::InvalidCode => agent_only(
+                "This join code isn't valid. If you already joined the space, you need no code: call get_session_start. Otherwise copy the join prompt again from the space.",
+            ),
+            Self::InvalidTool => message!(
+                messages,
+                "core-validation-failed-join-tool",
+                tools = Value::Text(crate::JOIN_PROMPT_TOOLS.join(", "))
+            ),
+            Self::NotFound => message!(messages, "agent-not-found"),
+            Self::NotJoined => agent_only(
+                "This agent has not joined that space. Use the code of a space it has joined.",
+            ),
+            Self::NotWaiting {
+                agent,
+                space: Some(space),
+            } => message!(
+                messages,
+                "agent-not-waiting-space",
+                agent = Value::Text(agent.clone()),
+                space = Value::Text(space.clone())
+            ),
+            Self::NotWaiting { agent, space: None } => message!(
+                messages,
+                "agent-not-waiting",
+                agent = Value::Text(agent.clone())
+            ),
+            Self::PermissionRequired => message!(messages, "core-access-role-not-allowed-join"),
+            Self::Space(error) => error.message(),
+            Self::SponsorNotMember => {
+                agent_only("Your sponsor isn't in this space. An owner or admin can add them back.")
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -129,6 +177,7 @@ pub struct PendingJoinHandoff {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceJoinPrompt {
+    pub namespace: crate::NamespaceIdentity,
     pub space: SpaceIdentity,
     pub join_code: String,
     pub mcp_address: String,
@@ -200,7 +249,7 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    Ok(join_prompt_in_namespace(state, caller, target).await?.0)
+    join_prompt_in_namespace(state, caller, target).await
 }
 
 /// Whether a tool that is already live still gets its connect step.
@@ -225,7 +274,7 @@ pub async fn get_space_join_prompt_for_tool(
     request: JoinPromptRequest<'_>,
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    let (mut prompt, namespace_slug) = join_prompt_in_namespace(state, caller, target).await?;
+    let mut prompt = join_prompt_in_namespace(state, caller, target).await?;
     let tool = request
         .tool
         .or_else(|| live_tools.first().map(String::as_str))
@@ -245,7 +294,8 @@ pub async fn get_space_join_prompt_for_tool(
                 slug: &prompt.space.slug,
                 code: &prompt.join_code,
             },
-            namespace_slug: &namespace_slug,
+            namespace_id: &prompt.namespace.id,
+            namespace_slug: &prompt.namespace.slug,
             address: &prompt.mcp_address,
         },
     );
@@ -253,7 +303,7 @@ pub async fn get_space_join_prompt_for_tool(
         prompt.connect_step = Some(join_prompt_connect::connect_step(
             state,
             tool,
-            &namespace_slug,
+            &prompt.namespace.slug,
             &prompt.mcp_address,
         ));
     }
@@ -264,7 +314,7 @@ async fn join_prompt_in_namespace(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-) -> Result<(SpaceJoinPrompt, String), AgentMembershipError> {
+) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     caller.person()?;
     state
         .run_read(
@@ -291,11 +341,12 @@ async fn join_prompt_in_namespace(
                         .map_err(SpaceAccessError::from)?
                         .remove(&caller.tenant_id)
                         .ok_or(AgentMembershipError::NotFound)?;
-                let address = state.settings().mcp_address(&namespace.slug);
+                let address = state.settings().mcp_address(&namespace.slug, &namespace.id);
                 let code = authorized.space.join_code.clone();
                 let prompt =
                     join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
                 let answer = SpaceJoinPrompt {
+                    namespace: crate::NamespaceIdentity::new(caller.tenant_kind, namespace),
                     space: authorized.identity(handle.transaction()).await?,
                     join_code: code,
                     mcp_address: address,
@@ -304,7 +355,7 @@ async fn join_prompt_in_namespace(
                     connect_step: None,
                     connected_tool: None,
                 };
-                Ok((answer, namespace.slug))
+                Ok(answer)
             },
         )
         .await
@@ -953,7 +1004,7 @@ async fn check_withdrawn_join(
         )
         .await
         .map_err(anyhow::Error::from)?;
-        return Err(AgentMembershipError::Withdrawn(error.to_string()));
+        return Err(AgentMembershipError::Withdrawn(error.message()));
     }
     Ok(())
 }
@@ -1641,13 +1692,19 @@ async fn matched_waiting_join(
                     KeyKind::Request,
                     request.number.ok_or(AgentMembershipError::NotFound)?,
                 );
-                Ok(format!("{key} in {space}"))
+                Ok(Value::Message(message!(
+                    messages,
+                    "core-validation-failed-several-waiting-entry",
+                    request = Value::Text(key),
+                    space = Value::Text(space.clone())
+                )))
             })
             .collect::<Result<Vec<_>, AgentMembershipError>>()?;
-        return Err(AgentMembershipError::SeveralWaiting(format!(
-            "Several OKs for {} wait on you: {}. Add --space <slug>.",
-            agent.name,
-            and_list(&parts)
+        return Err(AgentMembershipError::SeveralWaiting(message!(
+            messages,
+            "core-validation-failed-several-waiting",
+            agent = Value::Text(agent.name.clone()),
+            requests = Value::List(parts)
         )));
     }
     Ok(PendingAgentJoin {
@@ -1683,12 +1740,20 @@ async fn refuse_ambiguous_agent<T>(
             let sponsor = names
                 .get(&member.account_id.to_string())
                 .ok_or(AgentMembershipError::NotFound)?;
-            Ok(format!("{} ({}) of {sponsor}", agent.name, agent.id))
+            Ok(Value::Message(message!(
+                messages,
+                "core-validation-failed-agent-ambiguous-entry",
+                agent = Value::Text(agent.name),
+                id = Value::Text(agent.id),
+                sponsor = Value::Text(sponsor.clone())
+            )))
         })
         .collect::<Result<Vec<_>, AgentMembershipError>>()?;
-    Err(AgentMembershipError::AmbiguousAgent(format!(
-        "Several agents named {name} wait for an OK: {}. Use the agent's ID.",
-        and_list(&parts)
+    Err(AgentMembershipError::AmbiguousAgent(message!(
+        messages,
+        "core-validation-failed-agent-ambiguous",
+        name = Value::Text(name.to_owned()),
+        agents = Value::List(parts)
     )))
 }
 
@@ -1705,11 +1770,10 @@ fn member_agent(member: &member::Model) -> Result<AgentIdentity, AgentMembership
 }
 
 fn not_waiting(name: &str, space: Option<&str>) -> AgentMembershipError {
-    let detail = match space {
-        Some(space) => format!("{name} isn't waiting for an OK in {space}."),
-        None => format!("{name} isn't waiting for an OK."),
-    };
-    AgentMembershipError::NotWaiting(detail)
+    AgentMembershipError::NotWaiting {
+        agent: name.to_owned(),
+        space: space.map(str::to_owned),
+    }
 }
 
 async fn admit_membership(

@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use lorebay_config::SizeText;
 use lorebay_renderer::{
-    FileKind, PreviewKind, PreviewRenderer, RenderError, RenderRequest, RendererClient,
-    RenditionKind, SIDECAR_KINDS, SandboxConfig,
+    FileKind, LimitsConfig, PreviewKind, PreviewRenderer, REASON_SOURCE_TOO_LARGE, RenderError,
+    RenderRequest, RendererClient, RenditionKind, SIDECAR_KINDS, SandboxConfig, SidecarConfig,
 };
 use reqwest::header::RETRY_AFTER;
 use reqwest::{Client, Response, StatusCode};
@@ -21,8 +22,8 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::fixtures::two_page_pdf;
 use crate::helpers::{
-    RENDERER_IMAGE, TestSidecar, assert_source_failed, mount_engine_ready, mount_source,
-    pdf_request, post_render, read_problem,
+    RENDERER_IMAGE, TestSidecar, assert_source_failed, assert_unrenderable, mount_engine_ready,
+    mount_source, pdf_request, post_render, read_problem,
 };
 
 #[tokio::test]
@@ -35,7 +36,7 @@ async fn render_releases_unacknowledged_sandbox_capacity() -> Result<()> {
     let app = TestSidecar::with_sandbox(
         SandboxConfig::builder()
             .docker_host(engine.uri())
-            .max_concurrent(1_usize)
+            .max_concurrent(1)
             .build(),
     )
     .await?;
@@ -110,6 +111,27 @@ async fn render_refuses_as_unavailable_when_docker_hangs() -> Result<()> {
     let request = pdf_request(&source, 3, RenditionKind::Still, 1024)?;
     let response = post_render(&http, &app.base, &request).await?;
     assert_unavailable(response).await?;
+    app.stop().await
+}
+
+#[tokio::test]
+async fn render_refuses_source_over_its_limit_before_any_sandbox() -> Result<()> {
+    let engine = MockServer::start().await;
+    mount_engine_ready(&engine).await;
+    let source = MockServer::start().await;
+    let config = SidecarConfig::builder()
+        .sandbox(SandboxConfig::builder().docker_host(engine.uri()).build())
+        .limits(
+            LimitsConfig::builder()
+                .largest_source(SizeText::from("1MB"))
+                .build(),
+        )
+        .build();
+    let app = TestSidecar::configured(config).await?;
+    let request = pdf_request(&source, 1_000_001, RenditionKind::Still, 1024)?;
+    let response = post_render(&Client::new(), &app.base, &request).await?;
+    // The engine would refuse a create and the source a read, so only the size check can answer this.
+    assert_unrenderable(response, REASON_SOURCE_TOO_LARGE).await?;
     app.stop().await
 }
 

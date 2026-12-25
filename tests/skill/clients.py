@@ -37,7 +37,7 @@ class Clients:
     def __init__(self, origin, people, root, executable="lorebay", authority=None, chromium=None,
                  mcp=None):
         self.origin = origin.rstrip("/")
-        self.mcp = mcp or self.origin + "/mcp/team"
+        self.mcp = mcp
         self.people = people
         self.root = Path(root)
         self.executable = str(executable)
@@ -247,7 +247,7 @@ class Clients:
                 "grant_type": "authorization_code", "client_id": registered["client_id"],
                 "redirect_uri": redirect, "code": codes[0]["code"][0], "code_verifier": verifier,
             }, form=True)["access_token"]
-            namespace = urllib.parse.urlsplit(self.mcp).path.rstrip("/").rsplit("/", 1)[-1]
+            namespace = urllib.parse.urlsplit(self.mcp).path.rstrip("/").rsplit("/", 2)[-2]
             spaces = self.cli("space", "list", "--namespace", namespace, person=person)
             spaces = [space for space in spaces if space.get("role")]
             if not spaces:

@@ -1353,13 +1353,14 @@ async fn verify_lowered_cap_restart(server: &Server, live_tokens: &[Value]) {
 }
 
 async fn send_consent_for(server: &Server, bearer: &str, client: &str) -> reqwest::Response {
+    let team_id = server.team_id().await;
     let input = json!({
         "client_id": client,
         "redirect_uri": REDIRECT_URI,
         "response_type": "code",
         "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": format!("{}/team", server.mcp_resource)
+        "resource": format!("{}/team/{team_id}", server.mcp_resource)
     });
     server
         .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")

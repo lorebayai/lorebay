@@ -1733,6 +1733,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             .merge(cli_sign_in_routes())
             .merge(lorebay_auth::cli_step_routes())
             .merge(profile_routes())
+            .merge(lorebay_auth::appearance_routes())
             .merge(
                 consent_request_routes()
                     .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
@@ -1980,11 +1981,12 @@ pub(super) async fn authorize_registered_client(
     redirect: &str,
 ) -> Result<String> {
     let (consent_token, temporary_session) = consent_bearer(state, bearer).await?;
+    let org_id = state.org_tenant.get().context("missing org tenant")?;
     let input = json!({
         "client_id": client_id, "redirect_uri": redirect,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": format!("{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?)
+        "resource": format!("{}/{}/{}", state.bases.mcp.as_str().trim_end_matches('/'), org_slug(state).await?, org_id)
     });
     let details = read_sign_in_request(state, &consent_token, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");
@@ -2560,7 +2562,10 @@ fn build_library_state_with(
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,
+        Surface("appearance"),
+        Surface("profile"),
         Surface("recovery"),
+        Surface("single_key_shortcuts"),
         Surface("social_sign_in"),
     ]);
     if personal_spaces {

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{Set, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -17,7 +18,7 @@ use super::person_request_events::request_event_metadata;
 use super::person_requests::{PreparedBatch, new_parent, persist_batches, person_request_result};
 use super::request_ask::invalid;
 use super::request_not_me::{
-    check_reopened_waiter, not_me_space, reopen_parent, reopened_proposal,
+    check_reopened_waiter, decision_noun, not_me_space, reopen_parent, reopened_proposal,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::short_links::{LinkKind, reserve_link_token};
@@ -34,6 +35,7 @@ use crate::entity::{
     space_request_relay as relay,
 };
 use crate::events::{KNOWLEDGE_TAKEN_BACK, REQUEST_CREATED};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, PersonRepository,
@@ -106,7 +108,10 @@ pub async fn not_me_knowledge(
         )
         .await??;
     if input.version < 1 {
-        return Err(invalid("version", "Provide a positive version."));
+        return Err(invalid(
+            "version",
+            message!(messages, "core-validation-failed-positive-version"),
+        ));
     }
     let context = take_back_context(write, caller, space, &target, input.version).await?;
     let sign_in = relay_gate(
@@ -118,7 +123,7 @@ pub async fn not_me_knowledge(
     .await?;
     if !input.confirm {
         return Err(PersonRequestError::ConfirmRequired {
-            noun: "approval",
+            noun: decision_noun("knowledge", Some("approve_request")),
             preview: vec![take_back_preview(write, caller, &context).await?],
         });
     }
@@ -317,56 +322,93 @@ async fn take_back_preview(
     write: &Write<'_>,
     caller: &Caller,
     context: &TakeBackContext,
-) -> Result<String, PersonRequestError> {
+) -> Result<Message, PersonRequestError> {
+    let asker = preview_asker(write, caller, &context.locked).await?;
+    let mut preview = take_back_line(context, asker)?;
+    if context.path == TakeBackPath::Reversing && context.removes_entry() {
+        preview = message!(
+            messages,
+            "request-take-back-and-removes",
+            preview = Value::Message(preview)
+        );
+    }
+    if !context.old_path_free {
+        let path = context
+            .locked
+            .proposal
+            .base_path
+            .clone()
+            .unwrap_or_default();
+        preview = message!(
+            messages,
+            "request-take-back-keeps-path",
+            preview = Value::Message(preview),
+            path = Value::Text(path)
+        );
+    }
+    Ok(preview)
+}
+
+fn take_back_line(context: &TakeBackContext, asker: String) -> Result<Message, PersonRequestError> {
+    let name = super::knowledge::resolved_display_name(&context.locked.entry);
+    let name = Value::Text(name);
+    let asker = Value::Text(asker);
+    Ok(match context.path {
+        TakeBackPath::InForce if context.removes_entry() => message!(
+            messages,
+            "request-take-back-removes",
+            name = name,
+            asker = asker
+        ),
+        TakeBackPath::InForce => {
+            let previous = context
+                .previous
+                .as_ref()
+                .ok_or(PersonRequestError::NotFound)?;
+            message!(
+                messages,
+                "request-take-back-restores",
+                version = Value::Count(previous.version),
+                name = name,
+                asker = asker
+            )
+        }
+        TakeBackPath::Removed => message!(
+            messages,
+            "request-take-back-removed",
+            name = name,
+            version = Value::Count(context.version.version)
+        ),
+        TakeBackPath::Reversing => reversing_line(context, name)?,
+    })
+}
+
+fn reversing_line(context: &TakeBackContext, name: Value) -> Result<Message, PersonRequestError> {
     let TakeBackContext {
-        locked,
-        version,
-        path,
-        ..
+        locked, version, ..
     } = context;
-    let name = super::knowledge::resolved_display_name(&locked.entry);
-    let number = version.version;
     let latest = locked
         .entry
         .latest_version
         .ok_or(PersonRequestError::NotFound)?;
-    let asker = preview_asker(write, caller, locked).await?;
-    let mut preview = match path {
-        TakeBackPath::InForce if context.removes_entry() => {
-            format!("Removes {name} and reopens {asker}'s change")
-        }
-        TakeBackPath::InForce => format!(
-            "Restores v{} of {name} and reopens {asker}'s change",
-            context
-                .previous
-                .as_ref()
-                .ok_or(PersonRequestError::NotFound)?
-                .version
-        ),
-        TakeBackPath::Removed => format!(
-            "{name} was removed since; takes back v{number}'s approval and changes nothing else"
-        ),
-        TakeBackPath::Reversing if locked.parent.status == "withdrawn" => format!(
-            "Keeps v{latest} of {name} and opens a Proposal reversing it, since {} was withdrawn",
-            format_key(
-                KeyKind::Request,
-                locked.parent.number.ok_or(PersonRequestError::NotFound)?
-            )
-        ),
-        TakeBackPath::Reversing => {
-            format!("Keeps v{latest} of {name} and opens a Proposal reversing v{number}'s change")
-        }
-    };
-    if *path == TakeBackPath::Reversing && context.removes_entry() {
-        preview.push_str("; the Proposal removes the entry");
-    }
-    if !context.old_path_free {
-        preview.push_str(&format!(
-            "; keeps its path, since {} is taken",
-            locked.proposal.base_path.as_deref().unwrap_or_default()
+    let latest = Value::Count(latest);
+    if locked.parent.status != "withdrawn" {
+        return Ok(message!(
+            messages,
+            "request-take-back-reverses",
+            latest = latest,
+            name = name,
+            version = Value::Count(version.version)
         ));
     }
-    Ok(preview)
+    let number = locked.parent.number.ok_or(PersonRequestError::NotFound)?;
+    Ok(message!(
+        messages,
+        "request-take-back-reverses-withdrawn",
+        latest = latest,
+        name = name,
+        request = Value::Text(format_key(KeyKind::Request, number))
+    ))
 }
 
 async fn apply_take_back(
@@ -674,9 +716,10 @@ async fn observed_approval(
             relay
         }
         None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
+            let noun = Value::Message(decision_noun("knowledge", Some("approve_request")));
             return Err(invalid(
                 "version",
-                "That approval was yours; Not me takes back only a decision recorded in your name.",
+                message!(messages, "core-validation-failed-own-decision", noun = noun),
             ));
         }
         _ => return Err(PersonRequestError::NotFound),

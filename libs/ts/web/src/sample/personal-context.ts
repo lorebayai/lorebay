@@ -12,8 +12,6 @@ import { requiredFixture } from "./required-fixture";
 
 const spaceName = "Crew launch";
 const now = Date.parse("2026-11-25T15:30:00Z");
-const disclosure =
-  "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply. Anyone with database access can read the stored text.";
 const changedText =
   "Your Personal context changed. Read it again before continuing.";
 const proposalChangedText = "That suggestion is no longer waiting.";
@@ -103,7 +101,6 @@ function documentFor(state: string): PersonalContextDocument {
         ? reader
         : null,
     updatedAt: empty ? null : "2026-11-25T13:30:00Z",
-    disclosure,
   };
 }
 

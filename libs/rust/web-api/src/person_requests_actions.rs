@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use lorebay_core as core_messages;
 use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
     AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
@@ -16,6 +17,7 @@ use lorebay_core::{
     read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -566,7 +568,7 @@ impl Action {
             return Err(ApiProblem::invalid(
                 "version",
                 "invalid",
-                "Provide a positive version.",
+                message!(core_messages, "core-validation-failed-positive-version"),
             ));
         }
         Ok(())
@@ -786,7 +788,7 @@ async fn finish_action<S: WebApiState>(
     };
     if withdrawn_by(operation, &request) {
         let reason = request.details.reason.unwrap_or_default();
-        return Err(PersonRequestError::Withdrawn(reason).into());
+        return Err(PersonRequestError::Withdrawn(reason.into()).into());
     }
     if status == StatusCode::ACCEPTED {
         let wait = control_wait(state.library(), caller, &request).await?;

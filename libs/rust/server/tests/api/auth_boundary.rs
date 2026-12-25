@@ -63,7 +63,7 @@ use crate::helpers::{
     wait_for_database_lock_waiters, write_users_file,
 };
 
-use crate::helpers::{browser_session, cli_credentials, network_cli_credentials};
+use crate::helpers::{browser_session, cli_credentials, mcp_team_path, network_cli_credentials};
 use crate::sign_in_cleanup::{age_rotated_at, approve_code, sign_in_session};
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
@@ -1879,13 +1879,14 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
 pub(super) const SESSION_DEVICE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 pub(super) fn credential_authorization(auth: &AuthState, client: &str) -> Value {
+    let team_id = auth.org_tenant.get().unwrap();
     json!({"request": {
         "client_id": client,
         "redirect_uri": CREDENTIAL_REDIRECT,
         "response_type": "code",
         "code_challenge": CREDENTIAL_CHALLENGE,
         "code_challenge_method": "S256",
-        "resource": format!("{}/team", auth.bases.mcp.as_str().trim_end_matches('/'))
+        "resource": format!("{}/team/{team_id}", auth.bases.mcp.as_str().trim_end_matches('/'))
     }, "decision": "connect", "posts": false})
 }
 
@@ -2288,7 +2289,14 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let content = mounted_request(address, ("GET", &download[Position::BeforePath..], Some(agent), "", "")).await;
         assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
         assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
-        let tools = mounted_body(&mounted_request(address, ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
+        let tools = mounted_body(
+            &mounted_request(
+                address,
+                ("POST", &mcp_team_path(agent), Some(agent), MCP_HEADERS, MCP_TOOLS),
+            )
+            .await,
+            200,
+        );
         assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
         signed_files_refuse_deleted_tenant(&fixture, &mounted, &files, agent, &download).await?;
         mounted_callers_refuse_deleted_tenant(&mounted, &person, agent).await;
@@ -2334,7 +2342,14 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let content = mounted_request(address, ("GET", &download[Position::BeforePath..], Some(agent), "", "")).await;
         assert!(content.starts_with("HTTP/1.1 200 "), "{content}");
         assert_eq!(content.split_once("\r\n\r\n").unwrap().1, file_content);
-        let tools = mounted_body(&mounted_request(address, ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS)).await, 200);
+        let tools = mounted_body(
+            &mounted_request(
+                address,
+                ("POST", &mcp_team_path(agent), Some(agent), MCP_HEADERS, MCP_TOOLS),
+            )
+            .await,
+            200,
+        );
         assert!(!tools["result"]["tools"].as_array().unwrap().is_empty());
         let pending = mounted_body(&mounted_request(address, ("POST", &files, Some(agent), json_header, &json!({"name":"pending.txt","description":"Pending report","size":12}).to_string())).await, 201);
         let pending = &pending;
@@ -2376,7 +2391,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         for call in [
             ("GET", "/api/v1/namespaces/team/spaces", Some(person.as_str()), "", ""),
             ("POST", task_path.as_str(), Some(agent), json_header, r#"{"title":"Refused"}"#),
-            ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS),
+            ("POST", &mcp_team_path(agent), Some(agent), MCP_HEADERS, MCP_TOOLS),
             ("GET", &download[Position::BeforePath..], Some(agent), "", ""),
             ("POST", &pending_url[Position::BeforePath..], Some(agent), pending_headers, "Refused bytes"),
         ] {
@@ -2571,7 +2586,13 @@ async fn mounted_callers_refuse_deleted_tenant(mounted: &Mounted, person: &str, 
     }
     let response = mounted_request(
         mounted.public,
-        ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS),
+        (
+            "POST",
+            &mcp_team_path(agent),
+            Some(agent),
+            MCP_HEADERS,
+            MCP_TOOLS,
+        ),
     )
     .await;
     assert_mounted_mcp_tenant_refusal(&response);
@@ -2657,7 +2678,13 @@ async fn assert_mounted_account_deleted_calls(public: SocketAddr, person: &str, 
     );
     let mcp_response = mounted_request(
         public,
-        ("POST", "/mcp/team", Some(agent), MCP_HEADERS, MCP_TOOLS),
+        (
+            "POST",
+            &mcp_team_path(agent),
+            Some(agent),
+            MCP_HEADERS,
+            MCP_TOOLS,
+        ),
     )
     .await;
     assert_mounted_account_deleted(&mcp_response, "Bearer resource_metadata=");

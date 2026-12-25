@@ -411,6 +411,7 @@ fn knowledge_proposal() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceKnowledgeProposal::NewSummary).between(1, LINE_CEILING)),
         ))
+        .col(text(SpaceKnowledgeProposal::TextFolded).default(""))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .check((
             "space_knowledge_proposal_new_content_check",

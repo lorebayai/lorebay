@@ -83,7 +83,10 @@ pub async fn rpc(
     });
     let mut request = server
         .client
-        .post(format!("{}/{}", server.mcp, namespace.slug))
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, namespace.slug, namespace.id
+        ))
         .bearer_auth(&token.bearer)
         .header("accept", "application/json, text/event-stream")
         .header("mcp-protocol-version", "2026-07-28")

@@ -14,15 +14,11 @@ const unconverted = [
   //
   "src/views/spaces/goals/{goal-page,goals-list}/**",
   //
-  "src/views/spaces/outlines/**",
-  //
-  "src/views/spaces/knowledge/{health,personal-context,review}/**",
+  "src/views/spaces/outlines/goal-live-view/**",
   //
   "src/views/spaces/requests/**",
   //
   "src/next/pages/focused-request*",
-  //
-  "src/server/knowledge-review.ts",
   //
   //
   "src/views/spaces/spaces/**",
@@ -44,11 +40,9 @@ const unconverted = [
   //
   "src/next/pages/{agent,audit,members,my-agents}*",
   //
-  "src/views/home/**",
-  //
   "src/shell/**",
   //
-  "src/next/pages/{connect-ai,home,overview,use-setup-card}*",
+  "src/next/pages/{connect-ai,overview,use-setup-card}*",
   //
   "src/next/layouts/agent-panel.tsx",
   //

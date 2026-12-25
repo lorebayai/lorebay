@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, RgbaImage};
-use lorebay_renderer::encode;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::fontdb::{Database, Source};
 use resvg::usvg::{self, FontdbResolver, ImageHrefResolver, Options, Resolvers, Tree};
 
-use super::image::{DISPLAY_LONG_SIDE, display_of, shrinking, size_facts, still_of};
+use super::image::{
+    DISPLAY_LONG_SIDE, display_of, encode_picture, shrinking, size_facts, still_of,
+};
 use super::renditions::Rendition;
 
 pub(super) const FONTS: [&[u8]; 4] = [
@@ -31,7 +32,7 @@ pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
     still_of(
         picture,
         &size_facts(pixels(size.width()), pixels(size.height())),
-        encode,
+        encode_picture,
     )
 }
 

@@ -1382,7 +1382,11 @@
     [data-fit-terminal]
   )
   > strong {
-  white-space: nowrap;
+  inline-size: max-content;
+  max-inline-size: calc(
+    var(--goal-road-pier-compact-width, 72px) + var(--space-xs)
+  );
+  text-wrap: balance;
 }
 
 .finish[data-fit-terminal] > strong {

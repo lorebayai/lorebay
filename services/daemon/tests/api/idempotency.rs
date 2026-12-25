@@ -360,7 +360,8 @@ async fn held_write_cases<'a>(
     let task = task_helpers::create(server, agent, "team", "Held claims").await;
     let code = device_sign_in::codes(server).await;
     let client = server.register_client("Held consent").await;
-    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team",server.mcp_resource)},"decision":"connect","posts":false});
+    let team_id = server.team_id().await;
+    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team/{team_id}",server.mcp_resource)},"decision":"connect","posts":false});
     let connection = api_helpers::decode_claims(agent["access_token"].as_str().unwrap())["sid"]
         .as_str()
         .unwrap()
@@ -543,6 +544,12 @@ async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<Wri
         (
             session,
             Method::PATCH,
+            "/v1/me/appearance".to_owned(),
+            json!({"theme":"dark"}),
+        ),
+        (
+            session,
+            Method::PATCH,
             "/v1/me/notification-settings".to_owned(),
             json!({"waiting_on_you":"off"}),
         ),
@@ -591,6 +598,7 @@ async fn assert_account_replay_row(server: &Server, (tokens, method, path, body)
         .await;
     } else {
         let changed = match path.as_str() {
+            "/v1/me/appearance" => Some(json!({"theme": "light"})),
             "/v1/me/notification-settings" => Some(json!({"waiting_on_you": "on"})),
             "/v1/namespaces/team/inbox/mark-read" => body
                 .get("update")

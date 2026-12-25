@@ -395,6 +395,7 @@ pub(super) enum SpaceKnowledgeProposal {
     Status,
     Table,
     TenantId,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -566,6 +567,7 @@ pub(super) enum SpaceTask {
     StateReason,
     Table,
     TenantId,
+    TextFolded,
     Title,
 }
 
@@ -586,6 +588,7 @@ pub(super) enum SpaceTaskResult {
     Table,
     TaskId,
     TenantId,
+    TextFolded,
     UpdatedAt,
     UsedAt,
     UsedByAgentId,
@@ -605,6 +608,7 @@ pub(super) enum SpaceTaskResultDecision {
     Table,
     TaskResultId,
     TenantId,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -641,6 +645,7 @@ pub(super) enum SpaceTaskResultOpenNote {
     TaskResultId,
     TenantId,
     Text,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -675,6 +680,7 @@ pub(super) enum SpaceTaskVerifiedItem {
     Table,
     TaskResultId,
     TenantId,
+    TextFolded,
     What,
 }
 

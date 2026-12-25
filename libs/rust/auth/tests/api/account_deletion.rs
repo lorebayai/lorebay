@@ -568,7 +568,11 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
                     "response_type": "code",
                     "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256",
-                    "resource": format!("{}/org-b", creds_b.state.bases.mcp.as_str().trim_end_matches('/'))
+                    "resource": format!(
+                        "{}/org-b/{}",
+                        creds_b.state.bases.mcp.as_str().trim_end_matches('/'),
+                        creds_b.state.org_tenant.get().context("missing org-b tenant")?
+                    )
                 }, "decision": "connect", "posts": false}),
                 Some(token(&session)?),
             )
@@ -578,7 +582,10 @@ async fn authorization_creates_connection_independent_of_agent_names_in_other_or
         .await?;
         assert_eq!(allowed["outcome"], "done");
         assert!(allowed["redirect"].is_string());
-        assert_eq!(listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?, ["alice-org-b"]);
+        assert_eq!(
+            listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?,
+            ["alice-org-b"]
+        );
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await
     })
     .await
@@ -3157,6 +3164,49 @@ async fn delete_account_journals_org_personal_context_before_saving_progress() -
         assert!(c.query_all(&unj).await?.is_empty());
         assert!(get_personal_context(&sa.library, &ca, &ga).await.is_err());
         assert!(get_personal_context(&sb.library, &cb, &gb).await.is_err());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn delete_account_deletes_appearance() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (state, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let alice_p = Uuid::parse_str(&harness.personal_tenant("alice").await?.id)?;
+        let alice = harness.account_id_from_records(&alice_p.to_string())?;
+        let session = create_browser_session(&state, "alice").await?;
+        let changed = auth_request(
+            &state,
+            Method::PATCH,
+            "/me/appearance",
+            json!({"theme": "dark"}),
+            Some(token(&session)?),
+        )
+        .await?;
+        assert_eq!(changed.status(), StatusCode::OK);
+        let connection = db.database.connection();
+        let has_appearance = Cond::all().add(Expr::col(Alias::new("account_id")).eq(alice));
+        let has_account = Cond::all().add(Expr::col(Alias::new("id")).eq(alice));
+        assert_eq!(
+            count_where(connection, "appearance", has_appearance.clone()).await?,
+            1
+        );
+        delete_account(&state, alice).await?;
+        harness.take_records();
+        let runner = harness.start_job(db).await?;
+        until(WAKE_WAIT, || async {
+            Ok(
+                (count_where(connection, "account", has_account.clone()).await? == 0
+                    && count_where(connection, "appearance", has_appearance.clone()).await? == 0)
+                    .then_some(()),
+            )
+        })
+        .await?;
+        runner.stop().await;
         Ok(())
     })
     .await

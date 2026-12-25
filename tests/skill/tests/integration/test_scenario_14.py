@@ -38,7 +38,7 @@ class Scenario14Test(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        mcp_url = f"http://127.0.0.1:{server.server_port}/mcp/acme"
+        mcp_url = f"http://127.0.0.1:{server.server_port}/mcp/acme/00000000-0000-7000-8000-0000000000a1"
         for harness in ("claude", "codex"):
             with self.subTest(harness), tempfile.TemporaryDirectory() as tmp:
                 home, circuit = _setup_circuit_home(Path(tmp), harness, "Harbor", mcp_url, Path(tmp) / "unused")

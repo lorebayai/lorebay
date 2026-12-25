@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
@@ -27,7 +29,6 @@ import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DialogClose } from "@lorebay/ui/dialog";
 import { FullScreenView } from "@lorebay/ui/full-screen-view";
 import {
-  count,
   LiveHeader,
   LoadingLiveStage,
   TaskRoadCanvas,
@@ -57,7 +58,10 @@ import { Pips } from "../../tasks/task-page/frame";
 import { ChapterBody } from "./chapter-body";
 import {
   checkpointTally,
+  childStatusLabel,
+  isolateText,
   isStopped,
+  type TaskLiveChild,
   type TaskLiveScene,
   type TaskLiveSelection,
   type TaskLiveViewProps,
@@ -74,7 +78,16 @@ import { TaskPanel } from "./task-panel";
 import css from "./task-live-view.module.css";
 
 type HeldPresentation = Pick<TaskLiveViewProps, "scene">;
-type Announcement = { key: string; text: string };
+type Announcement =
+  | { key: string; kind: "text"; text: string }
+  | { key: string; kind: "answer"; actor: string; title: string }
+  | {
+      key: string;
+      kind: "child";
+      title: string;
+      status: TaskLiveChild["status"];
+    }
+  | { key: string; kind: "notes"; chapter: string; count: number };
 type LiveTourSelection = {
   chapterId: string;
   target: string;
@@ -97,40 +110,50 @@ function heldPresentation({ scene }: HeldPresentation) {
   return { scene };
 }
 
-type Arrival = {
-  key: string;
-  text: string;
+type Arrival = Announcement & {
   /** The chapter a heading or record belongs to. */
   in?: { chapter: string; heading?: boolean };
-  notes?: boolean;
 };
 
 function arrivalItems(scene: TaskLiveScene): Arrival[] {
   const linkedFiles = new Set<string>();
-  const chapters = scene.chapters.flatMap((chapter) => {
+  const chapters: Arrival[] = scene.chapters.flatMap((chapter) => {
     const notes = new Map<string, number>();
     return [
       {
         key: `chapter:${chapter.id}`,
+        kind: "text" as const,
         text: chapter.title,
         in: { chapter: chapter.id, heading: true },
       },
-      ...chapter.records.map(({ id, revision, title, kind, actor, fileId }) => {
-        if (fileId) linkedFiles.add(fileId);
-        return {
-          key: `record:${id}:${String(revision)}:${kind}`,
-          text: kind === "answer" ? `${actor} answered · ${title}` : title,
-          in: { chapter: chapter.id },
-        };
-      }),
-      ...chapter.notes.map((note) => {
+      ...chapter.records.map(
+        ({ id, revision, title, kind, actor, fileId }): Arrival => {
+          if (fileId) linkedFiles.add(fileId);
+          return kind === "answer"
+            ? {
+                key: `record:${id}:${String(revision)}:${kind}`,
+                kind: "answer",
+                actor,
+                title,
+                in: { chapter: chapter.id },
+              }
+            : {
+                key: `record:${id}:${String(revision)}:${kind}`,
+                kind: "text",
+                text: title,
+                in: { chapter: chapter.id },
+              };
+        },
+      ),
+      ...chapter.notes.map((note): Arrival => {
         const occurrence = (notes.get(note) ?? 0) + 1;
         notes.set(note, occurrence);
         return {
           key: `note:${chapter.id}:${note}:${String(occurrence)}`,
-          text: chapter.title,
+          kind: "notes",
+          chapter: chapter.title,
+          count: 1,
           in: { chapter: chapter.id },
-          notes: true,
         };
       }),
     ];
@@ -142,17 +165,21 @@ function arrivalItems(scene: TaskLiveScene): Arrival[] {
         (file) =>
           !linkedFiles.has(file.id) && !linkedFiles.has(file.filename ?? ""),
       )
-      .map((file) => ({
+      .map((file): Arrival => ({
         key: `file:${file.id}:${String(file.versions.at(-1)?.version ?? "")}`,
+        kind: "text",
         text: file.title,
       })),
-    ...scene.requests.map(({ id, title }) => ({
+    ...scene.requests.map(({ id, title }): Arrival => ({
       key: `request:${id}`,
+      kind: "text",
       text: title,
     })),
-    ...scene.children.map(({ id, title, status }) => ({
+    ...scene.children.map(({ id, title, status }): Arrival => ({
       key: `child:${id}:${status}`,
-      text: `${title} · ${status}`,
+      kind: "child",
+      title,
+      status,
     })),
   ];
 }
@@ -166,19 +193,20 @@ function ArrivalLog({
   paused: boolean;
   readerId?: string;
 }) {
+  const t = useTranslations();
   const [log, setLog] = useState(() => ({
     scene,
     latest: Number(scene.chapters.at(-1)?.id ?? 0),
     seen: new Set(arrivalItems(scene).map(({ key }) => key)),
     items: [] as Announcement[],
-    alert: "",
+    alertTitle: "",
   }));
   if (!paused && log.scene !== scene) {
     const seen = new Set(log.seen);
     const next: Announcement[] = [];
     const notes = new Map<
       string,
-      { text: string; count: number; key: string }
+      { key: string; chapter: string; count: number }
     >();
     for (const item of arrivalItems(scene)) {
       if (seen.has(item.key)) continue;
@@ -187,17 +215,35 @@ function ArrivalLog({
       const chapter = Number(item.in?.chapter);
       if (item.in?.heading ? chapter <= log.latest : chapter < log.latest)
         continue;
-      if (item.notes && item.in) {
+      if (item.kind === "notes" && item.in) {
         const group = notes.get(item.in.chapter);
         if (group) group.count += 1;
-        else notes.set(item.in.chapter, { ...item, count: 1 });
-      } else next.push(item);
+        else
+          notes.set(item.in.chapter, {
+            key: item.key,
+            chapter: item.chapter,
+            count: 1,
+          });
+      } else if (item.kind === "text") {
+        next.push({ key: item.key, kind: "text", text: item.text });
+      } else if (item.kind === "answer") {
+        next.push({
+          key: item.key,
+          kind: "answer",
+          actor: item.actor,
+          title: item.title,
+        });
+      } else if (item.kind === "child") {
+        next.push({
+          key: item.key,
+          kind: "child",
+          title: item.title,
+          status: item.status,
+        });
+      }
     }
-    for (const { key, text, count } of notes.values()) {
-      next.push({
-        key,
-        text: `${String(count)} new ${count === 1 ? "note" : "notes"} in ${text}`,
-      });
+    for (const group of notes.values()) {
+      next.push({ kind: "notes", ...group });
     }
     const asked = scene.requests.find(
       ({ id, answererId }) =>
@@ -209,7 +255,7 @@ function ArrivalLog({
       latest: Math.max(log.latest, Number(scene.chapters.at(-1)?.id ?? 0)),
       seen,
       items: [...log.items, ...next].slice(-8),
-      alert: asked && readerId ? `Waiting on you: ${asked.title}` : log.alert,
+      alertTitle: asked && readerId ? asked.title : log.alertTitle,
     });
   }
   return (
@@ -217,15 +263,36 @@ function ArrivalLog({
       <VisuallyHidden
         render={<div />}
         role="log"
-        aria-label="Live task updates"
+        aria-label={t("web.outlines.live.updatesLabel")}
         aria-relevant="additions"
       >
-        {log.items.map(({ key, text }) => (
-          <div key={key}>{text}</div>
-        ))}
+        {log.items.map((item) => {
+          const text =
+            item.kind === "text"
+              ? item.text
+              : item.kind === "answer"
+                ? t("web.outlines.live.arrivalAnswer", {
+                    actor: isolateText(item.actor),
+                    title: isolateText(item.title),
+                  })
+                : item.kind === "child"
+                  ? t("web.outlines.live.arrivalChild", {
+                      title: isolateText(item.title),
+                      status: childStatusLabel(t, item.status),
+                    })
+                  : t("web.outlines.live.arrivalNotes", {
+                      count: item.count,
+                      chapter: isolateText(item.chapter),
+                    });
+          return <div key={item.key}>{text}</div>;
+        })}
       </VisuallyHidden>
       <VisuallyHidden render={<div />} role="alert">
-        {paused ? "" : log.alert}
+        {paused || !log.alertTitle
+          ? ""
+          : t("web.outlines.live.waitingAlert", {
+              title: isolateText(log.alertTitle),
+            })}
       </VisuallyHidden>
     </>
   );
@@ -265,14 +332,18 @@ function SoFar({
   questions: number;
   open: (target: TaskLiveSelection) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const ran = isStopped(scene);
   if (ran && !scene.tested.length && !questions && !scene.proposal) return null;
   return (
     <div
       className={css.soFar}
-      aria-label={ran ? "What this run checked" : "So far"}
+      aria-label={t(
+        ran ? "web.outlines.live.whatRunChecked" : "web.outlines.live.soFar",
+      )}
     >
-      {!ran && <strong>So far</strong>}
+      {!ran && <strong>{t("web.outlines.live.soFar")}</strong>}
       {scene.tested.length > 0 ? (
         <SummaryAction
           onClick={() => {
@@ -280,16 +351,20 @@ function SoFar({
           }}
         >
           <span className={css.tested}>
-            <span>Tested</span>
+            <span>{t("web.outlines.result.tested")}</span>
             <Pips items={scene.tested} />
             <span>
-              {scene.tested.filter(({ state }) => state === "passed").length} of{" "}
-              {scene.tested.length} checked
+              {t("web.outlines.live.checkedCount", {
+                passed: format.number(
+                  scene.tested.filter(({ state }) => state === "passed").length,
+                ),
+                total: format.number(scene.tested.length),
+              })}
             </span>
           </span>
         </SummaryAction>
       ) : (
-        !ran && <span>No items checked yet</span>
+        !ran && <span>{t("web.outlines.live.noItemsChecked")}</span>
       )}
       {questions > 0 && (
         <SummaryAction
@@ -297,13 +372,12 @@ function SoFar({
             open({ kind: "outstanding" });
           }}
         >
-          {count(
-            questions,
+          {t(
             scene.requests.every(({ options }) => options.length > 0)
-              ? "question"
-              : "request",
-          )}{" "}
-          waiting
+              ? "web.outlines.live.questionsWaiting"
+              : "web.outlines.live.requestsWaiting",
+            { count: questions },
+          )}
         </SummaryAction>
       )}
       {scene.proposal && (
@@ -312,7 +386,7 @@ function SoFar({
             open({ kind: "proposal" });
           }}
         >
-          1 proposal
+          {t("web.outlines.live.proposals", { count: 1 })}
         </SummaryAction>
       )}
     </div>
@@ -338,6 +412,8 @@ function CatchUp({
   finish: (chapterId: string) => void;
   heldChapter?: { id: string; body: ReactNode };
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [tour, setTour] = useState<{
     chapters: { id: string; title: string }[];
     index: number;
@@ -376,7 +452,8 @@ function CatchUp({
         data-stepping={Boolean(current) || undefined}
       >
         <div>
-          <strong>Since you looked</strong> <span>{count} new</span>
+          <strong>{t("web.outlines.live.sinceYouLooked")}</strong>{" "}
+          <span>{t("web.outlines.live.newCount", { count })}</span>
         </div>
         <div className={css.catchUpActions}>
           {tour && current ? (
@@ -391,10 +468,13 @@ function CatchUp({
                   step(tour.chapters, tour.index - 1);
                 }}
               >
-                Previous
+                {t("web.outlines.live.previous")}
               </Button>
               <span role="status">
-                {tour.index + 1} of {tour.chapters.length}
+                {t("web.outlines.live.stepProgress", {
+                  current: format.number(tour.index + 1),
+                  total: format.number(tour.chapters.length),
+                })}
               </span>
               <Button
                 size="page-action"
@@ -411,7 +491,9 @@ function CatchUp({
                   }
                 }}
               >
-                {hasNext ? "Next" : "Done"}
+                {t(
+                  hasNext ? "web.outlines.live.next" : "web.outlines.live.done",
+                )}
               </Button>
             </>
           ) : (
@@ -428,7 +510,7 @@ function CatchUp({
                   step(recent, 0);
                 }}
               >
-                Step through
+                {t("web.outlines.live.stepThrough")}
               </Button>
               <Button
                 size="page-action"
@@ -438,7 +520,7 @@ function CatchUp({
                   markSeen(chapters.at(-1)?.id);
                 }}
               >
-                Mark all seen
+                {t("web.outlines.live.markAllSeen")}
               </Button>
             </>
           )}
@@ -838,6 +920,7 @@ function ScopedTaskLive(
     projectScene: (scene: TaskLiveScene) => TaskLiveScene;
   },
 ) {
+  const t = useTranslations();
   const {
     scene,
     address,
@@ -1165,7 +1248,7 @@ function ScopedTaskLive(
       <AddressStateView
         state="unknown"
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.outlines.live.backToSpaces")}
         onBack={props.onBack}
       />
     );
@@ -1174,7 +1257,7 @@ function ScopedTaskLive(
       <AddressStateView
         state="offline"
         phone={phone}
-        detail="Connect again to see the live view."
+        detail={t("web.outlines.live.offlineDetail")}
         onRetry={props.onRetry}
       />
     );
@@ -1195,14 +1278,16 @@ function ScopedTaskLive(
   );
   const notice = paused
     ? {
-        text: "Live view paused.",
-        label: "Resume live view",
+        text: t("web.outlines.live.paused"),
+        label: t("web.outlines.live.resume"),
         href: undefined,
       }
     : scene.notice
       ? {
           text: scene.notice.text,
-          label: scene.notice.destination?.label ?? "View history",
+          label:
+            scene.notice.destination?.label ??
+            t("web.outlines.live.viewHistory"),
           href: scene.notice.destination?.href,
         }
       : undefined;
@@ -1293,12 +1378,17 @@ function ScopedTaskLive(
   const taskDetail = (
     <>
       <p>
-        <PersonLine
-          name={scene.agent}
-          actor={actor(scene.agent, scene.harness)}
-        />{" "}
-        <span>for</span>{" "}
-        <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
+        {t.rich("web.outlines.live.agentForSponsor", {
+          agent: () => (
+            <PersonLine
+              name={scene.agent}
+              actor={actor(scene.agent, scene.harness)}
+            />
+          ),
+          sponsor: () => (
+            <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
+          ),
+        })}
       </p>
       <p>
         <PageLink href={scene.href} navigate={props.onNavigate}>
@@ -1307,7 +1397,7 @@ function ScopedTaskLive(
         <PageLink href={scene.goalHref} navigate={props.onNavigate}>
           {scene.goal}
         </PageLink>{" "}
-        <span>Started {scene.started}</span>
+        <span>{t("web.outlines.live.startedAt", { when: scene.started })}</span>
       </p>
     </>
   );
@@ -1359,7 +1449,7 @@ function ScopedTaskLive(
   );
   const resumeReceipt = showResumeReceipt ? (
     <p className={css.announcement} role="status">
-      {resumed} new while paused
+      {t("web.outlines.live.newWhilePaused", { count: resumed })}
     </p>
   ) : undefined;
   const surface = (
@@ -1508,7 +1598,7 @@ function ScopedTaskLive(
                 }}
                 tally={(id) => {
                   const chapter = byId.get(id);
-                  return chapter ? checkpointTally(chapter) : "";
+                  return chapter ? checkpointTally(t, chapter) : "";
                 }}
                 onZoom={(zoom) => {
                   props.onViewChange?.({ zoom });
@@ -1561,7 +1651,11 @@ function ScopedTaskLive(
         closeAction={
           <DialogClose
             render={
-              <IconButton size="touch" icon={X} label="Exit full screen" />
+              <IconButton
+                size="touch"
+                icon={X}
+                label={t("web.outlines.live.exitFullScreen")}
+              />
             }
           >
             <Icon icon={X} />

@@ -66,6 +66,8 @@ pub(crate) struct RenderJob {
     pub(crate) sandbox: SandboxJob,
     pub(crate) source: Url,
     pub(crate) grant: Secret<String>,
+    /// The rendition's chunks held for a slow caller.
+    pub(crate) chunks_at_once: usize,
 }
 
 pub(crate) struct SourceBody {
@@ -161,6 +163,7 @@ pub(crate) async fn render(
             source.chunks,
             job.sandbox.size,
         ))),
+        chunks_at_once: job.chunks_at_once,
         _removal: run.removal,
     };
     let (head, first) = budget.enforce(running.read_head()).await??;
@@ -178,7 +181,6 @@ pub(crate) async fn render(
     })
 }
 
-const CHUNKS_IN_FLIGHT: usize = 4;
 const HEAD_LIMIT: usize = 64 * 1024;
 const PAST_DEADLINE: &str = "the job passed 50 seconds";
 // A Docker Engine that hangs counts as down, well before the job's deadline.
@@ -200,6 +202,7 @@ struct Running {
     output: BoxStream<'static, Result<Bytes, BoxError>>,
     exit: BoxFuture<'static, Result<i64, BoxError>>,
     feed: FeedProgress,
+    chunks_at_once: usize,
     _removal: Removal,
 }
 
@@ -260,7 +263,7 @@ impl Running {
         length: u64,
         budget: CallBudget,
     ) -> BoxStream<'static, Result<Bytes, RenditionCut>> {
-        let (sender, receiver) = mpsc::channel(CHUNKS_IN_FLIGHT);
+        let (sender, receiver) = mpsc::channel(self.chunks_at_once);
         tokio::spawn(self.pump(first, length, sender, budget.clone()));
         stream::unfold(Some((receiver, budget)), |state| async move {
             let (mut receiver, budget) = state?;

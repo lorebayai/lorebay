@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_messages::{TimeStyle, Value, english_clock, message};
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
@@ -61,12 +61,12 @@ impl HostDecision {
     fn check(self, row: &request::Model) -> Result<(), PersonRequestError> {
         match self {
             Self::Approval if !row.opened_for_join => {
-                let detail = message!(messages, "core-request-not-held-join").english();
-                Err(invalid("request", &detail))
+                let detail = message!(messages, "core-request-not-held-join");
+                Err(invalid("request", detail))
             }
             Self::Withdrawal if row.host_kind.is_none() => Err(invalid(
                 "request",
-                "Host withdrawal applies only to host request kinds.",
+                message!(messages, "core-validation-failed-host-withdrawal"),
             )),
             Self::Approval | Self::Withdrawal => Ok(()),
         }
@@ -122,14 +122,16 @@ pub async fn withdraw_host_request(
         .await;
     }
     if row.status == "resolved" {
-        return Err(PersonRequestError::AlreadyDecided(
-            "Request is already decided.".into(),
-        ));
+        return Err(PersonRequestError::AlreadyDecided(message!(
+            messages,
+            "core-request-already-decided"
+        )));
     }
     if row.status == "stale" {
-        return Err(PersonRequestError::AlreadyStale(
-            "Request is already stale.".into(),
-        ));
+        return Err(PersonRequestError::AlreadyStale(message!(
+            messages,
+            "core-request-already-stale"
+        )));
     }
     apply_withdrawal(write, tenant, row, (reason.code, &words, None), now).await?;
     person_request_result(
@@ -153,7 +155,7 @@ pub(super) async fn prepare_host_decision(
     if !valid_host_reason_code(reason.code) {
         return Err(invalid(
             "code",
-            "Reason code must be 1 to 100 portable ASCII key characters.",
+            message!(messages, "core-validation-failed-host-reason-code"),
         ));
     }
     let mut sanitizer = TextSanitizer::new();
@@ -342,15 +344,7 @@ pub async fn withdraw_person_request(
     let mut parent = withdrawal_parent(write, caller, target)
         .await
         .map_err(unknown_request)?;
-    if parent.kind == "result" {
-        return Err(invalid("request", "Result requests cannot be withdrawn."));
-    }
-    if parent.kind == "achievement" {
-        return Err(invalid(
-            "request",
-            "Achievement requests cannot be withdrawn.",
-        ));
-    }
+    check_withdrawable(&parent)?;
     let request_id = parent.id.to_string();
     let space = parent.space_id.map(|id| id.to_string());
     let item = ItemRef::Id(&request_id);
@@ -377,9 +371,10 @@ pub async fn withdraw_person_request(
         super::task_leases::reconcile_request(write, &parent).await?;
     }
     if parent.status == "resolved" {
-        return Err(PersonRequestError::AlreadyDecided(
-            "Request is already decided".into(),
-        ));
+        return Err(PersonRequestError::AlreadyDecided(message!(
+            messages,
+            "request-already-decided"
+        )));
     }
     finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
     person_request_result(
@@ -419,6 +414,15 @@ async fn finish_person_request_withdrawal(
     Ok(())
 }
 
+fn check_withdrawable(parent: &request::Model) -> Result<(), PersonRequestError> {
+    let detail = match parent.kind.as_str() {
+        "achievement" => message!(messages, "core-validation-failed-withdraw-achievement"),
+        "result" => message!(messages, "core-validation-failed-withdraw-result"),
+        _ => return Ok(()),
+    };
+    Err(invalid("request", detail))
+}
+
 pub(super) fn asking_join(caller: &Caller, parent: &request::Model) -> bool {
     parent.kind == "agent_join"
         && caller.agent_id().is_some()
@@ -450,34 +454,66 @@ pub(super) async fn withdrawn_error(
         .requester_agent_name
         .as_ref()
         .unwrap_or(&request.details.requested_by);
-    let name = request_name(parent);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let task_key = request.details.task.as_ref().map(|task| task.key.as_str());
-    let detail = if let Some(reason) = withdrawal_reason(parent, task_key) {
-        let label = name.as_deref().unwrap_or("The request");
-        format!("Nothing was recorded. {label} was withdrawn: {reason}")
+    let detail = withdrawn_receipt(parent, task_key, (actor, at.with_timezone(&Utc)));
+    Ok(PersonRequestError::Withdrawn(detail))
+}
+
+fn withdrawn_receipt(
+    parent: &request::Model,
+    task_key: Option<&str>,
+    (actor, at): (&str, DateTime<Utc>),
+) -> Message {
+    let name = request_name(parent);
+    let label = |place: &str| {
+        name.clone().map_or_else(
+            || {
+                let place = Value::Text(place.to_owned());
+                Value::Message(message!(messages, "request-unnamed", place = place))
+            },
+            Value::Text,
+        )
+    };
+    let time = Value::Time {
+        at,
+        zone: None,
+        style: TimeStyle::Time,
+    };
+    let ended = task_key
+        .filter(|_| parent.reason.is_none() && parent.cause.as_deref() == Some("task_ended"));
+    if let Some(task) = ended {
+        return message!(
+            messages,
+            "request-already-withdrawn-task-ended",
+            request = label("the-start"),
+            task = Value::Text(task.to_owned())
+        );
+    }
+    if let Some(reason) = withdrawal_reason(parent, task_key) {
+        message!(
+            messages,
+            "request-already-withdrawn-reason",
+            request = label("the-start"),
+            reason = Value::Text(reason)
+        )
     } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
-        let label = name.as_deref().unwrap_or("The request");
         message!(
             messages,
             "core-request-withdrawn-without-actor",
-            request = Value::Text(label.to_owned()),
-            time = Value::Time {
-                at: at.with_timezone(&Utc),
-                zone: None,
-                style: TimeStyle::Time,
-            }
+            request = label("the-start"),
+            time = time
         )
-        .english()
     } else {
-        format!(
-            "Nothing was recorded. {actor} withdrew {} at {}.",
-            name.as_deref().unwrap_or("the request"),
-            english_clock(at.with_timezone(&Utc))
+        message!(
+            messages,
+            "request-already-withdrawn-by",
+            actor = Value::Text(actor.to_owned()),
+            request = label("the"),
+            time = time
         )
-    };
-    Ok(PersonRequestError::Withdrawn(detail))
+    }
 }
 
 pub(super) async fn check_join_withdrawal_access(

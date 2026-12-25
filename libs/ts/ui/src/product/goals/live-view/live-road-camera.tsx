@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useRef, useState, type RefObject } from "react";
 import { CanvasStage } from "../../../patterns/canvas";
 import type { Camera } from "../../../patterns/canvas/camera-controller";
@@ -17,19 +18,25 @@ export function LiveRoadCamera({
   CanvasStageProps,
   "worldRef" | "stageRef" | "className" | "children"
 > & {
-  kind: "Goal" | "Task";
+  kind: "goal" | "task";
   camera: RefObject<Camera | null>;
   shortcuts?: boolean;
   onStationFocus?: (focused: boolean) => void;
   onBrowse?: () => void;
 }) {
+  const t = useTranslations();
   return (
     <CanvasStage
       {...stage}
       worldClassName={css.world}
       data-stage-camera=""
       role="region"
-      aria-label={`${kind} canvas. Arrow keys pan.${shortcuts === false ? "" : " Plus and minus zoom."} End returns to Now.`}
+      aria-label={t(
+        kind === "goal"
+          ? "ui.goals.liveRoad.goalCanvasLabel"
+          : "ui.goals.liveRoad.taskCanvasLabel",
+        { shortcuts: shortcuts === false ? "no" : "yes" },
+      )}
       onPointerDownCapture={
         onBrowse
           ? (event) => {
@@ -55,14 +62,14 @@ export function LiveRoadCamera({
         if (
           target instanceof HTMLElement &&
           target !== event.currentTarget &&
-          (kind === "Task"
+          (kind === "task"
             ? target.matches(":focus-visible")
             : !target.closest("[data-detail-sheet]"))
         ) {
           onStationFocus?.(true);
           camera.current?.reveal(
             target.getBoundingClientRect(),
-            kind === "Task" ? 24 : 5,
+            kind === "task" ? 24 : 5,
           );
         } else onStationFocus?.(false);
       }}

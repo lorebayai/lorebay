@@ -73,7 +73,7 @@ function Example({
             title: file.title,
             description: file.author,
             cover:
-              file.preview.kind === "cover"
+              file.preview?.kind === "cover"
                 ? file.preview.file
                 : { kind: "document" },
             reviewAge: "8 days",
