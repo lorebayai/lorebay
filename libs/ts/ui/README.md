@@ -12,6 +12,8 @@ Run Storybook from the repo root, then open http://localhost:6006:
 moon run libs/ts/ui:storybook
 ```
 
+Each Storybook's Language toolbar offers a pseudo-locale that lengthens, accents and brackets catalog messages.
+
 Run the library checks and build its static review site:
 
 ```bash

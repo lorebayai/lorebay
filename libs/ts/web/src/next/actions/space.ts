@@ -6,6 +6,7 @@ import type { Surface } from "../../api/discovery";
 import { createSpace, joinSpace, spaceVisibility } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
+import type { WebMessageKey } from "../../../messages";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -46,6 +47,7 @@ type CreateSpaceAnswer =
       ok: false;
       code: string;
       detail?: string;
+      messageKey?: WebMessageKey;
       suggestion?: string;
       field?: "name" | "slug";
     };
@@ -67,6 +69,7 @@ export async function createSpaceAction(
       ok: false,
       code: result.code,
       detail: result.detail,
+      messageKey: result.messageKey,
       suggestion: result.suggestion,
       field: "slug",
     };
@@ -85,6 +88,7 @@ export async function createSpaceAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 

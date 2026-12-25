@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
+use super::person_requests::is_asking_agent;
 use super::request_ask::{
     approval_page, browser_click_words, clean_text, inbox_with_request, invalid,
     space_request_destination, space_task_destination, unapprovable,
@@ -178,18 +179,23 @@ pub(super) async fn relay_gate(
         .relay_sign_in(write.transaction(), caller)
         .await?
         .ok_or(CallerError::AgentNotFound)?;
-    if sign_in.posts {
-        let words = refusal_words(write, caller, target, act).await?;
-        let action = act.does();
-        return Err(PersonRequestError::RelayNotAllowed(format!(
-            "{} {} posts in a shared channel, so {} {action}{}.",
-            words.prefix,
-            words.agent,
-            words.person,
-            words.at()
-        )));
+    if !sign_in.unattended && !sign_in.posts {
+        return Ok(Some(sign_in));
     }
-    Ok(Some(sign_in))
+    let words = refusal_words(write, caller, target, act).await?;
+    let why = if sign_in.unattended {
+        let person = &words.person;
+        format!("An unattended run can't relay {person}'s decisions")
+    } else {
+        format!("{} posts in a shared channel", words.agent)
+    };
+    Err(PersonRequestError::RelayNotAllowed(format!(
+        "{} {why}, so {} {}{}.",
+        words.prefix,
+        words.person,
+        act.does(),
+        words.at()
+    )))
 }
 
 pub(super) async fn relay_words(
@@ -525,6 +531,12 @@ pub(super) async fn kept_for_web(
             "{prefix} Only {person} can decide this, at {link}. Give {person} this link; a yes in chat doesn't count."
         ),
         None => format!("{prefix} Only {person} can decide this; a yes in chat doesn't count."),
+    };
+    let own_ask = row.operation.is_some() && is_asking_agent(caller, row);
+    let detail = if own_ask {
+        format!("{detail} Use withdraw_request to withdraw your own ask.")
+    } else {
+        detail
     };
     Ok(PersonRequestError::RelayNotAllowed(detail))
 }

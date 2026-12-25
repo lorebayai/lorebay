@@ -1,7 +1,9 @@
+use lorebay_messages::{Message, Value, message};
 use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
+use crate::messages;
 
 pub const PROPOSAL_RATIONALE_MAX_CHARACTERS: usize = 200;
 
@@ -16,43 +18,82 @@ pub const KNOWLEDGE_FIELDS_MAX_JSON_BYTES: usize = KNOWLEDGE_CONTENT_MAX_CHARACT
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KnowledgeInputError {
-    #[error("Expected a display name without control characters or surrounding whitespace.")]
+    #[error("{}", self.message().english())]
     DisplayName,
-    #[error("Must not be empty.")]
+    #[error("{}", self.message().english())]
     Empty(&'static str),
-    #[error("Provide exactly one of path and key.")]
+    #[error("{}", self.message().english())]
     InvalidTarget,
-    #[error(
-        "Choose a path whose first level isn't shaped like an entry key, such as K-3, or an ID."
-    )]
+    #[error("{}", self.message().english())]
     KeyShapedName,
-    #[error("Must be one line.")]
+    #[error("{}", self.message().english())]
     MultipleLines(&'static str),
-    #[error(
-        "Expected nonempty path levels without dot levels, control characters or surrounding whitespace."
-    )]
+    #[error("{}", self.message().english())]
     Name,
-    #[error("Provide path, name, summary, content or rule.")]
+    #[error("{}", self.message().english())]
     NoChanges,
-    #[error("This field is not accepted.")]
+    #[error("{}", self.message().english())]
     NotAccepted(&'static str),
-    #[error("Must not contain NUL bytes.")]
+    #[error("{}", self.message().english())]
     NulByte(&'static str),
-    #[error("Move an entry to change its path.")]
+    #[error("{}", self.message().english())]
     PathChange,
-    #[error("Choose an existing content version to roll back to.")]
+    #[error("{}", self.message().english())]
     RollbackVersion,
-    #[error("The {} is {} characters; the limit is {}.", if *field == "content" { "body" } else { field }, super::format_count(*actual), super::format_count(*limit))]
+    #[error("{}", self.message().english())]
     TooManyCharacters {
         field: &'static str,
         actual: usize,
         limit: usize,
     },
-    #[error("Provide a positive version.")]
+    #[error("{}", self.message().english())]
     Version,
 }
 
 impl KnowledgeInputError {
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::DisplayName => {
+                message!(messages, "core-validation-failed-knowledge-display-name")
+            }
+            Self::Empty(_) => message!(messages, "core-validation-failed-empty"),
+            Self::InvalidTarget => message!(messages, "core-validation-failed-knowledge-target"),
+            Self::KeyShapedName => {
+                message!(messages, "core-validation-failed-knowledge-key-shaped-name")
+            }
+            Self::MultipleLines(_) => {
+                message!(messages, "core-validation-failed-knowledge-multiple-lines")
+            }
+            Self::Name => message!(messages, "core-validation-failed-knowledge-path"),
+            Self::NoChanges => message!(messages, "core-validation-failed-knowledge-no-changes"),
+            Self::NotAccepted(_) => {
+                message!(messages, "core-validation-failed-knowledge-not-accepted")
+            }
+            Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),
+            Self::PathChange => message!(messages, "core-validation-failed-knowledge-path-change"),
+            Self::RollbackVersion => {
+                message!(
+                    messages,
+                    "core-validation-failed-knowledge-rollback-version"
+                )
+            }
+            Self::TooManyCharacters {
+                field,
+                actual,
+                limit,
+            } => message!(
+                messages,
+                "core-validation-failed-knowledge-too-many-chars",
+                field = Value::Text((*field).to_owned()),
+                actual = number(*actual),
+                limit = number(*limit),
+            ),
+            Self::Version => message!(messages, "core-validation-failed-knowledge-version"),
+        }
+    }
+
     pub const fn field(&self) -> &'static str {
         match self {
             Self::DisplayName => "name",

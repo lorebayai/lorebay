@@ -20,6 +20,8 @@ the design system's [DESIGN.md](../../libs/ts/ui/design/DESIGN.md).
 
 ## What a view may say
 
+- Every sentence a person reads comes from a message catalog, never a literal
+  in the code. The CLI, logs and what only an agent reads are plain English.
 - No page, error or message asks a person to run a command or open a terminal
   to finish something. Commands stand only on the CLI's own pages and in a
   coding tool's connect steps.

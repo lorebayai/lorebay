@@ -1,6 +1,7 @@
 "use server";
 
 import { host } from "@host";
+import { isTimeZone } from "@lorebay/ui/format";
 import { z } from "zod";
 
 import { createAccount, startOidc } from "../../api/accounts";
@@ -51,14 +52,7 @@ export type SignUpResult = AuthState<AuthFlow | undefined, Draft> & {
 const timeZone = z
   .string()
   .trim()
-  .refine((value) => {
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: value });
-      return Boolean(value);
-    } catch {
-      return false;
-    }
-  }, "Enter a time zone like Europe/Berlin or UTC.");
+  .refine(isTimeZone, "Enter a time zone like Europe/Berlin or UTC.");
 
 const identity = signUpInput.extend({
   password: z.string().superRefine((value, context) => {

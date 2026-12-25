@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
@@ -33,14 +34,15 @@ use crate::entity::{
     member, space, space_person, space_personal_context as doc,
     space_personal_context_proposal as proposal,
 };
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::{
     KnowledgeRepository, MemberRepository, PersonRepository, PersonalContextRepository,
     SpaceRepository,
 };
 use crate::text_safety::{
-    SUMMARY_RANGE_MESSAGE, append_warnings, check_personal_context_selection,
-    normalize_line_endings, sanitize_personal_context_summary, split_lines_lf,
+    append_warnings, check_personal_context_selection, normalize_line_endings,
+    sanitize_personal_context_summary, split_lines_lf, summary_range_message,
     summary_removal_warnings,
 };
 use crate::{
@@ -85,11 +87,11 @@ const DISALLOWED_SHARE_PROPOSAL_FIELDS: [&str; 13] = [
 pub enum PersonalContextError {
     #[error(transparent)]
     Access(SpaceAccessError),
-    #[error("{0}")]
-    Archived(String),
+    #[error("{}", self.message().english())]
+    Archived(Message),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("Review the deletion before continuing.")]
+    #[error("{}", self.message().english())]
     ConfirmRequired(PersonalContextDeletePreview),
     #[error(transparent)]
     Database(#[from] DbErr),
@@ -99,24 +101,22 @@ pub enum PersonalContextError {
     Internal(#[from] anyhow::Error),
     #[error(transparent)]
     Knowledge(#[from] KnowledgeError),
-    #[error("It doesn't exist or you don't have access.")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("An entry already holds {path}. Choose another path.")]
+    #[error("{}", self.message().english())]
     PathTaken { path: String },
-    #[error("This private proposal doesn't exist or you don't have access.")]
+    #[error("{}", self.message().english())]
     ProposalNotFound,
-    #[error(
-        "A Personal context proposal is already waiting in {space}. Wait for {person} to decide before suggesting another change."
-    )]
+    #[error("{}", self.message().english())]
     ProposalPending { person: String, space: String },
-    #[error("Your Personal context changed. Read it again before continuing.")]
+    #[error("{}", self.message().english())]
     RevisionChanged,
-    #[error("Review who will see these lines before sending.")]
+    #[error("{}", self.message().english())]
     ShareConfirmRequired(Box<PersonalContextSharePreview>),
-    #[error("{detail}")]
+    #[error("{}", self.message().english())]
     Validation {
         code: &'static str,
-        detail: String,
+        detail: Message,
         field: &'static str,
         removed: Vec<RemovedTextItem>,
     },
@@ -151,10 +151,10 @@ pub struct PersonalContextProposal {
     pub writer: PersonalContextWriter,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonalContextDeletePreview {
-    pub effect: String,
+    pub effect: Message,
     pub space: String,
 }
 
@@ -177,10 +177,10 @@ pub struct ProposeKnowledgeFromPersonalContextInput {
     pub summary: Option<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonalContextSharePreview {
-    pub audience: String,
+    pub audience: Message,
     pub body: String,
     pub name: String,
     pub path: String,
@@ -311,6 +311,47 @@ pub struct DeclinePersonalContextProposalResult {
 }
 
 impl PersonalContextError {
+    /// The refusal's words; empty for failures answered as server errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Archived(detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::ConfirmRequired(_) => {
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-confirm-delete"
+                )
+            }
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Held { .. } => self.to_string().into(),
+            Self::Knowledge(error) => error.message(),
+            Self::NotFound => message!(messages, "core-not-found-generic"),
+            Self::PathTaken { path } => message!(
+                messages,
+                "knowledge-path-taken",
+                path = Value::Text(path.clone()),
+            ),
+            Self::ProposalNotFound => {
+                message!(messages, "core-not-found-generic-personal-context-proposal")
+            }
+            Self::ProposalPending { person, space } => message!(
+                messages,
+                "knowledge-context-proposal-pending",
+                person = Value::Text(person.clone()),
+                space = Value::Text(space.clone()),
+            ),
+            Self::RevisionChanged => message!(messages, "knowledge-context-changed"),
+            Self::ShareConfirmRequired(_) => {
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-confirm-share"
+                )
+            }
+            Self::Validation { detail, .. } => detail.clone(),
+        }
+    }
+
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Access(error) => error.code(),
@@ -401,7 +442,10 @@ where
             return Err(validation_error(
                 field,
                 "invalid",
-                "Choose a space. Personal context always belongs to you.".to_owned(),
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-owner-selector"
+                ),
             ));
         }
     }
@@ -474,7 +518,7 @@ pub async fn set_personal_context(
         return Err(validation_error(
             "proposal_id",
             "invalid",
-            format!("Save the exact suggestion you showed {}.", person.name),
+            exact_suggestion_message(&person.name),
         ));
     }
     let revision = require_revision(input.revision.as_deref())?;
@@ -706,7 +750,7 @@ async fn prepare_personal_context_write(
 fn parse_sanitized_text(text: &str) -> Result<SanitizedPersonalContext, PersonalContextError> {
     sanitize_personal_context(text).map_err(|error| PersonalContextError::Validation {
         code: error.field_code(),
-        detail: error.detail(),
+        detail: error.message(),
         field: "text",
         removed: error.removed().to_vec(),
     })
@@ -1117,15 +1161,16 @@ async fn apply_delete_personal_context(
         return Err(validation_error(
             "text",
             "invalid",
-            "There is no saved Personal context.".to_owned(),
+            no_saved_context_message(),
         ));
     }
     if !confirm {
         return Err(PersonalContextError::ConfirmRequired(
             PersonalContextDeletePreview {
-                effect: format!(
-                    "Delete your Personal context and discard any pending proposal in {}? Changes already sent to Knowledge stay there.",
-                    locked.space.name
+                effect: message!(
+                    messages,
+                    "knowledge-personal-context-delete-effect",
+                    space = Value::Text(locked.space.name.clone()),
                 ),
                 space: locked.space.name,
             },
@@ -1178,10 +1223,7 @@ fn verify_chat_agreement(
         return Err(validation_error_with_removed(
             "text",
             "invalid",
-            format!(
-                "Save the exact suggestion you showed {}.",
-                locked.person.name
-            ),
+            exact_suggestion_message(&locked.person.name),
             sanitized.removed.clone(),
         ));
     }
@@ -1214,7 +1256,10 @@ async fn apply_propose_personal_context(
         return Err(validation_error_with_removed(
             "text",
             "invalid",
-            "This proposal would change nothing.".to_owned(),
+            message!(
+                messages,
+                "core-validation-failed-personal-context-no-change"
+            ),
             sanitized.removed,
         ));
     }
@@ -1653,13 +1698,18 @@ async fn verify_personal_context_access(
         }
         PersonalContextAccess::Ineligible(IneligibleReason::PersonalToken) => Err(rule_refusal(
             PERSONAL_TOKEN_CODE,
-            "Personal tokens can't use Personal context. Use your own CLI sign-in.".to_owned(),
+            message!(messages, "token-personal-context-not-allowed"),
         )),
-        PersonalContextAccess::Ineligible(IneligibleReason::AgentAudience) => Err(rule_refusal(
-            AGENT_AUDIENCE_CODE,
-            "This connection can't use Personal context. Use a personal tool that posts only to you."
-                .to_owned(),
-        )),
+        PersonalContextAccess::Ineligible(IneligibleReason::AgentAudience) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "agent-only refusal stays English"
+            )]
+            let sentence = Message::verbatim(
+                "This connection can't use Personal context. Use a personal tool that posts only to you.",
+            );
+            Err(rule_refusal(AGENT_AUDIENCE_CODE, sentence))
+        }
         PersonalContextAccess::PersonalTool if caller.is_agent() => Ok(()),
         PersonalContextAccess::Person if !caller.is_agent() => Ok(()),
         PersonalContextAccess::PersonalTool | PersonalContextAccess::Person => {
@@ -1677,16 +1727,17 @@ async fn check_caller_kind(
         && let Some(clause) = action.person_only_clause()
     {
         let person = active_person(tx, caller).await?;
-        return Err(rule_refusal(
-            PERSON_ONLY_CODE,
-            format!("Only {} can {clause}.", person.name),
-        ));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "agent-only refusal stays English"
+        )]
+        let sentence = Message::verbatim(format!("Only {} can {clause}.", person.name));
+        return Err(rule_refusal(PERSON_ONLY_CODE, sentence));
     }
     if !caller.is_agent() && action == PersonalContextAction::Propose {
         return Err(rule_refusal(
             AGENT_ONLY_CODE,
-            "Only a personal agent can suggest a private change. Save your text directly."
-                .to_owned(),
+            message!(messages, "knowledge-agent-only"),
         ));
     }
     Ok(())
@@ -1704,8 +1755,10 @@ fn check_personal_context_role(
         // TODO(#784): Name the Space/org role-cap setter once #784 lands.
         return Err(rule_refusal(
             ROLE_NOT_ALLOWED_CODE,
-            format!(
-                "Viewer in {space_name} · set by {space_name}. You can only read Personal context."
+            message!(
+                messages,
+                "core-access-role-not-allowed-personal-context-viewer",
+                space = Value::Text(space_name.to_owned()),
             ),
         ));
     }
@@ -1735,7 +1788,7 @@ fn check_personal_context_space_state(
             SpaceAccessError::Archived {
                 space: space.name.clone(),
             }
-            .to_string(),
+            .message(),
         ));
     }
     Ok(())
@@ -1920,20 +1973,35 @@ fn require_revision(revision: Option<&str>) -> Result<String, PersonalContextErr
         validation_error(
             "revision",
             "required",
-            "Read your Personal context first.".to_owned(),
+            message!(
+                messages,
+                "core-validation-failed-personal-context-revision-required"
+            ),
         )
     })
+}
+
+fn exact_suggestion_message(person: &str) -> Message {
+    message!(
+        messages,
+        "core-validation-failed-personal-context-exact-suggestion",
+        person = Value::Text(person.to_owned()),
+    )
+}
+
+fn no_saved_context_message() -> Message {
+    message!(messages, "core-validation-failed-personal-context-no-saved")
 }
 
 fn parse_id(raw: &str) -> Result<Uuid, PersonalContextError> {
     stored_id(raw).ok_or(PersonalContextError::NotFound)
 }
 
-fn rule_refusal(code: &'static str, sentence: String) -> PersonalContextError {
+fn rule_refusal(code: &'static str, sentence: Message) -> PersonalContextError {
     PersonalContextError::Caller(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code,
-        sentence: sentence.into(),
+        sentence,
         members: Default::default(),
     }))
 }
@@ -1941,7 +2009,7 @@ fn rule_refusal(code: &'static str, sentence: String) -> PersonalContextError {
 fn validation_error(
     field: &'static str,
     code: &'static str,
-    detail: String,
+    detail: Message,
 ) -> PersonalContextError {
     validation_error_with_removed(field, code, detail, Vec::new())
 }
@@ -1949,7 +2017,7 @@ fn validation_error(
 fn validation_error_with_removed(
     field: &'static str,
     code: &'static str,
-    detail: String,
+    detail: Message,
     removed: Vec<RemovedTextItem>,
 ) -> PersonalContextError {
     PersonalContextError::Validation {
@@ -1977,7 +2045,10 @@ pub fn validate_propose_knowledge_selectors(
             return Err(validation_error(
                 field,
                 "invalid",
-                "Choose a space. Personal context always belongs to you.".to_owned(),
+                message!(
+                    messages,
+                    "core-validation-failed-personal-context-owner-selector"
+                ),
             ));
         }
         if let Some(&field) = DISALLOWED_SHARE_PROPOSAL_FIELDS
@@ -1987,7 +2058,7 @@ pub fn validate_propose_knowledge_selectors(
             return Err(validation_error(
                 field,
                 "invalid",
-                KnowledgeInputError::NotAccepted(field).to_string(),
+                KnowledgeInputError::NotAccepted(field).message(),
             ));
         }
     }
@@ -2072,19 +2143,13 @@ async fn apply_propose_knowledge_from_personal_context(
         .filter(|row| {
             row.context_owner == locked.person.context_owner && row.revision == current_revision
         })
-        .ok_or_else(|| {
-            validation_error(
-                "text",
-                "invalid",
-                "There is no saved Personal context.".to_owned(),
-            )
-        })?;
+        .ok_or_else(|| validation_error("text", "invalid", no_saved_context_message()))?;
     let (selected, first_line) =
         select_personal_context_lines(&doc_row.text, input.first_line, input.last_line)?;
     if let Err(error) = check_personal_context_selection(&selected, first_line) {
         return Err(PersonalContextError::Validation {
             code: "invalid",
-            detail: error.detail(),
+            detail: error.message(),
             field: "body",
             removed: error.removed().to_vec(),
         });
@@ -2096,9 +2161,10 @@ async fn apply_propose_knowledge_from_personal_context(
         classify_path_conflict(write.transaction(), &space_id_str, &path).await?;
         return Err(PersonalContextError::ShareConfirmRequired(Box::new(
             PersonalContextSharePreview {
-                audience: format!(
-                    "Your party and people who can decide the change can review it when you send it. Everyone in {} can read it after approval.",
-                    locked.space.name
+                audience: message!(
+                    messages,
+                    "knowledge-personal-context-share-audience",
+                    space = Value::Text(locked.space.name.clone()),
                 ),
                 body: selected,
                 name: derive_knowledge_display_name(&path),
@@ -2163,7 +2229,13 @@ fn select_personal_context_lines(
 ) -> Result<(String, usize), PersonalContextError> {
     let lines = split_lines_lf(text);
     let line_count = lines.len() as i64;
-    let range_msg = || format!("Choose consecutive lines from 1 to {line_count}.");
+    let range_msg = || {
+        message!(
+            messages,
+            "core-validation-failed-personal-context-line-range",
+            count = Value::Count(line_count),
+        )
+    };
     let first =
         first_line.ok_or_else(|| validation_error("first_line", "required", range_msg()))?;
     if first < 1 || first > line_count {
@@ -2178,19 +2250,27 @@ fn select_personal_context_lines(
         return Err(validation_error(
             "first_line",
             "invalid",
-            "Choose at least one line with text.".to_owned(),
+            message!(
+                messages,
+                "core-validation-failed-personal-context-blank-selection"
+            ),
         ));
     }
     Ok((selected, first as usize))
 }
 
 fn validate_share_path(path: Option<String>) -> Result<String, PersonalContextError> {
-    let msg = "Choose a valid new entry path outside existing entries.";
+    let msg = || {
+        message!(
+            messages,
+            "core-validation-failed-personal-context-share-path"
+        )
+    };
     let Some(path) = path else {
-        return Err(validation_error("path", "required", msg.to_owned()));
+        return Err(validation_error("path", "required", msg()));
     };
     if validate_new_knowledge_path(&path).is_err() {
-        return Err(validation_error("path", "invalid", msg.to_owned()));
+        return Err(validation_error("path", "invalid", msg()));
     }
     Ok(path)
 }
@@ -2202,12 +2282,12 @@ fn validate_share_summary(
         return Err(validation_error(
             "summary",
             "required",
-            SUMMARY_RANGE_MESSAGE.to_owned(),
+            summary_range_message(),
         ));
     };
     sanitize_personal_context_summary(&raw).map_err(|error| PersonalContextError::Validation {
         code: error.field_code(),
-        detail: error.detail(),
+        detail: error.message(),
         field: "summary",
         removed: error.removed().to_vec(),
     })
@@ -2238,6 +2318,9 @@ async fn classify_path_conflict(
     Err(validation_error(
         "path",
         "invalid",
-        "Choose a valid new entry path outside existing entries.".to_owned(),
+        message!(
+            messages,
+            "core-validation-failed-personal-context-share-path"
+        ),
     ))
 }

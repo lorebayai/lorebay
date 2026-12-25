@@ -20,7 +20,14 @@ tasks:
     inputs:
       - "@group(web)"
       - project: "^"
-        filter: ["src/**/*", "messages/**/*", "package.json", ".storybook/**/*"]
+        filter:
+          [
+            "src/**/*",
+            "messages/**/*",
+            "package.json",
+            ".storybook/**/*",
+            "eslint.interface-text.js",
+          ]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
     deps: ["@lorebay/ui:tokens"]

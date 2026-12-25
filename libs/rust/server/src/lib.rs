@@ -50,6 +50,7 @@ mod release_gate;
 mod release_gates;
 mod repository;
 mod router;
+mod server_admins;
 mod server_setting;
 mod signature;
 mod timers;

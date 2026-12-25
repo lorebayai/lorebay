@@ -751,7 +751,9 @@ export function KnowledgeProposal({
         ? redoLine(proposal.mine, proposer.name, !!declines, !!takeBack)
         : proposal.leftToAdmin
           ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
-          : undefined;
+          : proposal.unlisted === "rule"
+            ? t("web.requests.whoDecides.rule")
+            : proposal.unlisted && t("web.requests.whoDecides.viewer");
   const Title = headingTags[headingLevel];
   // Without a title of its own, the evidence's headings sit where the title would.
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
@@ -835,7 +837,7 @@ export function KnowledgeProposal({
               </ReviewLink>
               {keepTogether(" · ")}
               <LtrValue>{proposal.entry.path}</LtrValue>
-              {keepTogether(` · ${proposal.placement}`)}
+              {proposal.placement && keepTogether(` · ${proposal.placement}`)}
             </p>
             {proposal.written_for !== null && !proposal.out_of_date && (
               <p className={css.muted} dir="auto">

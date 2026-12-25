@@ -19,6 +19,7 @@ pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
 mod comment_notification_reads;
+mod control_operations;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -174,6 +175,7 @@ pub enum CliSignInEndReason {
     Recovered,
     RefreshReused,
     Removed,
+    Reset,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -235,6 +237,7 @@ impl CliSignInEndReason {
             Self::Recovered => "ended because your password was reset from a recovery link",
             Self::RefreshReused => "ended because its refresh token was reused",
             Self::Removed => "ended because you were removed from this org",
+            Self::Reset => "ended because your sign-in was reset",
             Self::SignedOut => "was signed out",
             Self::SignedOutElsewhere => "was signed out everywhere else",
             Self::Unused => "ended after 90 days unused",

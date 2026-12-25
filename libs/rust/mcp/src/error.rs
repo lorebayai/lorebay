@@ -423,6 +423,7 @@ impl From<PersonRequestError> for ToolError {
                 Self::operation(lorebay_http::CALLER_BROWSER_ONLY.code, error.to_string())
             }
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::Space(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::validation_field("proposal_id", "invalid", &error.to_string())
             }
@@ -632,7 +633,7 @@ impl From<PersonalContextError> for ToolError {
                 field,
                 removed,
             } => {
-                let mut err = Self::validation_field(field, code, &detail);
+                let mut err = Self::validation_field(field, code, &detail.english());
                 err.removed = removed.into_boxed_slice();
                 err
             }

@@ -318,6 +318,32 @@ const oneChange: Review<"knowledge"> = {
   proposals: severalChanges.proposals.slice(0, 1),
 };
 
+/** A pending Rule change as the Inbox draws it for someone who can't decide it. */
+function hiddenRuleChange(
+  by: typeof owner,
+  writer: Partial<Proposal> = {},
+): Request["review"] {
+  return {
+    kind: "knowledge",
+    proposals: [
+      {
+        ...ruleChange,
+        ...writer,
+        proposed_by: {
+          kind: "person",
+          ...by,
+          for: by,
+          at: ruleChange.proposed_by.at,
+        },
+        unlisted: "rule",
+        placement: "",
+        effects: [],
+        change: { ...ruleChange.change, folder: [] },
+      },
+    ],
+  };
+}
+
 const quoted = (text: string, by = owner) => ({
   parts: [{ quoted: text, by }] as [{ quoted: string; by: typeof owner }],
 });
@@ -526,6 +552,20 @@ export const reviewRequests = {
     question: "Can you review the Crew plan limits?",
     changes: undefined,
     review: { kind: "knowledge", proposals: [ruleChange] },
+  },
+  ownRule: {
+    question: "Can you review the Crew plan limits?",
+    changes: undefined,
+    review: hiddenRuleChange(owner, {
+      mine: "person",
+      mayTakeBack: true,
+      leftToAdmin: true,
+    }),
+  },
+  othersRule: {
+    question: "Can you review the Crew plan limits?",
+    changes: undefined,
+    review: hiddenRuleChange(priya),
   },
   oneChange: {
     question: "Review one change to Crew plan limits.",

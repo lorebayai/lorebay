@@ -6,6 +6,10 @@
     "notTrue": "Not true",
     "wrongPlace": "Wrong place"
   },
+  "whoDecides": {
+    "rule": "An owner or admin decides this Rule change.",
+    "viewer": "An owner, admin or contributor decides this change."
+  },
   "changeTag": {
     "incomplete": "Incomplete",
     "needsEvidence": "Needs evidence",
