@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
 import { matchRoute } from "../../routes";
@@ -44,6 +44,7 @@ import {
   type HomeWriteResult,
 } from "../actions/home";
 import { ConnectAi } from "./connect-ai-client";
+import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
@@ -232,6 +233,12 @@ export function HomeClient({
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   const [editing, setEditing] = useState<Editing>();
+  const holdMove = useContext(HoldMove);
+  const editingLayout = editing !== undefined;
+  useEffect(
+    () => (editingLayout ? holdMove() : undefined),
+    [editingLayout, holdMove],
+  );
   const [showSetup, setShowSetup] = useState(setupLine);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [held, setHeld] = useState({ connect, inboxEmpty });
