@@ -906,8 +906,104 @@ async fn confirmation_is_kept_from_agents_that_cant_relay_it() {
         r.state.run_write(async |w| lorebay_core::add_finding(w, &r.quill, at("G-3"), "C-1", find).await).await.unwrap();
         let res = r.state.run_write(async |w| confirm_goal(w, &r.juno, at("G-3"), GoalConfirm::default()).await).await;
         assert_refused(res, "request.relay_not_allowed", &format!("G-3 isn't confirmed yet. Only Quill says C-1 passes, so {owner} reviews its checks and confirms it at "));
+        assert_viewer_and_disconnected_agent_refusals(f, &r).await;
     })
     .await;
+}
+
+async fn assert_viewer_and_disconnected_agent_refusals(f: &Fixture, r: &RelayTeam) {
+    let viewer = sign_in(&r.resolver, f.agent_named(&r.sam, "Watch").await, false);
+    lorebay_core::change_agent_member_role(
+        &r.state,
+        &f.person,
+        SPACE,
+        "Watch",
+        "sam",
+        SpaceRole::Viewer,
+    )
+    .await
+    .unwrap();
+    let res = r
+        .state
+        .run_write(async |w| confirm_goal(w, &viewer, at("G-1"), GoalConfirm::default()).await)
+        .await;
+    assert_refused(res, "access.role_not_allowed", "");
+    let ny = GoalNotYetAnswer {
+        request: None,
+        reason: NOT_YET.into(),
+        quote: Some("No".into()),
+    };
+    let res = r
+        .state
+        .run_write(async |w| not_yet_goal(w, &viewer, at("G-1"), ny).await)
+        .await;
+    assert_refused(res, "access.role_not_allowed", "");
+    assert_viewer_repeat_refusal(f, r).await;
+    lorebay_core::remove_agent(
+        &r.state,
+        &f.person,
+        SPACE,
+        &viewer.agent_id().unwrap().to_string(),
+        true,
+    )
+    .await
+    .unwrap();
+    let res = r
+        .state
+        .run_write(async |w| confirm_goal(w, &viewer, at("G-1"), GoalConfirm::default()).await)
+        .await;
+    assert_refused(res, "agent.no_space", "");
+}
+
+async fn assert_viewer_repeat_refusal(f: &Fixture, r: &RelayTeam) {
+    let goal = read(&r.state, &r.sam, "G-1").await;
+    let goal_id = goal.id.to_string();
+    let body = json!({"revision": goal.revision, "quote": "Confirm G-1."});
+    let key = confirm_key(&r.juno, &goal_id, body);
+    let call = || WriteCall {
+        caller: &r.juno,
+        operation: WriteOperation::ConfirmGoal,
+        target: CallTarget::Object(TargetKind::Goal, &goal_id),
+        keyed: Some(&key),
+    };
+    let input = GoalConfirm {
+        quote: Some("Confirm G-1.".into()),
+        ..confirming(goal.revision)
+    };
+    write_once(&r.state, call(), async |w| {
+        let out = confirm_goal(w, &r.juno, at("G-1"), input).await?;
+        Ok::<_, anyhow::Error>((
+            out,
+            RecordedOutcome {
+                status: 200,
+                result_ids: vec![goal.id],
+                erasure_entry_id: None,
+            },
+        ))
+    })
+    .await
+    .unwrap();
+    lorebay_core::change_agent_member_role(
+        &r.state,
+        &f.person,
+        SPACE,
+        "Juno",
+        "sam",
+        SpaceRole::Viewer,
+    )
+    .await
+    .unwrap();
+    let Err(err) = write_once(&r.state, call(), async |_| {
+        Err::<(ConfirmGoalOutcome, RecordedOutcome), _>(anyhow::anyhow!("repeat should not run"))
+    })
+    .await
+    else {
+        panic!("expected Viewer repeat refusal");
+    };
+    assert_eq!(
+        err.downcast::<lorebay_core::SpaceError>().unwrap().code(),
+        "access.role_not_allowed"
+    );
 }
 
 #[tokio::test]
@@ -1172,6 +1268,80 @@ async fn not_me_does_not_restore_pursuit_released_at_same_timestamp() {
         let (_, req_key, decision) = relay_confirm(&r, &r.juno, "Confirm G-1.").await;
         confirm_not_me(&r, &req_key, decision).await;
         assert!(read(&r.state, &r.sam, "G-1").await.pursuer.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn already_answered_still_runs_quote_and_relay_gate() {
+    databases(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
+        let req1 = read(&r.state, &r.sam, "G-1").await.waiting[0]
+            .request
+            .key
+            .clone();
+        let ny = GoalNotYetAnswer {
+            request: None,
+            reason: NOT_YET.into(),
+            quote: None,
+        };
+        r.state
+            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny).await)
+            .await
+            .unwrap();
+        let ny_quote = GoalNotYetAnswer {
+            request: Some(req1),
+            reason: NOT_YET.into(),
+            quote: Some("No".into()),
+        };
+        let res = r
+            .state
+            .run_write(async |w| not_yet_goal(w, &r.sam, at("G-1"), ny_quote).await)
+            .await;
+        assert_refused(res, "validation.failed", "quote is only for an agent");
+
+        let find = NewFinding {
+            verdict: Some(lorebay_core::GoalVerdict::Pass),
+            evidence: Some("https://ci.example.com/2".into()),
+            wording_version: Some(1),
+            ..NewFinding::default()
+        };
+        r.state
+            .run_write(async |w| {
+                lorebay_core::add_finding(w, &r.dana, at("G-1"), "C-1", find).await
+            })
+            .await
+            .unwrap();
+        let g2 = read(&r.state, &r.sam, "G-1").await;
+        let confirm = GoalConfirm {
+            request: Some(g2.waiting[0].request.key.clone()),
+            revision: Some(g2.revision),
+            confirm: true,
+            ..GoalConfirm::default()
+        };
+        r.state
+            .run_write(async |w| confirm_goal(w, &r.sam, at("G-1"), confirm.clone()).await)
+            .await
+            .unwrap();
+        let with_quote = GoalConfirm {
+            quote: Some("Yes".into()),
+            ..confirm
+        };
+        let res = r
+            .state
+            .run_write(async |w| confirm_goal(w, &r.sam, at("G-1"), with_quote.clone()).await)
+            .await;
+        assert_refused(res, "validation.failed", "quote is only for an agent");
+        let posted = sign_in(&r.resolver, f.agent_named(&r.sam, "RelayBot").await, true);
+        let res = r
+            .state
+            .run_write(async |w| confirm_goal(w, &posted, at("G-1"), with_quote).await)
+            .await;
+        assert_refused(
+            res,
+            "request.relay_not_allowed",
+            "G-1 isn't confirmed yet. RelayBot posts in a shared channel",
+        );
     })
     .await;
 }

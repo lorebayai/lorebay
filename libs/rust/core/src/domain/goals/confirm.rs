@@ -127,6 +127,7 @@ pub async fn confirm_goal(
 ) -> Result<ConfirmGoalOutcome, GoalError> {
     let operation = WriteOperation::ConfirmGoal;
     let (space, row) = lock_decided_goal(write, caller, target, operation).await?;
+    reject_person_quote(caller, input.quote.as_deref())?;
     if input.confirm && input.revision.is_none() {
         return Err(invalid("revision", "Give the revision the preview gave."));
     }
@@ -141,8 +142,15 @@ pub async fn confirm_goal(
         Vec::new()
     };
     let answer = Answer::Confirm(input.revision.filter(|_| input.confirm));
-    let (answered, settled_answer) =
-        already_answered(write, caller, &row, (input.request.as_deref(), answer)).await?;
+    let relay = (input.quote.is_some(), RelayAct::ConfirmGoal);
+    let (answered, settled_answer) = already_answered(
+        write,
+        caller,
+        &row,
+        (input.request.as_deref(), answer),
+        relay,
+    )
+    .await?;
     if answered {
         write.finish_without_record();
         return done(write, caller, row, &space).await;
@@ -233,12 +241,20 @@ pub async fn not_yet_goal(
 ) -> Result<GoalWrite, GoalError> {
     let operation = WriteOperation::NotYetGoal;
     let (space, row) = lock_decided_goal(write, caller, target, operation).await?;
+    reject_person_quote(caller, input.quote.as_deref())?;
     TextSanitizer::new().clean(&mut input.reason, "reason");
     validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
         .map_err(|_| invalid("reason", "Give a one-line reason."))?;
     let answer = Answer::NotYet(&input.reason);
-    let (answered, _) =
-        already_answered(write, caller, &row, (input.request.as_deref(), answer)).await?;
+    let relay = (input.quote.is_some(), RelayAct::NotYetGoal);
+    let (answered, _) = already_answered(
+        write,
+        caller,
+        &row,
+        (input.request.as_deref(), answer),
+        relay,
+    )
+    .await?;
     if answered {
         write.finish_without_record();
         return render(
@@ -424,12 +440,23 @@ fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
     )))
 }
 
+fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
+    if !caller.is_agent() && quote.is_some() {
+        return Err(invalid(
+            "quote",
+            "quote is only for an agent relaying its person's words.",
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses a named request that closed another way; returns `(repeated, reopened_by_hold)`.
 async fn already_answered(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
     (reference, answer): (Option<&str>, Answer<'_>),
+    (has_quote, act): (bool, RelayAct),
 ) -> Result<(bool, bool), GoalError> {
     let Some(reference) = reference else {
         return Ok((false, false));
@@ -448,7 +475,20 @@ async fn already_answered(
     let label = request_label(&row);
     match row.status.as_str() {
         "pending" => Ok((false, reopened)),
-        "resolved" if answer.repeats(caller, &row) => Ok((true, false)),
+        "resolved" if answer.repeats(caller, &row) => {
+            relay_gate(
+                write,
+                caller,
+                RelayTarget::Goal {
+                    goal,
+                    request: &row,
+                },
+                (has_quote, act),
+            )
+            .await
+            .map_err(goal_relay_error)?;
+            Ok((true, false))
+        }
         "stale" => Err(GoalError::RequestStale(format!(
             "Nothing was recorded. {label} went stale: {}.",
             row.reason.as_deref().unwrap_or_default()
