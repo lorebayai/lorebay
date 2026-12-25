@@ -755,7 +755,7 @@ export function KnowledgeProposal({
     : proposal.unfit
       ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
       : proposal.out_of_date && proposer.kind !== "lorebay"
-        ? redoLine(proposal.mine, proposer.name, declinable, !!takeBack)
+        ? redoLine(t, proposal.mine, proposer.name, declinable, !!takeBack)
         : proposal.leftToAdmin
           ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
           : proposal.unlisted === "rule"
