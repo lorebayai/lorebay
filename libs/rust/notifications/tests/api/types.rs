@@ -423,21 +423,33 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
                 "https://lorebay.example.com/team/agents/{HARBOR}?namespace=acme"
             ))
         );
+        Ok(())
+    })
+    .await
+}
 
-        let verified = sign_in_event(true)?;
-        raise(db, &directory, &verified).await?;
-        let rows = list_inbox(db.database.connection(), &inbox_query(LARK_ACCOUNT, TENANT, 10)).await?;
-        let row = rows.iter().find(|row| row.event_id == verified.id).context("no verified row")?;
-        let text = render(&directory, row, None).await?;
+#[tokio::test]
+async fn agents_new_sign_in_omits_warning_when_tool_is_verified() -> Result<()> {
+    with_database(async |db| {
+        let (_, text) = raise_and_render(db, &sign_in_event(true)?).await?;
         assert_eq!(
             text.lines[0],
             "New sign-in for Harbor: inkwell_cli in Acme at 10:02 Berlin time on December 4, 2026.",
             "a verified tool carries no warning"
         );
-        auth_notices::check(db).await?;
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn agent_sign_in_events_write_notices_and_send_email_once() -> Result<()> {
+    with_database(async |db| auth_notices::check(db).await).await
+}
+
+#[tokio::test]
+async fn agent_admission_events_reach_audit_log_and_inbox() -> Result<()> {
+    with_database(async |db| auth_notices::check_admission_events(db).await).await
 }
 
 #[test]
