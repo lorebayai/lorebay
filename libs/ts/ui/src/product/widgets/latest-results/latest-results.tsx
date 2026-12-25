@@ -1,7 +1,8 @@
 "use client";
 
-import { useTranslations } from "#translator";
-import { useFormats } from "../../../format";
+import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
+import { formats, useFormats } from "../../../format";
 import {
   Archive,
   AudioLines,
@@ -39,40 +40,19 @@ import {
 import { FileShelf } from "../../files/file-shelf";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
+import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./latest-results.module.css";
 
-const title = "Latest results";
-const arrivalsTitle = "Results that arrived, last 30 days";
-const orders = [
-  { value: "newest-delivered", label: "Newest delivered" },
-  { value: "for-me-first", label: "For me first" },
-  { value: "by-space", label: "By space" },
-] as const;
-const countWords = [
-  "No",
-  "One",
-  "Two",
-  "Three",
-  "Four",
-  "Five",
-  "Six",
-  "Seven",
-  "Eight",
-];
+const orderValues = ["newest-delivered", "for-me-first", "by-space"] as const;
 export const latestResultsSizeLimits = { S: 3, M: 5, L: 8, phone: 5 };
-const number = new Intl.NumberFormat("en-US");
-const dayLabel = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
 const dayMs = 86_400_000;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
-export type LatestResultsOrder = (typeof orders)[number]["value"];
+export type LatestResultsOrder = (typeof orderValues)[number];
 
 export type LatestResult = {
   id: string;
@@ -199,6 +179,7 @@ function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
 }
 
 function ResultCard({ result }: { result: LatestResult }) {
+  const t = useTranslations();
   const { title, file, agent, age, review, goal, href } = result;
 
   return (
@@ -209,8 +190,10 @@ function ResultCard({ result }: { result: LatestResult }) {
           preview={fallbackPreview(file)}
         />
       </span>
-      <VisuallyHidden>Open </VisuallyHidden>
-      <b className={styles.resultTitle} dir="auto">
+      <VisuallyHidden>
+        {t("ui.widgets.latestResults.openResult", { title: isolate(title) })}
+      </VisuallyHidden>
+      <b className={styles.resultTitle} dir="auto" aria-hidden="true">
         {title}
       </b>
       <span className={styles.facts}>
@@ -239,7 +222,9 @@ export function arrivalPoints(
   results: readonly { deliveredOn?: string }[],
   historicalArrivals: readonly LatestResultsHistoricalArrival[],
   today: string,
+  locale: string,
 ): BarSeriesPoint[] {
+  const dayLabel = formats(locale, "UTC").monthDay;
   const counts = new Map<string, number>();
   for (const { date, count } of historicalArrivals) {
     counts.set(date, (counts.get(date) ?? 0) + count);
@@ -254,7 +239,7 @@ export function arrivalPoints(
     const id = date.toISOString().slice(0, 10);
     return {
       id,
-      label: dayLabel.format(date),
+      label: dayLabel(date),
       value: counts.get(id) ?? 0,
       incomplete: index === 29,
     };
@@ -264,22 +249,25 @@ export function arrivalPoints(
 export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
   const t = useTranslations();
   const total = points.reduce((sum, point) => sum + point.value, 0);
+  const name = t("ui.widgets.latestResults.arrivalsTitle");
 
   return (
     <Figure
       className={styles.arrivalsFigure}
-      name={arrivalsTitle}
-      takeaway={`${number.format(total)} in 30 days.`}
-      continuation={`${number.format(points.at(-1)?.value ?? 0)} so far today.`}
+      name={name}
+      takeaway={t("ui.widgets.latestResults.arrivalsTotal", { count: total })}
+      continuation={t("ui.widgets.latestResults.arrivalsToday", {
+        count: points.at(-1)?.value ?? 0,
+      })}
       table={barSeriesTable(t, points, {
-        caption: arrivalsTitle,
+        caption: name,
         unit: "count",
-        valueColumn: "Results",
+        valueColumn: t("ui.widgets.latestResults.resultsColumn"),
       })}
     >
       <BarSeries
         className={styles.arrivals}
-        name="Results per day"
+        name={t("ui.widgets.latestResults.resultsPerDay")}
         points={points}
         unit="count"
         values="peak"
@@ -288,23 +276,27 @@ export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
   );
 }
 
-function waitingOnYou(count: number, atLeast?: boolean) {
+function waitingOnYou(t: Translate, count: number, atLeast?: boolean) {
   // What a partial list leaves out may still wait on the reader.
-  if (count === 0) return atLeast ? null : "Nothing waits on you.";
-  const word = countWords[count] ?? number.format(count);
-  const some = atLeast ? `At least ${word.toLowerCase()}` : word;
-  return `${some} wait${count === 1 ? "s" : ""} on you.`;
+  if (count === 0 && atLeast) return null;
+  return t(
+    atLeast
+      ? "ui.widgets.latestResults.waitingOnYouAtLeast"
+      : "ui.widgets.latestResults.waitingOnYou",
+    { count },
+  );
 }
 
 export function LatestResultsSample() {
+  const t = useTranslations();
   return (
     <span className={styles.sample}>
       <span className={styles.sampleTiles}>
-        <span>Deck</span>
-        <span>Sheet</span>
-        <span>Link</span>
+        <span>{t("ui.widgets.latestResults.sampleDeck")}</span>
+        <span>{t("ui.widgets.latestResults.sampleSheet")}</span>
+        <span>{t("ui.widgets.kinds.link")}</span>
       </span>
-      <b>Sample</b>
+      <b>{t("ui.widgets.latestResults.sample")}</b>
     </span>
   );
 }
@@ -336,7 +328,24 @@ export function LatestResults({
   onOpenResult,
   ...frameProps
 }: LatestResultsProps) {
+  const t = useTranslations();
+  const locale = useLocale();
   const format = useFormats();
+  const title = t("ui.widgets.latestResults.title");
+  const orders = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.latestResults.orderNewestDelivered"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.widgets.latestResults.orderForMeFirst"),
+    },
+    {
+      value: orderValues[2],
+      label: t("ui.widgets.latestResults.orderBySpace"),
+    },
+  ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const options = orders.filter(
     ({ value }) => offeredOrders?.includes(value) ?? true,
@@ -365,7 +374,7 @@ export function LatestResults({
   const displayed = sorted.slice(0, limit);
   const empty = {
     kind: "empty",
-    message: "No results yet",
+    message: t("ui.widgets.latestResults.empty"),
     illustration: <LatestResultsSample />,
   } as const;
   const isLarge = size === "L";
@@ -376,6 +385,7 @@ export function LatestResults({
           delivered.filter(({ space }) => inScope(space.id)),
           historicalArrivals.filter(({ spaceId }) => inScope(spaceId)),
           today,
+          locale,
         )
       : undefined;
   const hasCards = visible.length > 0;
@@ -396,6 +406,7 @@ export function LatestResults({
     ({ review }) => review === "to-review",
   ).length;
   const myCount = visible.filter(forMe).length;
+  const waiting = waitingOnYou(t, myCount, atLeast);
 
   return (
     <WidgetFrame
@@ -439,11 +450,11 @@ export function LatestResults({
           <Button
             variant="ghost"
             size="sm"
-            aria-label={`See all · ${title}`}
+            aria-label={t("ui.widgets.latestResults.seeAllLabel")}
             onClick={seeAll.onClick}
             render={seeAll.href ? <a href={seeAll.href} /> : undefined}
           >
-            See all
+            {t("ui.widgets.latestResults.seeAll")}
           </Button>
         ) : (
           frameProps.headerActions
@@ -454,7 +465,9 @@ export function LatestResults({
           ? {
               ...seeAll,
               label:
-                spaceId === undefined ? "See all results" : "See all in Files",
+                spaceId === undefined
+                  ? t("ui.widgets.latestResults.seeAllResults")
+                  : t("ui.widgets.seeAllInFiles"),
             }
           : undefined
       }
@@ -463,14 +476,20 @@ export function LatestResults({
         <>
           {hasCards && (
             <FileShelf
-              title="Latest results"
+              title={title}
               variant="deliveries"
               items={displayed.map((result) => ({
                 id: result.id,
                 title: result.title,
                 preview: fallbackPreview(result.file),
                 author: <AgentMark {...result.agent} nested />,
-                state: result.review === "to-review" ? "To review" : undefined,
+                state:
+                  result.review === "to-review"
+                    ? (resolveStatusLabel(t, {
+                        object: "review",
+                        state: "to-review",
+                      })?.label ?? undefined)
+                    : undefined,
                 stateTone:
                   result.review === "to-review" ? "to-review" : undefined,
                 href: result.href,
@@ -485,10 +504,11 @@ export function LatestResults({
           {points && hasArrivals && (
             <div className={styles.fileArrivals}>
               <span>
-                Files delivered <small>Last 30 days</small>
+                {t("ui.widgets.latestResults.filesDelivered")}{" "}
+                <small>{t("ui.widgets.last30Days")}</small>
               </span>
               <BarSeries
-                name="Files delivered over 30 days"
+                name={t("ui.widgets.latestResults.filesDeliveredOver30Days")}
                 points={points}
                 unit="count"
                 values="none"
@@ -503,9 +523,18 @@ export function LatestResults({
         <>
           {!(atLeast && reviewCount === 0) && (
             <p className={styles.lead} dir="auto">
-              {atLeast && "At least "}
-              {number.format(reviewCount)} to review.{" "}
-              <span>{waitingOnYou(myCount, atLeast)}</span>
+              {t(
+                atLeast
+                  ? "ui.widgets.latestResults.toReviewAtLeast"
+                  : "ui.widgets.latestResults.toReview",
+                { count: reviewCount },
+              )}
+              {waiting && (
+                <>
+                  {" "}
+                  <span>{waiting}</span>
+                </>
+              )}
             </p>
           )}
           <div className={isLarge ? styles.large : undefined}>
@@ -513,7 +542,7 @@ export function LatestResults({
               <ul
                 key={activeOrder}
                 role="list"
-                aria-label="Delivered results"
+                aria-label={t("ui.widgets.latestResults.deliveredResults")}
                 className={isLarge ? styles.mosaic : styles.shelf}
               >
                 {displayed.map((result) => (
