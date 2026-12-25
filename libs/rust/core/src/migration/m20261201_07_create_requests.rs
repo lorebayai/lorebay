@@ -96,6 +96,8 @@ fn person_request() -> TableCreateStatement {
         .col(text_uniq(SpacePersonRequest::LinkToken))
         .col(uuid(SpacePersonRequest::RequestedBy))
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
+        .col(text_null(SpacePersonRequest::Operation))
+        .col(json_binary_null(SpacePersonRequest::Arguments))
         .col(uuid_null(SpacePersonRequest::ReversesDecision))
         .check((
             "space_person_request_reverses_check",
@@ -146,6 +148,25 @@ fn person_request() -> TableCreateStatement {
     table
 }
 
+// A control operation's Approval, which only an agent's own ask in a space opens.
+fn control_operation() -> Cond {
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Operation).is_null())
+                .add(Expr::col(SpacePersonRequest::Arguments).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(length(SpacePersonRequest::Operation).between(1, 64))
+                .add(Expr::col(SpacePersonRequest::Arguments).is_not_null())
+                .add(Expr::col(SpacePersonRequest::Kind).eq("approval"))
+                .add(Expr::col(SpacePersonRequest::HostKind).is_null())
+                .add(Expr::col(SpacePersonRequest::FromTaskId).is_null())
+                .add(Expr::col(SpacePersonRequest::RequesterAgentId).is_not_null()),
+        )
+}
+
 fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
     table
         .check((
@@ -158,6 +179,7 @@ fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
             ]),
         ))
         .check(("space_person_request_state_check", person_request_state()))
+        .check(("space_person_request_operation_check", control_operation()))
         .check((
             "space_person_request_link_token_check",
             length(SpacePersonRequest::LinkToken).eq(8),
@@ -1546,6 +1568,9 @@ fn arrival_ack() -> TableCreateStatement {
         .col(text(AgentArrivalAck::SessionKey))
         .col(big_integer(AgentArrivalAck::SeenSeq))
         .col(big_integer(AgentArrivalAck::RequestFloorSeq))
+        .col(uuid_null(AgentArrivalAck::NewsSpaceId))
+        .col(timestamp_with_time_zone(AgentArrivalAck::NewsReadAt))
+        .col(timestamp_with_time_zone(AgentArrivalAck::CalledAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::UpdatedAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CreatedAt))
         .check((

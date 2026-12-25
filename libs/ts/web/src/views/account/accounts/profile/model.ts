@@ -105,8 +105,8 @@ type ProfileState =
       onSaveField: (field: ProfileField, value: string) => void;
       onSavePhoto?: (file: File | null) => void;
       exportHref?: string;
-      /** The reader arrived from an export download the server refused. */
-      downloadRefused?: boolean;
+      /** Why the export download the reader arrived from was refused. */
+      downloadRefusal?: DownloadRefusal;
       deletionRefusal?: string;
       deletion?: DeleteAccount;
       deleteError?: string;
@@ -120,6 +120,8 @@ export type ProfileViewProps = ProfileState & {
   webBase: string;
   compact: boolean;
 };
+
+export type DownloadRefusal = "expired" | "refused" | "voided";
 
 export const profileFields = {
   name: "Name",

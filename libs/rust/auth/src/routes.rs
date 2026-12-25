@@ -108,10 +108,16 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route(
-        "/namespaces/{namespace}/agents/{agent}/sign-ins",
-        get(agents::list_agent_sign_ins),
-    )
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/sign-ins",
+            get(agents::list_agent_sign_ins),
+        )
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/runs",
+            post(agents::runs::add_run),
+        )
+        .layer(idempotency_layer())
 }
 
 fn renewal_routes<S>() -> Router<S>
@@ -257,7 +263,7 @@ mod device_sign_in;
 mod openapi;
 mod people;
 mod person_sign_in;
-mod sessions;
+pub(crate) mod sessions;
 mod setup_links;
 mod sign_in_attempts;
 mod step_ups;

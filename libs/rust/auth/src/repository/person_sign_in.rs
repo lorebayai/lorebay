@@ -25,6 +25,8 @@ pub(crate) enum StoredCliSignInEndReason {
     RefreshReused,
     #[sea_orm(string_value = "removed")]
     Removed,
+    #[sea_orm(string_value = "reset")]
+    Reset,
     #[sea_orm(string_value = "signed_out")]
     SignedOut,
     #[sea_orm(string_value = "signed_out_elsewhere")]
@@ -46,6 +48,7 @@ impl From<CliSignInEndReason> for StoredCliSignInEndReason {
             CliSignInEndReason::Recovered => Self::Recovered,
             CliSignInEndReason::RefreshReused => Self::RefreshReused,
             CliSignInEndReason::Removed => Self::Removed,
+            CliSignInEndReason::Reset => Self::Reset,
             CliSignInEndReason::SignedOut => Self::SignedOut,
             CliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
             CliSignInEndReason::Unused => Self::Unused,
@@ -60,6 +63,7 @@ impl From<StoredCliSignInEndReason> for CliSignInEndReason {
             StoredCliSignInEndReason::Recovered => Self::Recovered,
             StoredCliSignInEndReason::RefreshReused => Self::RefreshReused,
             StoredCliSignInEndReason::Removed => Self::Removed,
+            StoredCliSignInEndReason::Reset => Self::Reset,
             StoredCliSignInEndReason::SignedOut => Self::SignedOut,
             StoredCliSignInEndReason::SignedOutElsewhere => Self::SignedOutElsewhere,
             StoredCliSignInEndReason::Unused => Self::Unused,

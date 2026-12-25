@@ -19,6 +19,7 @@ pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
 mod comment_notification_reads;
+mod control_operations;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -33,7 +34,7 @@ pub use export_build::BuildExportsJob;
 mod export_revocation;
 pub(crate) use agent_files::file_display_name;
 pub use export_revocation::{REVOKE_EXPORTS_LEASE, RevokeExportsJob};
-pub use export_storage::{export_location_owners, export_purge_functions};
+pub use export_storage::{end_exports_started_by, export_location_owners, export_purge_functions};
 pub use exports::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use inbox_requests::*;
@@ -75,6 +76,7 @@ pub use goals::*;
 pub(crate) use goals::{goal_successor, pass_ineligible_goals, preview_passing_goals};
 pub use home::*;
 pub use space_layout::*;
+pub use space_news::*;
 mod previews;
 mod turned_down;
 pub use previews::*;
@@ -174,6 +176,7 @@ pub enum CliSignInEndReason {
     Recovered,
     RefreshReused,
     Removed,
+    Reset,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -235,6 +238,7 @@ impl CliSignInEndReason {
             Self::Recovered => "ended because your password was reset from a recovery link",
             Self::RefreshReused => "ended because its refresh token was reused",
             Self::Removed => "ended because you were removed from this org",
+            Self::Reset => "ended because your sign-in was reset",
             Self::SignedOut => "was signed out",
             Self::SignedOutElsewhere => "was signed out everywhere else",
             Self::Unused => "ended after 90 days unused",
@@ -391,6 +395,7 @@ mod space_delete;
 mod space_files;
 pub(crate) mod space_hold;
 mod space_layout;
+mod space_news;
 mod space_role_cap;
 mod space_rows_purge;
 mod space_slug;

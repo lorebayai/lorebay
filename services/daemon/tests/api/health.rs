@@ -501,7 +501,11 @@ fn directory_contents(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     contents
 }
 
-async fn executable_config(directory: &Path, data: &Path, database_url: Option<String>) -> PathBuf {
+pub(crate) async fn executable_config(
+    directory: &Path,
+    data: &Path,
+    database_url: Option<String>,
+) -> PathBuf {
     let users = directory.join("users.json");
     write_users(&users, &[(TEST_USERNAME, TEST_PASSWORD)]).await;
     let config = directory.join("server.json");
@@ -628,14 +632,18 @@ async fn start_refuses_a_configuration_with_no_server_admin() {
     let config = executable_config(directory.path(), &data, directory.database_url()).await;
     let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
     settings.as_object_mut().unwrap().remove("server_admins");
-    let output = refused_config(&config, &settings).await;
-    assert_eq!(output.status.code(), Some(1));
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        error.contains("This Lorebay server needs at least one Server admin in its configuration."),
-        "{error}"
-    );
-    assert!(!data.exists());
+    // With the users file, then on database accounts.
+    for removed in [None, Some("users_file")] {
+        if let Some(key) = removed {
+            settings.as_object_mut().unwrap().remove(key);
+        }
+        let output = refused_config(&config, &settings).await;
+        assert_eq!(output.status.code(), Some(1));
+        let error = String::from_utf8(output.stderr).unwrap();
+        let sentence = "This Lorebay server needs at least one Server admin in its configuration.";
+        assert!(error.contains(sentence), "{error}");
+        assert!(!data.exists());
+    }
 }
 
 #[tokio::test]
@@ -653,6 +661,23 @@ async fn start_refuses_a_server_admin_the_users_file_does_not_hold() {
         "{error}"
     );
     assert!(!data.join("keys").exists());
+}
+
+#[tokio::test]
+async fn start_refuses_a_server_admin_username_listed_twice() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["server_admins"] = json!([
+        {"name": "Dana Kim", "username": "dana"},
+        {"name": "Dana Park", "username": "dana"}
+    ]);
+
+    let output = refused_config(&config, &settings).await;
+
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("each username once"), "{error}");
 }
 
 #[tokio::test]
@@ -839,7 +864,7 @@ async fn startup_refuses_users_file_without_bootstrap_org() {
     stop_executable(&mut child).await;
 }
 
-async fn refused_config(config: &Path, settings: &Value) -> Output {
+pub(crate) async fn refused_config(config: &Path, settings: &Value) -> Output {
     fs::write(config, settings.to_string()).unwrap();
     let output = timeout(
         TEST_TIMEOUT,

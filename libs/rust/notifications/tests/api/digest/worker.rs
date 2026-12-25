@@ -782,6 +782,70 @@ async fn digest_is_not_sent_when_its_only_news_is_erased() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let (template, mut directory) = fan_out(1)?;
+        let tenant = template.tenant_id.context("missing tenant")?;
+        let (person, space) = (template.recipients[0], Uuid::from_u128(30));
+        let (proposal, decision) = (Uuid::from_u128(31), Uuid::from_u128(32));
+        add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+        let org = current_org(tenant, "Acme");
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), org.clone());
+        directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+        let mut erased = inbox_event(&template, at);
+        erased.kind = "knowledge.declined".into();
+        erased.refs.space_id = Some(space);
+        erased.refs.record = Some(
+            RecordRef::builder()
+                .id(proposal)
+                .kind("request")
+                .key(Some("R-1".into()))
+                .build(),
+        );
+        erased
+            .metadata
+            .insert("decision".into(), decision.to_string().into());
+        // Core omits the erased decision's title even when the space and decline words remain.
+        let names = BTreeMap::from([(space, "Team".into()), (proposal, "Needs sources".into())]);
+        let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
+        let added = inbox_event(&template, at);
+        directory.current_digest.insert((ACCOUNT, erased.id), facts);
+        directory.current_digest.insert((ACCOUNT, added.id), org);
+        seed_directory(db, Some(tenant), &directory).await?;
+        queue_mail(db, core_types(), &directory, &clock, &[erased, added]).await?;
+        seed_daily_digest(db, &clock).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, 1)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let digest = namespace_digest(db, tenant).await;
+        jobs.stop().await;
+        assert_eq!(digest?.state, DeliveryState::Sent);
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("expected one digest")
+        };
+        let news = email.text.split("New for you").nth(1).context("no news")?;
+        let news = news.split("Open your Inbox").next().context("no lines")?;
+        assert!(news.starts_with(" (1)"), "{news}");
+        assert!(
+            news.contains("A notice about a proposed change was erased · Team"),
+            "{news}"
+        );
+        for leaked in ["R-1", "Needs sources", "/knowledge", "/requests"] {
+            assert!(!news.contains(leaked), "digest leaked {leaked}: {news}");
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// Mails one update on its own, then composes a digest set to send on quiet days, whose read of
 /// that update answers `later`, or what the mail's did.
 async fn digest_after_mail(

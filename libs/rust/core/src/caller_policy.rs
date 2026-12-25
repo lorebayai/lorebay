@@ -248,6 +248,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateStepUp
             | WriteOperation::RecordStepUpOpener
             | WriteOperation::BindAgentSession
+            | WriteOperation::AddRun
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
             | WriteOperation::DeleteExpiredConsentHandOffs

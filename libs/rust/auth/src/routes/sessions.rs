@@ -134,6 +134,31 @@ pub(crate) struct TokenResponse {
     expires_in: u64,
 }
 
+/// The session a setup code signs in, with its tokens inside it.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SignedInSession {
+    #[serde(flatten)]
+    #[schema(inline)]
+    summary: SessionSummary,
+    #[schema(value_type = String)]
+    access_token: Secret<String>,
+    #[schema(value_type = String)]
+    refresh_token: Secret<String>,
+    expires_at: ApiTime,
+}
+
+impl From<SessionCreated> for SignedInSession {
+    fn from(created: SessionCreated) -> Self {
+        Self::builder()
+            .summary(password_summary(&created))
+            .access_token(created.access_token)
+            .refresh_token(created.refresh_token)
+            .expires_at(created.expires_at)
+            .build()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionSummary {
@@ -159,14 +184,7 @@ impl From<SessionCreated> for CreateSessionResponse {
     fn from(created: SessionCreated) -> Self {
         Self::builder()
             .outcome(WriteOutcome::Done)
-            .session(
-                SessionSummary::builder()
-                    .id(created.session_id.to_string())
-                    .method(PASSWORD_METHOD)
-                    .signed_in_at(created.signed_in_at)
-                    .new_device(created.new_device)
-                    .build(),
-            )
+            .session(password_summary(&created))
             .access_token(Some(created.access_token))
             .refresh_token(Some(created.refresh_token))
             .expires_at(Some(created.expires_at))
@@ -540,7 +558,16 @@ fn unaccepted_field(field: &str) -> AuthProblem {
     field_problem(field, "invalid", field_not_accepted_message(field)).into()
 }
 
-pub(super) fn device_headers(headers: &HeaderMap) -> Result<DeviceHeaders<'_>, AuthProblem> {
+fn password_summary(created: &SessionCreated) -> SessionSummary {
+    SessionSummary::builder()
+        .id(created.session_id.to_string())
+        .method(PASSWORD_METHOD)
+        .signed_in_at(created.signed_in_at)
+        .new_device(created.new_device)
+        .build()
+}
+
+pub(crate) fn device_headers(headers: &HeaderMap) -> Result<DeviceHeaders<'_>, AuthProblem> {
     Ok(DeviceHeaders::builder()
         .device_id(device_header(headers)?)
         .client_agent(

@@ -277,6 +277,7 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    Arguments,
     Blocking,
     Cause,
     CreatedAt,
@@ -303,6 +304,7 @@ pub(super) enum SpacePersonRequest {
     OpenedAt,
     OpenedBy,
     OpeningId,
+    Operation,
     Options,
     PickedUpAt,
     Prompt,
@@ -812,8 +814,11 @@ pub(super) enum AgentArrival {
 #[derive(DeriveIden)]
 pub(super) enum AgentArrivalAck {
     AgentId,
+    CalledAt,
     CreatedAt,
     Id,
+    NewsReadAt,
+    NewsSpaceId,
     RequestFloorSeq,
     SeenSeq,
     SessionKey,

@@ -4,6 +4,7 @@ use std::slice::from_ref;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::message;
 use lorebay_storage::{
     ErasureCause, Scope as ErasureScope, ScopeKind, covering_tombstones, guard_tombstones,
 };
@@ -19,7 +20,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::as_of::{AsOf, CardSpan, ReadKind};
-use super::coverage::{INVALID_POSITION, PART, examined, next_part};
+use super::coverage::{PART, examined, invalid_position, next_part};
 use super::feed::{FeedError, FeedFilters};
 use super::feed_query::{
     FeedAccess, FeedSpace, ObjectIds, RecordRead, allow_targets, card_matches, feed_access,
@@ -41,6 +42,7 @@ use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, Hint, LibraryState,
     OperationHandle, RefusalKind, Scope, TargetSpace, Write, WriteOperation, decode_task_id,
+    messages,
 };
 use change::Column as C;
 
@@ -356,7 +358,7 @@ impl Marker<'_> {
         if self.space.is_none() {
             return Err(FeedError::Invalid(
                 "mark",
-                "Give this mark on its space's path.",
+                message!(messages, "core-validation-failed-seen-mark-path"),
             ));
         }
         let (id, target, joined) = self
@@ -555,7 +557,7 @@ impl Marker<'_> {
                 let (encoded, card) = match mark {
                     SeenMark::All { as_of, .. } => (as_of, None),
                     SeenMark::Card { as_of, card, .. } => (as_of, Some(*card)),
-                    _ => return Err(INVALID_POSITION),
+                    _ => return Err(invalid_position()),
                 };
                 if self.space.is_none() {
                     self.state
@@ -572,7 +574,7 @@ impl Marker<'_> {
                 let mut token = AsOf::open(&access, self.person, encoded)?;
                 // TODO(#1186): Translate exact coverage before a rebuilt instance replaces the live one.
                 if token.instance != LIVE_INSTANCE {
-                    return Err(INVALID_POSITION);
+                    return Err(invalid_position());
                 }
                 let space = if let Some(reference) = self.space {
                     Some(access.space_id(reference).await?)
@@ -698,7 +700,7 @@ impl SealedMark {
                 .live_task(OperationHandle::Write(access.tx), id, task)
                 .await?;
             if self.token.target != Some(confirmed) {
-                return Err(INVALID_POSITION);
+                return Err(invalid_position());
             }
             return Ok((Cond::all().add(C::TaskId.eq(confirmed)), Some(confirmed)));
         }
@@ -738,7 +740,7 @@ fn card_span(
     let Some(space) = space else {
         return Err(FeedError::Invalid(
             "mark",
-            "Give this mark on its space's path.",
+            message!(messages, "core-validation-failed-seen-mark-path"),
         ));
     };
     if !matches!(mark, SeenMark::Card { mutes, .. } if *mutes == token.mutes)
@@ -748,13 +750,13 @@ fn card_span(
             .as_ref()
             .is_some_and(|id| id != &space.to_string())
     {
-        return Err(INVALID_POSITION);
+        return Err(invalid_position());
     }
     let index = token
         .cards
         .iter()
         .position(|span| span.id == card)
-        .ok_or(INVALID_POSITION)?;
+        .ok_or_else(invalid_position)?;
     Ok(token.cards.swap_remove(index))
 }
 
@@ -773,12 +775,12 @@ async fn check_all(
         ..
     } = mark
     else {
-        return Err(INVALID_POSITION);
+        return Err(invalid_position());
     };
     if let Some(reference) = filter_space {
         match access.space_id(reference).await {
             Ok(id) if space == Some(id) => {}
-            Ok(_) | Err(FeedError::NotFound) => return Err(INVALID_POSITION),
+            Ok(_) | Err(FeedError::NotFound) => return Err(invalid_position()),
             Err(error) => return Err(error),
         }
     }
@@ -793,12 +795,12 @@ async fn check_all(
     };
     filters.validate()?;
     if token.filters != filters || token.mutes != mutes.unwrap_or_default() {
-        return Err(INVALID_POSITION);
+        return Err(invalid_position());
     }
     match (&token.read_kind, token.target, task, space) {
         (ReadKind::UnseenCards, None, None, _) if mutes.is_some() => Ok(()),
         (ReadKind::LiveView, Some(_), Some(_), Some(_)) => Ok(()),
-        _ => Err(INVALID_POSITION),
+        _ => Err(invalid_position()),
     }
 }
 
@@ -833,12 +835,15 @@ async fn direct_selection(
             if !(1..=PART).contains(&records.len()) {
                 return Err(FeedError::Invalid(
                     "records",
-                    "Give 1 to 1,000 public record IDs.",
+                    message!(messages, "core-validation-failed-seen-records-count"),
                 ));
             }
             let keys = ObjectIds::parse(
                 records,
-                FeedError::Invalid("records", "Give public record IDs."),
+                FeedError::Invalid(
+                    "records",
+                    message!(messages, "core-validation-failed-seen-records"),
+                ),
             )?;
             let resolved = resolve_records(access, space, &keys).await?;
             Ok(DirectSelection {
@@ -847,7 +852,7 @@ async fn direct_selection(
                 look: None,
             })
         }
-        _ => Err(INVALID_POSITION),
+        _ => Err(invalid_position()),
     }
 }
 
@@ -856,7 +861,10 @@ async fn resolve_open(
     space: Uuid,
     object: &SeenObject,
 ) -> Result<(&'static str, Uuid), FeedError> {
-    let invalid = FeedError::Invalid("object", "Give a supported object kind and its public ID.");
+    let invalid = FeedError::Invalid(
+        "object",
+        message!(messages, "core-validation-failed-seen-object"),
+    );
     match object.kind.as_str() {
         "task" if decode_task_id(&object.id).is_some() => {
             let id = access

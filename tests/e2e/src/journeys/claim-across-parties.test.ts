@@ -112,6 +112,6 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     );
     expect(
       outline.map(({ agent, headline }) => [agent.name, headline]),
-    ).toEqual([["Worker", "Drafted the notes"]]);
+    ).toEqual([[`${teammate.username}'s Worker`, "Drafted the notes"]]);
   });
 });

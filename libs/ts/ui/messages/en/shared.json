@@ -56,5 +56,9 @@
   "joinNames": {
     "separator": ", ",
     "pair": "{first} and {last}"
+  },
+  "pinnedList": {
+    "unpinned": "Unpinned",
+    "removed": "Unpinned {name}. Undo for 10 seconds."
   }
 }

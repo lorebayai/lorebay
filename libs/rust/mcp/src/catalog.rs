@@ -250,6 +250,10 @@ pub(crate) fn space_target(
     {
         return Ok(None);
     }
+    // An approved operation changes a space, so the agent names it and none is inferred.
+    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
+        return Ok(None);
+    }
     let Some(operation) = space_operation(name) else {
         return Ok(None);
     };

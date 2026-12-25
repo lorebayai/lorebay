@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveIden)]
-pub(super) enum Space {
+pub(crate) enum Space {
     Id,
     Table,
     TenantId,
@@ -23,6 +23,7 @@ pub(super) enum AgentSignIn {
     EndedAt,
     FirstUsedAt,
     Id,
+    Kind,
     LastRefusedName,
     LastUsedAt,
     OauthClientId,
@@ -33,7 +34,10 @@ pub(super) enum AgentSignIn {
     RefreshTokenHash,
     RenewalTokenGeneration,
     RenewalTokenHash,
+    RunCodeExpiresAt,
+    RunCodeHash,
     SoftwareVersion,
+    SpaceId,
     SponsorPersonId,
     Table,
     TenantId,
@@ -298,6 +302,7 @@ pub(super) enum SignUpAllowlist {
 
 #[derive(DeriveIden)]
 pub(super) enum SetupLink {
+    AccountId,
     CodeHash,
     CreatedAt,
     Email,

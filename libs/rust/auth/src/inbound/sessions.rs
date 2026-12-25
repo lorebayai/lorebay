@@ -42,6 +42,8 @@ pub enum SessionsEnd {
     /// and records no account event. Pass the set-up's own time: the same cutoff replays the first
     /// answer for 30 days.
     SecondStepSetUp,
+    /// A setup link reset or set the sign-in: ends every sign-in and records no account event.
+    SetupLinkReset,
     SignedOutElsewhere,
 }
 
@@ -74,6 +76,20 @@ pub(crate) struct SessionEndDetail {
     pub sessions: Vec<Uuid>,
     pub live_sessions: Vec<Uuid>,
     pub cli_sign_in_ids: Vec<Uuid>,
+}
+
+impl SessionEndDetail {
+    /// The kinds of credential the change ended, as an account event lists them.
+    pub(crate) fn ended_kinds(&self) -> Vec<&'static str> {
+        let mut ended = Vec::new();
+        if !self.live_sessions.is_empty() {
+            ended.push("browsers");
+        }
+        if !self.cli_sign_in_ids.is_empty() {
+            ended.push("cli_sign_ins");
+        }
+        ended
+    }
 }
 
 impl AccountInbound {
@@ -323,6 +339,7 @@ impl SessionsEnd {
     const fn cli_end_reason(&self) -> Option<CliSignInEndReason> {
         match self {
             Self::PasswordRecovered => Some(CliSignInEndReason::Recovered),
+            Self::SetupLinkReset => Some(CliSignInEndReason::Reset),
             Self::SignedOutElsewhere => Some(CliSignInEndReason::SignedOutElsewhere),
             Self::IdentityUnlinked { .. }
             | Self::PasskeyRemoved
@@ -338,6 +355,7 @@ impl SessionsEnd {
             Self::PasswordChanged => (None, "password_changed"),
             Self::PasswordRecovered => (None, "recovered"),
             Self::SecondStepSetUp => (None, "second_step"),
+            Self::SetupLinkReset => (None, "reset"),
             Self::SignedOutElsewhere => (None, "signed_out_elsewhere"),
         }
     }
@@ -363,17 +381,10 @@ impl SessionsEnd {
                 metadata.insert("via".into(), Value::String("recovery".into()));
                 AccountEventKind::PasswordChanged
             }
-            Self::SecondStepSetUp => return None,
+            Self::SecondStepSetUp | Self::SetupLinkReset => return None,
             Self::SignedOutElsewhere => AccountEventKind::SignedOutElsewhere,
         };
-        let mut ended = Vec::new();
-        if !detail.live_sessions.is_empty() {
-            ended.push("browsers");
-        }
-        if !detail.cli_sign_in_ids.is_empty() {
-            ended.push("cli_sign_ins");
-        }
-        metadata.insert("ended".into(), json!(ended));
+        metadata.insert("ended".into(), json!(detail.ended_kinds()));
         Some(
             AccountEvent::builder()
                 .account_id(account_id)

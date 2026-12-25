@@ -1,16 +1,16 @@
 use lorebay_core::{
     AcceptTaskInput, CallTarget, Caller, DEFAULT_PAGE_SIZE, DeclineTaskInput, FileStreams,
-    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput,
+    LibraryState, ListedDirectoryPerson, NewTask, Page, PersonGrants, ReturnTaskInput, SpaceNews,
     SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
     TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
     change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, list_arrivals, list_directory_people, list_space_members, list_spaces_filtered,
-    list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
-    read_task_history, read_task_outline_text, read_task_verdict, read_verified_item,
-    resolve_result_passages, return_task, review_task, verify_task,
+    finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
+    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
+    read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
+    read_verified_item, resolve_result_passages, return_task, review_task, verify_task,
 };
 use lorebay_http::WriteResult;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -39,72 +39,102 @@ pub(super) async fn call(
     name: ToolName,
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
+    // Boxed, or every arm's future would sit in this function's stack frame.
     let result = match name {
-        ToolName::GetGoal => goals::read(state, caller, &arguments).await,
-        ToolName::ListGoals => goals::list(state, caller, &arguments).await,
-        ToolName::PursueGoal => goals::pursue(state, caller, &arguments).await,
-        ToolName::JoinGoal => goals::join(state, caller, &arguments).await,
-        ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
-        ToolName::AddFinding => goals::add_finding(state, caller, &arguments).await,
-        ToolName::AddRound => goals::add_round(state, caller, &arguments).await,
-        ToolName::ListSpaces => spaces(state, caller, &arguments).await,
-        ToolName::GetSpace => space(state, caller, &arguments).await,
-        ToolName::ListMembers => members(state, caller, &arguments).await,
-        ToolName::ListPeople => people(state, caller, &arguments).await,
+        ToolName::GetGoal => Box::pin(goals::read(state, caller, &arguments)).await,
+        ToolName::ListGoals => Box::pin(goals::list(state, caller, &arguments)).await,
+        ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
+        ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
+        ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
+        ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
+        ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,
+        ToolName::ListSpaces => Box::pin(spaces(state, caller, &arguments)).await,
+        ToolName::GetSpace => Box::pin(space(state, caller, &arguments)).await,
+        ToolName::ListMembers => Box::pin(members(state, caller, &arguments)).await,
+        ToolName::ListPeople => Box::pin(people(state, caller, &arguments)).await,
         ToolName::AskApproval | ToolName::AskQuestion => {
-            return knowledge::ask(state, caller, name, &arguments).await;
+            return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
         }
-        ToolName::StartTask => start(state, caller, &arguments).await,
-        ToolName::CreateTask => create(state, caller, &arguments).await,
-        ToolName::ChangeTask => change(state, streams, caller, &arguments).await,
-        ToolName::FinishTask => finish(state, streams, caller, &arguments).await,
-        ToolName::CancelTask => cancel(state, caller, &arguments).await,
-        ToolName::ClaimTask => hold(state, caller, &arguments).await,
-        ToolName::ReviewTask => review(state, caller, &arguments).await,
+        ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
+        ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,
+        ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
+        ToolName::FinishTask => Box::pin(finish(state, streams, caller, &arguments)).await,
+        ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
+        ToolName::ClaimTask => Box::pin(hold(state, caller, &arguments)).await,
+        ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
         ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
-            verdict(state, caller, &arguments, name).await
+            Box::pin(verdict(state, caller, &arguments, name)).await
         }
-        ToolName::VerifyTask => verify(state, caller, &arguments).await,
-        ToolName::ListTasks => tasks(state, caller, &arguments).await,
-        ToolName::GetTask => task(state, caller, &arguments).await,
-        ToolName::GetTaskHistory => history(state, caller, &arguments).await,
-        ToolName::GetTaskOutline => outline_text(state, caller, &arguments).await,
-        ToolName::AddCheckpoint => append(state, caller, &arguments).await,
-        ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
-        ToolName::LinkFile => files::link(state, caller, &arguments).await,
-        ToolName::ListArrivals => {
-            value(list_arrivals(state, caller, arguments.optional_string("seen").as_deref()).await?)
+        ToolName::VerifyTask => Box::pin(verify(state, caller, &arguments)).await,
+        ToolName::ListTasks => Box::pin(tasks(state, caller, &arguments)).await,
+        ToolName::GetTask => Box::pin(task(state, caller, &arguments)).await,
+        ToolName::GetTaskHistory => Box::pin(history(state, caller, &arguments)).await,
+        ToolName::GetTaskOutline => Box::pin(outline_text(state, caller, &arguments)).await,
+        ToolName::AddCheckpoint => Box::pin(append(state, caller, &arguments)).await,
+        ToolName::UploadAgentFile => {
+            Box::pin(files::upload(state, streams, caller, &arguments)).await
         }
-        ToolName::ListFiles => files::list(state, caller, &arguments).await,
-        ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
-        ToolName::GetAgentFileUrl => files::download_url(state, caller, &arguments).await,
-        ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
-        ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
-        ToolName::ProposeKnowledge => return knowledge::propose(state, caller, &arguments).await,
-        ToolName::ListPersonRequests => knowledge::person_requests(state, caller, &arguments).await,
-        ToolName::RevisePersonRequest => return knowledge::revise(state, caller, &arguments).await,
-        ToolName::ApproveKnowledge => return knowledge::approve(state, caller, &arguments).await,
-        ToolName::NotMeKnowledge => return knowledge::take_back(state, caller, &arguments).await,
-        ToolName::DeclineKnowledge => return knowledge::decline(state, caller, &arguments).await,
-        ToolName::NotMeRequest => return knowledge::not_me(state, caller, &arguments).await,
+        ToolName::LinkFile => Box::pin(files::link(state, caller, &arguments)).await,
+        ToolName::ListArrivals => return Box::pin(arrivals(state, caller, &arguments)).await,
+        ToolName::ListFiles => Box::pin(files::list(state, caller, &arguments)).await,
+        ToolName::GetFile => Box::pin(files::read(state, streams, caller, &arguments)).await,
+        ToolName::GetAgentFileUrl => Box::pin(files::download_url(state, caller, &arguments)).await,
+        ToolName::ListKnowledge => Box::pin(knowledge::list(state, caller, &arguments)).await,
+        ToolName::GetKnowledge => Box::pin(knowledge::read(state, caller, &arguments)).await,
+        ToolName::ProposeKnowledge => {
+            return Box::pin(knowledge::propose(state, caller, &arguments)).await;
+        }
+        ToolName::ListPersonRequests => {
+            Box::pin(knowledge::person_requests(state, caller, &arguments)).await
+        }
+        ToolName::RevisePersonRequest => {
+            return Box::pin(knowledge::revise(state, caller, &arguments)).await;
+        }
+        ToolName::ApproveKnowledge => {
+            return Box::pin(knowledge::approve(state, caller, &arguments)).await;
+        }
+        ToolName::NotMeKnowledge => {
+            return Box::pin(knowledge::take_back(state, caller, &arguments)).await;
+        }
+        ToolName::DeclineKnowledge => {
+            return Box::pin(knowledge::decline(state, caller, &arguments)).await;
+        }
+        ToolName::NotMeRequest => {
+            return Box::pin(knowledge::not_me(state, caller, &arguments)).await;
+        }
         ToolName::AnswerRequest | ToolName::DeclineRequest => {
-            return knowledge::decide_request(state, caller, name, &arguments).await;
+            return Box::pin(knowledge::decide_request(state, caller, name, &arguments)).await;
         }
-        ToolName::WithdrawRequest => return knowledge::withdraw(state, caller, &arguments).await,
+        ToolName::WithdrawRequest => {
+            return Box::pin(knowledge::withdraw(state, caller, &arguments)).await;
+        }
         ToolName::GetPersonRequest => {
-            return knowledge::person_request(state, caller, &arguments).await;
+            return Box::pin(knowledge::person_request(state, caller, &arguments)).await;
         }
         ToolName::GetPersonalContext => {
-            return personal_context::get(state, caller, &arguments).await;
+            return Box::pin(personal_context::get(state, caller, &arguments)).await;
         }
         ToolName::SetPersonalContext => {
-            return personal_context::set(state, caller, &arguments).await;
+            return Box::pin(personal_context::set(state, caller, &arguments)).await;
         }
         ToolName::ProposePersonalContext => {
-            return personal_context::propose(state, caller, &arguments).await;
+            return Box::pin(personal_context::propose(state, caller, &arguments)).await;
         }
     }?;
     Ok(CallToolResult::structured(result))
+}
+
+async fn arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let seen = arguments.optional_string("seen");
+    let list = list_arrivals_with_news(state, caller, seen.as_deref()).await?;
+    let others = list.news.as_ref().map(SpaceNews::text);
+    let mut result = CallToolResult::structured(value(list)?);
+    result.content.extend(others.map(ContentBlock::text));
+    Ok(result)
 }
 
 async fn people(

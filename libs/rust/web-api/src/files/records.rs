@@ -336,6 +336,9 @@ struct LimitResponse {
     included: u64,
     stop: u64,
     set_by: String,
+    #[schema(required = true)]
+    set_by_code: Option<String>,
+    set_by_values: serde_json::Map<String, serde_json::Value>,
 }
 
 impl From<Limit> for LimitResponse {
@@ -346,6 +349,8 @@ impl From<Limit> for LimitResponse {
             included: limit.included,
             stop: limit.stop,
             set_by: limit.set_by,
+            set_by_code: limit.set_by_code,
+            set_by_values: limit.set_by_values,
         }
     }
 }

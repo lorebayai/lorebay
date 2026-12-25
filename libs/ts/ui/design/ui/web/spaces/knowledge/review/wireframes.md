@@ -8,8 +8,9 @@ The Review screen's text wireframes, one state per heading. [Knowledge screens](
 The space's open changes grouped by batch or folder. Waiting on you
 comes first, then You can also decide and From you and your agents. The last
 holds every open change the reader or their own agent proposed, a Rule change
-and a change written by hand too, for an owner or admin as well. Other open
-changes appear as a count. Opened by its address, such a change shows whole to
+and a change written by hand too, for an owner or admin as well, when it
+isn't waiting on them. Other open changes appear as a count. Opened by its
+address, such a change shows whole to
 anyone who can read the space, with no Approve, Decline or Take back: a Viewer
 reads "Viewers can read this proposal.", and a Contributor on a Rule change
 "An owner or admin decides this Rule change." Ages are in words, with a count

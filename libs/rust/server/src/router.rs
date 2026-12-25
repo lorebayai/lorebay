@@ -710,13 +710,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         )
         .route(
             "/v1/me/password",
-            gate_method(
-                lorebay_auth::password_route(),
-                state,
-                Surface("recovery"),
-                Some(WEB_API_SURFACE),
-            )
-            .layer(map_response(omit_exit_codes)),
+            lorebay_auth::password_route().layer(map_response(omit_exit_codes)),
         )
         .merge(Router::new().nest(
             "/v1",

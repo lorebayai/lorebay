@@ -28,6 +28,13 @@ impl MigrationTrait for Migration {
         manager.create_table(setup_link()).await?;
         manager
             .create_index(index(
+                "setup_link_account_id_idx",
+                SetupLink::Table,
+                [SetupLink::AccountId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
                 "setup_link_email_key_idx",
                 SetupLink::Table,
                 [SetupLink::EmailKey],
@@ -114,6 +121,7 @@ fn setup_link() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SetupLink::ExpiresAt))
         .col(timestamp_with_time_zone_null(SetupLink::UsedAt))
         .col(uuid_null(SetupLink::SignedUpAccountId))
+        .col(uuid_null(SetupLink::AccountId))
         .col(timestamp_with_time_zone(SetupLink::CreatedAt))
         .col(timestamp_with_time_zone(SetupLink::UpdatedAt))
         .check((
@@ -139,6 +147,14 @@ fn setup_link() -> TableCreateStatement {
             Expr::col(SetupLink::EmailKey)
                 .is_null()
                 .or(length(SetupLink::EmailKey).eq(64)),
+        ))
+        .check((
+            "setup_link_account_id_email_signed_up_account_id_check",
+            Expr::col(SetupLink::AccountId)
+                .is_null()
+                .or(Expr::col(SetupLink::Email)
+                    .is_null()
+                    .and(Expr::col(SetupLink::SignedUpAccountId).is_null())),
         ));
     add_setup_link_keys(&mut table);
     table
@@ -165,6 +181,12 @@ fn add_setup_link_keys(table: &mut TableCreateStatement) {
                 .unique()
                 .col(SetupLink::TenantId)
                 .col(SetupLink::EmailKey),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("setup_link_account_id_fkey")
+                .from(SetupLink::Table, SetupLink::AccountId)
+                .to(Account::Table, Account::Id),
         )
         .foreign_key(
             ForeignKey::create()

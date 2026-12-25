@@ -30,7 +30,13 @@ tasks:
     inputs:
       - "@group(typescript)"
       - project: "^"
-        filter: ["src/**/*", "messages/**/*", "package.json"]
+        filter:
+          [
+            "src/**/*",
+            "messages/**/*",
+            "package.json",
+            "eslint.interface-text.js",
+          ]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
     command: "tsc --noEmit"

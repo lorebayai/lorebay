@@ -105,6 +105,43 @@ impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
             .await
     }
 
+    pub async fn live_for_account(
+        &self,
+        account_id: Uuid,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::UsedAt.is_null())
+            .filter(Column::ExpiresAt.gt(now))
+            .one(self.connection)
+            .await
+    }
+
+    /// Ends each unused link that names the account.
+    pub async fn end_for_account(
+        &self,
+        account_id: Uuid,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::UsedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::UsedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_for_account(&self, account_id: Uuid) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn lock_by_tenant_and_email_key(
         &self,
         tenant_id: Uuid,

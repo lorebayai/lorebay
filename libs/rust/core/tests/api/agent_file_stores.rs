@@ -3892,7 +3892,20 @@ async fn get_file_storage_admits_member_once_storage_limit_is_near() {
         assert_eq!(refused.unwrap_err().code(), "access.role_not_allowed");
         assert_eq!(unused.unwrap_err().code(), "access.role_not_allowed");
         let limits = read.unwrap().limits.unwrap();
-        assert_eq!((limits[0].kind.as_str(), limits[0].used), ("storage", 80));
+        assert_eq!(
+            (
+                limits[0].kind.as_str(),
+                limits[0].used,
+                limits[0].set_by_code.as_deref(),
+                limits[0].set_by_values.get("name"),
+            ),
+            (
+                "storage",
+                80,
+                Some("test.server"),
+                Some(&serde_json::json!("this server")),
+            )
+        );
     })
     .await;
 }

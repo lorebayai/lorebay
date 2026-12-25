@@ -38,9 +38,9 @@
   `package.json`. A project's `moon.yml` must list in `dependsOn`, by package
   name, each one it reaches only through another or names in a project
   input. The shared `format`, `lint` and `typecheck` tasks in
-  `.moon/tasks/typescript.yml` take the `src/**/*` and `package.json` of
-  every dependency through the input
-  `{ project: "^", filter: ["src/**/*", "package.json"] }`. In a project with
+  `.moon/tasks/typescript.yml` take every dependency's `src/**/*`,
+  `messages/**/*` and `package.json` through `{ project: "^", filter: [...] }`;
+  `lint` also takes `eslint.interface-text.js`. In a project with
   dependencies, a task its `moon.yml` defines with `@group(typescript)` adds
   the same input. moon picks the tasks a change affects by their inputs, so
   a missing dependency lets a change to it skip the project's checks.

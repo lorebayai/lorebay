@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
 use serde_json::{Value, json};
 
@@ -25,10 +25,11 @@ impl crate::ExportError {
                     InvalidField::builder()
                         .field("Idempotency-Key")
                         .code("required")
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 ]));
             }
+            Self::Expired => lorebay_problem::EXPORT_EXPIRED,
             Self::Running { .. } => lorebay_problem::EXPORT_RUNNING,
             Self::Voided { .. } => lorebay_problem::EXPORT_VOIDED,
             Self::NotStarter { .. } => lorebay_problem::EXPORT_NOT_STARTER,
@@ -45,12 +46,20 @@ impl crate::ExportError {
             )) => lorebay_http::NOT_FOUND_GENERIC,
             _ => return None,
         };
+        let detail = if matches!(
+            self,
+            Self::Storage(_) | Self::File(crate::AgentFileError::Storage(_))
+        ) {
+            self.to_string().into()
+        } else {
+            self.message()
+        };
         Some(refusal(
             code.code,
             code.status,
             code.title,
             code.exit_code,
-            self.to_string(),
+            detail,
         ))
     }
 }
@@ -175,15 +184,19 @@ impl PassingGoalPreview {
 impl CommentError {
     /// The common comment refusal document. Database failures use the host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         let problem = match self {
             Self::Access(error) => return error.problem(),
             Self::Blank => join_validation("body", "required", detail),
             Self::ConfirmRequired { number, label } => {
                 let mut problem = join_validation("confirm", "required", detail);
-                problem.preview = Some(vec![PreviewItem::Line(format!(
-                    "The text of comment {number} on {label} will be removed, and can't be brought back."
-                ).into())]);
+                let preview = message!(
+                    messages,
+                    "core-validation-failed-comment-confirm-preview",
+                    number = MessageValue::Count(*number),
+                    label = MessageValue::Message(label.clone()),
+                );
+                problem.preview = Some(vec![PreviewItem::Line(preview)]);
                 problem
             }
             Self::TextRemoved { .. } => Problem::builder()
@@ -195,7 +208,7 @@ impl CommentError {
             Self::InvalidCursor => join_validation(
                 "cursor",
                 "invalid",
-                "Send a cursor this list returned.".to_owned(),
+                message!(messages, "core-validation-failed-cursor"),
             ),
             Self::NotAuthor { .. } => {
                 refusal("comment.not_author", 403, "Comment author only", 1, detail)
@@ -224,12 +237,11 @@ impl CommentError {
 }
 
 pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
-    let detail = error.to_string();
     Some(match error {
         SearchError::Access(error) => return error.problem(),
         SearchError::Busy => server_timeout(),
         SearchError::Caller(error) => error.problem(),
-        SearchError::InvalidQuery => join_validation("q", "invalid", detail),
+        SearchError::InvalidQuery => join_validation("q", "invalid", error.message()),
         SearchError::Unsupported => lorebay_http::feature_unsupported("search"),
         SearchError::Database(_) | SearchError::Internal(_) => return None,
     })
@@ -238,13 +250,13 @@ pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
 impl HomeError {
     /// Maps public Home refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
             Self::Tenant(TenantError::Caller(error)) => error.problem(),
             Self::Tenant(TenantError::NotFound) => {
-                let detail = Self::NotFound.to_string();
+                let detail = Self::NotFound.message();
                 refusal("not_found.generic", 404, "Not found", 4, detail)
             }
             Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
@@ -267,7 +279,7 @@ impl HomeError {
 impl PinError {
     /// Maps public pin refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
@@ -296,7 +308,7 @@ impl PinError {
 impl SpaceLayoutError {
     /// Maps public layout refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
@@ -461,15 +473,15 @@ impl PersonalContextError {
             Self::Caller(error) => return Some(error.problem()),
             Self::Archived(_) => (self.code(), 409, "Conflict", 1),
             Self::ConfirmRequired(preview) => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
-                problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
-                    ("space".to_owned(), json!(preview.space)),
-                    ("effect".to_owned(), json!(preview.effect)),
-                ]))]);
+                let mut problem = join_validation("confirm", "required", self.message());
+                problem.preview = Some(vec![PreviewItem::Worded {
+                    record: BTreeMap::from([("space".to_owned(), json!(preview.space))]),
+                    words: BTreeMap::from([("effect", preview.effect.clone())]),
+                }]);
                 return Some(problem);
             }
             Self::Database(_) | Self::Internal(_) => return None,
-            Self::Held { reason, .. } => return Some(held_problem(reason, self.to_string())),
+            Self::Held { reason, .. } => return Some(held_problem(reason, self.message())),
             Self::Knowledge(error) => {
                 return match error {
                     KnowledgeError::Access(error) => error.problem(),
@@ -488,7 +500,7 @@ impl PersonalContextError {
                             title: "Not found",
                             exit_code: 4,
                         })
-                        .detail(self.to_string())
+                        .detail(self.message())
                         .build(),
                 );
             }
@@ -496,7 +508,7 @@ impl PersonalContextError {
                 (self.code(), 409, "Conflict", 1)
             }
             Self::ShareConfirmRequired(preview) => {
-                return Some(share_confirm_preview_problem(preview, self.to_string()));
+                return Some(share_confirm_preview_problem(preview, self.message()));
             }
             Self::Validation {
                 code,
@@ -511,7 +523,7 @@ impl PersonalContextError {
                 return Some(problem);
             }
         };
-        Some(refusal(code, status, title, exit_code, self.to_string()))
+        Some(refusal(code, status, title, exit_code, self.message()))
     }
 }
 
@@ -525,16 +537,21 @@ impl RefusalKind {
     }
 }
 
-fn share_confirm_preview_problem(preview: &PersonalContextSharePreview, detail: String) -> Problem {
+fn share_confirm_preview_problem(
+    preview: &PersonalContextSharePreview,
+    detail: Message,
+) -> Problem {
     let mut problem = join_validation("confirm", "required", detail);
-    problem.preview = Some(vec![PreviewItem::Record(BTreeMap::from([
-        ("path".to_owned(), json!(preview.path)),
-        ("name".to_owned(), json!(preview.name)),
-        ("summary".to_owned(), json!(preview.summary)),
-        ("body".to_owned(), json!(preview.body)),
-        ("audience".to_owned(), json!(preview.audience)),
-        ("removed".to_owned(), json!(preview.removed)),
-    ]))]);
+    problem.preview = Some(vec![PreviewItem::Worded {
+        record: BTreeMap::from([
+            ("path".to_owned(), json!(preview.path)),
+            ("name".to_owned(), json!(preview.name)),
+            ("summary".to_owned(), json!(preview.summary)),
+            ("body".to_owned(), json!(preview.body)),
+            ("removed".to_owned(), json!(preview.removed)),
+        ]),
+        words: BTreeMap::from([("audience", preview.audience.clone())]),
+    }]);
     problem
 }
 

@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones, guard_tombstones};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
@@ -11,11 +12,16 @@ use uuid::Uuid;
 use super::feed::FeedError;
 use crate::entity::{member, seen_position as position};
 use crate::repository::reader_active_spaces;
-use crate::{Caller, CallerError, LibraryState, lock_tenant_for_write};
+use crate::{Caller, CallerError, LibraryState, lock_tenant_for_write, messages};
 
 pub(super) const PART: usize = 1_000;
-pub(super) const INVALID_POSITION: FeedError =
-    FeedError::Invalid("as_of", "Give the position from a fresh seen-state read.");
+
+pub(super) fn invalid_position() -> FeedError {
+    FeedError::Invalid(
+        "as_of",
+        message!(messages, "core-validation-failed-seen-position"),
+    )
+}
 
 /// Exact read membership survives reindexing and stays outside the mark request envelope.
 #[derive(Default)]
@@ -175,7 +181,7 @@ pub(super) async fn next_part(
     if tx.get_database_backend() == DbBackend::Postgres {
         header = header.lock_exclusive();
     }
-    let header = header.one(tx).await?.ok_or(INVALID_POSITION)?;
+    let header = header.one(tx).await?.ok_or_else(invalid_position)?;
     let mut spaces = reader_active_spaces(person);
     spaces.and_where(member::Column::TenantId.eq(tenant));
     let mut query = position::Entity::find()
@@ -190,7 +196,7 @@ pub(super) async fn next_part(
     };
     Ok(Some(CoveragePart {
         id: row.id,
-        space: row.space_id.ok_or(INVALID_POSITION)?,
+        space: row.space_id.ok_or_else(invalid_position)?,
         changes: serde_json::from_value(row.changes).map_err(anyhow::Error::from)?,
     }))
 }

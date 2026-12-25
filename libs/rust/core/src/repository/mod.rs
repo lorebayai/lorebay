@@ -75,7 +75,7 @@ pub(crate) use space_agent_delivery::{
 };
 pub(crate) use space_slug::SpaceSlugRepository;
 pub(crate) use task::{
-    GoalFilter, NamespaceTaskAfter, NamespaceTaskQuery, TaskListFilter, TaskRepository,
+    GoalFilter, NamespaceTaskAfter, NamespaceTaskQuery, NewsTasks, TaskListFilter, TaskRepository,
     TaskSnapshot,
 };
 pub(crate) use task_blocker::TaskBlockerRepository;

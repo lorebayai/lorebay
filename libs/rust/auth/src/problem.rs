@@ -264,6 +264,11 @@ impl From<PasswordChangeError> for AuthProblem {
             PasswordChangeError::AccountStopped => account_stopped().into(),
             PasswordChangeError::Caller(error) => error.into(),
             PasswordChangeError::Idempotency(error) => idempotency_problem(error),
+            error @ PasswordChangeError::LinkEnded => Problem::builder()
+                .code(SETUP_LINK_ENDED)
+                .detail(error.message())
+                .build()
+                .into(),
             PasswordChangeError::NotFound => not_found_problem().into(),
             PasswordChangeError::Store(AccountChangeError::PasswordRule { sentence }) => {
                 field_problem("password", "invalid", sentence).into()

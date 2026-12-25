@@ -96,7 +96,7 @@ const hidesRule = (req: SpaceRequest) =>
 const harnessOf = (req: SpaceRequest) =>
   req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
 
-function whoseChange(
+export function whoseChange(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["mine"] {
@@ -112,11 +112,13 @@ function readerGroup(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
-  if (whoseChange(req, viewerPersonId)) return "agents";
-  // An out-of-date change waits on nobody.
   const pending = req.proposals.filter((p) => p.status === "pending");
-  if (pending.length > 0 && pending.every((p) => p.outdated)) return "also";
-  return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
+  const outdated = pending.length > 0 && pending.every((p) => p.outdated);
+  // An out-of-date change waits on nobody.
+  if (!outdated && viewerPersonId && req.waits_on?.id === viewerPersonId)
+    return "you";
+  if (whoseChange(req, viewerPersonId)) return "agents";
+  return "also";
 }
 
 const parentSegments = (path: string | null | undefined) =>
@@ -129,7 +131,10 @@ const leafOf = (path: string | null | undefined) =>
 const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
 
-function namesOf(item: KnowledgeProposalItem, baseEntry?: KnowledgeEntry) {
+export function namesOf(
+  item: KnowledgeProposalItem,
+  baseEntry?: KnowledgeEntry,
+) {
   const basePath = item.base_path ?? item.target.path;
   const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
   const proposedPath = item.new_path ?? basePath;
@@ -447,7 +452,7 @@ function ownOpen(
   viewerPersonId: string | undefined,
 ) {
   const open = rows
-    .filter((row) => whoseChange(row, viewerPersonId))
+    .filter((row) => readerGroup(row, viewerPersonId) === "agents")
     .flatMap((row) => row.proposals.filter((p) => p.status === "pending"));
   if (!open.length) return undefined;
   const redo = open.filter((p) => p.outdated).length;

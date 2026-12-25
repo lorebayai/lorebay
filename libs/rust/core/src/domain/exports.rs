@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::anyhow;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -12,10 +13,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_stores::{content_bytes, object_location};
-use super::request_decide::database_now;
+use super::request_decide::{database_now, live_database_now};
 use super::space_access::{READ_ROLES, check_active_person, check_space};
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::export::{ActiveModel, Model};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{ExportRepository, PersonRepository, TenantRepository, export_read_guard};
 use crate::{
@@ -68,6 +70,8 @@ pub enum ExportScopeKind {
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportState {
+    /// No file was made in the time a build has.
+    Failed,
     Ready,
     Running,
     Voided,
@@ -106,30 +110,84 @@ pub enum ExportError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", self.message().english())]
+    Expired,
     #[error(transparent)]
     File(#[from] AgentFileError),
-    #[error("Send an Idempotency-Key to do this.")]
+    #[error("{}", self.message().english())]
     IdempotencyKeyRequired,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Export not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Only {starter}, who started this export, can save it.")]
-    NotStarter { starter: String },
-    #[error("An export of {name} is already running, started by {starter} at {time}.")]
+    #[error("{}", self.message().english())]
+    NotStarter { starter: Option<String> },
+    #[error("{}", self.message().english())]
     Running {
         name: String,
-        starter: String,
+        starter: Option<String>,
         time: String,
     },
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error(
-        "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
-    )]
+    #[error("{}", self.message().english())]
     Voided { name: String },
+}
+
+impl ExportError {
+    /// The refusal's words; empty for failures answered as server or storage errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
+            Self::Expired => message!(messages, "core-export-expired"),
+            Self::File(error) => error.to_string().into(),
+            Self::IdempotencyKeyRequired => {
+                message!(messages, "core-export-idempotency-key-required")
+            }
+            Self::NotFound => message!(messages, "core-export-not-found"),
+            Self::NotStarter {
+                starter: Some(starter),
+            } => message!(
+                messages,
+                "core-export-not-starter",
+                starter = Value::Text(starter.clone()),
+            ),
+            Self::NotStarter { starter: None } => {
+                message!(messages, "core-export-not-starter-former")
+            }
+            Self::Running {
+                name,
+                starter: Some(starter),
+                time,
+            } => message!(
+                messages,
+                "core-export-running",
+                name = Value::Text(name.clone()),
+                starter = Value::Text(starter.clone()),
+                time = Value::Text(time.clone()),
+            ),
+            Self::Running {
+                name,
+                starter: None,
+                time,
+            } => message!(
+                messages,
+                "core-export-running-former",
+                name = Value::Text(name.clone()),
+                time = Value::Text(time.clone()),
+            ),
+            Self::Tenant(error) => error.message(),
+            Self::Voided { name } => message!(
+                messages,
+                "core-export-voided",
+                name = Value::Text(name.clone()),
+            ),
+        }
+    }
 }
 
 struct ScopeAccess {
@@ -144,7 +202,16 @@ impl ScopeAccess {
         self.space.as_ref().map(|(id, _, _)| *id)
     }
 
-    fn answer(self, row: Model, voided: bool) -> Export {
+    fn answer(self, row: Model, voided: bool, now: DateTime<Utc>) -> Export {
+        let state = if voided {
+            ExportState::Voided
+        } else if row.ready_at.is_some() {
+            ExportState::Ready
+        } else if has_ended(&row, now) {
+            ExportState::Failed
+        } else {
+            ExportState::Running
+        };
         Export {
             id: row.id,
             scope: if row.space_id.is_some() {
@@ -155,20 +222,12 @@ impl ScopeAccess {
             namespace: self.namespace,
             space: self.space.map(|(_, slug, _)| slug),
             name: self.name,
-            state: if voided {
-                ExportState::Voided
-            } else if row.ready_at.is_some() {
-                ExportState::Ready
-            } else {
-                ExportState::Running
-            },
-            progress: if voided {
-                None
-            } else {
-                row.progress_done
-                    .zip(row.progress_total)
-                    .map(|(done, total)| ExportProgress { done, total })
-            },
+            state,
+            progress: row
+                .progress_done
+                .zip(row.progress_total)
+                .filter(|_| matches!(state, ExportState::Running))
+                .map(|(done, total)| ExportProgress { done, total }),
             started_by: row.started_by,
             started_at: ApiTime(row.started_at.with_timezone(&Utc)),
             ready_at: row.ready_at.map(|time| ApiTime(time.with_timezone(&Utc))),
@@ -227,7 +286,8 @@ async fn insert_export(
     let tenant = require_stored_id(&caller.tenant_id)?;
     let space = access.space_id();
     let running_scope = space.map_or_else(|| "namespace".to_owned(), |id| id.to_string());
-    let now = database_now(write.transaction()).await?;
+    // Start times order a scope's exports against finish times, so both need subseconds.
+    let now = live_database_now(write.transaction()).await?;
     // Tombstones ahead of the durable cursor can still be in flight when an export starts.
     let position = super::export_revocation::load_position(write.transaction(), None).await?;
     let row = Model {
@@ -254,7 +314,9 @@ async fn insert_export(
     let repository = ExportRepository::builder()
         .connection(write.transaction())
         .build();
-    repository.release_voided(tenant, &running_scope).await?;
+    repository
+        .release_voided_or_lapsed(tenant, &running_scope, now.fixed_offset())
+        .await?;
     if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
@@ -262,7 +324,7 @@ async fn insert_export(
             name: access.name,
         });
     }
-    let answer = access.answer(row, false);
+    let answer = access.answer(row, false, now);
     write.record_export_created(
         &caller.tenant_id,
         now,
@@ -330,7 +392,11 @@ async fn require_export_permission(
         if *role == SpaceRole::Owner {
             return Ok(());
         }
-        format!("Only an Owner of {} can export it.", access.name)
+        message!(
+            messages,
+            "core-export-role-space-owner",
+            name = Value::Text(access.name.clone()),
+        )
     } else {
         let permitted = match caller.tenant_kind {
             TenantKind::Personal => stored_id(caller.person_id()) == access.personal_owner,
@@ -343,15 +409,16 @@ async fn require_export_permission(
         if permitted {
             return Ok(());
         }
-        format!(
-            "Only people with export permission for {} can export it.",
-            access.name
+        message!(
+            messages,
+            "core-export-role-org-permission",
+            name = Value::Text(access.name.clone()),
         )
     };
     Err(CallerError::Refused(Refusal {
         kind: RefusalKind::Rule,
         code: "access.role_not_allowed",
-        sentence: sentence.into(),
+        sentence,
         members: Default::default(),
     })
     .into())
@@ -386,16 +453,16 @@ async fn scope_access(
     })
 }
 
-async fn starter_name(tx: &DatabaseTransaction, row: &Model) -> Result<String, DbErr> {
+async fn starter_name(tx: &DatabaseTransaction, row: &Model) -> Result<Option<String>, DbErr> {
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
         .by_id(&row.tenant_id.to_string(), &row.started_by.to_string())
         .await?;
-    Ok(person.map_or_else(|| "a former member".to_owned(), |person| person.name))
+    Ok(person.map(|person| person.name))
 }
 
-/// Reads a live export for its starter, who must still be able to export the scope.
+/// Reads an export for its starter, who must still be able to export it; an expired one is not found.
 pub async fn get_export(
     state: &LibraryState,
     caller: &Caller,
@@ -405,9 +472,9 @@ pub async fn get_export(
         row,
         access,
         voided,
-        ..
+        now,
     } = read_export(state, caller, read, false).await?;
-    Ok(access.answer(row, voided))
+    Ok(access.answer(row, voided, now))
 }
 
 struct ReadExport {
@@ -440,12 +507,22 @@ async fn read_export(
             let now = database_now(tx).await?;
             let policy = state.caller_policy();
             let (row, access) = own_export(policy, handle, caller, read, now).await?;
+            let voided = connection.is_voided(&row).await?;
+            // Voided outranks expired, and nobody signs in again for a file they can't have.
+            if content && voided {
+                return Err(ExportError::Voided { name: access.name });
+            }
+            if !voided && has_ended(&row, now) {
+                match (content, row.ready_at) {
+                    (true, Some(_)) => return Err(ExportError::Expired),
+                    // Reported as failed.
+                    (false, None) => (),
+                    _ => return Err(ExportError::NotFound),
+                }
+            }
             if content {
                 require_fresh_content(state, tx, caller, &row, &access.name).await?;
             }
-            let voided = matches!(read, ExportRead::Id(_))
-                && (!content || row.ready_at.is_none())
-                && connection.is_voided(&row).await?;
             Ok(ReadExport {
                 row,
                 access,
@@ -467,8 +544,12 @@ async fn own_export(
     let tx = handle.transaction();
     let tenant = require_stored_id(&caller.tenant_id)?;
     let person = require_stored_id(caller.person_id())?;
-    let (row, access) = export_for_read(handle, caller, read, (tenant, person), now).await?;
+    let (row, access) = export_for_read(handle, caller, read, (tenant, person)).await?;
     if row.started_by != person {
+        // Only its starter learns what became of an export once its time is over.
+        if has_ended(&row, now) {
+            return Err(ExportError::NotFound);
+        }
         return Err(ExportError::NotStarter {
             starter: starter_name(tx, &row).await?,
         });
@@ -512,6 +593,7 @@ pub async fn savable_exports_in(
         match own_export(policy, handle, caller, read, now).await {
             Ok((row, access)) => {
                 let stored = row.ready_at.is_some() && row.storage_key.is_some();
+                let stored = stored && !has_ended(&row, now);
                 if stored && !repository.is_voided(&row).await? {
                     savable.insert(id, access.name);
                 }
@@ -535,7 +617,6 @@ async fn export_for_read(
     caller: &Caller,
     read: ExportRead<'_>,
     (tenant, person): (Uuid, Uuid),
-    now: DateTime<Utc>,
 ) -> Result<(Model, ScopeAccess), ExportError> {
     let connection = ExportRepository::builder()
         .connection(handle.transaction())
@@ -545,7 +626,6 @@ async fn export_for_read(
             let row = connection
                 .by_id(tenant, stored_id(id).ok_or(ExportError::NotFound)?)
                 .await?
-                .filter(|row| row.expires_at.unwrap_or(row.retain_until) > now)
                 .ok_or(ExportError::NotFound)?;
             let space = row.space_id.map(|id| id.to_string());
             let scope = space
@@ -557,12 +637,17 @@ async fn export_for_read(
         ExportRead::Scope(scope) => {
             let access = scope_access(OperationAccess::Read(handle), caller, scope).await?;
             let row = connection
-                .newest(tenant, person, access.space_id(), now)
+                .newest(tenant, person, access.space_id())
                 .await?
                 .ok_or(ExportError::NotFound)?;
             Ok((row, access))
         }
     }
+}
+
+/// Whether a ready export is past its keeping, or an unready one past its build.
+fn has_ended(row: &Model, now: DateTime<Utc>) -> bool {
+    row.expires_at.unwrap_or(row.retain_until) <= now
 }
 
 async fn require_fresh_content(
@@ -611,18 +696,9 @@ pub async fn read_export_content(
     range: Option<ByteRange>,
 ) -> Result<AgentFileContent, ExportError> {
     let ReadExport {
-        row,
-        access,
-        voided,
-        now,
+        row, access, now, ..
     } = read_export(state, caller, ExportRead::Id(id), true).await?;
-    let Some(ready) = row.ready_at else {
-        return Err(if voided {
-            ExportError::Voided { name: access.name }
-        } else {
-            ExportError::NotFound
-        });
-    };
+    let ready = row.ready_at.ok_or(ExportError::NotFound)?;
     let key = match streams
         .keys
         .for_read_guarded(
