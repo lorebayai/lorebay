@@ -6026,6 +6026,10 @@ class ChatOrganizationTest(unittest.TestCase):
             _work(t.env, "a", t.tmp, t.data_dir / "sessions.json", "mcp__lorebay-acme__claim_task", "t-1")
             renamed = t.urls["lorebay-acme"].replace("/mcp/acme/", "/mcp/acme-two/")
             _connect(t.env, {"lorebay-acme-two": renamed})
+            # The open chat's shell still names the address it started with.
+            sign_in = [str(RUN_SH), "agent-sign-in", "claude", t.urls["lorebay-acme"], "a"]
+            answer = subprocess.run(sign_in, stdin=subprocess.DEVNULL, text=True, capture_output=True, env=t.env, timeout=5.0, check=True)
+            self.assertEqual(json.loads(answer.stdout)["access_token"], "tok-lorebay-acme-two")
             for session_id, source in (("a", "resume"), ("new", "startup")):
                 with self.subTest(source):
                     self.assertIn("Briefing of acme.", _start(t.env, session_id, t.tmp, source))

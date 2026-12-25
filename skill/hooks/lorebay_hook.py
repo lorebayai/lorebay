@@ -1846,7 +1846,7 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
         return 0
     # A shell gets a sign-in only of the organization its chat works in.
     chat = chat_organization(harness, session_id, read_only=True)
-    token = read_access_token(harness, mcp_url) if _same_organization(chat.url, mcp_url) else None
+    token = read_access_token(harness, chat.url) if _same_organization(chat.url, mcp_url) else None
     sessions_doc = read_json(state_paths(harness)["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
