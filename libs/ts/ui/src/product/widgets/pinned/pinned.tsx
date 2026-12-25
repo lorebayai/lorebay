@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   usePinFeedback,
   type PinMutationResult,
@@ -57,12 +58,14 @@ export type PinnedContext =
   | { page: "home" }
   | { page: "space"; spaceId: string; view?: "overview" | "files" };
 
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
 const kinds = {
-  goal: { label: "Goal", icon: Target },
-  entry: { label: "Entry", icon: BookOpen },
-  "live-view": { label: "Live view", icon: Pencil },
-  file: { label: "File", icon: FileText },
-  link: { label: "Link", icon: Link },
+  goal: Target,
+  entry: BookOpen,
+  "live-view": Pencil,
+  file: FileText,
+  link: Link,
 };
 
 type PinIdentity = {
@@ -213,7 +216,16 @@ function PinTile({
   detailed: boolean;
   onLink: (link: HTMLAnchorElement | null) => void;
 }) {
-  const { icon, label } = kinds[pin.kind];
+  const t = useTranslations();
+  const icon = kinds[pin.kind];
+  const kindLabels = {
+    goal: t("ui.widgets.kinds.goal"),
+    entry: t("ui.widgets.kinds.entry"),
+    "live-view": t("ui.widgets.kinds.liveView"),
+    file: t("ui.widgets.kinds.file"),
+    link: t("ui.widgets.kinds.link"),
+  } satisfies Record<keyof typeof kinds, string>;
+  const label = kindLabels[pin.kind];
   const space =
     pin.space && (context.page === "home" || pin.space.id !== context.spaceId)
       ? pin.space.name
@@ -253,7 +265,7 @@ function PinTile({
               onClick={newer.onClick}
               render={newer.href ? <a href={newer.href} /> : undefined}
             >
-              {newer.label} is newer
+              {t("ui.widgets.versionIsNewer", { version: newer.label })}
               <Icon icon={ChevronRight} className={styles.newerIcon} />
             </Button>
           )}
@@ -291,6 +303,7 @@ export function Pinned({
   cardClassName,
   ...frameProps
 }: PinnedProps) {
+  const t = useTranslations();
   const feedback = usePinFeedback();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
   const undoFocusRequested = useRef(false);
@@ -324,8 +337,8 @@ export function Pinned({
     kind: "empty",
     message:
       context.page === "home"
-        ? "Pin goals, entries or live views you open often"
-        : "Nothing pinned yet.",
+        ? t("ui.widgets.pinned.emptyHome")
+        : t("ui.widgets.pinned.empty"),
     illustration: <PinDraft />,
   } as const;
   const frameState =
@@ -381,10 +394,19 @@ export function Pinned({
           if (restoreFocus.current === pin.id) restoreFocus.current = undefined;
         });
       });
-      feedback?.announce(`Pinned ${pin.title}`);
+      feedback?.announce(
+        t.rich("ui.widgets.pinned.pinnedName", {
+          title: pin.title,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        }),
+      );
     }
+    const unpinnedMessage = t.rich("ui.widgets.pinned.unpinnedName", {
+      title: pin.title,
+      v: (chunks) => <bdi>{chunks}</bdi>,
+    });
     if (feedback) {
-      feedback.unpinned(pin.id, `Unpinned ${pin.title}`, restore, {
+      feedback.unpinned(pin.id, unpinnedMessage, restore, {
         keyboard,
         onDismiss,
       });
@@ -392,7 +414,7 @@ export function Pinned({
     }
 
     undoFocusRequested.current = keyboard;
-    const id = toaster(`Unpinned ${pin.title}`, {
+    const id = toaster(unpinnedMessage, {
       id: "pinned-unpin",
       onDismiss: () => {
         onDismiss(
@@ -402,7 +424,7 @@ export function Pinned({
         );
       },
       action: {
-        label: "Undo",
+        label: t("ui.widgets.pinned.undo"),
         dismiss: false,
         onAction: () => {
           if (restore() !== false) toaster.dismiss(id);
@@ -415,14 +437,14 @@ export function Pinned({
     <>
       <WidgetFrame
         {...frameProps}
-        title="Pinned"
+        title={t("ui.widgets.pinned.title")}
         icon={Pin}
         size={size}
         state={frameState}
         cardClassName={cx(styles.card, cardClassName)}
         seeAll={
           visible.length > 0 && seeAll
-            ? { ...seeAll, label: "See all pins" }
+            ? { ...seeAll, label: t("ui.widgets.pinned.seeAll") }
             : undefined
         }
       >
@@ -430,7 +452,7 @@ export function Pinned({
           <ul
             className={styles.tiles}
             data-size={size}
-            aria-label="Pinned items"
+            aria-label={t("ui.widgets.pinned.itemsLabel")}
             role="list"
           >
             {open.map((pin) => (
@@ -449,7 +471,7 @@ export function Pinned({
         {unavailable.length > 0 && (
           <ul
             className={styles.unavailable}
-            aria-label="Pins you can’t open"
+            aria-label={t("ui.widgets.pinned.unavailableLabel")}
             role="list"
           >
             {unavailable.map((pin) => (
@@ -465,12 +487,14 @@ export function Pinned({
                     }}
                     type="button"
                     size="sm"
-                    aria-label={`Unpin ${pin.title}`}
+                    aria-label={t("ui.widgets.pinned.unpinName", {
+                      title: isolate(pin.title),
+                    })}
                     onClick={(event) => {
                       remove(pin, event.currentTarget, event.detail === 0);
                     }}
                   >
-                    Unpin
+                    {t("ui.widgets.pinned.unpin")}
                   </Button>
                 )}
               </li>
@@ -491,7 +515,7 @@ export function Pinned({
                   }
                 }}
               />
-              <ToastClose aria-label="Dismiss" />
+              <ToastClose aria-label={t("ui.widgets.pinned.dismiss")} />
               <ToastProgress />
             </Toast>
           )}
