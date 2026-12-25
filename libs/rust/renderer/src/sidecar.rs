@@ -6,9 +6,11 @@ use tokio_util::sync::CancellationToken;
 use typed_builder::TypedBuilder;
 
 use crate::capacity::Capacity;
+use crate::config::LimitSettings;
+use crate::job::ConvertLimits;
 use crate::sandbox::DockerSandboxes;
 use crate::source::HttpSources;
-use crate::{SidecarConfig, api, sweeper};
+use crate::{SidecarSettings, api, sweeper};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -16,21 +18,22 @@ pub(crate) struct ServiceState {
     pub(crate) capacity: Capacity,
     pub(crate) sandboxes: DockerSandboxes,
     pub(crate) sources: HttpSources,
+    pub(crate) limits: LimitSettings,
+    pub(crate) convert_limits: ConvertLimits,
     pub(crate) shutdown: CancellationToken,
 }
 
 /// Serves renders and removes orphaned sandboxes until shutdown.
 pub async fn serve_sidecar(
-    config: SidecarConfig,
+    settings: SidecarSettings,
     listener: TcpListener,
     shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
-    config.check()?;
     if *shutdown.borrow() {
         return Ok(());
     }
     let stop = CancellationToken::new();
-    let sandboxes = DockerSandboxes::connect(&config.sandbox, stop.clone())
+    let sandboxes = DockerSandboxes::connect(&settings.sandbox, stop.clone())
         .context("sandbox.docker_host is unusable")?;
     let mut startup_shutdown = shutdown.clone();
     tokio::select! {
@@ -39,13 +42,22 @@ pub async fn serve_sidecar(
         () = sandboxes.check() => {},
     }
     let state = ServiceState::builder()
-        .capacity(Capacity::new(config.sandbox.max_concurrent)?)
+        .capacity(Capacity::new(settings.sandbox.max_concurrent))
         .sandboxes(sandboxes.clone())
-        .sources(HttpSources::new().context("the render source client could not start")?)
+        .sources(
+            HttpSources::new(&settings.limits)
+                .context("the render source client could not start")?,
+        )
+        .limits(settings.limits)
+        .convert_limits(ConvertLimits::new(&settings))
         .shutdown(stop.clone())
         .build();
     let _stop_on_drop = stop.clone().drop_guard();
-    let sweep = tokio::spawn(sweeper::run(sandboxes.clone(), stop.clone()));
+    let sweep = tokio::spawn(sweeper::run(
+        sandboxes.clone(),
+        settings.sandbox.sweep_every,
+        stop.clone(),
+    ));
     let stopper = tokio::spawn(stop_on(shutdown.clone(), stop.clone()));
     let served = serve(listener, api::router(state), shutdown).await;
     stop.cancel();

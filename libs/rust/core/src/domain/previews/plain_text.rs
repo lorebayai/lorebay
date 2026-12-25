@@ -1,7 +1,7 @@
 use std::str;
 
 use anyhow::Result;
-use lorebay_renderer::{Breaks, Facts, HiddenRun, LINES_MAX_BYTES, PreviewText, lines};
+use lorebay_renderer::{Breaks, Facts, HiddenRun, LINES_MAX_BYTES, LineLimits, PreviewText, lines};
 use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenRun, character_hidden_runs};
 use tokio::task::spawn_blocking;
@@ -75,7 +75,8 @@ pub(super) fn preview_text(
         return Ok(PreviewText::Markdown(markdown::blocks(text)?));
     }
     let totals = (text.lines, text.bytes);
-    let shown = lines(&text.kept, totals, &text.runs, Breaks::Terminator)
+    let limits = LineLimits::default();
+    let shown = lines(&text.kept, totals, &text.runs, Breaks::Terminator, limits)
         .ok_or(AttemptFailure::OverBound)?;
     Ok(PreviewText::Lines(shown))
 }

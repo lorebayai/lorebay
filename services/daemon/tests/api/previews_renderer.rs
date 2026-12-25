@@ -283,6 +283,26 @@ async fn render_preview_reads_password_protected_when_archive_is_locked() {
 }
 
 #[tokio::test]
+async fn render_preview_reads_no_preview_when_source_passes_renderer_limit() {
+    let mut renderer = Renderer::start().await;
+    let server = renderer.lorebayd().await;
+    let (_, agent, task) = prepare(&server).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let file = store_inline(&server, &agent, &task, "archive.zip", b"PK").await;
+    renderer.call().await.answer(refusal(
+        Answer::UNPROCESSABLE_ENTITY,
+        "render.unrenderable",
+        Some("source_too_large"),
+    ));
+    let body = ready_state(&server, &browser, file["id"].as_str().unwrap()).await;
+    assert_eq!(body["state"], "failed");
+    assert_eq!(body["reason"], "no_preview");
+    assert_eq!(body["detail"], "too large to preview");
+    assert!(renderer.calls.try_recv().is_err(), "a second try");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn render_preview_reads_ready_when_renderer_was_busy() {
     let mut renderer = Renderer::start().await;
     let server = renderer.lorebayd().await;

@@ -6,7 +6,6 @@ use std::time::Instant;
 use crate::convert::{ConvertError, convert as convert_job, failed};
 use crate::job::{
     CONVERT_BUDGET, EXIT_PASSWORD_PROTECTED, EXIT_TEXT_CHANGED, RenditionHead, SandboxJob,
-    source_limit,
 };
 use crate::wire::JsonObject;
 
@@ -39,9 +38,6 @@ fn answer(started: Instant) -> Result<(), ConvertError> {
         return Err(failed("the sandbox job line is missing or too long"));
     }
     let JsonObject(job): JsonObject<SandboxJob> = serde_json::from_slice(&line).map_err(failed)?;
-    if job.size > source_limit(job.rendition_kind) {
-        return Err(failed("the source exceeds the rendition size limit"));
-    }
     let mut source = vec![0; usize::try_from(job.size).map_err(failed)?];
     input.read_exact(&mut source).map_err(failed)?;
 
@@ -59,4 +55,5 @@ fn answer(started: Instant) -> Result<(), ConvertError> {
     output.flush().map_err(failed)
 }
 
+// Fixed: the sidecar's line, with 10,000 hidden runs and the limits, fits in it.
 const JOB_LINE_LIMIT: u64 = 1 << 20;

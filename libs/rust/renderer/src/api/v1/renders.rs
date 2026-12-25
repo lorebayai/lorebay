@@ -13,19 +13,23 @@ use http_body_util::StreamBody;
 use lorebay_http::{
     ProblemResponse, malformed, payload_too_large, unnamed_content_type, validation_failed,
 };
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use tracing::warn;
 use utoipa::openapi::{KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::job::{MAX_EXTENSION_CHARS, SandboxJob, source_limit};
+use crate::config::LimitSettings;
+use crate::job::{MAX_EXTENSION_CHARS, SandboxJob};
 use crate::messages;
-use crate::problems::{UnrenderableProblem, render_problem};
+use crate::problems::{UnrenderableProblem, render_problem, unrenderable};
 use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
 use crate::sidecar::ServiceState;
 use crate::wire::{FACTS_TRAILER, JSON, JsonObject, OCTET_STREAM};
-use crate::{Extract, Facts, FileKind, PreviewKind, RenderRequest, RenditionKind, SIDECAR_KINDS};
+use crate::{
+    Extract, Facts, FileKind, PreviewKind, REASON_SOURCE_TOO_LARGE, RenderRequest, RenditionKind,
+    SIDECAR_KINDS,
+};
 
 /// Streams a rendition followed by its facts once the sandbox exits cleanly; an extract streams its JSON alone.
 #[utoipa::path(post, path = "/v1/renders", request_body = RenderRequest, responses(
@@ -39,7 +43,9 @@ use crate::{Extract, Facts, FileKind, PreviewKind, RenderRequest, RenditionKind,
     (status = 503, description = "render.busy or render.unavailable", body = ProblemDocument, content_type = "application/problem+json"),
 ))]
 pub(crate) async fn post_render(State(state): State<ServiceState>, request: Request) -> Response {
-    let budget = CallBudget::new(state.shutdown);
+    let limits = state.limits;
+    let refused = |error| render_problem(error, limits.busy_retry_after);
+    let budget = CallBudget::new(state.shutdown.clone());
     let request = match budget
         .enforce(Json::<JsonObject<RenderRequest>>::from_request(
             request,
@@ -48,12 +54,15 @@ pub(crate) async fn post_render(State(state): State<ServiceState>, request: Requ
         .await
     {
         Ok(Ok(Json(JsonObject(request)))) => request,
-        Ok(Err(rejection)) => return rejected_json(rejection),
-        Err(error) => return render_problem(error),
+        Ok(Err(rejection)) => return rejected_json(rejection, limits.request_body),
+        Err(error) => return refused(error),
     };
-    let errors = invalid_fields(&request);
+    let errors = invalid_fields(&request, limits.hidden_runs);
     if !errors.is_empty() {
         return ProblemResponse::from(validation_failed(errors)).into_response();
+    }
+    if request.size > largest_source(&limits, request.rendition_kind) {
+        return unrenderable(REASON_SOURCE_TOO_LARGE);
     }
     let attempt_id = request.attempt_id;
     let rendition_kind = request.rendition_kind;
@@ -61,20 +70,20 @@ pub(crate) async fn post_render(State(state): State<ServiceState>, request: Requ
         &state.capacity,
         &state.sandboxes,
         &state.sources,
-        request.into(),
+        render_job(request, &state),
         budget,
     )
     .await
     {
         Ok(rendition) => match streamed(rendition, rendition_kind) {
             Ok(response) => response,
-            Err(error) => render_problem(error.into()),
+            Err(error) => refused(error.into()),
         },
         Err(error) => {
             if !matches!(error, JobError::Busy | JobError::ShuttingDown) {
                 warn!(%attempt_id, %error, "render failed");
             }
-            render_problem(error)
+            refused(error)
         }
     }
 }
@@ -92,8 +101,6 @@ impl PartialSchema for RenditionPack {
 
 impl ToSchema for RenditionPack {}
 
-const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
-const MAX_HIDDEN_RUNS: usize = 10_000;
 const SHA256_DIGITS: usize = 64;
 
 fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
@@ -107,21 +114,22 @@ fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
     Ok(trailers)
 }
 
-fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
-    let mut errors = Vec::new();
-    if request.size > source_limit(request.rendition_kind) {
-        errors.push(invalid_field(
-            "size",
-            message!(messages, "renderer-validation-failed-size"),
-        ));
+fn largest_source(limits: &LimitSettings, rendition_kind: RenditionKind) -> u64 {
+    match rendition_kind {
+        RenditionKind::Extract => limits.largest_text_source,
+        _ => limits.largest_source,
     }
+}
+
+fn invalid_fields(request: &RenderRequest, most_runs: usize) -> Vec<InvalidField> {
+    let mut errors = Vec::new();
     if request.bound == 0 || request.bound > request.rendition_kind.bound_limit() {
         errors.push(invalid_field(
             "bound",
             message!(messages, "renderer-validation-failed-bound"),
         ));
     }
-    errors.extend(hidden_run_errors(request));
+    errors.extend(hidden_run_errors(request, most_runs));
     if request
         .extension
         .as_ref()
@@ -172,14 +180,18 @@ fn offered(kind: PreviewKind, file_kind: FileKind, rendition_kind: RenditionKind
 
 /// The errors of `hidden_runs` and of the `text_sha256` that must come with them on every rendition but an extract,
 /// which takes no runs and so needs no hash.
-fn hidden_run_errors(request: &RenderRequest) -> Vec<InvalidField> {
+fn hidden_run_errors(request: &RenderRequest, most_runs: usize) -> Vec<InvalidField> {
     let mut errors = Vec::new();
-    if request.hidden_runs.len() > MAX_HIDDEN_RUNS
+    if request.hidden_runs.len() > most_runs
         || request.hidden_runs.iter().any(|run| run.start >= run.end)
     {
         errors.push(invalid_field(
             "hidden_runs",
-            message!(messages, "renderer-validation-failed-hidden-runs"),
+            message!(
+                messages,
+                "renderer-validation-failed-hidden-runs",
+                limit = Value::Number(i64::try_from(most_runs).unwrap_or(i64::MAX)),
+            ),
         ));
     } else if request.rendition_kind == RenditionKind::Extract && !request.hidden_runs.is_empty() {
         errors.push(invalid_field(
@@ -224,9 +236,9 @@ fn invalid_field(field: &str, detail: Message) -> InvalidField {
         .build()
 }
 
-fn rejected_json(rejection: JsonRejection) -> Response {
+fn rejected_json(rejection: JsonRejection, request_body: usize) -> Response {
     let problem = match rejection.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => payload_too_large(JSON_BODY_LIMIT),
+        StatusCode::PAYLOAD_TOO_LARGE => payload_too_large(request_body),
         StatusCode::UNPROCESSABLE_ENTITY => validation_failed(vec![invalid_field(
             "body",
             message!(messages, "renderer-validation-failed-body"),
@@ -259,22 +271,24 @@ fn streamed(rendition: Rendition, rendition_kind: RenditionKind) -> Result<Respo
     Ok((headers, Body::new(StreamBody::new(frames))).into_response())
 }
 
-impl From<RenderRequest> for RenderJob {
-    fn from(request: RenderRequest) -> Self {
-        let sandbox = SandboxJob::builder()
-            .file_kind(request.file_kind)
-            .rendition_kind(request.rendition_kind)
-            .size(request.size)
-            .bound(request.bound)
-            .hidden_runs(request.hidden_runs)
-            .text_sha256(request.text_sha256)
-            .extension(request.extension)
-            .build();
-        Self::builder()
-            .attempt_id(request.attempt_id)
-            .sandbox(sandbox)
-            .source(request.source)
-            .grant(request.grant)
-            .build()
-    }
+/// The sandbox's job for `request`, its bound lowered to the renderer's `largest_output`: the server asks for a
+/// kind's whole bound, so refusing a larger one would fail every preview.
+fn render_job(request: RenderRequest, state: &ServiceState) -> RenderJob {
+    let sandbox = SandboxJob::builder()
+        .file_kind(request.file_kind)
+        .rendition_kind(request.rendition_kind)
+        .size(request.size)
+        .bound(request.bound.min(state.limits.largest_output))
+        .hidden_runs(request.hidden_runs)
+        .text_sha256(request.text_sha256)
+        .extension(request.extension)
+        .limits(state.convert_limits)
+        .build();
+    RenderJob::builder()
+        .attempt_id(request.attempt_id)
+        .sandbox(sandbox)
+        .source(request.source)
+        .grant(request.grant)
+        .chunks_at_once(state.limits.chunks_at_once)
+        .build()
 }
