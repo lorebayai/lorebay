@@ -1,21 +1,29 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use lorebay_audit::AuditRetention;
 use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
-    DigestTimer, Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
-    consumers as build_notification_consumers, digest_defaults_consumer,
+    DigestTimer, Instance, NotificationHistory, Notifier, PipelineSettings, RecipientDirectory,
+    TypeRegistry, consumers as build_notification_consumers, digest_defaults_consumer,
 };
 use lorebay_renderer::PreviewKind;
 use lorebay_types::{Clock, Parts, Released, Surface};
 
 pub(crate) fn oss_consumers(
-    digest: DigestTimer,
+    parts: &Parts,
     bus: &Arc<dyn LiveBus>,
     entitlements: &Arc<dyn Entitlements>,
     clock: &Arc<dyn Clock>,
     renderer: &[PreviewKind],
-) -> Vec<Arc<dyn ChangeConsumer>> {
+) -> Result<Vec<Arc<dyn ChangeConsumer>>> {
+    let digest = parts.get::<DigestTimer>().context("missing DigestTimer")?;
+    let live = parts
+        .get::<lorebay_live::Settings>()
+        .context("missing live Settings")?;
+    let audit = parts
+        .get::<AuditRetention>()
+        .context("missing AuditRetention")?;
     let audit_kinds = [
         lorebay_core::event_kinds(),
         lorebay_auth::event_kinds(),
@@ -26,7 +34,7 @@ pub(crate) fn oss_consumers(
     // A held decision records nothing until it settles.
     .filter(|(kind, _)| kind != REQUEST_HELD.name && kind != REQUEST_HOLD_TAKEN_BACK.name)
     .collect();
-    [
+    Ok([
         lorebay_core::consumers(renderer),
         vec![lorebay_core::change_index_consumer(
             bus.clone(),
@@ -38,11 +46,12 @@ pub(crate) fn oss_consumers(
                 .into_iter()
                 .flatten()
                 .collect(),
+            live.reload_after,
         ),
         vec![digest_defaults_consumer(clock.clone(), digest.0)],
-        lorebay_audit::consumers(entitlements.clone(), bus.clone(), audit_kinds),
+        lorebay_audit::consumers(entitlements.clone(), bus.clone(), (audit_kinds, audit)),
     ]
-    .concat()
+    .concat())
 }
 
 pub(crate) fn notification_consumers(
@@ -67,6 +76,11 @@ pub(crate) fn notification_consumers(
         .notifier(notifier.capabilities())
         .clock(clock)
         .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
+        .history(
+            parts
+                .get::<NotificationHistory>()
+                .context("missing NotificationHistory")?,
+        )
         .build();
     Ok(build_notification_consumers(
         &registry, &settings, instances,

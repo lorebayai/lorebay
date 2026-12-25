@@ -15,8 +15,8 @@ use lorebay_core::{
     remove_space_member, replay_pin, replay_pin_remove, resolve_space, write_once,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
-    RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
+    RecordedOutcome, RequestDigest, RouteCall,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeRequest, PurgeStep, Scope, ScopeKind,
@@ -1466,7 +1466,7 @@ fn pin_key(
     };
     KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(uid(owner.person_id())))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap())
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap())
         .digest(digest)
         .call(call)
         .received_at(SystemTime::now())

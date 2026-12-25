@@ -448,7 +448,8 @@ async fn hold_write_cases(
     agent: &Value,
 ) -> Vec<String> {
     use lorebay_http::{
-        IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, claim_write,
+        DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest,
+        RouteCall, claim_write,
     };
     use std::time::SystemTime;
     let agent_id = Uuid::parse_str(agent_id).unwrap();
@@ -467,7 +468,7 @@ async fn hold_write_cases(
         };
         let keyed = KeyedWrite::builder()
             .caller(caller)
-            .key(IdempotencyKey::parse_any(&key).unwrap())
+            .key(IdempotencyKey::parse_any(&key, DEFAULT_WRITE_REPLAY).unwrap())
             .call(call)
             .digest(digest)
             .received_at(SystemTime::now())

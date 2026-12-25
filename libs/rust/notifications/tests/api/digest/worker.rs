@@ -922,7 +922,7 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         let directory = acme_reader(&harness, event.id);
         let timer = DEFAULT_DIGEST_TIMER;
         seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let producer = consumer(core_types(), directory.clone(), bus, 0)?;
         db.register(producer.clone()).await?;
         let events = [event];

@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use sea_orm::sea_query::{Alias, Func, OnConflict, Query};
 use sea_orm::{
@@ -21,8 +21,8 @@ use super::IdempotencyKey;
 use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
 use crate::{ProblemResponse, messages, server_internal, validation_failed};
 
-/// Time a key can be replayed, measured from its first receipt.
-pub const KEY_LIFETIME: Duration = Duration::from_secs(30 * 86_400);
+/// Time a key can be replayed from its first receipt, unless `history.advanced.write_replay` sets another.
+pub const DEFAULT_WRITE_REPLAY: Duration = Duration::from_secs(30 * 86_400);
 /// Time an expired key's records remain before retention can remove them.
 pub const RECORD_MARGIN: Duration = Duration::from_secs(3_600);
 /// The key names a different request for this caller.
@@ -120,8 +120,9 @@ pub enum IdempotencyError {
     Database(#[from] DbErr),
     #[error("A request with this Idempotency-Key is still running. Try again in a moment.")]
     InProgress,
-    #[error("This Idempotency-Key is more than 30 days old. Send the request with a new key.")]
-    KeyExpired,
+    /// Holds the time the key's outcome was kept.
+    #[error("{}", self.message().english())]
+    KeyExpired(Duration),
     #[error(
         "This Idempotency-Key was used for a different request. Send the new request with a new key."
     )]
@@ -136,7 +137,11 @@ impl IdempotencyError {
         match self {
             Self::Database(_) => Message::default(),
             Self::InProgress => message!(messages, "idempotency-in-progress"),
-            Self::KeyExpired => message!(messages, "idempotency-key-expired"),
+            Self::KeyExpired(kept) => message!(
+                messages,
+                "idempotency-key-expired",
+                kept = Value::Duration(*kept)
+            ),
             Self::KeyReused => message!(messages, "idempotency-key-reused"),
             Self::TooManyItems => message!(messages, "validation-failed-too-many-items"),
         }
@@ -213,7 +218,7 @@ impl From<IdempotencyError> for ProblemResponse {
                 return server_internal().into();
             }
             IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
-            IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+            IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
             IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
             IdempotencyError::TooManyItems => {
                 return validation_failed(vec![
@@ -355,7 +360,7 @@ pub(super) fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
     let (kind, caller_id) = write.caller.parts();
     let expires_at = write
         .received_at
-        .checked_add(KEY_LIFETIME + RECORD_MARGIN)
+        .checked_add(write.key.kept().saturating_add(RECORD_MARGIN))
         .ok_or_else(|| DbErr::Type("idempotency record expiry is out of range".into()))?;
     Ok(Model {
         id: Uuid::now_v7(),
@@ -392,8 +397,15 @@ pub(super) fn check_lifetime(
     received_at: DateTime<FixedOffset>,
 ) -> Result<(), IdempotencyError> {
     let age = received_at.signed_duration_since(first.received_at);
-    if age.to_std().is_ok_and(|age| age >= KEY_LIFETIME) {
-        return Err(IdempotencyError::KeyExpired);
+    // The row holds the time its key was given, which a later change of the setting leaves alone.
+    let kept = first
+        .expires_at
+        .signed_duration_since(first.received_at)
+        .to_std()
+        .unwrap_or_default()
+        .saturating_sub(RECORD_MARGIN);
+    if age.to_std().is_ok_and(|age| age >= kept) {
+        return Err(IdempotencyError::KeyExpired(kept));
     }
     Ok(())
 }

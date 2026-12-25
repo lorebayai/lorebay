@@ -44,7 +44,7 @@ async fn render_account_notice_gives_zoned_time_and_one_action() -> Result<()> {
             moments.map(|(_, key, _, _)| key),
             "The account catalog defines the changes for which Lorebay always sends a security email"
         );
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let consumer = consumer(core_types(), directory.clone(), bus, 0)?;
         db.register(consumer.clone()).await?;
         append(&db.database, &events).await?;

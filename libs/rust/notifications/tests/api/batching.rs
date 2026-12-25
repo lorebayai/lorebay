@@ -32,7 +32,7 @@ async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
             email_consumer(
                 vec![batch_declaration()],
                 directory.clone(),
-                Arc::new(InProcessLiveBus::default()),
+                Arc::new(InProcessLiveBus::new(100)),
                 clock.clone(),
                 classes,
             )
@@ -95,7 +95,7 @@ async fn batching_admits_late_events_without_reopening_swept_window() -> Result<
         let producer = email_consumer(
             vec![batch_declaration()],
             directory,
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Activity],
         )?;

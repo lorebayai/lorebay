@@ -27,8 +27,8 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     InMemoryAccountMap, TestDatabase, answer_after, assert_cli_ended_http, auth_json, auth_request,
-    auth_request_with_headers, create_browser_session, hold_row, probe_nowait, response_json,
-    token, until, wait_for_database_lock_waiters, wait_for_events, with_database,
+    auth_request_with_headers, create_browser_session, hold_row, new_key, probe_nowait,
+    response_json, token, until, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::driver::IdentityDriver;
 use super::email_change::{hosted_driver, outside_claims, sign_in_hosted};
@@ -155,7 +155,7 @@ async fn change(
 }
 
 async fn change_email(driver: &IdentityDriver, bearer: &Secret<String>) -> Result<Response> {
-    let key = IdempotencyKey::mint().get().to_string();
+    let key = new_key().get().to_string();
     auth_request_with_headers(
         driver.state(),
         (Method::PATCH, "/me/profile"),
@@ -205,7 +205,7 @@ async fn set_again(driver: &IdentityDriver, account: &str, password: &str) -> Re
             account,
             Secret::from(password.to_owned()),
             None,
-            IdempotencyKey::mint(),
+            new_key(),
             PasswordChangeReason::Recovery,
         )
         .await?;
@@ -256,7 +256,7 @@ async fn setup_code(driver: &IdentityDriver) -> Result<String> {
 /// A signed-out set of a password on a server that released `sign_in` and not `recovery`.
 async fn patch_by_code(driver: &IdentityDriver, code: &str, password: &str) -> Result<Response> {
     let state = driver.state_releasing(&["sign_in"])?;
-    let key = IdempotencyKey::mint().get().to_string();
+    let key = new_key().get().to_string();
     auth_request_with_headers(
         &state,
         (Method::PATCH, "/me/password"),
@@ -298,7 +298,7 @@ async fn change_password_sets_through_store_when_session_holds_recovery_proof() 
         let driver = hosted_driver(db).await?;
         let recovery = recover(&driver, "alice").await?;
         driver.take_events();
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let done = response_json(
             change(&driver, &recovery, PASSWORD, key).await?,
             StatusCode::OK,
@@ -313,8 +313,7 @@ async fn change_password_sets_through_store_when_session_holds_recovery_proof() 
 
         let repeat = change(&driver, &recovery, PASSWORD, key).await?;
         assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
-        assert_unproven(change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?)
-            .await?;
+        assert_unproven(change(&driver, &recovery, PASSWORD, new_key()).await?).await?;
         assert_eq!(driver.recording_store().password_changes(), [key]);
         driver.finish().await
     })
@@ -329,7 +328,7 @@ async fn change_password_answers_after_next_second_starts_when_recovery_is_hoste
         driver.set_time(next_second - Duration::from_millis(1));
         let recovery = recover(&driver, "alice").await?;
 
-        let ending = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint());
+        let ending = change(&driver, &recovery, PASSWORD, new_key());
         let database = driver.state().database.connection();
         let event = (database, "account.password_changed");
         let done = answer_after(ending, event, || driver.set_time(next_second)).await?;
@@ -359,14 +358,12 @@ async fn change_password_returns_fresh_sign_in_required_when_recovery_is_not_tru
                 json!({"password": PASSWORD, "recovery_reference": "wrong"}),
             ),
         ] {
-            let response =
-                patch_password(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
+            let response = patch_password(&driver, bearer.expose(), body, new_key()).await?;
             assert_unproven(response).await?;
         }
 
         driver.set_time(driver.state().clock.now() + Duration::from_secs(1801));
-        assert_unproven(change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?)
-            .await?;
+        assert_unproven(change(&driver, &recovery, PASSWORD, new_key()).await?).await?;
         // A refreshed token for the same session does not extend the deadline.
         let mut claims = recovery.claims.clone();
         claims["exp"] = json!(
@@ -383,8 +380,7 @@ async fn change_password_returns_fresh_sign_in_required_when_recovery_is_not_tru
         let repeat = hosted_session(&driver, &refreshed, deadline, StatusCode::OK).await?;
         assert_eq!(repeat.get("recovery_reference"), None);
         let body = json!({"password": PASSWORD, "recovery_reference": reference});
-        let response =
-            patch_password(&driver, refreshed.expose(), body, IdempotencyKey::mint()).await?;
+        let response = patch_password(&driver, refreshed.expose(), body, new_key()).await?;
         assert_unproven(response).await?;
         assert!(driver.recording_store().password_changes().is_empty());
         driver.finish().await
@@ -595,7 +591,7 @@ async fn change_password_returns_feature_unsupported_when_branch_is_not_built() 
             json!({"password": PASSWORD, "code": "setup-code"}),
             json!({"password": PASSWORD}),
         ] {
-            let key = IdempotencyKey::mint().get().to_string();
+            let key = new_key().get().to_string();
             let response = auth_request_with_headers(
                 &state,
                 (Method::PATCH, "/me/password"),
@@ -608,8 +604,7 @@ async fn change_password_returns_feature_unsupported_when_branch_is_not_built() 
             assert_refused(response, status, "server.feature_unsupported").await?;
         }
         let body = json!({"password": PASSWORD, "code": null, "recovery_reference": "reference"});
-        let response =
-            patch_password(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
+        let response = patch_password(&driver, bearer.expose(), body, new_key()).await?;
         let status = StatusCode::UNPROCESSABLE_ENTITY;
         assert_refused(response, status, "validation.failed").await?;
         // A key is checked only once a branch takes the call.
@@ -641,7 +636,7 @@ async fn change_password_returns_second_step_required_when_recovery_session_awai
             json!({"password": PASSWORD, "recovery_reference": reference}),
         ] {
             let bearer = recovery.bearer.expose();
-            let response = patch_password(&driver, bearer, body, IdempotencyKey::mint()).await?;
+            let response = patch_password(&driver, bearer, body, new_key()).await?;
             let status = StatusCode::FORBIDDEN;
             assert_refused(response, status, "session.second_step_required").await?;
         }
@@ -679,17 +674,17 @@ async fn change_password_returns_validation_failed_with_store_sentence() -> Resu
         let driver = hosted_driver(db).await?;
         let recovery = recover(&driver, "alice").await?;
         let status = StatusCode::UNPROCESSABLE_ENTITY;
-        let short = change(&driver, &recovery, "short", IdempotencyKey::mint()).await?;
+        let short = change(&driver, &recovery, "short", new_key()).await?;
         let problem = assert_refused(short, status, "validation.failed").await?;
         assert_eq!(problem["detail"], "Use at least 12 characters.");
-        let same = change(&driver, &recovery, "test-password", IdempotencyKey::mint()).await?;
+        let same = change(&driver, &recovery, "test-password", new_key()).await?;
         let problem = assert_refused(same, status, "password.unchanged").await?;
         assert_eq!(
             problem["detail"],
             "Choose a password you don't use here already."
         );
 
-        let good = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?;
+        let good = change(&driver, &recovery, PASSWORD, new_key()).await?;
         response_json(good, StatusCode::OK).await?;
         driver.finish().await
     })
@@ -708,8 +703,7 @@ async fn change_password_ends_other_credentials_and_keeps_agents() -> Result<()>
         driver.take_events();
 
         let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
-        let response =
-            patch_password(&driver, token(&current)?, body, IdempotencyKey::mint()).await?;
+        let response = patch_password(&driver, token(&current)?, body, new_key()).await?;
         assert_eq!(
             response_json(response, StatusCode::OK).await?["ended"],
             json!({"browsers": 1, "cli_sign_ins": 1, "tokens": 0})
@@ -738,14 +732,14 @@ async fn change_password_returns_policy_refusal_when_change_is_no_longer_allowed
         let current = create_browser_session(driver.state(), "alice").await?;
         seed_proof(&driver, session_id(&current)?, "reference").await?;
         let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let done = patch_password(&driver, token(&current)?, body.clone(), key).await?;
         response_json(done, StatusCode::OK).await?;
 
         let refusing = driver.state_with_policy(Arc::new(NoPasswordChange))?;
         // The right is checked before any proof is asked for.
         let unproven = json!({"password": PASSWORD});
-        for (body, key) in [(body, key), (unproven, IdempotencyKey::mint())] {
+        for (body, key) in [(body, key), (unproven, new_key())] {
             let response = auth_request_with_headers(
                 &refusing,
                 (Method::PATCH, "/me/password"),
@@ -777,7 +771,7 @@ async fn change_password_waits_for_older_session_without_holding_later_one() -> 
         let older = ("id", session_id(&older)?);
         let held = hold_row(observer, "session", older, LockType::NoKeyUpdate).await?;
         let body = json!({"password": PASSWORD, "recovery_reference": "reference"});
-        let change = patch_password(&driver, token(&current)?, body, IdempotencyKey::mint());
+        let change = patch_password(&driver, token(&current)?, body, new_key());
         let probe = async {
             wait_for_database_lock_waiters(db.database.connection(), 1, |_| true).await?;
             let later = ("id", later);
@@ -805,13 +799,12 @@ async fn change_password_returns_in_progress_until_store_settles() -> Result<()>
                 json!({"subject": subject, "refusal": "lost_answer"}),
             )
             .await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let status = StatusCode::SERVICE_UNAVAILABLE;
         let first = change(&driver, &recovery, PASSWORD, key).await?;
         assert_eq!(first.headers()["retry-after"], "1");
         assert_refused(first, status, "idempotency.in_progress").await?;
-        assert_unproven(change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?)
-            .await?;
+        assert_unproven(change(&driver, &recovery, PASSWORD, new_key()).await?).await?;
         // The key stands for its first password, whatever comes with it next.
         let settled = change(&driver, &recovery, "another-password", key).await?;
         let done = response_json(settled, StatusCode::OK).await?;
@@ -830,10 +823,10 @@ async fn change_password_returns_in_progress_when_another_key_holds_claim() -> R
         let (other, _, _) = sign_in_hosted(&driver, "alice").await?;
         let recovery = recover(&driver, "alice").await?;
         let (entered, resume) = driver.recording_store().hold_next_password_change();
-        let first = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint());
+        let first = change(&driver, &recovery, PASSWORD, new_key());
         let second = async {
             entered.await?;
-            let response = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?;
+            let response = change(&driver, &recovery, PASSWORD, new_key()).await?;
             let status = StatusCode::SERVICE_UNAVAILABLE;
             assert_refused(response, status, "idempotency.in_progress").await?;
             let email = change_email(&driver, &other).await?;
@@ -860,7 +853,7 @@ async fn change_password_returns_in_progress_when_email_change_holds_claim() -> 
         let email = change_email(&driver, &other);
         let reset = async {
             entered.await?;
-            let response = change(&driver, &recovery, PASSWORD, IdempotencyKey::mint()).await?;
+            let response = change(&driver, &recovery, PASSWORD, new_key()).await?;
             let status = StatusCode::SERVICE_UNAVAILABLE;
             assert_eq!(response.headers()["retry-after"], "1");
             assert_refused(response, status, "idempotency.in_progress").await?;
@@ -1026,7 +1019,7 @@ async fn create_session_returns_sign_in_failed_when_password_changes_after_check
                     &account,
                     Secret::from(PASSWORD.to_owned()),
                     None,
-                    IdempotencyKey::mint(),
+                    new_key(),
                     PasswordChangeReason::Recovery,
                 )
                 .await?;

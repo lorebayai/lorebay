@@ -2,7 +2,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use super::log::committed_prefix;
 use super::positions::lock_retention;
 use super::{Position, delete_moment_facts};
+use crate::Settings;
 use crate::entity::{
     consumer_position::{Column as ConsumerColumn, Entity as ConsumerPosition},
     event::{Column as EventColumn, Entity as Events},
@@ -27,13 +28,11 @@ use crate::entity::{
     parked_event::{Column as ParkedColumn, Entity as ParkedEvents},
 };
 
-/// Events are kept at least this long, the Inbox's window.
-pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 /// The library lease for the event retention job.
 pub const EVENT_RETENTION_LEASE: LeaseKey = LeaseKey::new(8);
 
-/// Deletes aged events strictly behind applied, published, and pending parked progress,
-/// with the moment facts no hold keeps.
+/// Deletes events older than `history.changes`, from the `Settings` among the job's parts, strictly
+/// behind applied, published, and pending parked progress, with the moment facts no hold keeps.
 pub struct EventRetentionJob {
     clock: Arc<dyn Clock>,
 }
@@ -68,10 +67,13 @@ impl Job for EventRetentionJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let clock = self.clock.clone();
+        let Some(settings) = context.parts().get::<Settings>() else {
+            return Box::pin(async { Err(anyhow!("event retention needs core Settings")) });
+        };
         Box::pin(every(context, RETENTION_INTERVAL, async move || {
             let tick_context = tick_context.clone();
             let clock = clock.clone();
-            sweep(&tick_context, &*clock).await
+            sweep(&tick_context, &*clock, settings.changes_kept).await
         }))
     }
 }
@@ -81,10 +83,10 @@ enum SweepProgress {
     More,
 }
 
-async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
+async fn sweep(context: &JobContext, clock: &dyn Clock, kept: Duration) -> Result<()> {
     let now = DateTime::<Utc>::from(clock.now());
     let cutoff = now
-        .checked_sub_signed(TimeDelta::from_std(EVENT_RETENTION)?)
+        .checked_sub_signed(TimeDelta::from_std(kept)?)
         .context("event retention cutoff is outside the timestamp range")?
         .fixed_offset();
     let now = now.fixed_offset();
@@ -95,7 +97,10 @@ async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
             .await?;
         if let SweepProgress::Complete { blocked_by } = progress {
             if let Some(consumer) = blocked_by {
-                error!(consumer, "the event retention floor is 90 days behind");
+                error!(
+                    consumer,
+                    "the event retention floor is older than history.changes"
+                );
             }
             break;
         }

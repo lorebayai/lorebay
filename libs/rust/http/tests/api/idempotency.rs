@@ -11,9 +11,10 @@ use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, WriteError};
 use lorebay_http::{
-    AttemptLimit, Claim, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyError,
-    IdempotencyItem, IdempotencyKey, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest,
-    RouteCall, claim_write, find_outcome, idempotency_layer, retention_rules,
+    AttemptLimit, Claim, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, HttpLimits,
+    IdempotencyCaller, IdempotencyError, IdempotencyItem, IdempotencyKey, KeyedWrite,
+    RateLimitStore, RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
+    idempotency_layer, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::{Clock, SystemClock};
@@ -25,7 +26,7 @@ use uuid::{Uuid, uuid};
 
 use crate::helpers::{
     EXAMPLE_ACCOUNT, FAIL_NOTE, HOLD_NOTE, PASSWORDS, backend, call, notes_database,
-    notes_database_at, notes_router, request,
+    notes_database_at, notes_router, notes_router_under, request,
 };
 
 #[tokio::test]
@@ -204,7 +205,8 @@ async fn replayed_write_returns_first_answer() {
 #[tokio::test]
 async fn key_past_lifetime_answers_key_expired() {
     let fixture = notes_database().await;
-    let router = notes_router(fixture.state.clone());
+    let limits = HttpLimits::builder().write_replay(KEY_AGE).build();
+    let router = notes_router_under(fixture.state.clone(), limits);
     let first = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
 
     fixture
@@ -229,7 +231,7 @@ async fn key_past_lifetime_answers_key_expired() {
             "title": "Idempotency key expired",
             "status": 422,
             "code": "idempotency.key_expired",
-            "detail": "This Idempotency-Key is more than 30 days old. Send the request with a new key.",
+            "detail": "This Idempotency-Key is more than 2 days old. Send the request with a new key.",
             "exit_code": 2
         }),
         "the boundary is measured from the first receipt"
@@ -346,7 +348,10 @@ async fn concurrent_call_answers_in_progress_past_wait() -> Result<()> {
     let digest = RequestDigest::of(&route, &json!({"text": "one"}))?;
     let write = KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(ACCOUNT.parse()?))
-        .key(IdempotencyKey::parse(KEY).context("the scenario uses a valid key")?)
+        .key(
+            IdempotencyKey::parse(KEY, DEFAULT_WRITE_REPLAY)
+                .context("the scenario uses a valid key")?,
+        )
         .call(route)
         .digest(digest)
         .received_at(fixture.state.clock.now())
@@ -507,7 +512,7 @@ const TEST_TENANT: Uuid = uuid!("019afab0-c42b-7000-8000-00000000001c");
 const NOTES: &str = "/v1/notes";
 const ONE: &str = r#"{"text":"one"}"#;
 const TWO: &str = r#"{"text":"two"}"#;
-const KEY_AGE: Duration = Duration::from_secs(30 * 86_400);
+const KEY_AGE: Duration = Duration::from_secs(2 * 86_400);
 const EXPIRED_RECEIPT_AGE: Duration = Duration::from_secs(31 * 86_400);
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
 const CURRENT_LIMIT_KEY: &str = "sign-in:current";
@@ -652,7 +657,7 @@ async fn secret_write_replays_status_and_erasure_entry() -> Result<()> {
     let fixture = notes_database().await;
     let database = &fixture.state.database;
     let account = ACCOUNT.parse::<Uuid>()?;
-    let key = IdempotencyKey::parse(KEY).unwrap();
+    let key = IdempotencyKey::parse(KEY, DEFAULT_WRITE_REPLAY).unwrap();
     let proposal = Uuid::now_v7();
     let entry_id = Uuid::now_v7();
     let call = RouteCall::builder()

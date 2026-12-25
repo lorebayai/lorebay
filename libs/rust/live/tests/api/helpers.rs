@@ -48,9 +48,10 @@ impl TestDatabase {
             return Arc::new(PostgresLiveBus::new(
                 self.database.clone(),
                 self.url.clone(),
+                100,
             ));
         }
-        Arc::new(InProcessLiveBus::default())
+        Arc::new(InProcessLiveBus::new(100))
     }
 
     pub async fn connect_observer(&self) -> Result<DatabaseConnection> {

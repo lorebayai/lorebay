@@ -12,7 +12,15 @@ use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
 use crate::rate_limit::FixedRateLimit;
-use crate::{AgentSignInTimers, DEFAULT_SIGN_IN_RETENTION, SignUpMode};
+use crate::{AgentSignInTimers, SignUpMode};
+
+pub use history::*;
+
+pub(crate) use history::{
+    DEFAULT_ENDED_SESSIONS, DEFAULT_ENDED_SIGN_INS, DEFAULT_OLD_SETUP_LINKS, DEFAULT_UNUSED_DEVICES,
+};
+
+mod history;
 
 /// A CLI sign-in unused for this long has ended.
 pub(crate) const CLI_INACTIVITY_SECONDS: u64 = 90 * 86_400;
@@ -126,6 +134,11 @@ pub struct Settings {
     pub setup_link_space_limit: usize,
     /// From `timers`: `TimersConfig::check` sets it over the default.
     pub oauth_client_unused: Duration,
+    /// From `history`: `HistoryConfig::check` sets these four over the defaults.
+    pub ended_sign_ins: Duration,
+    pub ended_sessions: Duration,
+    pub unused_devices: Duration,
+    pub old_setup_links: Duration,
     /// From `capacity`: the time for a short call. The server sets it over the default.
     pub quick_request_timeout: Duration,
     /// From `capacity`: `CapacityConfig::check` sets it over the default.
@@ -148,8 +161,6 @@ pub struct TimersConfig {
     pub sign_in_unused: Option<DurationText>,
     #[builder(default = None)]
     pub sign_in_disconnect: Option<DurationText>,
-    #[builder(default = None)]
-    pub sign_in_retention: Option<DurationText>,
     #[builder(default = None)]
     pub oauth_client_unused: Option<DurationText>,
 }
@@ -257,6 +268,10 @@ impl Config {
             agent_use_saved_every,
             setup_link_space_limit,
             oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
+            ended_sign_ins: DEFAULT_ENDED_SIGN_INS,
+            ended_sessions: DEFAULT_ENDED_SESSIONS,
+            unused_devices: DEFAULT_UNUSED_DEVICES,
+            old_setup_links: DEFAULT_OLD_SETUP_LINKS,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
             ipv6_group: DEFAULT_IPV6_GROUP,
         }
@@ -468,9 +483,10 @@ impl Config {
 }
 
 impl TimersConfig {
-    /// Checks auth's timers through the `timers` group, sets `settings.oauth_client_unused` and builds the agent sign-in timers.
+    /// Checks auth's timers through the `timers` group, sets `settings.oauth_client_unused` and builds
+    /// the agent sign-in timers, which list an ended sign-in for `settings.ended_sign_ins`.
     pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) -> AgentSignInTimers {
-        let [unused, disconnect, retention, oauth_client_unused] = [
+        let [unused, disconnect, oauth_client_unused] = [
             (
                 "sign_in_unused",
                 &self.sign_in_unused,
@@ -480,11 +496,6 @@ impl TimersConfig {
                 "sign_in_disconnect",
                 &self.sign_in_disconnect,
                 DEFAULT_SIGN_IN_DISCONNECT,
-            ),
-            (
-                "sign_in_retention",
-                &self.sign_in_retention,
-                DEFAULT_SIGN_IN_RETENTION,
             ),
             (
                 "oauth_client_unused",
@@ -501,7 +512,7 @@ impl TimersConfig {
         AgentSignInTimers::builder()
             .unused(unused)
             .disconnect(disconnect)
-            .retention(retention)
+            .retention(settings.ended_sign_ins)
             .build()
     }
 }

@@ -4,15 +4,17 @@ use std::time::Duration;
 
 use lorebay_config::{DURATION_RANGE, DurationText, Group};
 use lorebay_database::DEFAULT_WRITE_TIME;
-use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
+use lorebay_http::{DEFAULT_QUICK_REQUEST_TIMEOUT, DEFAULT_WRITE_REPLAY};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
 use crate::domain::PERSON_SUBTASKS_MAX;
 
+pub use history::*;
 pub use requests::*;
 pub use tasks::*;
 
+mod history;
 mod requests;
 mod tasks;
 
@@ -96,6 +98,13 @@ pub struct Settings {
     /// From `tasks`: `TasksConfig::check` sets it.
     pub tasks: TaskSettings,
     pub upload_store_lifetime: Duration,
+    /// From `history.changes`: `HistoryConfig::check` sets it and `catch_up`.
+    pub changes_kept: Duration,
+    pub catch_up: Duration,
+    /// From `history.advanced.write_replay`, which HTTP checks. The server sets it.
+    pub write_replay: Duration,
+    /// From `live.advanced.viewers_asked`, which `lorebay-live` checks. The server sets it.
+    pub viewers_asked: usize,
     /// From `capacity`: the time a write's work may take. The server sets it.
     pub write_time: Duration,
     /// From `capacity`: the time for a short call. The server sets it.
@@ -300,12 +309,19 @@ impl Default for Settings {
             requests: RequestSettings::default(),
             tasks: TaskSettings::default(),
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
+            changes_kept: DEFAULT_CHANGES_KEPT,
+            catch_up: DEFAULT_CATCH_UP,
+            write_replay: DEFAULT_WRITE_REPLAY,
+            viewers_asked: DEFAULT_VIEWERS_ASKED,
             write_time: DEFAULT_WRITE_TIME,
             quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
         }
     }
 }
 
+const DEFAULT_CHANGES_KEPT: Duration = Duration::from_secs(90 * 86_400);
+const DEFAULT_CATCH_UP: Duration = Duration::from_secs(14 * 86_400);
+const DEFAULT_VIEWERS_ASKED: usize = 20;
 const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3600);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);

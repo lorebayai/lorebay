@@ -34,7 +34,7 @@ use crate::{
 };
 
 const JOURNAL_BATCH: u64 = 100;
-const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);
+const MARK_MARGIN: Duration = Duration::from_secs(24 * 60 * 60);
 const ENTRY_VERSION: u8 = 1;
 const NAME_TIME_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
 const FORM_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.6fZ";
@@ -98,7 +98,7 @@ pub async fn journal_entry(
     store: &dyn BlobStore,
     record: &ErasureRecord,
 ) -> Result<(), StorageError> {
-    if !store.capabilities().erasure_journal {
+    if store.capabilities().erasure_journal.is_none() {
         return Ok(());
     }
     let batch = record_entries(database.connection(), record).await?;
@@ -203,16 +203,17 @@ pub async fn unjournaled_entries_for_tenant<C: ConnectionTrait>(
 }
 
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
-/// `JournalMarkExpired` past 41 days; `InvalidScope` for unregistered parts or pairs;
+/// `JournalMarkExpired` for a mark older than the journal's lock time less one day;
+/// `InvalidScope` for unregistered parts or pairs;
 /// `Corrupt` for bad entries. Without `erasure_journal` it does nothing and returns 0.
 pub async fn reapply_journal(
     database: &Database,
     store: &dyn BlobStore,
     registry: &ErasureRegistry,
 ) -> Result<u64, StorageError> {
-    if !store.capabilities().erasure_journal {
+    let Some(lock) = store.capabilities().erasure_journal else {
         return Ok(0);
-    }
+    };
     let mark = marks::Entity::find_by_id(true)
         .one(database.connection())
         .await
@@ -220,8 +221,14 @@ pub async fn reapply_journal(
         .ok_or(StorageError::Corrupt)?
         .mark;
     let now = database_time(database.connection()).await?;
-    if SystemTime::from(mark) < SystemTime::from(now) - MARK_MAX_AGE {
-        return Err(StorageError::JournalMarkExpired { mark: mark.into() });
+    // A day inside the lock, so no entry the mark still needs has been free to delete.
+    let limit = lock.saturating_sub(MARK_MARGIN);
+    let age = SystemTime::from(now).duration_since(SystemTime::from(mark));
+    if age.is_ok_and(|age| age > limit) {
+        return Err(StorageError::JournalMarkExpired {
+            mark: mark.into(),
+            limit,
+        });
     }
     let after = DateTimeUtc::from(mark).format(NAME_TIME_FORMAT).to_string();
     let mut cursor = None;
@@ -343,7 +350,7 @@ pub(super) async fn journal_pending(
     clock: &dyn Clock,
     after: &mut Option<(DateTimeWithTimeZone, Uuid)>,
 ) -> Result<(), StorageError> {
-    if !store.capabilities().erasure_journal {
+    if store.capabilities().erasure_journal.is_none() {
         return Ok(());
     }
     let from = after.take();

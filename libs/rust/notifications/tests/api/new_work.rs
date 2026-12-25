@@ -241,7 +241,7 @@ async fn deliver_to_alice(
         accounts: HashMap::from([(harness.person, harness.account)]),
         ..Directory::default()
     };
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let producer = consumer(core_types(), directory, bus, 0)?;
     db.register(producer.clone()).await?;
     let read = producer.read(&db.database, &events).await?;

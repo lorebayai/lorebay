@@ -39,7 +39,7 @@ macro_rules! conformance_account_store {
                 NewAccount, NewSetupLink, OrgRole, OutsideIdentity, PasswordChangeReason,
                 SecondStep, SetupLinkError, create_setup_link,
             };
-            use ::lorebay_http::IdempotencyKey;
+            use ::lorebay_http::{DEFAULT_WRITE_REPLAY, IdempotencyKey};
             use ::lorebay_types::Secret;
             use ::lorebay_types::Unsupported;
             use ::serde_json::Value;
@@ -65,7 +65,7 @@ macro_rules! conformance_account_store {
                 AccountChangeError, AccountFeature, AccountFlow, EndedCounts, FlowMode,
                 PasswordChangeReason, SecondStep,
             };
-            use ::lorebay_http::IdempotencyKey;
+            use ::lorebay_http::{DEFAULT_WRITE_REPLAY, IdempotencyKey};
             use ::lorebay_types::Secret;
             use identity_support::{Scenario, TEST_PASSWORD};
             $crate::__identity_scenario_support!($driver, false, __identity_readonly_support);
@@ -103,7 +103,7 @@ macro_rules! conformance_account_store {
             use ::lorebay_core::{
                 CliSignInEndReason, Event, Position, WriteOperation, read_events,
             };
-            use ::lorebay_http::IdempotencyKey;
+            use ::lorebay_http::{DEFAULT_WRITE_REPLAY, IdempotencyKey};
             use ::lorebay_types::Secret;
             use ::serde_json::json;
             use ::std::time::Duration;
@@ -279,7 +279,7 @@ macro_rules! __account_read_only_scenario {
                             &account,
                             "changed@example.com",
                             None,
-                            IdempotencyKey::mint(),
+                            IdempotencyKey::mint(DEFAULT_WRITE_REPLAY),
                             EmailChangeReason::Profile,
                         )
                         .await,
@@ -293,7 +293,7 @@ macro_rules! __account_read_only_scenario {
                             &account,
                             Secret::from("replacement-password".to_owned()),
                             None,
-                            IdempotencyKey::mint(),
+                            IdempotencyKey::mint(DEFAULT_WRITE_REPLAY),
                             PasswordChangeReason::Settings,
                         )
                         .await,
@@ -358,7 +358,7 @@ macro_rules! __account_database_scenarios {
                         &account,
                         Secret::from(password.to_owned()),
                         None,
-                        IdempotencyKey::mint(),
+                        IdempotencyKey::mint(DEFAULT_WRITE_REPLAY),
                         PasswordChangeReason::Settings,
                     )
                 };
@@ -508,7 +508,7 @@ macro_rules! __account_hosted_scenarios {
                 let unchanged = driver.profile(&other.bearer).await?;
                 let account = session.account.to_string();
                 let session_id = session.summary["id"].as_str().context("session id")?;
-                let first_key = IdempotencyKey::mint();
+                let first_key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
                 driver.take_events();
                 let store = driver.account_store();
                 let changed = store
@@ -644,7 +644,7 @@ macro_rules! __account_hosted_scenarios {
                     &account.to_string(),
                     Secret::from("recovered-password".to_owned()),
                     None,
-                    IdempotencyKey::mint(),
+                    IdempotencyKey::mint(DEFAULT_WRITE_REPLAY),
                     PasswordChangeReason::Recovery,
                 )
                 .await?;
@@ -677,7 +677,7 @@ macro_rules! __account_hosted_scenarios {
                 let current = driver.sign_in("alice").await?;
                 let current_id = current.summary["id"].as_str().context("session id")?.to_owned();
                 driver.set_seconds(driver.now().timestamp() + 1)?;
-                let key = IdempotencyKey::mint();
+                let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
                 let account = current.account.to_string();
                 let store = driver.account_store();
                 let change = || {
@@ -729,18 +729,18 @@ macro_rules! __account_hosted_scenarios {
                     )
                 };
                 assert!(matches!(
-                    set("short", IdempotencyKey::mint()).await,
+                    set("short", IdempotencyKey::mint(DEFAULT_WRITE_REPLAY)).await,
                     Err(AccountChangeError::PasswordRule { sentence })
                         if !sentence.english().is_empty()
                 ));
                 assert_eq!(
-                    set(TEST_PASSWORD, IdempotencyKey::mint()).await,
+                    set(TEST_PASSWORD, IdempotencyKey::mint(DEFAULT_WRITE_REPLAY)).await,
                     Err(AccountChangeError::PasswordUnchanged)
                 );
                 driver
                     .provider_request("refuse_next", json!({"subject": subject, "refusal": "lost_answer"}))
                     .await?;
-                let key = IdempotencyKey::mint();
+                let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
                 assert_eq!(set("recovered-password-123", key).await, Err(AccountChangeError::Unsettled));
                 driver.set_seconds(driver.now().timestamp() + 1)?;
                 let later = driver
@@ -846,7 +846,7 @@ macro_rules! __account_hosted_scenarios {
                 let refuse = |refusal: &str| {
                     driver.provider_request("refuse_next", json!({"subject": subject, "refusal": refusal}))
                 };
-                let failed_key = IdempotencyKey::mint();
+                let failed_key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
                 refuse("platform_failure").await?;
                 assert_eq!(
                     store.set_password(Some(&sessions.browser.bearer), &account, Secret::from("new-password-123".to_owned()), Some(session_id), failed_key, PasswordChangeReason::Settings).await,
@@ -863,7 +863,7 @@ macro_rules! __account_hosted_scenarios {
                 ] {
                     if refusal { refuse("platform_failure").await?; }
                     assert_eq!(
-                        store.change_email(credential, &account, email, Some(session_id), IdempotencyKey::mint(), EmailChangeReason::Profile).await,
+                        store.change_email(credential, &account, email, Some(session_id), IdempotencyKey::mint(DEFAULT_WRITE_REPLAY), EmailChangeReason::Profile).await,
                         Err(expected)
                     );
                 }

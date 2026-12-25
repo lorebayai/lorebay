@@ -261,7 +261,7 @@ async fn switch_generation_returns_behind_when_rebuild_lacks_partly_applied_even
         interrupted.stop(serving).await?;
         let served = position(db, active.name()).await?;
 
-        let bus = InProcessLiveBus::default();
+        let bus = InProcessLiveBus::new(100);
         let refused = switch_generation(&db.database, &bus, clock.clone()).await;
         assert!(
             matches!(refused, Err(SwitchError::Behind { building: Some(rebuilt), active: Some(reached) })
@@ -501,7 +501,7 @@ async fn rebuild_moves_next_digest_when_profile_change_is_past_active_position()
 
         let building = start_rebuild(&db.database, registry, settings, clock.clone()).await?;
         apply_through(db, &building, applied[0].position).await?;
-        switch_generation(&db.database, &InProcessLiveBus::default(), clock.clone()).await?;
+        switch_generation(&db.database, &InProcessLiveBus::new(100), clock.clone()).await?;
         let earlier = "2026-12-04T07:00:00Z".parse()?;
         clock.set(earlier);
         run_digest(db, &directory, &clock, timer, (marker, 1)).await?;
@@ -583,7 +583,7 @@ impl Fixture {
             events,
             directory,
             registry: Arc::new(TypeRegistry::new(core_types())?),
-            bus: Arc::new(InProcessLiveBus::default()),
+            bus: Arc::new(InProcessLiveBus::new(100)),
             clock: Arc::new(TestClock::new(AT.parse::<DateTime<Utc>>()?)),
         })
     }
@@ -825,7 +825,7 @@ fn email_changes() -> Result<Fixture> {
 fn scheduling_settings(directory: Directory, clock: Arc<TestClock>) -> PipelineSettings {
     PipelineSettings::builder()
         .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
-        .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
+        .bus(Arc::new(InProcessLiveBus::new(100)) as Arc<dyn LiveBus>)
         .released(released(&[]))
         .notifier(NotifierCapabilities {
             channels: vec![Channel::Email],

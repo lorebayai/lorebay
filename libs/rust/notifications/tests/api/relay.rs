@@ -156,7 +156,7 @@ async fn retention_keeps_held_relay_and_expires_slots_seven_days_after_release()
             .decide(db, QUESTION, start + TimeDelta::minutes(1), ACCOUNT)
             .await?;
         sweep_ages(db).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let end = start + TimeDelta::days(7);
         sweep(db, bus.clone(), end, None).await?;
         assert_eq!(
@@ -321,7 +321,7 @@ impl RelayScenario {
         let consumer = email_consumer(
             types,
             directory.clone(),
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Transactional],
         )?;

@@ -15,7 +15,7 @@ use lorebay_core::{
     record_request_opening_if_needed, remove_agent, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
-use lorebay_storage::{ErasureRegistry, Root};
+use lorebay_storage::{DeletionLate, ErasureRegistry, Root};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -1338,6 +1338,7 @@ async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
         registry.clone(),
         Root::new("lorebay")?,
         Arc::new(SystemClock),
+        DeletionLate::default(),
     );
     let settings = RunnerSettings::builder()
         .database(fixture.runtime.clone())

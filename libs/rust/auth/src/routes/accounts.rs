@@ -165,7 +165,7 @@ async fn read_sign_up_request(
 ) -> Result<CreateAccountRequest, AuthProblem> {
     let checks_bots = state.bot_check.capabilities().provider.is_some();
     if !checks_bots {
-        check_idempotency_headers(headers)?;
+        check_idempotency_headers(headers, state.library.settings().core.write_replay)?;
     }
     let released = &state.library.settings().released;
     if !released.contains(Surface("sign_in")) && !released.contains(Surface("sign_up")) {
@@ -185,7 +185,7 @@ async fn read_sign_up_request(
     let challenge: SignUpChallenge = serde_json::from_str(json).map_err(|_| malformed())?;
     require_sign_up_surface(state, challenge.code.is_some())?;
     verify_bot_check(state, challenge.bot_check.as_ref(), Some(address)).await?;
-    check_idempotency_headers(headers)?;
+    check_idempotency_headers(headers, state.library.settings().core.write_replay)?;
     serde_json::from_str(json).map_err(|_| malformed().into())
 }
 

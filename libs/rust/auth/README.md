@@ -82,9 +82,9 @@ defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history; tenant deletion purges it, yet tokens answer `agent_sign_in.ended`.
 Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
-`retention_rules(sign_in_retention)` deletes ended `agent_sign_in` rows
-with dependents, sessions unused 430d or ended 30d with history, devices 400d,
-attempt keys after 1h, and setup links and their confirms 30d past expiry.
+`retention_rules(&Settings)` deletes ended `agent_sign_in` rows with dependents,
+ended or long-unused sessions with history, idle devices, expired setup links
+and their confirms at the `history` times, and attempt keys after 1h.
 Replaced setup codes answer `setup_link.ended`. `add_run` adds a run's sign-in.
 `remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
 and delete expired codes, handoffs, device requests, history and unused clients

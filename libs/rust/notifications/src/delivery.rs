@@ -1,4 +1,5 @@
 use std::fmt::{self, Debug, Formatter};
+use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sea_orm::{ActiveEnum, ConnectionTrait, DbErr, DeriveActiveEnum, EnumIter, Set};
@@ -89,7 +90,6 @@ pub(crate) const NOTICE_PURPOSE: &str = "notice";
 pub(crate) const REMINDER_PURPOSE: &str = "reminder";
 pub(crate) const RELAY_PURPOSE: &str = "relay_copy";
 pub(crate) const REQUEST_PURPOSE: &str = "request";
-const EVENT_KEEP: TimeDelta = TimeDelta::days(90);
 pub(crate) const SLOT_KEEP: TimeDelta = TimeDelta::days(7);
 
 pub(crate) struct PendingIntent<'a> {
@@ -110,13 +110,14 @@ impl PendingIntent<'_> {
         (event_id, event_kind, schema_version): (Uuid, &str, i16),
         fields: Value,
         now: DateTime<Utc>,
+        records_kept: Duration,
     ) -> ActiveModel {
         ActiveModel {
             event_id: Set(Some(event_id)),
             event_kind: Set(Some(event_kind.to_owned())),
             event_schema_version: Set(Some(schema_version)),
             fields: Set(fields),
-            ..self.pending(event_key(event_id), None, self.due_at + EVENT_KEEP, now)
+            ..self.pending(event_key(event_id), None, self.due_at + records_kept, now)
         }
     }
 

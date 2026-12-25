@@ -29,8 +29,8 @@ use crate::generation::{FIRST_GENERATION, Standing, held_standing, standing};
 use crate::repository::notification::NotificationRows;
 use crate::retention::hold_disappeared;
 use crate::{
-    DEFAULT_DIGEST_TIMER, Instance, InstanceRole, NoNotifier, NotificationPreferences, Notifier,
-    NotifierCapabilities, RecipientDirectory, TypeRegistry,
+    DEFAULT_DIGEST_TIMER, Instance, InstanceRole, NoNotifier, NotificationHistory,
+    NotificationPreferences, Notifier, NotifierCapabilities, RecipientDirectory, TypeRegistry,
 };
 
 use self::effects::{DeliveryEffects, write_deliveries, write_relay_items};
@@ -68,6 +68,8 @@ pub struct PipelineSettings {
     pub clock: Arc<dyn Clock>,
     #[builder(default = DEFAULT_DIGEST_TIMER)]
     pub digest_timer: Duration,
+    #[builder(default = NotificationHistory::default())]
+    pub history: NotificationHistory,
 }
 
 #[derive(Debug, Error)]
@@ -190,7 +192,12 @@ impl LogHandler for NotificationConsumer {
             let now = DateTime::from(self.settings.clock.now());
             // Even when the first event is a no-op, this transaction owns the whole prefix.
             let prefix = if prepared.order.first() == Some(&event.id) {
-                Some(prepared.claim_prefix(transaction, after, now).await?)
+                let rest = self.settings.history.short_code_rest;
+                Some(
+                    prepared
+                        .claim_prefix(transaction, after, (now, rest))
+                        .await?,
+                )
             } else {
                 None
             };
@@ -448,7 +455,7 @@ impl Recipients {
         &self,
         transaction: &DatabaseTransaction,
         after: Option<Uuid>,
-        now: DateTime<Utc>,
+        (now, code_rest): (DateTime<Utc>, Duration),
     ) -> Result<(HashSet<ErasureScope>, HashMap<Uuid, String>)> {
         let rows: Vec<_> = self
             .prefix(after)
@@ -463,7 +470,7 @@ impl Recipients {
         let (requests, accounts) = self.prefix_requests(after, &deleted);
         // Storage's purge wait outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
         lock_code_accounts(transaction, &accounts, now).await?;
-        let codes = assign_codes(transaction, &requests, now).await?;
+        let codes = assign_codes(transaction, &requests, (now, code_rest)).await?;
         Ok((deleted, codes))
     }
 

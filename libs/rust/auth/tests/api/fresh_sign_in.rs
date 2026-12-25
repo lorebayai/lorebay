@@ -4,7 +4,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, FreshCaller, FreshClaim, FreshWrite, PersonAccount};
 use lorebay_core::FreshAction;
-use lorebay_http::{IdempotencyKey, ListenerKind, RecordedOutcome, RouteCall};
+use lorebay_http::{
+    DEFAULT_WRITE_REPLAY, IdempotencyKey, ListenerKind, RecordedOutcome, RouteCall,
+};
 use lorebay_problem::Problem;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
@@ -411,7 +413,8 @@ async fn hosted_binding(db: &TestDatabase) -> Result<()> {
 
 fn fresh_write() -> Result<FreshWrite<'static>> {
     Ok(FreshWrite {
-        key: IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("valid UUIDv7 key")?,
+        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+            .context("valid UUIDv7 key")?,
         call: RouteCall::builder()
             .method("POST")
             .route("/v1/example")

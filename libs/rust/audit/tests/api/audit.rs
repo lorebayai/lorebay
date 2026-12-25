@@ -9,7 +9,7 @@ use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_audit::{
     AUDIT_CONSUMER, AUDIT_LOG_EXPORTED_KIND, AuditConsumer, AuditEntry, AuditGate, AuditQuery,
-    event_kinds as audit_event_kinds, list_audit_entries, retention_rules,
+    AuditRetention, event_kinds as audit_event_kinds, list_audit_entries, retention_rules,
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
@@ -41,6 +41,7 @@ async fn recorded_audit_entry_hints_its_tenant() -> Result<()> {
         AuditConsumer::new(
             Arc::new(FixedGate([tenant].into())),
             BTreeMap::from([("task.created".into(), vec![1])]),
+            AuditRetention::default(),
         )
         .with_bus(recording.clone()),
     );
@@ -78,6 +79,7 @@ async fn audit_entry_holds_moment_facts() -> Result<()> {
     let consumer: Arc<dyn ChangeConsumer> = Arc::new(AuditConsumer::new(
         Arc::new(FixedGate([tenant].into())),
         BTreeMap::from([("task.created".into(), vec![1])]),
+        AuditRetention::default(),
     ));
     register_positions(database, from_ref(&consumer)).await?;
     let wake = EventWake::default();
@@ -124,7 +126,6 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
     let database = &fixture.database;
     let tenant = Uuid::now_v7();
     let denied = Uuid::now_v7();
-    let missing = Uuid::now_v7();
     let at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     let gate = Arc::new(TimedGate::new(tenant, at));
     let recording = Arc::new(RecordingBus::new(database).await?);
@@ -136,6 +137,7 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
                 ("account.deleted".into(), vec![1]),
                 ("task.created".into(), vec![1]),
             ]),
+            AuditRetention::default(),
         )
         .with_bus(recording.clone()),
     );
@@ -148,7 +150,7 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
     let events = [
         accepted[0].clone(),
         event("task.created", "CreateTask", Some(denied), at),
-        event("space.created", "CreateSpace", Some(missing), at),
+        event("space.created", "CreateSpace", Some(Uuid::now_v7()), at),
         event("account.deleted", "DeleteAccount", None, at),
         accepted[1].clone(),
     ];
@@ -193,6 +195,7 @@ async fn audit_resync_preserves_bus_failure_sources() -> Result<()> {
         AuditConsumer::new(
             Arc::new(FixedGate([tenant].into())),
             BTreeMap::from([("task.created".into(), vec![1])]),
+            AuditRetention::default(),
         )
         .with_bus(recording.clone()),
     );
@@ -224,6 +227,7 @@ async fn audit_records_only_tenants_with_audit_on() -> Result<()> {
             ("task.created".into(), vec![1]),
             ("task.deleted".into(), vec![1]),
         ]),
+        AuditRetention::default(),
     ));
     let at = Utc::now()
         .with_nanosecond(0)
@@ -268,6 +272,7 @@ async fn audit_records_events_enabled_at_occurrence() -> Result<()> {
             ("file.version_deleted".into(), vec![1]),
             ("task.created".into(), vec![1]),
         ]),
+        AuditRetention::default(),
     ));
     let target = RecordRef::builder().kind("task").id(Uuid::now_v7()).build();
     let mut deleted = event(
@@ -325,6 +330,7 @@ async fn audit_parks_events_with_host_gate_diagnostics() -> Result<()> {
             plain_failure_at,
         }),
         BTreeMap::from([("task.created".into(), vec![1])]),
+        AuditRetention::default(),
     ));
     let rejected = event("task.created", "CreateTask", Some(tenant), rejected_at);
     let plain = event("task.created", "CreateTask", Some(tenant), plain_failure_at);
@@ -371,30 +377,16 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     let consumer = Arc::new(AuditConsumer::new(
         Arc::new(FixedGate([tenant].into())),
         BTreeMap::from([("task.created".into(), vec![1])]),
+        AuditRetention::default(),
     ));
     let now = Utc::now();
-    let mut events = vec![
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::days(401),
-        ),
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::days(399),
-        ),
-    ];
-    events.extend((0..32).rev().map(|seconds| {
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::seconds(seconds),
-        )
-    }));
+    let aged = |age| event("task.created", "CreateTask", Some(tenant), now - age);
+    let mut events = vec![aged(TimeDelta::days(401)), aged(TimeDelta::days(399))];
+    events.extend(
+        (0..32)
+            .rev()
+            .map(|seconds| aged(TimeDelta::seconds(seconds))),
+    );
     let expected: Vec<_> = events.iter().rev().map(|event| event.id).collect();
     project(&fixture, consumer, &events, tenant, expected[0]).await?;
 
@@ -408,7 +400,10 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     let survivors = &expected[..expected.len() - 1];
     let runner = JobRunner::start(
         fixture.runner_settings(),
-        jobs(retention_rules(), Arc::new(SystemClock)),
+        jobs(
+            retention_rules(AuditRetention::default()),
+            Arc::new(SystemClock),
+        ),
     )
     .await?;
     let swept = eventually(WAIT, async || {
@@ -847,10 +842,15 @@ async fn previous_handler_version_takeover_preserves_export_for_current_consumer
     let gate: Arc<dyn AuditGate> = Arc::new(FixedGate([tenant].into()));
     let mut current_kinds = BTreeMap::from([("task.created".into(), vec![1])]);
     current_kinds.extend(audit_event_kinds());
-    let current = Arc::new(AuditConsumer::new(gate.clone(), current_kinds));
+    let current = Arc::new(AuditConsumer::new(
+        gate.clone(),
+        current_kinds,
+        AuditRetention::default(),
+    ));
     let previous = Arc::new(PreviousVersionConsumer(AuditConsumer::new(
         gate,
         BTreeMap::from([("task.created".into(), vec![1])]),
+        AuditRetention::default(),
     )));
     let wake = EventWake::default();
     let initial = event("task.created", "CreateTask", Some(tenant), Utc::now());

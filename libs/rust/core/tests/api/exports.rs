@@ -15,11 +15,13 @@ use lorebay_core::{
     export_location_owners, export_purge_functions, get_export, read_export_content,
     savable_exports_in,
 };
-use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
+use lorebay_http::{
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
+};
 use lorebay_jobs::Job;
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob, Scope, ScopeChain,
-    ScopeKind, StorageError, erase,
+    DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
+    Scope, ScopeChain, ScopeKind, StorageError, erase,
 };
 use lorebay_types::{Parts, SystemClock};
 use opentelemetry::metrics::MeterProvider;
@@ -823,7 +825,7 @@ fn export_key(caller: &Caller) -> KeyedWrite {
         .build();
     KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(uid(caller.person_id())))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap())
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap())
         .digest(RequestDigest::route_only(&call).unwrap())
         .call(call)
         .received_at(SystemTime::now())
@@ -896,6 +898,7 @@ fn purge_job(store: &StoreFixture, registry: ErasureRegistry) -> Arc<dyn Job> {
         registry,
         Arc::new(SystemClock),
         SdkMeterProvider::default().meter("test"),
+        DeletionLate::default(),
     ))
 }
 

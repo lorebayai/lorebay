@@ -13,4 +13,31 @@ formats-kilobytes = { $count } KB
 formats-mebibytes = { $count } MiB
 formats-bytes = { $count } bytes
 
+# A length of time; $count picks the plural and $number is the count as written.
+formats-days =
+    { $count ->
+        [one] { $number } day
+       *[other] { $number } days
+    }
+formats-hours =
+    { $count ->
+        [one] { $number } hour
+       *[other] { $number } hours
+    }
+formats-minutes =
+    { $count ->
+        [one] { $number } minute
+       *[other] { $number } minutes
+    }
+formats-seconds =
+    { $count ->
+        [one] { $number } second
+       *[other] { $number } seconds
+    }
+formats-milliseconds =
+    { $count ->
+        [one] { $number } millisecond
+       *[other] { $number } milliseconds
+    }
+
 stored-unknown = The reason is recorded as { $code }.

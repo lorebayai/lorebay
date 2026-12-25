@@ -4,7 +4,7 @@ use anyhow::anyhow;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::error::DisplayErrorContext;
 use aws_sdk_s3::operation::list_object_versions::ListObjectVersionsOutput;
-use aws_sdk_s3::types::{ObjectLockEnabled, ObjectLockRetentionMode};
+use aws_sdk_s3::types::{ObjectLockConfiguration, ObjectLockEnabled, ObjectLockRetentionMode};
 use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,9 @@ use crate::{JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, JournalPage,
 const JOURNAL_PAGE_LIMIT: i32 = 32;
 const JOURNAL_WRITE_ATTEMPTS: u32 = 3;
 const JOURNAL_RETRY_BACKOFF: Duration = Duration::from_millis(100);
-const RETENTION_DAYS: i32 = 42;
+const RETENTION_DAYS: u64 = 42;
+// S3 counts a year of default retention as 365 days.
+const YEAR_DAYS: i32 = 365;
 const JOURNAL_BUCKET_KEY: &str = "storage.s3.journal_bucket";
 const NO_LOCK_CONFIGURATION: &str = "ObjectLockConfigurationNotFoundError";
 
@@ -59,10 +61,18 @@ impl Cursor {
     }
 }
 
+/// A bucket that holds the journal, and how long it keeps each entry locked.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct JournalBucket {
+    pub name: String,
+    pub lock: Duration,
+}
+
 pub(super) async fn check_lock(
     client: &Client,
     bucket: Option<&str>,
-) -> Result<Option<String>, StorageError> {
+) -> Result<Option<JournalBucket>, StorageError> {
     let Some(bucket) = bucket else {
         tracing::error!("`{JOURNAL_BUCKET_KEY}` is not set; no erasure journal is offered");
         return Ok(None);
@@ -89,21 +99,32 @@ pub(super) async fn check_lock(
             return Err(client::request_error(error));
         }
     };
-    let accepted = config.as_ref().is_some_and(|config| {
-        config.object_lock_enabled() == Some(&ObjectLockEnabled::Enabled)
-            && config
-                .rule()
-                .and_then(|rule| rule.default_retention())
-                .is_some_and(|retention| {
-                    retention.mode() == Some(&ObjectLockRetentionMode::Compliance)
-                        && (retention.days().is_some_and(|days| days >= RETENTION_DAYS)
-                            || retention.years().is_some_and(|years| years >= 1))
-                })
-    });
-    if !accepted {
+    let lock = config.as_ref().and_then(compliance_lock);
+    if lock.is_none() {
         tracing::error!(%bucket, "erasure journal needs Object Lock in compliance mode with at least 42 days of default retention");
     }
-    Ok(accepted.then(|| bucket.to_owned()))
+    Ok(lock.map(|lock| JournalBucket {
+        name: bucket.to_owned(),
+        lock,
+    }))
+}
+
+/// The default retention of a bucket that can hold the journal: compliance mode, 42 days or more.
+fn compliance_lock(config: &ObjectLockConfiguration) -> Option<Duration> {
+    if config.object_lock_enabled() != Some(&ObjectLockEnabled::Enabled) {
+        return None;
+    }
+    let retention = config.rule()?.default_retention()?;
+    if retention.mode() != Some(&ObjectLockRetentionMode::Compliance) {
+        return None;
+    }
+    let days = retention.days().or_else(|| {
+        retention
+            .years()
+            .map(|years| years.saturating_mul(YEAR_DAYS))
+    })?;
+    let days = u64::try_from(days).ok()?;
+    (days >= RETENTION_DAYS).then(|| Duration::from_secs(days.saturating_mul(86_400)))
 }
 
 pub(super) async fn append(

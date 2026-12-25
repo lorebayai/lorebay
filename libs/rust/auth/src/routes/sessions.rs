@@ -271,7 +271,7 @@ pub(crate) async fn create(
     require_provider_surface(&state, &request)?;
     require_recovery_surface(&state, &request)?;
     require_step_up_surface(&state, &request)?;
-    check_idempotency_headers(&headers)?;
+    check_idempotency_headers(&headers, state.library.settings().core.write_replay)?;
     let device = device_headers(&headers)?;
     match request.method.as_str() {
         HOSTED_METHOD => create_hosted(&state, &headers, &device, &request, address).await,

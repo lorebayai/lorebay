@@ -65,7 +65,7 @@ async fn resync_parts(
         .map(Uuid::from_u128)
         .collect();
     directory.deleting.clone_from(&deleting);
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     seed_directory(db, original.tenant_id, &directory).await?;
     let consumer = consumer(core_types(), directory, bus.clone(), 0)?;
     db.register(consumer.clone()).await?;
@@ -124,7 +124,7 @@ fn active_accounts(ids: RangeInclusive<u128>, deleting: &HashSet<Uuid>) -> BTree
 async fn pipeline_omits_hints_when_moment_writes_no_inbox_update() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let consumer = consumer(
             optional_inbox_types()?,
             Directory::default(),
@@ -185,7 +185,7 @@ async fn pipeline_omits_hints_when_moment_writes_no_inbox_update() -> Result<()>
 async fn pipeline_resync_returns_bus_failure_with_its_source() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let consumer = consumer(core_types(), Directory::default(), bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
         let events = append_positioned(database, &[account_event(1)?]).await?;
@@ -797,7 +797,7 @@ async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Res
             Arc::new(TypeRegistry::new(types)?),
             PipelineSettings::builder()
                 .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
-                .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
+                .bus(Arc::new(InProcessLiveBus::new(100)) as Arc<dyn LiveBus>)
                 .released(released(&[]))
                 .notifier(CapturingNotifier::default().capabilities())
                 .build(),
