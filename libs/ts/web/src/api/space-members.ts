@@ -164,6 +164,103 @@ export const changeMember = endpoint({
   caller: "web_session",
 });
 
+const count = z.number().int().nonnegative();
+
+const previewPerson = z.object({
+  id: z.string(),
+  username: z.string(),
+  name: z.string(),
+});
+
+export const spaceMemberPreviewGoal = z.object({
+  kind: z.literal("goal"),
+  goal_id: z.string(),
+  key: z.string(),
+  title: z.string(),
+  recipient: previewPerson,
+});
+
+export const spaceMemberPreviewAgent = z.object({
+  kind: z.literal("agent"),
+  agent_id: z.string(),
+  agent_name: z.string(),
+  tasks_canceled: count,
+  planned_tasks_returned: count,
+  requests_withdrawn: count,
+  goals_released: count,
+});
+
+export const spaceMemberPreviewRequests = z.object({
+  kind: z.literal("requests"),
+  count,
+  recipient: previewPerson,
+});
+
+export const spaceMemberPreviewItem = z.discriminatedUnion("kind", [
+  spaceMemberPreviewGoal,
+  spaceMemberPreviewAgent,
+  spaceMemberPreviewRequests,
+]);
+
+export type SpaceMemberPreviewGoal = Omit<
+  z.output<typeof spaceMemberPreviewGoal>,
+  "kind"
+>;
+export type SpaceMemberPreviewAgent = Omit<
+  z.output<typeof spaceMemberPreviewAgent>,
+  "kind"
+>;
+export type SpaceMemberPreviewRequests = Omit<
+  z.output<typeof spaceMemberPreviewRequests>,
+  "kind"
+>;
+
+export type SpaceMemberPreview = {
+  goals: SpaceMemberPreviewGoal[];
+  agents: SpaceMemberPreviewAgent[];
+  requests: SpaceMemberPreviewRequests[];
+};
+
+const memberPreviewWire = z.array(
+  z.union([z.string(), z.looseObject({ kind: z.string() })]),
+);
+
+export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
+  const entries = memberPreviewWire.parse(value);
+  const goals: SpaceMemberPreviewGoal[] = [];
+  const agents: SpaceMemberPreviewAgent[] = [];
+  const requests: SpaceMemberPreviewRequests[] = [];
+  for (const item of entries) {
+    if (typeof item === "string") continue;
+    if (item.kind === "goal") {
+      const { goal_id, key, title, recipient } =
+        spaceMemberPreviewGoal.parse(item);
+      goals.push({ goal_id, key, title, recipient });
+    } else if (item.kind === "agent") {
+      const {
+        agent_id,
+        agent_name,
+        tasks_canceled,
+        planned_tasks_returned,
+        requests_withdrawn,
+        goals_released,
+      } = spaceMemberPreviewAgent.parse(item);
+      agents.push({
+        agent_id,
+        agent_name,
+        tasks_canceled,
+        planned_tasks_returned,
+        requests_withdrawn,
+        goals_released,
+      });
+    } else if (item.kind === "requests") {
+      const { count, recipient } = spaceMemberPreviewRequests.parse(item);
+      requests.push({ count, recipient });
+    }
+  }
+  return { goals, agents, requests };
+}
+
 export const removeMember = endpoint({
   method: "DELETE",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
