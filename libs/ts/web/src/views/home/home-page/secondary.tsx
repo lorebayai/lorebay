@@ -251,6 +251,7 @@ function Done({
   order,
   filters,
 }: BodyProps) {
+  const format = useFormats();
   const today = preview ? data.done.today : data.today;
   const accepted = preview ? [] : acceptedThisWeek(data, scope, followAlong);
   const decided =
@@ -307,7 +308,6 @@ function Done({
         spaceName: goal.space.name,
       })),
   ];
-  const format = useFormats();
   const spaceName = (id: string) =>
     spaces.find((space) => space.id === id)?.name ?? id;
   const records = events.sort(
@@ -455,9 +455,7 @@ function Knowledge({
       (a, b) =>
         Number(b.waitingOn.id === data.knowledge.reader.id) -
           Number(a.waitingOn.id === data.knowledge.reader.id) ||
-        (order === "space"
-          ? format.compare(a.space.name, b.space.name)
-          : 0) ||
+        (order === "space" ? format.compare(a.space.name, b.space.name) : 0) ||
         (order === "most" ? b.changeCount - a.changeCount : 0) ||
         b.ageMinutes - a.ageMinutes,
     );

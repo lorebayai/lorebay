@@ -99,8 +99,7 @@ export function CreateASpaceView({
   const [visibility, setVisibility] =
     useState<SpaceDraft["visibility"]>("Open");
   const [attempted, setAttempted] = useState(initialAddress !== undefined);
-  const slug =
-    edited ?? (name.trim() ? (slugFromName(name) ?? "space") : "");
+  const slug = edited ?? (name.trim() ? (slugFromName(name) ?? "space") : "");
   const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : "Enter a space name.";
   const addressError =

@@ -579,7 +579,8 @@ function ScopedGoalsList({
     if (
       queryString &&
       ![goal.key, goal.title, goal.reason, goal.owner, goal.agent?.name].some(
-        (value) => value !== undefined && foldLetters(value).includes(queryString),
+        (value) =>
+          value !== undefined && foldLetters(value).includes(queryString),
       )
     )
       return false;

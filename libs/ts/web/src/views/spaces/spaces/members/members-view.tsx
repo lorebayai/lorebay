@@ -475,8 +475,7 @@ function Roster({
       : undefined;
   const format = useFormats();
   const query = foldLetters(address.query).trim();
-  const isMatch = (name: string) =>
-    !query || foldLetters(name).includes(query);
+  const isMatch = (name: string) => !query || foldLetters(name).includes(query);
   const pageSize = 20;
 
   function matching(values: FilterSelections) {

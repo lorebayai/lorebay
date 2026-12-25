@@ -88,18 +88,12 @@ export const MultilingualFilter: Story = {
   play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     await filterOwner(canvasElement, "jose");
     const canvas = within(canvasElement);
-    await expect(
-      canvas.getByRole("option", { name: "José" }),
-    ).toBeVisible();
+    await expect(canvas.getByRole("option", { name: "José" })).toBeVisible();
     const input = canvas.getByRole("combobox", { name: "Owner" });
     await fireEvent.change(input, { target: { value: "京" } });
-    await expect(
-      canvas.getByRole("option", { name: "東京" }),
-    ).toBeVisible();
+    await expect(canvas.getByRole("option", { name: "東京" })).toBeVisible();
     await fireEvent.change(input, { target: { value: "lodz" } });
-    await expect(
-      canvas.getByRole("option", { name: "Łódź" }),
-    ).toBeVisible();
+    await expect(canvas.getByRole("option", { name: "Łódź" })).toBeVisible();
     await fireEvent.change(input, { target: { value: "か" } });
     await expect(
       canvas.getByRole("option", { name: "かっこう" }),

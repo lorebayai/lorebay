@@ -1,5 +1,4 @@
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {

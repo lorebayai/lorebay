@@ -76,7 +76,10 @@ export function foldLetters(text: string): string {
     .normalize("NFKD")
     .replace(optionalMark, "")
     .replace(invisible, "")
-    .replace(typedFormPattern, (character) => typedForms[character] ?? character)
+    .replace(
+      typedFormPattern,
+      (character) => typedForms[character] ?? character,
+    )
     .normalize("NFKC");
   return composed
     .toLowerCase()
@@ -88,10 +91,7 @@ export function foldLetters(text: string): string {
 
 /** `foldLetters`, with words joined by single spaces. Matches `search_text::fold`. */
 export function fold(text: string): string {
-  return foldLetters(text)
-    .split(separatorPattern)
-    .filter(Boolean)
-    .join(" ");
+  return foldLetters(text).split(separatorPattern).filter(Boolean).join(" ");
 }
 
 /** The words of a filter's text, folded; empty when nothing of it is left. */

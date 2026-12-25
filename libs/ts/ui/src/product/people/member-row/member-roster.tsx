@@ -498,7 +498,7 @@ function Roster(props: MemberRosterProps) {
                 ) : (
                   <div className={styles.noMatch}>
                     <p role="status">
-                      {query ? (
+                      {search.trim() ? (
                         <>
                           No one called “{search.trim()}” in {organization}
                         </>
@@ -506,7 +506,7 @@ function Roster(props: MemberRosterProps) {
                         `No members in ${organization}`
                       )}
                     </p>
-                    {query && (
+                    {search.trim() && (
                       <Link
                         render={<button type="button" />}
                         className={styles.clearSearch}

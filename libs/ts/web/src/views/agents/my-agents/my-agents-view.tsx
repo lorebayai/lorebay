@@ -592,6 +592,7 @@ export function MyAgentsView({
   const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const rosterHeading = useId();
+  const format = useFormats();
   const rosterId = useId();
   const {
     list: orderList,
@@ -732,7 +733,6 @@ export function MyAgentsView({
             },
           ]
         : [];
-  const format = useFormats();
   const showGroups = sponsoredCount >= 6;
   const narrowed =
     search.trim() !== "" ||

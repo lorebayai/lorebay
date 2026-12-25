@@ -103,7 +103,6 @@ export interface TasksBoardViewProps extends SceneNavigation {
 }
 
 export function TasksBoardView(props: TasksBoardViewProps) {
-  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
   const { navigation, spaceId, selected } = props;
@@ -200,6 +199,7 @@ function ScopedTasksBoard({
   onDecision,
   canReview,
 }: TasksBoardViewProps & { canReview: (task: Task) => boolean }) {
+  const format = useFormats();
   const origin = useRef<HTMLElement>(null);
   const { kanban, shelves, layout, place } = useBoardPlace(
     tasks.length > 0,

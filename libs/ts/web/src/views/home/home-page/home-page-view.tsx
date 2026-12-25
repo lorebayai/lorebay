@@ -535,7 +535,6 @@ function useEditFocus(editing: boolean) {
 export class SaveRefused extends Error {}
 
 export function HomePageView(props: HomePageViewProps) {
-  const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   useEditFocus(Boolean(props.edit));
@@ -698,6 +697,7 @@ function HomePageContent({
   setActionError: (message: string | undefined) => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
   const offline = mode === "offline";
