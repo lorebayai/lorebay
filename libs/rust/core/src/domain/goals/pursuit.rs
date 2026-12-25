@@ -484,23 +484,37 @@ pub(super) async fn update_goal(
     latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Result<space_goal::Model, GoalError> {
+    let active = row.clone().into_active_model();
+    apply_health(write, (row, active, row), latest, now).await
+}
+
+/// Applies state and health derived from `facts` onto `active` and saves the goal.
+pub(super) async fn apply_health(
+    write: &mut Write<'_>,
+    (before, mut active, facts): (
+        &space_goal::Model,
+        space_goal::ActiveModel,
+        &space_goal::Model,
+    ),
+    latest: Option<&space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+) -> Result<space_goal::Model, GoalError> {
     let terms = GoalTermsRepository::builder()
         .connection(write.transaction())
         .build()
-        .at_version(row.id, row.terms_version)
+        .at_version(facts.id, facts.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .states_at(&[(row.id, row.terms_version)])
+        .states_at(&[(facts.id, facts.terms_version)])
         .await?;
-    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
-    let derived = health::for_goal(row, &terms, (latest, waiting), &standings, now);
-    let mut active = row.clone().into_active_model();
-    active.revision = Set(row.revision + 1);
+    let waiting = waiting_goals(write, &[facts.id]).await?.contains(&facts.id);
+    let derived = health::for_goal(facts, &terms, (latest, waiting), &standings, now);
+    active.revision = Set(before.revision + 1);
     active.updated_at = Set(now.fixed_offset());
-    health::apply(write, row, &mut active, derived)?;
+    health::apply(write, before, &mut active, derived)?;
     Ok(GoalRepository::builder()
         .connection(write.transaction())
         .build()

@@ -1705,6 +1705,8 @@ fn request_relay() -> TableCreateStatement {
                 "accept_task",
                 "return_task",
                 "decline_task",
+                "confirm_goal",
+                "not_yet_goal",
             ]),
         ))
         .check((

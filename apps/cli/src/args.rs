@@ -178,6 +178,12 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "Exact words of the person you work for (required for agents; not accepted from people)"
+        )]
+        quote: Option<String>,
     },
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
@@ -207,6 +213,12 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long, help = "What is still missing")]
         reason: String,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "Exact words of the person you work for (required for agents; not accepted from people)"
+        )]
+        quote: Option<String>,
     },
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
@@ -991,6 +1003,12 @@ pub(crate) enum PersonRequestCommand {
         person_request: String,
         #[arg(long, help = "Confirm without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "Exact words of the person you work for (required for agents; not accepted from people)"
+        )]
+        quote: Option<String>,
     },
     /// Propose creating a knowledge entry.
     #[command(group(ArgGroup::new("source").required(true)
@@ -1078,6 +1096,12 @@ pub(crate) enum PersonRequestCommand {
         person_request: String,
         #[arg(long, help = "What is still missing")]
         reason: String,
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "Exact words of the person you work for (required for agents; not accepted from people)"
+        )]
+        quote: Option<String>,
     },
     /// Revise your own pending request, keeping its key.
     Revise {

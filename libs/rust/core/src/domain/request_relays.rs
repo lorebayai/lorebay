@@ -11,7 +11,9 @@ use super::request_ask::{
 use super::short_links::request_short_link;
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
 use crate::domain::stored::{require_stored_id, stored_time};
-use crate::entity::{space_knowledge, space_person_request, space_request_relay, space_task};
+use crate::entity::{
+    space_goal, space_knowledge, space_person_request, space_request_relay, space_task,
+};
 use crate::repository::{
     PersonRepository, RequestRelayRepository, SpaceRepository, TaskRepository,
 };
@@ -32,10 +34,12 @@ pub(super) enum RelayAct {
     Answer,
     Approve,
     ApproveRequest,
+    ConfirmGoal,
     Decide,
     Decline,
     DeclineRequest,
     DeclineTask,
+    NotYetGoal,
     ReturnTask,
     TakeBack,
 }
@@ -44,8 +48,9 @@ impl RelayAct {
     pub(super) fn does(self) -> &'static str {
         match self {
             Self::AcceptTask => "accepts it",
-            Self::Answer => "answers it",
+            Self::Answer | Self::NotYetGoal => "answers it",
             Self::Approve | Self::ApproveRequest => "approves it",
+            Self::ConfirmGoal => "confirms it",
             Self::Decide => "decides it",
             Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declines it",
             Self::ReturnTask => "returns it",
@@ -55,8 +60,9 @@ impl RelayAct {
     fn verb(self) -> &'static str {
         match self {
             Self::AcceptTask => "accepted",
-            Self::Answer => "answered",
+            Self::Answer | Self::NotYetGoal => "answered",
             Self::Approve | Self::ApproveRequest => "approved",
+            Self::ConfirmGoal => "confirmed",
             Self::Decide => "decided",
             Self::Decline | Self::DeclineRequest | Self::DeclineTask => "declined",
             Self::ReturnTask => "returned",
@@ -69,9 +75,11 @@ impl RelayAct {
             Self::Answer => Some("answer_request"),
             Self::Approve => Some("approve_knowledge"),
             Self::ApproveRequest => Some("approve_request"),
+            Self::ConfirmGoal => Some("confirm_goal"),
             Self::Decline => Some("decline_knowledge"),
             Self::DeclineRequest => Some("decline_request"),
             Self::DeclineTask => Some("decline_task"),
+            Self::NotYetGoal => Some("not_yet_goal"),
             Self::ReturnTask => Some("return_task"),
             Self::Decide | Self::TakeBack => None,
         }
@@ -82,6 +90,10 @@ impl RelayAct {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum RelayTarget<'a> {
     Entry(&'a space_person_request::Model, &'a space_knowledge::Model),
+    Goal {
+        goal: &'a space_goal::Model,
+        request: &'a space_person_request::Model,
+    },
     Request(&'a space_person_request::Model),
     Result {
         task: &'a space_task::Model,
@@ -94,6 +106,7 @@ impl<'a> RelayTarget<'a> {
     fn space(self) -> Result<Uuid, PersonRequestError> {
         match self {
             Self::Entry(_, entry) => Ok(entry.space_id),
+            Self::Goal { goal, .. } => Ok(goal.space_id),
             Self::Request(row) => row.space_id.ok_or(PersonRequestError::NotFound),
             Self::Result { task, .. } => Ok(task.space_id),
         }
@@ -102,6 +115,7 @@ impl<'a> RelayTarget<'a> {
     fn tenant(self) -> Uuid {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => parent.tenant_id,
+            Self::Goal { goal, .. } => goal.tenant_id,
             Self::Result { task, .. } => task.tenant_id,
         }
     }
@@ -109,12 +123,14 @@ impl<'a> RelayTarget<'a> {
     fn request(self) -> Option<&'a space_person_request::Model> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
+            Self::Goal { request, .. } => Some(request),
             Self::Result { request, .. } => request,
         }
     }
 
     fn quote_location(self) -> Result<String, PersonRequestError> {
         let key = match self {
+            Self::Goal { goal, .. } => format_key(KeyKind::Goal, goal.number),
             Self::Result { task, .. } => format_key(KeyKind::Task, task.number),
             Self::Entry(parent, _) | Self::Request(parent) => format_key(
                 KeyKind::Request,
@@ -259,6 +275,10 @@ pub(super) async fn refusal_words(
                 names.asker, entry.path
             )
         }
+        RelayTarget::Goal { goal, .. } => {
+            let goal_key = format_key(KeyKind::Goal, goal.number);
+            format!("{goal_key} isn't {verb} yet.")
+        }
         RelayTarget::Request(row) => {
             let subject = request_subject(write, caller, row).await?;
             format!("{}'s {subject} isn't {verb} yet{key}.", names.asker)
@@ -317,6 +337,9 @@ async fn refusal_destination(
             Ok(inbox_with_request(&inbox, parent.id))
         }
         RelayTarget::Entry(parent, _)
+        | RelayTarget::Goal {
+            request: parent, ..
+        }
         | RelayTarget::Request(parent)
         | RelayTarget::Result {
             request: Some(parent),
@@ -347,7 +370,7 @@ async fn relay_names(
 ) -> Result<RelayNames, PersonRequestError> {
     let parent_asker = match target {
         RelayTarget::Entry(parent, _) | RelayTarget::Request(parent) => Some(parent),
-        RelayTarget::Result { .. } => None,
+        RelayTarget::Goal { .. } | RelayTarget::Result { .. } => None,
     };
     let mut person_ids = vec![caller.person_id().to_owned()];
     if let Some(parent) = parent_asker {

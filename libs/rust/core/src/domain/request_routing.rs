@@ -11,9 +11,9 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
-    PersonRepository, PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
-    RequestRotationRepository, TaskRepository,
+    AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    MemberRepository, PersonRepository, PersonRequestRepository, RequestAssignmentRepository,
+    RequestHoldRepository, RequestRotationRepository, TaskRepository,
 };
 use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOperation};
 
@@ -710,6 +710,11 @@ async fn take_back_lost_holds(
     person: Uuid,
     (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
 ) -> Result<(), PersonRequestError> {
+    let was_resolved: HashSet<Uuid> = pending
+        .iter()
+        .filter(|row| row.status == "resolved" && row.goal_id.is_some())
+        .map(|row| row.id)
+        .collect();
     settle_held_voids(write, pending, |row, hold| {
         let roster = row.space_id.and_then(|space| rosters.get(&space));
         let rule_change = rule_requests.contains(&row.id);
@@ -722,6 +727,14 @@ async fn take_back_lost_holds(
         }
     })
     .await?;
+    let reopened: Vec<Uuid> = pending
+        .iter()
+        .filter(|row| was_resolved.contains(&row.id) && row.status == "pending")
+        .filter_map(|row| row.goal_id)
+        .collect();
+    for goal_id in reopened {
+        super::goals::refresh_reopened(write, goal_id).await?;
+    }
     Ok(())
 }
 
@@ -745,6 +758,14 @@ async fn pending_rosters(
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);
     }
+    let mut goals: Vec<_> = pending.iter().filter_map(|row| row.goal_id).collect();
+    goals.sort();
+    goals.dedup();
+    GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_ids(&goals)
+        .await?;
     let mut tasks: Vec<_> = pending.iter().filter_map(|row| row.from_task_id).collect();
     tasks.sort();
     tasks.dedup();

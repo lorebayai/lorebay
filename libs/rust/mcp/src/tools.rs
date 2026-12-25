@@ -45,6 +45,8 @@ pub(super) async fn call(
         ToolName::ReleaseGoal => goals::release(state, caller, &arguments).await,
         ToolName::AddFinding => goals::add_finding(state, caller, &arguments).await,
         ToolName::AddRound => goals::add_round(state, caller, &arguments).await,
+        ToolName::ConfirmGoal => goals::confirm(state, caller, &arguments).await,
+        ToolName::NotYetGoal => goals::not_yet(state, caller, &arguments).await,
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
         ToolName::GetSpace => space(state, caller, &arguments).await,
         ToolName::ListMembers => members(state, caller, &arguments).await,

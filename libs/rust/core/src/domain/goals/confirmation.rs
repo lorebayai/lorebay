@@ -22,7 +22,7 @@ use crate::domain::people::people_names;
 use crate::domain::person_request_events::request_event_metadata;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_ask::next_identifiers;
-use crate::domain::request_decide::event_parts;
+use crate::domain::request_decide::{HoldAction, event_parts, settle_or_take_back};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
@@ -197,14 +197,23 @@ pub(super) async fn standing_checks(
     goal: &space_goal::Model,
     space: &AuthorizedSpace,
 ) -> Result<Vec<StandingCheck>, GoalError> {
-    standing_checks_for(write, goal, space, None).await
+    standing_checks_for(write, goal, &space.space.name, None).await
+}
+
+/// Loads the goal's standing checks when only its space's name is known.
+pub(super) async fn standing_checks_named(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    space_name: &str,
+) -> Result<Vec<StandingCheck>, GoalError> {
+    standing_checks_for(write, goal, space_name, None).await
 }
 
 /// Loads the goal's standing checks, naming agents for `reader_person` when given.
 pub(super) async fn standing_checks_for(
     write: &Write<'_>,
     goal: &space_goal::Model,
-    space: &AuthorizedSpace,
+    space_name: &str,
     reader_person: Option<&str>,
 ) -> Result<Vec<StandingCheck>, GoalError> {
     let tx = write.transaction();
@@ -225,7 +234,8 @@ pub(super) async fn standing_checks_for(
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let mut board = Board::load(at, goal, space, (&rows, goal.terms_version), &claims).await?;
+    let mut board =
+        Board::load_named(at, goal, space_name, (&rows, goal.terms_version), &claims).await?;
     let tenant = goal.tenant_id.to_string();
     if let Some(reader) = reader_person {
         board
@@ -356,11 +366,14 @@ pub(super) async fn sync(
     goal: &space_goal::Model,
     touched: Touched,
 ) -> Result<bool, GoalError> {
-    let latest = PersonRequestRepository::builder()
+    let mut latest = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .lock_latest_achievement(goal.id)
         .await?;
+    if let Some(row) = latest.as_mut() {
+        settle_due_achievement_hold(write, row).await?;
+    }
     let (open, answered) = match latest {
         Some(row) if row.status == "pending" => (Some(row), None),
         row => (None, row),
@@ -439,7 +452,20 @@ fn values(checks: &[StandingCheck]) -> AchievementValues {
     }
 }
 
-fn lost_reason(
+/// Settles any due Not me hold on a locked Achievement request; true if that reopened it.
+pub(super) async fn settle_due_achievement_hold(
+    write: &mut Write<'_>,
+    row: &mut space_person_request::Model,
+) -> Result<bool, GoalError> {
+    let before = row.status.clone();
+    let now = super::health::now(write)?;
+    let settled = settle_or_take_back(write, row, now, HoldAction::Keep)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(settled.is_some() && before != "pending" && row.status == "pending")
+}
+
+pub(super) fn lost_reason(
     goal: &space_goal::Model,
     open: &space_person_request::Model,
     check: &str,

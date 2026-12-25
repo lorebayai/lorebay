@@ -60,6 +60,23 @@ impl Board {
         (checks, version): (&[space_goal_term_check::Model], i64),
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
+        Self::load_named(
+            (tx, state, caller),
+            row,
+            &space.space.name,
+            (checks, version),
+            named,
+        )
+        .await
+    }
+
+    pub(super) async fn load_named(
+        (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
+        row: &space_goal::Model,
+        space_name: &str,
+        (checks, version): (&[space_goal_term_check::Model], i64),
+        named: &[space_goal_finding::Model],
+    ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
         let latest = repository.latest_by_wording(row.id).await?;
         let shown = state.settings().core.check_findings_shown;
@@ -107,7 +124,7 @@ impl Board {
             reopened,
             absent,
             owner: row.owner_person_id,
-            space: space.space.name.clone(),
+            space: space_name.to_owned(),
             today: state.read_time().date_naive(),
         })
     }

@@ -50,9 +50,9 @@ use crate::events::{
 use crate::operation::object_refs;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, AgentDepartureNoticeRepository, KnowledgeRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
-    SpaceRepository, TaskRepository,
+    AgentApprovalRepository, AgentDepartureNoticeRepository, GoalRepository, KnowledgeRepository,
+    MemberRepository, PersonRequestRepository, RequestHoldRepository, RequestRelayRepository,
+    ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
@@ -581,7 +581,14 @@ pub async fn record_request_pickup(
     )
     .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    let before_status = row.status.clone();
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    if before_status == "resolved"
+        && row.status == "pending"
+        && let Some(goal_id) = row.goal_id
+    {
+        super::goals::refresh_reopened(write, goal_id).await?;
+    }
     super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
@@ -988,6 +995,14 @@ pub(super) async fn lock_request_with(
         .read(space, ItemRef::parse(KeyKind::Request, request))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    // Settling a held Not me on an Achievement writes the goal, whose lock precedes task and request.
+    if let Some(goal) = discovered.goal_id {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_by_ids(&[goal])
+            .await?;
+    }
     if let Some(task) = discovered.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -1004,7 +1019,7 @@ pub(super) async fn lock_request_with(
         .locked(space, ItemRef::Id(&discovered.id.to_string()))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if row.from_task_id != discovered.from_task_id {
+    if row.from_task_id != discovered.from_task_id || row.goal_id != discovered.goal_id {
         return Err(PersonRequestError::NotFound);
     }
     Ok(row)

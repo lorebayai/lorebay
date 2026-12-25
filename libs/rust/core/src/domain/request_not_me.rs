@@ -465,7 +465,7 @@ fn not_me_state(
         state.mode = Some(
             if matches!(
                 relay.operation.as_str(),
-                "accept_task" | "return_task" | "decline_task"
+                "accept_task" | "return_task" | "decline_task" | "confirm_goal"
             ) {
                 "preview"
             } else {
@@ -556,6 +556,9 @@ pub async fn not_me_request(
     if observed.kind == "result" {
         return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
             .await;
+    }
+    if relay.operation == "confirm_goal" {
+        return super::goals::not_me_goal(write, caller, target, (&relay, step, input)).await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
@@ -776,8 +779,15 @@ async fn not_me_decision(
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let (mut row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
+    let before_status = row.status.clone();
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
+        if before_status == "resolved"
+            && row.status == "pending"
+            && let Some(goal_id) = row.goal_id
+        {
+            super::goals::refresh_reopened(write, goal_id).await?;
+        }
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
@@ -793,7 +803,17 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = reopen_request(write, row, relay.person_id).await?;
+    let parent = if row.kind == "achievement" {
+        super::goals::reopen_achievement(write, row, relay.person_id).await?
+    } else {
+        reopen_request(write, row, relay.person_id).await?
+    };
+    if before.status == "resolved"
+        && parent.status == "pending"
+        && let Some(goal_id) = parent.goal_id
+    {
+        super::goals::refresh_reopened(write, goal_id).await?;
+    }
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
@@ -876,6 +896,8 @@ pub(super) async fn settle_void(
             at,
         )
         .await?
+    } else if before.kind == "achievement" {
+        super::goals::reopen_achievement(write, before.clone(), relay.person_id).await?
     } else {
         reopen_request(write, before.clone(), relay.person_id).await?
     };
@@ -966,6 +988,8 @@ pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
         Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
         Some("approve_request") => "approval",
+        Some("confirm_goal") => "confirmation",
+        Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
         _ => "decline",
     }

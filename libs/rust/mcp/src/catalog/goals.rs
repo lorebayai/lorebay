@@ -95,3 +95,35 @@ pub(super) fn add_round() -> (ToolName, Tool) {
         false,
     )
 }
+
+pub(super) fn confirm_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::ConfirmGoal,
+        "Confirm an active finite goal achieved on your person's word, by goal_id. First send without confirm to read the preview and revision (no quote needed), tell your person what confirming does, then send revision, confirm: true, and their exact words in quote. Never use this for your own judgment; a pursuing or asking agent, or any agent while a check has only a claimed pass, cannot confirm it.",
+        json!({
+            "goal_id":{"type":"string"},
+            "request":{"type":"string","description":"The Achievement request ID or key."},
+            "revision":{"type":"integer","minimum":1,"maximum":i64::MAX,"description":"The revision returned by the preview."},
+            "passes":{"type":"array","items":{"type":"string"}},
+            "confirm":{"type":"boolean","default":false,"description":"True confirms; omit or false returns the preview without changing the goal."},
+            "quote":{"type":"string"}
+        }),
+        &["goal_id"],
+        false,
+    )
+}
+
+pub(super) fn not_yet_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::NotYetGoal,
+        "Record your person's Not yet answer on an Achievement request by goal_id, with a one-line reason and their exact words in quote. Never use this for your own judgment.",
+        json!({
+            "goal_id":{"type":"string"},
+            "request":{"type":"string","description":"The Achievement request ID or key."},
+            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
+            "quote":{"type":"string"}
+        }),
+        &["goal_id", "reason"],
+        false,
+    )
+}

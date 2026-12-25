@@ -1865,7 +1865,7 @@ pub(super) async fn change_result(
     Ok(())
 }
 
-pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<DateTime<Utc>> {
+pub(crate) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<DateTime<Utc>> {
     let deadline = (Utc::now() - Duration::seconds(15))
         .with_nanosecond(0)
         .unwrap();
@@ -1916,7 +1916,7 @@ pub(super) async fn settlement_job(fixture: &Fixture) -> anyhow::Result<RunningJ
     settlement_job_with(fixture, fixture.state.clone()).await
 }
 
-pub(super) async fn settlement_job_with(
+pub(crate) async fn settlement_job_with(
     fixture: &Fixture,
     state: lorebay_core::LibraryState,
 ) -> anyhow::Result<RunningJobs> {

@@ -28,6 +28,7 @@ use super::helpers::{
 
 use super::task_claims::StepClock;
 
+pub(crate) use questions::{backdate, settlement_job_with};
 pub(super) use writes::cross_tenant_pass;
 
 #[tokio::test]
