@@ -50,6 +50,7 @@ pub fn retry_jitter(jitter: f64) -> f64 {
     fraction * (2.0 * jitter) - jitter
 }
 
+#[derive(Default)]
 pub(super) struct Claim {
     pub(super) deleted: u64,
     pub(super) deliveries: Vec<Model>,
@@ -188,10 +189,12 @@ impl From<Delivery> for Resolution {
     }
 }
 
+/// Claims up to `limit` due emails; with `expire`, first fails the expired ones in the same write.
 pub(super) async fn claim(
     database: &Database,
     now: DateTime<Utc>,
     limit: u64,
+    expire: bool,
     emails: &EmailSettings,
 ) -> Result<Claim, WriteError<DbErr>> {
     let claim_time = TimeDelta::from_std(emails.provider_timeout.saturating_add(CLAIM_MARGIN))
@@ -202,7 +205,17 @@ pub(super) async fn claim(
     database
         .write(async |tx| {
             let rows = DeliveryRows::new(tx);
-            let expired = rows.expire_due(now.fixed_offset(), EXPIRE_LIMIT).await?;
+            let expired = if expire {
+                rows.expire_due(now.fixed_offset(), EXPIRE_LIMIT).await?
+            } else {
+                0
+            };
+            if limit == 0 {
+                return Ok(Claim {
+                    expired,
+                    ..Claim::default()
+                });
+            }
             let claimed = rows
                 .claim_due(now.fixed_offset(), claim_until.fixed_offset(), limit)
                 .await?;

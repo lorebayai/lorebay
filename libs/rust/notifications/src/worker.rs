@@ -87,11 +87,13 @@ impl DeliveryWorker {
                 // Ahead of finished sends, so a wave can't hold back the metrics and expiry.
                 () = sleep_until(next) => {
                     next = Instant::now() + CLAIM_EVERY;
-                    self.tick(context, &mut in_flight, &metrics, &mut more).await;
+                    let full = self.tick(context, &mut in_flight, &metrics).await;
+                    more = full.unwrap_or(more);
                 }
                 result = in_flight.join_next(), if !in_flight.is_empty() => log_completion(result),
                 () = ready(()), if more && free >= refill => {
-                    self.claim_free(context, &mut in_flight, &metrics, &mut more).await;
+                    let full = self.claim_free(context, &mut in_flight, &metrics, false).await;
+                    more = full.unwrap_or(more);
                 }
             }
         }
@@ -105,43 +107,40 @@ impl DeliveryWorker {
         context: &JobContext,
         in_flight: &mut JoinSet<()>,
         metrics: &DeliveryMetrics,
-        more: &mut bool,
-    ) {
+    ) -> Option<bool> {
         let now = self.now();
         context.step(metrics.ages(context.database(), now)).await;
-        self.claim_free(context, in_flight, metrics, more).await;
+        self.claim_free(context, in_flight, metrics, true).await
     }
 
-    /// Fails expired emails and sends due ones in the free places; with none free it only expires.
+    /// Sends due emails in the free places, and with `expire` also fails expired ones, free places
+    /// or not. Returns whether more may be due, or `None` when this claim can't tell.
     async fn claim_free(
         &self,
         context: &JobContext,
         in_flight: &mut JoinSet<()>,
         metrics: &DeliveryMetrics,
-        more: &mut bool,
-    ) {
+        expire: bool,
+    ) -> Option<bool> {
         if context.is_stopping() {
-            return;
+            return None;
         }
         let database = context.database();
         let emails = &self.settings.emails;
         let free = emails.send_at_once.saturating_sub(in_flight.len()) as u64;
         let Ok(claimed) = context
-            .step(claim(database, self.now(), free, emails))
+            .step(claim(database, self.now(), free, expire, emails))
             .await
         else {
             error!("could not claim notification deliveries");
-            *more = false;
-            return;
+            return Some(false);
         };
         // A claim with no free place says nothing about what is due.
-        if free > 0 {
-            *more = claimed.full;
-        }
+        let full = (free > 0).then_some(claimed.full);
         metrics.count(claimed.expired, "failed", Reason::Expired);
         metrics.count(claimed.deleted, "skipped", Reason::NoAccess);
         if claimed.deliveries.is_empty() {
-            return;
+            return full;
         }
         let reads = Arc::new(BatchReads::new(
             database,
@@ -157,6 +156,7 @@ impl DeliveryWorker {
                 worker.attempt(&database, &row, &reads, &metrics).await;
             });
         }
+        full
     }
 
     async fn attempt(

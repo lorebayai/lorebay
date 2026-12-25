@@ -13,11 +13,11 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, AddressRead, AddressedSend, CLAIM_EVERY, Category, Channel,
-    CurrentNotification, Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule,
-    EmailSettings, EmailsConfig, EventPolicy, Fields, Link, NotificationClass,
-    NotificationConsumer, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
-    RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
-    list_deliveries, retry_at,
+    CurrentNotification, Delivery, DeliveryIntent, DeliverySettings, DeliveryState, EmailClass,
+    EmailPace, EmailRule, EmailSettings, EmailsConfig, EventPolicy, Fields, Link,
+    NotificationClass, NotificationConsumer, NotificationFacts, NotificationType, Notifier,
+    NotifierCapabilities, RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry,
+    UpdateKind, core_types, list_deliveries, retry_at,
 };
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -73,11 +73,11 @@ impl Notifier for SlowProvider {
     }
 }
 
-/// One account email due for each of `WAITING_EMAILS` people.
-fn waiting_mail(at: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
+/// One account email due for each of `count` people.
+fn waiting_mail(count: u128, at: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
     let mut events = Vec::new();
     let mut directory = Directory::default();
-    for number in 1..=WAITING_EMAILS {
+    for number in 1..=count {
         let (event, one) = account_mail(number, at)?;
         let account = event.account_id.context("missing account")?;
         let address = format!("reader{number}@example.test");
@@ -109,30 +109,134 @@ async fn paused_until(mut nudge: Duration, done: impl Fn() -> bool) -> Result<()
     Ok(())
 }
 
+/// Runs `scenario` with tokio's clock paused; a held blocking task stops it moving by itself.
+async fn with_paused_time(scenario: impl AsyncFnOnce() -> Result<()>) -> Result<()> {
+    time::pause();
+    let (release, held) = mpsc::channel::<()>();
+    let hold = spawn_blocking(move || held.recv());
+    let outcome = scenario().await;
+    drop(release);
+    let _released = hold.await;
+    time::resume();
+    outcome
+}
+
 #[tokio::test]
 async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Result<()> {
     with_database(async |db| {
         let start = AT.parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(start));
-        let (events, directory) = waiting_mail(start)?;
+        let (events, directory) = waiting_mail(WAITING_EMAILS, start)?;
         queue_mail(db, core_types(), &directory, &clock, &events).await?;
         let provider = Arc::new(SlowProvider::default());
         let settings = worker_settings(directory, clock.clone(), provider.clone(), None)?;
-        // Tokio's clock stands still while a blocking task runs, so no second round comes.
-        time::pause();
-        let (release, held) = mpsc::channel::<()>();
-        let hold = spawn_blocking(move || held.recv());
-        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let count = || provider.sent.load(Ordering::SeqCst) as u128;
-        // Less than a round in all, so only the first round ever comes.
-        let sent = paused_until(CLAIM_EVERY / 2, || count() == WAITING_EMAILS)
-            .await
-            .with_context(|| format!("only {} sent in one round", count()));
-        drop(release);
-        let _released = hold.await;
-        time::resume();
+        with_paused_time(async || {
+            let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+            let count = || provider.sent.load(Ordering::SeqCst) as u128;
+            // Less than a round in all, so only the first round ever comes.
+            let sent = paused_until(CLAIM_EVERY / 2, || count() == WAITING_EMAILS)
+                .await
+                .with_context(|| format!("only {} sent in one round", count()));
+            jobs.stop().await;
+            sent
+        })
+        .await
+    })
+    .await
+}
+
+/// A worker with one place, whose provider parks each send until it is let through.
+struct OnePlace {
+    clock: Arc<TestClock>,
+    provider: Arc<ParkedNotifier>,
+    settings: DeliverySettings,
+    /// The reader of the last email, which is given up at `given_up_at`.
+    last: Uuid,
+    given_up_at: DateTime<Utc>,
+}
+
+/// Queues `waiting` emails, then one more that is claimed after them and tried for only a minute.
+async fn one_place(db: &TestDatabase, waiting: u128) -> Result<OnePlace> {
+    let start = AT.parse::<DateTime<Utc>>()?;
+    let clock = Arc::new(TestClock::new(start));
+    let (events, directory) = waiting_mail(waiting, start)?;
+    queue_mail(db, core_types(), &directory, &clock, &events).await?;
+    let due = start + TimeDelta::seconds(1);
+    clock.set(due);
+    let (event, one) = account_mail(waiting + 1, due)?;
+    let mut pipeline = email_pipeline(
+        one,
+        Arc::new(InProcessLiveBus::default()),
+        clock.clone(),
+        vec![EmailClass::Security],
+    );
+    pipeline.emails.keep_trying_for = Duration::from_secs(60);
+    let types = Arc::new(TypeRegistry::new(core_types())?);
+    let producer = NotificationConsumer::new(types, pipeline);
+    queue_through(db, &producer, from_ref(&event)).await?;
+    let provider = Arc::new(ParkedNotifier::new(Delivery::Sent { message: None }));
+    let mut settings = worker_settings(directory, clock.clone(), provider.clone(), None)?;
+    settings.emails.send_at_once = 1;
+    Ok(OnePlace {
+        clock,
+        provider,
+        settings,
+        last: event.account_id.context("missing account")?,
+        given_up_at: due + TimeDelta::seconds(60),
+    })
+}
+
+#[tokio::test]
+async fn refill_leaves_expired_mail_to_next_round() -> Result<()> {
+    with_database(async |db| {
+        let place = one_place(db, 2).await?;
+        with_paused_time(async || {
+            let types = TypeRegistry::new(core_types())?;
+            let jobs = run_worker(db, types, place.settings.clone()).await?;
+            let started = || place.provider.in_send.available_permits();
+            let result = async {
+                paused_until(CLAIM_EVERY / 2, || started() == 1).await?;
+                place.clock.set(place.given_up_at);
+                place.provider.finish.add_permits(1);
+                // No round comes while the clock stands, so a refill claims the second email.
+                paused_until(Duration::ZERO, || started() == 2).await?;
+                let rows = list_deliveries(db.database.connection(), place.last).await?;
+                assert_eq!(rows[0].state, DeliveryState::Pending);
+                Ok(())
+            }
+            .await;
+            place.provider.finish.add_permits(1);
+            jobs.stop().await;
+            result
+        })
+        .await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn round_expires_mail_when_no_place_is_free() -> Result<()> {
+    with_database(async |db| {
+        let place = one_place(db, 1).await?;
+        let types = TypeRegistry::new(core_types())?;
+        let jobs = run_worker(db, types, place.settings.clone()).await?;
+        let result = async {
+            timeout(WAIT, place.provider.in_send.acquire())
+                .await??
+                .forget();
+            place.clock.set(place.given_up_at);
+            let failed = delivery_when(db, place.last, |row| row.state == DeliveryState::Failed);
+            let failed = failed.await?;
+            assert_eq!(
+                (failed.attempts, failed.reason.as_deref()),
+                (0, Some("expired"))
+            );
+            Ok(())
+        }
+        .await;
+        place.provider.finish.add_permits(1);
         jobs.stop().await;
-        sent
+        result
     })
     .await
 }
