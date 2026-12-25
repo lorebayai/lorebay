@@ -41,7 +41,6 @@ use super::helpers::{
     CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, seed_directory,
     take_hints, until, with_database,
 };
-use super::rebuild::{RunEnd, run_observed};
 
 #[tokio::test]
 async fn pipeline_resyncs_committed_recipients_when_outbox_is_empty() -> Result<()> {
@@ -822,61 +821,6 @@ async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Res
         Ok(())
     })
     .await
-}
-
-#[tokio::test]
-async fn lower_host_type_version_stops_after_higher_one() -> Result<()> {
-    with_database(async |db| {
-        let higher = versioned_consumer(2)?;
-        let lower = versioned_consumer(1)?;
-        let query = InboxQuery::builder()
-            .account_id(Uuid::from_u128(1))
-            .tenant_id(Uuid::now_v7())
-            .limit(10_u64)
-            .build();
-        db.register(higher.clone()).await?;
-        append_positioned(&db.database, &[account_event(1)?]).await?;
-        let first = run(db, higher).await?;
-        until(async || {
-            let items = list_inbox(db.database.connection(), &query).await?;
-            Ok((items.len() == 1).then_some(()))
-        })
-        .await?;
-        first.stop().await;
-
-        append_positioned(&db.database, &[account_event(1)?]).await?;
-        let (stale, mut ends) = run_observed(db, lower).await?;
-        assert_eq!(
-            timeout(WAIT, ends.recv()).await?,
-            Some(RunEnd::Returned),
-            "a lower declared host type version stops once a higher one has run"
-        );
-        stale.stop().await;
-        assert_eq!(list_inbox(db.database.connection(), &query).await?.len(), 1);
-        Ok(())
-    })
-    .await
-}
-
-fn versioned_consumer(version: i32) -> Result<Arc<NotificationConsumer>> {
-    let mut types = core_types();
-    let notice = types
-        .iter_mut()
-        .find(|notice| notice.key == "account.password_changed")
-        .context("missing account.password_changed")?;
-    notice.host_handler_version = version;
-    let registry = TypeRegistry::new(types)?;
-    assert_eq!(registry.host_handler_version(), version);
-    let settings = PipelineSettings::builder()
-        .directory(Arc::new(Directory::default()) as Arc<dyn RecipientDirectory>)
-        .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
-        .released(released(&[]))
-        .notifier(NoNotifier.capabilities())
-        .build();
-    Ok(Arc::new(NotificationConsumer::new(
-        Arc::new(registry),
-        settings,
-    )))
 }
 
 async fn create_waiting_requests(

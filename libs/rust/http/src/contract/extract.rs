@@ -74,10 +74,11 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
 
 /// Deserializes a present field as `Some(value)`.
 ///
-/// With `#[serde(default, deserialize_with = "present")]` on an `Option<T>`, an absent field
-/// stays `None` while an explicit `null` is rejected unless `T` itself accepts `null`.
-/// For patch fields where `null` clears the value, use `Option<Option<T>>` with a deserializer
-/// that calls `Option::<T>::deserialize` and wraps the result in `Some`.
+/// With `#[serde(default, deserialize_with = "present")]`:
+/// - on an `Option<T>`, an absent field stays `None` while an explicit `null` is rejected unless
+///   `T` itself accepts `null`;
+/// - on an `Option<Option<T>>`, an absent field stays `None` while an explicit `null` becomes
+///   `Some(None)`.
 pub fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {

@@ -1,4 +1,3 @@
-pub(super) use crate::nullable::present_nullable as present_nullable_string;
 use axum::extract::{FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -66,7 +65,7 @@ pub(crate) struct CreateRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeRequest {
     version: i64,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]

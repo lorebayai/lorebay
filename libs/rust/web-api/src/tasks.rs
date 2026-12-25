@@ -1,6 +1,6 @@
 use std::fmt::{self, Formatter};
 
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
@@ -34,9 +34,7 @@ use lorebay_core::{
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{
-    ApiTime, Page, PageQuery, ProblemResponse, malformed, present, validation_failed,
-};
+use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, present, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
@@ -1956,9 +1954,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
     type Rejection = ApiProblem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
-        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiProblem::from(malformed()))?;
+        let ApiQuery(values) =
+            ApiQuery::<Vec<(String, String)>>::from_request_parts(parts, state).await?;
         if values.iter().any(|(key, _)| key == "own_open") {
             return Err(ApiProblem::invalid(
                 "own_open",

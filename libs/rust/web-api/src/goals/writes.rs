@@ -19,7 +19,6 @@ use super::{BudgetRequest, GOAL_BODY_LIMIT, GateRequest, GoalPath, TargetRequest
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
-use crate::nullable::present_nullable;
 use crate::person_requests::WaitingApprovalResponse;
 use crate::problems::ApiProblem;
 
@@ -49,7 +48,7 @@ pub(crate) struct ChangeRequest {
     #[schema(nullable = false)]
     outcome: Option<String>,
     /// Omission preserves constraints; null or empty text clears them.
-    #[serde(default, deserialize_with = "present_nullable")]
+    #[serde(default, deserialize_with = "present")]
     constraints: Option<Option<String>>,
     /// The deadline in YYYY-MM-DD, today or later in UTC; cannot be null.
     #[serde(default, deserialize_with = "present")]
@@ -60,7 +59,7 @@ pub(crate) struct ChangeRequest {
     #[schema(nullable = false)]
     cadence: Option<String>,
     /// Omission preserves the budget; null clears it.
-    #[serde(default, deserialize_with = "present_nullable")]
+    #[serde(default, deserialize_with = "present")]
     budget: Option<Option<BudgetRequest>>,
     /// Checks to edit by key or ID, or add when check is omitted.
     #[serde(default)]
@@ -79,7 +78,7 @@ pub(crate) struct CheckChangeRequest {
     /// New check words, at most 2,000 characters.
     wording: Option<String>,
     /// Omission preserves the evidence requirement; null or empty text clears it.
-    #[serde(default, deserialize_with = "present_nullable")]
+    #[serde(default, deserialize_with = "present")]
     evidence_needed: Option<Option<String>>,
     /// The check's evaluation kind.
     kind: Option<GoalCheckKind>,

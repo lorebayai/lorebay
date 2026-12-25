@@ -36,14 +36,14 @@ use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller, opening_id};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string};
+use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, method_refusal};
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, REQUEST_RELAY_NOT_ALLOWED};
 use crate::spaces::SpacePath;
@@ -71,7 +71,7 @@ pub(crate) struct ProposalRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     path: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
@@ -90,7 +90,7 @@ pub(crate) struct ProposalRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SubmitRequest {
     proposals: Vec<ProposalRequest>,
-    #[serde(default, deserialize_with = "present_secret")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>, nullable = false)]
     task_id: Option<Secret<String>>,
 }
@@ -256,7 +256,7 @@ pub(crate) struct ReviseRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     path: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
@@ -2273,12 +2273,6 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
 
 fn required_version(value: Option<i64>) -> Result<i64, ApiProblem> {
     value.ok_or_else(|| ApiProblem::invalid("version", "required", "`version` is required."))
-}
-
-fn present_secret<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Secret<String>>, D::Error> {
-    present::<String, _>(deserializer).map(|value| value.map(Secret::from))
 }
 
 fn required(field: &str, value: Option<String>) -> Result<String, ApiProblem> {

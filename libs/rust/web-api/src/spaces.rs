@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -45,10 +44,10 @@ pub(crate) struct CreateSpaceRequest {
     name: String,
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<bool>)]
     agent_ok: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     agent_role: Option<Option<String>>,
     /// Open or private. Omit in a person's own org.
@@ -73,7 +72,7 @@ pub(crate) struct ChangeSpaceRequest {
     #[schema(nullable = false)]
     name: Option<String>,
     /// The About line, at most 120 characters; null clears it.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
     #[serde(

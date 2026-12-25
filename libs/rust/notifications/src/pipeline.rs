@@ -129,10 +129,7 @@ impl LogHandler for NotificationConsumer {
     fn handler_version(&self) -> HandlerVersion {
         HandlerVersion {
             library: NOTIFICATIONS_HANDLER_VERSION,
-            host: self
-                .settings
-                .host_handler_version
-                .max(self.registry.host_handler_version()),
+            host: self.settings.host_handler_version,
         }
     }
 

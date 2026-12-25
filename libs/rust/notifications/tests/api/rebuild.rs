@@ -639,7 +639,7 @@ impl Fixture {
 
 /// How one run of the generation-1 instance ended.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) enum RunEnd {
+enum RunEnd {
     Failed,
     Returned,
 }
@@ -850,7 +850,7 @@ async fn sweep_retired(db: &TestDatabase, fixture: &Fixture) -> Result<()> {
     removed.context("retention removes the retired instance's position")
 }
 
-pub(super) async fn run_observed(
+async fn run_observed(
     db: &TestDatabase,
     consumer: Arc<NotificationConsumer>,
 ) -> Result<(RunningJobs, UnboundedReceiver<RunEnd>)> {
