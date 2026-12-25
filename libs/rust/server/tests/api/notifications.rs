@@ -548,6 +548,14 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
         mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
         "{mail}"
     );
+    let preview = ">alice asks to confirm: &#34;Ready; Priced&#34;</div>";
+    let html: Vec<_> = goals
+        .stub
+        .messages()
+        .into_iter()
+        .filter_map(|m| m.html)
+        .collect();
+    ensure!(html.iter().any(|html| html.contains(preview)), "{html:?}");
     goals.fixture.close().await;
     Ok(())
 }
@@ -592,9 +600,10 @@ impl AchievementDigest {
         let people = "/v1/namespaces/team/people";
         let people = json_call(internal, ("GET", people), &alice, Value::Null, 200).await;
         let owner = &people["items"][0]["id"];
+        // The oldest request heads the digest's preheader.
+        pass_every_check(internal, &alice).await;
         let question = json!({"space_id":space,"to":owner,"question":"Which color?"});
         tool(public, &agent, "ask_question", question).await?;
-        pass_every_check(internal, &alice).await;
         serving.abort();
         let _ = serving.await;
         Ok(Self { fixture, stub })

@@ -144,7 +144,11 @@ fn row(
         Some(words) => format!("{asker} {verb}: \"{words}\""),
         None => format!("{asker} {verb}"),
     };
-    let preheader = words.map(|words| format!("{asker}: \"{words}\""));
+    let preheader = words.map(|words| match &item.words {
+        // The words are the goal's checks, which the asker didn't write.
+        Some(RequestWords::Achievement(_)) => line.clone(),
+        _ => format!("{asker}: \"{words}\""),
+    });
     let person = person.to_string();
     let waiting_since = item
         .assignments
