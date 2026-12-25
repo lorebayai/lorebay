@@ -31,15 +31,18 @@ async function cutNextPageRead(
   const { promise: dropped, resolve } = Promise.withResolvers<undefined>();
   const isRead = (url: URL) =>
     url.pathname === pathname && url.searchParams.has("_rsc");
+  let cut = false;
   async function cutRead(route: Route) {
     const headers = route.request().headers();
-    if (!("rsc" in headers) || "next-router-prefetch" in headers) {
+    if (cut || !("rsc" in headers) || "next-router-prefetch" in headers) {
       await route.continue();
       return;
     }
+    cut = true;
     relay.cut();
-    await page.unroute(isRead, cutRead);
     await route.abort("connectionreset");
+    // Unrouting first would send the held read on: Playwright continues a removed handler's request.
+    await page.unroute(isRead, cutRead);
     resolve(undefined);
   }
   await page.route(isRead, cutRead);
