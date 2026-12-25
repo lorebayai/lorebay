@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -31,12 +32,23 @@ export interface CliResult {
   readonly problem?: CliProblem;
 }
 
+/** A running CLI command whose browser open was captured via `BROWSER`. */
+export interface BrowserCliRun {
+  /** The URL the CLI handed to `BROWSER`. */
+  readonly url: string;
+  /** Waits for the CLI to exit and returns its raw stdout/stderr. */
+  wait(): Promise<PlainCliResult>;
+  kill(): void;
+}
+
 /** The CLI under test, run with one person's home. */
 export interface Cli {
   /** Runs `lorebay <args> --json`. */
   run(...args: string[]): Promise<CliResult>;
   /** Runs `lorebay <args>` without `--json`, returning raw stdout and stderr. */
   runPlain(...args: string[]): Promise<PlainCliResult>;
+  /** Runs `lorebay <args>` with a stub `BROWSER` script that records the opened URL (Linux). */
+  spawnWithBrowser(...args: string[]): Promise<BrowserCliRun>;
   /** The access token of the CLI's newest sign-in. */
   accessToken(): Promise<string>;
 }
@@ -143,6 +155,86 @@ export function cliFor(setup: CliSetup): Cli {
           stderr: error.stderr,
         };
       }
+    },
+    async spawnWithBrowser(...args) {
+      // On macOS webbrowser ignores BROWSER; headless Linux honors it.
+      const dir = await mkdtemp(join(tmpdir(), "lorebay-browser-"));
+      const opener = join(dir, "open.sh");
+      const marker = join(dir, "url.txt");
+      await writeFile(
+        opener,
+        `#!/bin/sh\nprintf '%s' "$1" > '${marker}'\nexit 0\n`,
+      );
+      await chmod(opener, 0o700);
+      const child = spawn(setup.executable, args, {
+        env: { ...environment(setup), BROWSER: opener },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      const closed = new Promise<number>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", (code) => {
+          resolve(code ?? 1);
+        });
+      });
+      const cleanup = async () => {
+        await rm(dir, { recursive: true, force: true });
+      };
+      const url = await new Promise<string>((resolve, reject) => {
+        let done = false;
+        const fail = (error: Error) => {
+          if (done) return;
+          done = true;
+          clearInterval(timer);
+          reject(error);
+        };
+        const timer = setInterval(() => {
+          readFile(marker, "utf8").then(
+            (text) => {
+              if (text.trim() && !done) {
+                done = true;
+                clearInterval(timer);
+                resolve(text.trim());
+              }
+            },
+            () => undefined,
+          );
+        }, 50);
+        const deadline = setTimeout(() => {
+          fail(new Error(`CLI did not open a browser URL: ${stderr}`));
+        }, 30_000);
+        void closed.then((code) => {
+          clearTimeout(deadline);
+          if (!done) {
+            fail(
+              new Error(
+                `CLI exited ${String(code)} before opening a URL: ${stderr || stdout}`,
+              ),
+            );
+          }
+        }, fail);
+      });
+      return {
+        url,
+        async wait() {
+          const exitCode = await closed;
+          await cleanup();
+          return { exitCode, stdout, stderr };
+        },
+        kill() {
+          if (child.exitCode === null && child.signalCode === null) {
+            child.kill();
+          }
+          void cleanup();
+        },
+      };
     },
   };
 }

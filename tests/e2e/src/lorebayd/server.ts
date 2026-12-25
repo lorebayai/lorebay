@@ -94,7 +94,7 @@ export async function requireFreePort(port: number): Promise<void> {
       if (error.code === "EADDRINUSE") {
         reject(
           new Error(
-            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of eight free ports`,
+            `127.0.0.1:${String(port)} is in use; set LOREBAY_E2E_PORT to the first of twelve free ports`,
           ),
         );
       } else {
@@ -308,6 +308,7 @@ export interface ServerOptions {
   readonly users: string;
   readonly databaseUrl: string;
   readonly previewBase?: string;
+  readonly stepUp?: boolean;
 }
 
 /** A started `lorebayd` with its own `@lorebay/app`. */
@@ -343,7 +344,10 @@ function serverConfig(
     }),
     org,
     // Off by default; the goal confirmation journey needs it.
-    release: { achievement_requests: true },
+    release: {
+      achievement_requests: true,
+      ...(options.stepUp ? { step_up: true } : {}),
+    },
     audit: true,
     telemetry: { log_format: "json" },
     timers: Object.fromEntries(
