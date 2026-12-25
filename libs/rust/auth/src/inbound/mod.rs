@@ -22,7 +22,7 @@ pub(crate) mod ensure_account;
 mod events;
 mod second_step;
 pub(crate) mod sessions;
-mod usernames;
+pub(crate) mod usernames;
 
 pub(crate) use events::{AccountEvent, AccountEventKind, append_account_event};
 pub use events::{LinkedEvent, SignInEvent};

@@ -128,6 +128,21 @@ export function MembersClient({
     namespace: namespace.slug,
   });
 
+  useEffect(() => {
+    if (!selectedMember) return;
+    // On a document load Next patches replaceState in an effect that runs after this one.
+    const timer = window.setTimeout(() => {
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("person") === selectedMember.id) return;
+      current.searchParams.set("person", selectedMember.id);
+      // Pass null, not history.state, or Next's router never learns the URL.
+      window.history.replaceState(null, "", current);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [selectedMember]);
+
   useLayoutEffect(() => {
     const username = pendingMemberFocus;
     if (!username) return;
@@ -169,6 +184,7 @@ export function MembersClient({
             carried.delete("resume");
             targetUrl.search = carried.toString();
           }
+          targetUrl.searchParams.delete("person");
           router.push(targetUrl.href, { scroll: false });
           return;
         }

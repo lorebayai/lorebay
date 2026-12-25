@@ -19,6 +19,7 @@ import {
 import { returnPath } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -26,7 +27,7 @@ import {
 import { withAreas } from "../messages";
 import { SignUpClient } from "./sign-up-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("sign_up");
 
 export async function SignUpPageContent({
   setup,

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Repeat, Target } from "lucide-react";
 import { Figure } from "../figure";
 import { FigureTray } from "../figure/figure-tray-story";
@@ -151,7 +152,8 @@ export function DotStripExample({
   health?: boolean;
   phone?: boolean;
 }) {
-  const table = dotStripTable(props.cells);
+  const t = useTranslations();
+  const table = dotStripTable(t, props.cells);
   const name = health
     ? `${props.name}, 8 weeks`
     : `${props.name}, the last ${String(props.cells.length - 1)} weeks`;

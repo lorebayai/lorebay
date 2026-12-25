@@ -123,6 +123,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_search_name",
     "space_setup_card_dismiss",
     "space_setup_card_hide",
+    "space_view_choice",
     "space_slug",
     "space_step_up",
     "space_task",

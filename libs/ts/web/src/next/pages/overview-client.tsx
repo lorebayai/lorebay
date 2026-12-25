@@ -14,12 +14,13 @@ import {
   Tag,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useContext, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath, type RouteId } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
+import { HoldMove } from "../layouts/moved-address";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -267,6 +268,12 @@ export function OverviewClient(props: OverviewClientProps) {
       setPanel(undefined);
     },
   });
+  const holdMove = useContext(HoldMove);
+  const editingLayout = editor.editing;
+  useEffect(
+    () => (editingLayout ? holdMove() : undefined),
+    [editingLayout, holdMove],
+  );
   // The editor offers every widget, so its gallery and added ones need their sources.
   const read = editor.editing
     ? Object.keys(overviewWidgets)

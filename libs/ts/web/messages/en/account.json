@@ -17,6 +17,11 @@
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment."
   },
+  "sessions": {
+    "todayAt": "today at {time}",
+    "yesterdayAt": "yesterday at {time}",
+    "dateAt": "{date} at {time}"
+  },
   "page": {
     "loadingPage": "Loading page",
     "backTo": {
@@ -83,14 +88,12 @@
       "browsersLabel": "Signed-in browsers",
       "thisBrowser": "This browser",
       "signedInAt": "Signed in {date}",
-      "signedOut": "Signed out",
       "signOutBrowserLabel": "Sign out {name}",
       "signOutMore": "Sign out…",
       "signOutEverywhereMore": "Sign out everywhere else…",
       "everyOtherBrowser": "{count, plural, =0 {Every other browser signed in to your account is signed out. Ends your CLI sign-ins.} one {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal token.} other {Every other browser signed in to your account is signed out. Ends your CLI sign-ins and # personal tokens.}}",
       "agentsStayConnected": "Agents stay connected.",
-      "myAgents": "My agents",
-      "onlyBrowser": "This is the only browser signed in."
+      "myAgents": "My agents"
     },
     "securityEmails": "Security emails are always sent.",
     "code": {
@@ -274,6 +277,7 @@
     }
   },
   "profile": {
+    "usernameSuggestion": "{rule} Try {suggestion}.",
     "fields": {
       "name": "Name",
       "username": "Username",
@@ -332,7 +336,7 @@
     "editor": {
       "newEmail": "New email",
       "invalidName": "Enter a name of 1 to 100 characters.",
-      "usernameRule": "Use 3 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.",
+      "usernameRule": "Use 1 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.",
       "invalidEmail": "Enter a valid email address.",
       "sameEmail": "Enter a different email address.",
       "tokens": "tokens",

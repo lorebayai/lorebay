@@ -8,6 +8,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../messages";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import styles from "./age-histogram.module.css";
 
@@ -74,7 +75,6 @@ export type AgeHistogramProps = Omit<
   labels?: Partial<AgeHistogramLabels>;
 };
 
-const countFormat = new Intl.NumberFormat("en-US");
 const minutesPerDay = 24 * 60;
 
 /** Place each elapsed wait in its bucket. Today covers waits under 24 hours. */
@@ -119,7 +119,7 @@ export function ageHistogramParts(
   const text = { ...ageHistogramLabels(t), ...labels };
   const words = oldest ? [text.oldest(oldest)] : [];
   for (const { tick, value } of nonEmptyBucketPoints(counts, text.buckets)) {
-    words.push(`${tick} ${countFormat.format(value)}`);
+    words.push(t("ui.patterns.ageHistogram.bucketCount", { tick, value }));
   }
   return words;
 }
@@ -162,14 +162,16 @@ export function AgeHistogram({
   ...props
 }: AgeHistogramProps) {
   const t = useTranslations();
+  const { list, number } = useFormats();
   const text = { ...ageHistogramLabels(t), ...labels };
   const points = nonEmptyBucketPoints(counts, text.buckets);
   const wordsOnly = variant === "words";
   const oldestText = oldest ? text.oldest(oldest) : undefined;
   const summary = wordsOnly
-    ? [name, ageHistogramWords(t, counts, oldest, labels)]
-        .filter(Boolean)
-        .join(", ")
+    ? list(
+        [name, ageHistogramWords(t, counts, oldest, labels)].filter(Boolean),
+        "comma",
+      )
     : undefined;
 
   return renderElement(
@@ -210,7 +212,7 @@ export function AgeHistogram({
                   <span key={id}>
                     {tick}
                     {"\u00a0"}
-                    <b>{countFormat.format(value)}</b>
+                    <b>{number(value)}</b>
                   </span>
                 ))}
               </p>

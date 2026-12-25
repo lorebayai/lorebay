@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
 import { Icon } from "../../icon";
@@ -18,8 +19,10 @@ function feedbackDeadline() {
 
 export function useWidgetGridFeedback(
   toaster: NonNullable<ToastRegionProps["toaster"]>,
-  undoLabel = "Undo",
+  undoLabel?: string,
 ) {
+  const t = useTranslations();
+  const label = undoLabel ?? t("ui.patterns.widgetGrid.undo");
   const toast = useRef<{ id: string; timer: number } | undefined>(undefined);
   const dismiss = useCallback(() => {
     const pending = toast.current;
@@ -41,7 +44,7 @@ export function useWidgetGridFeedback(
         toast.current = undefined;
       },
       action: undo && {
-        label: undoLabel,
+        label,
         onAction: () => {
           if (toast.current?.id === id && performance.now() < deadline) undo();
         },

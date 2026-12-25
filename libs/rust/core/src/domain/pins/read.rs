@@ -26,7 +26,8 @@ use crate::entity::{
 };
 use crate::repository::PinLockRepository;
 use crate::{
-    CallTarget, Caller, LibraryState, OperationAccess, PINS_SURFACE, PageOptions, people_names,
+    CallTarget, Caller, LibraryState, OperationAccess, PINS_SURFACE, PageOptions, encode_task_id,
+    people_names,
 };
 
 /// Lists readable pins in visible order, with the total before the kind filter.
@@ -108,6 +109,7 @@ pub(super) async fn visible_pins(
     for (operation, kinds) in [
         ("get_file", &["file", "link"][..]),
         ("get_knowledge", &["entry"][..]),
+        ("get_task", &["live_view"][..]),
     ] {
         if read_operation_allowed(tx, state, caller, CallTarget::Space(reference), operation)
             .await?
@@ -175,7 +177,7 @@ fn ranked_pins(space: Uuid, readable: &[&str]) -> SelectStatement {
         .and_where(keeps_scope(ScopeKind::Record, P::OuterId))
         .and_where(
             P::TargetKind
-                .eq("entry")
+                .is_in(["entry", "live_view"])
                 .or(keeps_scope(ScopeKind::File, P::TargetId)),
         )
         .and_where(keeps_scope(ScopeKind::Version, P::VersionId))
@@ -186,6 +188,7 @@ fn existing_target() -> Expr {
     use entry::Column as K;
     use file::Column as F;
     use pin::{Column as P, Entity as Pins};
+    use task::Column as T;
 
     let entry_exists = Query::select()
         .column(K::Id)
@@ -193,6 +196,12 @@ fn existing_target() -> Expr {
         .and_where(Expr::col((entry::Entity, K::Id)).eq(Expr::col((Pins, P::TargetId))))
         .and_where(Expr::col((entry::Entity, K::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
         .and_where(K::LatestVersion.is_not_null())
+        .to_owned();
+    let task_exists = Query::select()
+        .column(T::Id)
+        .from(task::Entity)
+        .and_where(Expr::col((task::Entity, T::Id)).eq(Expr::col((Pins, P::TargetId))))
+        .and_where(Expr::col((task::Entity, T::SpaceId)).eq(Expr::col((Pins, P::SpaceId))))
         .to_owned();
     let file_exists = Query::select()
         .column(F::Id)
@@ -211,6 +220,7 @@ fn existing_target() -> Expr {
     P::TargetKind
         .eq("entry")
         .and(Expr::exists(entry_exists))
+        .or(P::TargetKind.eq("live_view").and(Expr::exists(task_exists)))
         .or(P::TargetKind
             .is_in(["file", "link"])
             .and(Expr::exists(file_exists)))
@@ -359,18 +369,7 @@ async fn hydrate(
             .filter(move |(_, row)| row.target_kind == kind_key(kind))
             .map(|(_, row)| row.target_id)
     };
-    let entries: HashMap<_, _> = entry::Entity::find()
-        .filter(entry::Column::Id.is_in(targets(PinTargetKind::Entry)))
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(|row| (row.id, row))
-        .collect();
-    let files = file_targets(
-        tx,
-        targets(PinTargetKind::File).chain(targets(PinTargetKind::Link)),
-    )
-    .await?;
+    let (entries, files, tasks) = load_targets(tx, targets).await?;
     let versions = pinned_version_numbers(tx, rows).await?;
     let ids: HashSet<_> = rows
         .iter()
@@ -383,6 +382,7 @@ async fn hydrate(
                 "entry" => PinTargetKind::Entry,
                 "file" => PinTargetKind::File,
                 "link" => PinTargetKind::Link,
+                "live_view" => PinTargetKind::LiveView,
                 _ => return Err(anyhow::anyhow!("Unknown pin target kind").into()),
             };
             let (version, newer) = row
@@ -395,7 +395,7 @@ async fn hydrate(
                 .unwrap_or_default();
             Ok(Pin {
                 place: *place,
-                target: render_target(kind, row.target_id, &entries, &files)?,
+                target: render_target(kind, row.target_id, &entries, &files, &tasks)?,
                 version,
                 newer,
                 pinned_by: PersonRef {
@@ -409,6 +409,41 @@ async fn hydrate(
             })
         })
         .collect()
+}
+
+type LoadedTargets = (
+    HashMap<Uuid, entry::Model>,
+    HashMap<Uuid, FileTarget>,
+    HashMap<Uuid, task::Model>,
+);
+
+async fn load_targets<I>(
+    tx: &DatabaseTransaction,
+    targets: impl Fn(PinTargetKind) -> I,
+) -> Result<LoadedTargets, PinError>
+where
+    I: Iterator<Item = Uuid>,
+{
+    let entries = entry::Entity::find()
+        .filter(entry::Column::Id.is_in(targets(PinTargetKind::Entry)))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let files = file_targets(
+        tx,
+        targets(PinTargetKind::File).chain(targets(PinTargetKind::Link)),
+    )
+    .await?;
+    let tasks = task::Entity::find()
+        .filter(task::Column::Id.is_in(targets(PinTargetKind::LiveView)))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    Ok((entries, files, tasks))
 }
 
 async fn pinned_version_numbers(
@@ -471,8 +506,20 @@ fn render_target(
     id: Uuid,
     entries: &HashMap<Uuid, entry::Model>,
     files: &HashMap<Uuid, FileTarget>,
+    tasks: &HashMap<Uuid, task::Model>,
 ) -> Result<PinTarget, PinError> {
     let missing = || anyhow::anyhow!("Missing pin target");
+    if kind == PinTargetKind::LiveView {
+        let task = tasks.get(&id).ok_or_else(missing)?;
+        return Ok(PinTarget {
+            kind,
+            id: encode_task_id(task.random_id),
+            key: format_key(KeyKind::Task, task.number),
+            path: None,
+            short_link: None,
+            name: task.title.clone(),
+        });
+    }
     let (key, path, name) = if kind == PinTargetKind::Entry {
         let entry = entries.get(&id).ok_or_else(missing)?;
         (

@@ -29,7 +29,7 @@ use crate::domain::session::retry_at;
 use crate::domain::sign_up::{
     SignUp, SignUpDetails, SignUpError, check_link, check_policy, confirmed_address_in_use, sign_up,
 };
-use crate::me::profile::{profile_problem, username_input_problem};
+use crate::me::profile::{attach_username_suggestion, profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, SETUP_LINK_ENDED, name_length_message, read_json, sign_up_not_allowed,
@@ -238,7 +238,19 @@ async fn read_sign_up(
         Some(key) => confirmed_address_in_use(&read, key).await?,
         None => false,
     };
-    let details = validate_details(request, address, email_taken)?;
+    let details = match validate_details(request, address, email_taken) {
+        Ok(details) => details,
+        Err(problem) => {
+            if TenantSlug::try_from(request.username.clone()).is_err() {
+                let name = request.name.trim();
+                let name = (!name.is_empty()).then_some(name);
+                return Err(
+                    attach_username_suggestion(&read, &request.username, name, problem).await,
+                );
+            }
+            return Err(problem);
+        }
+    };
     let available = tenant_slug_availability(&read, &details.username, TenantKind::Personal)
         .await
         .map_err(anyhow::Error::from)?;

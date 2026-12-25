@@ -1,5 +1,7 @@
+import { useLocale, useTranslations } from "#translator";
 import { CircleDashed } from "lucide-react";
 import { Fragment, useId, type ReactNode } from "react";
+import { formats, type Formats } from "../../format";
 import { Icon } from "../../icon";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { InlineOverflow } from "../../styles/inline-overflow";
@@ -170,6 +172,7 @@ function TreeNode({
 
 function treeRows(
   nodes: readonly MapGraphNode[],
+  list: Formats["list"],
   parent: readonly string[] = [],
 ): FigureTableData["rows"] {
   return nodes.flatMap((node) => {
@@ -183,14 +186,17 @@ function treeRows(
             .filter(Boolean)
             .join(" · "),
           links: node.links
-            ?.map(({ label, detail }) =>
-              [label, detail].filter(Boolean).join(", "),
-            )
-            .join(", "),
+            ? list(
+                node.links.map(({ label, detail }) =>
+                  list([label, detail].filter(Boolean) as string[], "comma"),
+                ),
+                "comma",
+              )
+            : undefined,
         },
       },
-      ...treeRows(node.folded ?? [], [...path, "folded"]),
-      ...treeRows(node.children ?? [], [...path, "children"]),
+      ...treeRows(node.folded ?? [], list, [...path, "folded"]),
+      ...treeRows(node.children ?? [], list, [...path, "children"]),
     ];
   });
 }
@@ -211,7 +217,9 @@ export function TreeLevels({
     first?.muted &&
     !first.children?.length &&
     !first.folded?.length;
-  const text = { ...mapGraphLabels, ...labels };
+  const t = useTranslations();
+  const locale = useLocale();
+  const text = { ...mapGraphLabels(t), ...labels };
   const table: FigureTableData | undefined =
     variant === "graph" && (nodes.length > 0 || !!footer?.items.length)
       ? {
@@ -222,7 +230,7 @@ export function TreeLevels({
             { id: "links", label: text.treeColumns.links },
           ],
           rows: [
-            ...treeRows(nodes),
+            ...treeRows(nodes, formats(locale).list),
             ...(footer?.items ?? []).map((item) => ({
               id: `footer-${item.id}`,
               cells: {
