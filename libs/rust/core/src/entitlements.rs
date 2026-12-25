@@ -11,7 +11,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden, FromQueryResult,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -161,8 +161,8 @@ pub struct Limit {
     #[builder(default = None)]
     pub set_by_code: Option<String>,
     /// Values for `set_by_code`, empty when none are given.
-    #[builder(default)]
-    pub set_by_values: serde_json::Map<String, Value>,
+    #[builder(default = Map::new())]
+    pub set_by_values: Map<String, Value>,
 }
 
 /// The tenant or space `limits` reports on, by its ID.

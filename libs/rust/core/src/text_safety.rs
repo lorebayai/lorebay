@@ -101,11 +101,6 @@ impl RemovedTextItem {
         }
     }
 
-    /// Human-readable line-scoped detection warning for refused Personal context shares.
-    pub(crate) fn detection_warning(&self) -> String {
-        self.detection_warning_message().english()
-    }
-
     /// Line-scoped detection warning message for refused Personal context shares.
     pub(crate) fn detection_warning_message(&self) -> Message {
         let count = Value::Count(i64::try_from(self.count).unwrap_or(i64::MAX));
