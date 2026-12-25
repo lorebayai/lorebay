@@ -1,4 +1,5 @@
 use chrono::NaiveDate;
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -9,12 +10,14 @@ use crate::domain::space_access::{AuthorizedSpace, SpaceRole};
 use crate::domain::stored::stored_id;
 use crate::domain::task_result_sections::validate_nonempty_no_nul;
 use crate::repository::{MemberRepository, PersonRepository};
-use crate::{Caller, TITLE_MAX_CHARACTERS, TextSanitizer, active_person_by_username, read_role};
+use crate::{
+    Caller, TITLE_MAX_CHARACTERS, TextSanitizer, active_person_by_username, messages, read_role,
+};
 
 pub(super) const TEXT_LIMIT: usize = 2_000;
 pub(super) const UNIT_LIMIT: usize = 32;
 
-pub(super) fn invalid(field: impl Into<String>, detail: impl Into<String>) -> GoalError {
+pub(super) fn invalid(field: impl Into<String>, detail: impl Into<Message>) -> GoalError {
     GoalError::Validation {
         field: field.into(),
         detail: detail.into(),
@@ -27,7 +30,10 @@ pub(super) fn validate(input: &mut NewGoal, today: NaiveDate) -> Result<(), Goal
     optional(&mut input.constraints, "constraints")?;
     validate_due(&input.due, today)?;
     if input.checks.is_empty() {
-        return Err(invalid("checks", "Give at least one check."));
+        return Err(invalid(
+            "checks",
+            message!(messages, "core-validation-failed-goal-check-required"),
+        ));
     }
     validate_cadence(input.cadence.as_deref())?;
     for (index, check) in input.checks.iter_mut().enumerate() {
@@ -41,14 +47,20 @@ pub(super) fn validate(input: &mut NewGoal, today: NaiveDate) -> Result<(), Goal
 }
 
 pub(super) fn clean(text: &mut String, field: &'static str, limit: usize) -> Result<(), GoalError> {
-    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.to_string()))?;
+    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.message()))?;
     TextSanitizer::new().clean(text, field);
-    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.to_string()))?;
+    validate_nonempty_no_nul(text, field).map_err(|e| invalid(field, e.message()))?;
     let count = text.chars().count();
     if count > limit {
         return Err(invalid(
             field,
-            format!("{field} is {count} characters; the limit is {limit}."),
+            message!(
+                messages,
+                "core-validation-failed-goal-too-long",
+                field = Value::Text(field.to_owned()),
+                count = Value::Count(i64::try_from(count).unwrap_or(i64::MAX)),
+                limit = Value::Count(i64::try_from(limit).unwrap_or(i64::MAX))
+            ),
         ));
     }
     Ok(())
@@ -67,54 +79,29 @@ pub(super) fn optional(text: &mut Option<String>, field: &'static str) -> Result
 pub(super) fn validate_check(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
     let kind = check.kind.unwrap_or(GoalCheckKind::PassFail);
     if kind == GoalCheckKind::Target {
-        let target = check
-            .target
-            .as_mut()
-            .ok_or_else(|| invalid("checks.target", "Give a target."))?;
-        clean(&mut target.name, "checks.target.name", TITLE_MAX_CHARACTERS)?;
-        clean(&mut target.unit, "checks.target.unit", UNIT_LIMIT)?;
-        if !target.baseline.is_finite() || !target.target.is_finite() {
-            return Err(invalid("checks.target", "Give finite numbers."));
-        }
-        if let Some(unit) = &target.baseline_unit
-            && unit != &target.unit
-        {
-            return Err(GoalError::UnitMismatch {
-                check: number,
-                given: unit.clone(),
-                expected: target.unit.clone(),
-            });
-        }
-        check.wording.get_or_insert_with(|| {
-            format!(
-                "{} {} {} {}",
-                target.name,
-                if target.direction == super::GoalDirection::AtMost {
-                    "at most"
-                } else {
-                    "at least"
-                },
-                target.target,
-                target.unit
-            )
-        });
+        validate_target(check, number)?;
     } else if check.target.is_some() {
         return Err(invalid(
             "checks.target",
-            "Only a target check takes a target.",
+            message!(messages, "core-validation-failed-goal-target-only"),
         ));
     }
     if kind != GoalCheckKind::Judgment && check.decider.is_some() {
         return Err(invalid(
             "checks.decider",
-            "Only a judgment check takes a decider.",
+            message!(
+                messages,
+                "core-validation-failed-goal-decider-judgment-only"
+            ),
         ));
     }
     clean(
-        check
-            .wording
-            .as_mut()
-            .ok_or_else(|| invalid("checks.wording", "Give the check's words."))?,
+        check.wording.as_mut().ok_or_else(|| {
+            invalid(
+                "checks.wording",
+                message!(messages, "core-validation-failed-goal-check-words"),
+            )
+        })?,
         "checks.wording",
         TEXT_LIMIT,
     )?;
@@ -176,7 +163,10 @@ pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Res
         && changes.checks.is_empty()
         && changes.remove.is_empty()
     {
-        return Err(invalid("version", "Give at least one change."));
+        return Err(invalid(
+            "version",
+            message!(messages, "core-validation-failed-goal-change-required"),
+        ));
     }
     if let Some(title) = &mut changes.title {
         clean(title, "title", TITLE_MAX_CHARACTERS)?;
@@ -197,13 +187,57 @@ pub(super) fn validate_terms(changes: &mut GoalChanges, today: NaiveDate) -> Res
     Ok(())
 }
 
+fn validate_target(check: &mut NewGoalCheck, number: usize) -> Result<(), GoalError> {
+    let target = check.target.as_mut().ok_or_else(|| {
+        invalid(
+            "checks.target",
+            message!(messages, "core-validation-failed-goal-target-required"),
+        )
+    })?;
+    clean(&mut target.name, "checks.target.name", TITLE_MAX_CHARACTERS)?;
+    clean(&mut target.unit, "checks.target.unit", UNIT_LIMIT)?;
+    if !target.baseline.is_finite() || !target.target.is_finite() {
+        return Err(invalid(
+            "checks.target",
+            message!(messages, "core-validation-failed-goal-target-finite"),
+        ));
+    }
+    if let Some(unit) = &target.baseline_unit
+        && unit != &target.unit
+    {
+        return Err(GoalError::UnitMismatch {
+            check: number,
+            given: unit.clone(),
+            expected: target.unit.clone(),
+        });
+    }
+    check.wording.get_or_insert_with(|| {
+        format!(
+            "{} {} {} {}",
+            target.name,
+            if target.direction == super::GoalDirection::AtMost {
+                "at most"
+            } else {
+                "at least"
+            },
+            target.target,
+            target.unit
+        )
+    });
+    Ok(())
+}
+
 fn validate_due(value: &str, today: NaiveDate) -> Result<(), GoalError> {
-    let due = NaiveDate::parse_from_str(value, "%Y-%m-%d")
-        .map_err(|_| invalid("due", "Use YYYY-MM-DD."))?;
+    let due = NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| {
+        invalid(
+            "due",
+            message!(messages, "core-validation-failed-goal-due-format"),
+        )
+    })?;
     if due < today || due.format("%Y-%m-%d").to_string() != value {
         return Err(invalid(
             "due",
-            "Choose a date today or later, in YYYY-MM-DD.",
+            message!(messages, "core-validation-failed-goal-due-future"),
         ));
     }
     Ok(())
@@ -216,7 +250,7 @@ fn validate_cadence(value: Option<&str>) -> Result<(), GoalError> {
     ) {
         return Err(invalid(
             "cadence",
-            "Choose daily, weekly, two_weeks or monthly.",
+            message!(messages, "core-validation-failed-goal-cadence"),
         ));
     }
     Ok(())
@@ -227,7 +261,7 @@ fn validate_budget(value: &mut Option<NewGoalBudget>) -> Result<(), GoalError> {
         if !budget.amount.is_finite() || budget.amount < 0.0 {
             return Err(invalid(
                 "budget.amount",
-                "Give a finite, non-negative amount.",
+                message!(messages, "core-validation-failed-goal-budget-amount"),
             ));
         }
         clean(&mut budget.unit, "budget.unit", UNIT_LIMIT)?;

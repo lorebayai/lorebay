@@ -28,11 +28,11 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
     PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
-    TenantRepository,
+    TenantRepository, folded_entry_name,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
-    Write, WriteOperation,
+    Write, WriteOperation, fold_letters,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -615,7 +615,10 @@ pub(super) async fn insert_entry(
         .take_number(space_id, space::Column::NextKnowledgeNumber)
         .await?;
     let now = now_millis()?;
+    let name_folded = folded_entry_name(path, display_name.as_deref());
     let model = entry::Model {
+        name_folded,
+        text_folded: None,
         id: primary_key(),
         tenant_id,
         space_id: require_stored_id(space_id)?,
@@ -703,6 +706,14 @@ pub(super) async fn append_version(
     content: Option<(String, String)>,
     (person_request_id, takes_back): (Option<&str>, Option<i64>),
 ) -> Result<version::Model, KnowledgeError> {
+    let text_folded = content
+        .as_ref()
+        .map(|(summary, content)| fold_letters(&format!("{summary}\n{content}")));
+    KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .set_text_folded(entry.id, text_folded)
+        .await?;
     let (kind, summary, content) = match content {
         Some((summary, content)) => ("content", Some(summary), Some(content)),
         None => ("deletion", None, None),

@@ -12,7 +12,7 @@ use crate::args::{
     AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceAdders, SpaceCommand,
     SpaceView, SpaceVisibility,
 };
-use crate::constants::{CLI_CANCELLED, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
+use crate::constants::{CLI_CANCELLED, CODE, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
@@ -325,9 +325,21 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
             &api_path(&[NAMESPACES, namespace, SPACES])?,
             Some(&request),
         )
-        .await?;
+        .await
+        .map_err(name_free_slug)?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+// A taken slug's refusal names its suggestion itself; a missing one's doesn't.
+fn name_free_slug(failure: Failure) -> Failure {
+    let body = failure.body();
+    match body["suggestion"].as_str() {
+        Some(slug) if body[CODE] == VALIDATION_FAILED => {
+            failure.context(&format!("Add --slug {slug}."))
+        }
+        _ => failure,
+    }
 }
 
 fn new_space(

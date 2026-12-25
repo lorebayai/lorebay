@@ -12,7 +12,9 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for_reader, qualifies_for_caller};
+use super::agent_names::{
+    agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+};
 use super::control_members::stored_member;
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
@@ -410,7 +412,7 @@ pub enum RequestAsker {
     Agent {
         id: String,
         name: String,
-        sponsor: String,
+        sponsor: PersonRequestPerson,
         #[serde(skip_serializing_if = "Option::is_none")]
         #[schema(nullable = false)]
         vendor: Option<KnowledgeProposalVendor>,
@@ -950,7 +952,7 @@ impl RequestProjection<'_> {
                 RequestAsker::Agent {
                     id: id.to_string(),
                     name: name.cloned().unwrap_or_default(),
-                    sponsor: row.requested_by.to_string(),
+                    sponsor: person(self.names, row.requested_by)?,
                     vendor: name
                         .and_then(|_| self.vendor_marks.get(&id))
                         .map(KnowledgeProposalVendor::from),
@@ -1875,10 +1877,29 @@ impl RequestProjection<'_> {
             });
         }
         Ok(RequestWords::Approval(ApprovalWords {
-            action: join_approval_action(&agent_name, space_name),
+            action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
         }))
+    }
+
+    /// The asking agent as the action names it: `agents` holds the bare name for a person on the web.
+    fn join_asker(
+        &self,
+        row: &space_person_request::Model,
+        agent: &str,
+    ) -> Result<String, PersonRequestError> {
+        // An agent's summary list is read as its sponsor, with `agents` in the agent's form already.
+        let qualifies = !agent.is_empty()
+            && !matches!(self.mode, RequestProjectionMode::AgentSummary(_))
+            && self.caller.is_some_and(|caller| {
+                !qualifies_for_caller(caller)
+                    && stored_id(caller.person_id()) != Some(row.requested_by)
+            });
+        let sponsor = qualifies
+            .then(|| person_name(self.names, row.requested_by))
+            .transpose()?;
+        Ok(qualified_agent_name(agent, sponsor.as_deref()))
     }
 
     fn proposal_words(

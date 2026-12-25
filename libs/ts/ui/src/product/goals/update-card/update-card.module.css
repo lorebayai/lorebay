@@ -127,8 +127,7 @@
   font: var(--type-body-sm);
 }
 
-.next > span,
-.slotDetail {
+.next > span {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

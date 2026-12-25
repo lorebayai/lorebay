@@ -1,6 +1,7 @@
 # The refusals lorebay-core words.
 
 core-not-found-generic = It doesn't exist or you don't have access.
+core-not-found-generic-record = Record not found.
 core-not-found-generic-short = Not found
 
 core-tenant-personal-namespace = { $name }'s org is only for { $name }, so no one else can join it.

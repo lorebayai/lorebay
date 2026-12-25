@@ -1,15 +1,17 @@
+use lorebay_messages::{Message, message};
 use lorebay_types::sha256_hex;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::{TaskKeyword, TaskState};
+use crate::messages;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskFilterError {
-    #[error("Claimable tasks cannot be combined with person, agent or state.")]
+    #[error("{}", self.message().english())]
     ClaimableConflict,
-    #[error("Must not contain NUL bytes.")]
+    #[error("{}", self.message().english())]
     NulByte(&'static str),
 }
 
@@ -32,6 +34,16 @@ impl TaskFilterError {
         match self {
             Self::ClaimableConflict => "claimable",
             Self::NulByte(field) => field,
+        }
+    }
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::ClaimableConflict => {
+                message!(messages, "core-validation-failed-task-claimable-conflict")
+            }
+            Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),
         }
     }
 }

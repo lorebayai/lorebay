@@ -56,8 +56,8 @@ use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
-    AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
-    CheckpointHeadline, CheckpointSize, CheckpointSteps, KnowledgeProposalVendor, NewCheckpoint,
+    AgentCheckpointPreview, AgentFile, AgentMark, CHECKPOINT_MAX_CHARACTERS, CallerError,
+    CheckpointBody, CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint,
     TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
     TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
@@ -275,7 +275,7 @@ pub struct Checkpoint {
     pub agent: AgentIdentity,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -315,15 +315,15 @@ pub struct Task {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub state_changed_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub state_changed_agent_mark: Option<Box<AgentMark>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -467,12 +467,17 @@ impl TaskInclude {
 }
 
 #[derive(Debug, Error)]
-#[error("Provide a title, state or result.")]
+#[error("{}", self.message().english())]
 pub struct TaskChangeError;
 
 impl TaskChangeError {
     pub const FIELD: &str = "body";
     pub const FIELD_CODE: &str = "required";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-change-required")
+    }
 }
 
 impl TaskChanges {
@@ -747,10 +752,10 @@ impl TaskError {
                 limit = number(*limit)
             ),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::Filter(error) => error.to_string().into(),
+            Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
-            Self::NoChanges(error) => error.to_string().into(),
+            Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.to_string().into(),
             Self::ResultChanged { key, latest, given } => message!(
@@ -773,7 +778,7 @@ impl TaskError {
                 actual = number(*actual),
                 limit = number(*limit)
             ),
-            Self::Text { error, .. } => error.to_string().into(),
+            Self::Text { error, .. } => error.message(),
             Self::VerifiedItemNotFound => message!(messages, "verified-item-not-found"),
         }
     }
@@ -811,11 +816,11 @@ pub struct TaskSummary {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -859,9 +864,9 @@ impl From<Task> for TaskSummary {
             parent: task.parent,
             goal: task.goal,
             agent_name: task.agent_name,
-            agent_vendor: task.agent_vendor,
+            agent_mark: task.agent_mark,
             planner_agent_name: task.planner_agent_name,
-            planner_agent_vendor: task.planner_agent_vendor,
+            planner_agent_mark: task.planner_agent_mark,
             key: task.key,
             task_id: task.task_id,
             title: task.title,

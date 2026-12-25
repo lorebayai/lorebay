@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
@@ -10,7 +11,7 @@ use uuid::Uuid;
 
 use super::comments::PersonRef;
 use super::task_result_sections::DecisionInput;
-use crate::{CallerError, SpaceAccessError, TenantError};
+use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
@@ -484,6 +485,10 @@ pub struct GoalPursuer {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalReleased {
+    /// The agent that stopped.
+    pub agent: PersonRef,
+    /// The person on whose behalf the agent acted.
+    pub sponsor: PersonRef,
     /// The human-readable statement accompanying this record.
     pub words: String,
     /// Why the agent stopped, on one line.
@@ -1150,15 +1155,15 @@ pub enum GoalError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("{0}")]
-    CheckChanged(String),
+    #[error("{}", .0.english())]
+    CheckChanged(Message),
     /// The checks changed since the preview; `preview` gives them as they stand.
-    #[error("{goal}'s checks changed since you read them. Read them, then confirm again.")]
+    #[error("{}", self.message().english())]
     ChecksChanged {
         goal: String,
         preview: BTreeMap<String, Value>,
     },
-    #[error("Confirm that {goal} is achieved.")]
+    #[error("{}", self.message().english())]
     ConfirmPreview {
         goal: String,
         preview: BTreeMap<String, Value>,
@@ -1167,23 +1172,23 @@ pub enum GoalError {
     Database(#[from] sea_orm::DbErr),
     #[error("{0}")]
     DeciderNotAllowed(DeciderRefusal),
-    #[error("Confirm dropping {goal}.")]
+    #[error("{}", self.message().english())]
     DropPreview { goal: String, preview: Vec<String> },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Record not found.")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("{0}")]
-    NotJoined(String),
+    #[error("{}", .0.english())]
+    NotJoined(Message),
     #[error("{0}")]
     NotPursuer(String),
     #[error("{0}")]
     NotReady(String),
-    #[error("Not recorded: C-{check} takes a pass or a fail, not a reading.")]
+    #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
     #[error("{0}")]
     Pursued(String),
-    #[error("Not recorded: C-{check} takes readings in {expected}, not {given}.")]
+    #[error("{}", self.message().english())]
     ReadingUnit {
         check: i64,
         given: String,
@@ -1207,21 +1212,19 @@ pub enum GoalError {
         #[source]
         source: Box<Self>,
     },
-    #[error("{0}")]
-    StateInvalid(String),
+    #[error("{}", .0.english())]
+    StateInvalid(Message),
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("Not recorded: the baseline of C-{check} is in {given}, not {expected}.")]
+    #[error("{}", self.message().english())]
     UnitMismatch {
         check: usize,
         given: String,
         expected: String,
     },
-    #[error("{field}: {detail}")]
-    Validation { field: String, detail: String },
-    #[error(
-        "{goal}'s terms are at v{current} now; this change was made against v{given}. Read {goal} again and send version {current}."
-    )]
+    #[error("{field}: {}", detail.english())]
+    Validation { field: String, detail: Message },
+    #[error("{}", self.message().english())]
     VersionChanged {
         goal: String,
         current: i64,
@@ -1229,15 +1232,93 @@ pub enum GoalError {
     },
 }
 
+impl GoalError {
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        let text = |s: &String| MessageValue::Text(s.clone());
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::ChecksChanged { goal, .. } => {
+                message!(messages, "goal-check-changed-preview", goal = text(goal))
+            }
+            Self::ConfirmPreview { goal, .. } => message!(
+                messages,
+                "core-validation-failed-goal-confirm-preview",
+                goal = text(goal)
+            ),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::DeciderNotAllowed(refusal) => refusal.message(),
+            Self::DropPreview { goal, .. } => message!(
+                messages,
+                "core-validation-failed-goal-drop-preview",
+                goal = text(goal)
+            ),
+            Self::NotFound => message!(messages, "core-not-found-generic-record"),
+            Self::CheckChanged(detail)
+            | Self::NotJoined(detail)
+            | Self::StateInvalid(detail)
+            | Self::Validation { detail, .. } => detail.clone(),
+            // TODO(#1777): convert the remaining goal error variants to Message.
+            Self::NotPursuer(_)
+            | Self::NotReady(_)
+            | Self::Pursued(_)
+            | Self::RelayNotAllowed(_)
+            | Self::RequestDecided(_)
+            | Self::RequestStale(_)
+            | Self::RequestWithdrawn(_)
+            | Self::RoleHeld(_)
+            | Self::RoleNotAllowed(_) => self.to_string().into(),
+            Self::NotTargetCheck { check } => not_target_msg(*check),
+            Self::ReadingUnit {
+                check,
+                given,
+                expected,
+            } => reading_unit_msg(*check, given, expected),
+            Self::RoundFinding { source, .. } => source.message(),
+            Self::Tenant(error) => error.message(),
+            Self::UnitMismatch {
+                check,
+                given,
+                expected,
+            } => unit_mismatch_msg(*check, given, expected),
+            Self::VersionChanged {
+                goal,
+                current,
+                given,
+            } => version_changed_msg(goal, *current, *given),
+        }
+    }
+}
+
 /// Why a named person cannot decide a check.
 #[derive(Debug, Error)]
 pub enum DeciderRefusal {
-    #[error("Not saved: only a person can decide a check.")]
+    #[error("{}", self.message().english())]
     Agent,
-    #[error("Not saved: only people in {space} can decide a check.")]
+    #[error("{}", self.message().english())]
     NotMember { space: String },
-    #[error("Not saved: Viewers in {space} can't decide a check.")]
+    #[error("{}", self.message().english())]
     Viewer { space: String },
+}
+
+impl DeciderRefusal {
+    /// The refusal's words.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Agent => message!(messages, "goal-decider-not-allowed-agent"),
+            Self::NotMember { space } => message!(
+                messages,
+                "goal-decider-not-allowed-not-member",
+                space = MessageValue::Text(space.clone())
+            ),
+            Self::Viewer { space } => message!(
+                messages,
+                "goal-decider-not-allowed-viewer",
+                space = MessageValue::Text(space.clone())
+            ),
+        }
+    }
 }
 
 /// Changes to current terms; omitted fields preserve their values.
@@ -1317,4 +1398,42 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+}
+
+fn not_target_msg(check: i64) -> Message {
+    message!(
+        messages,
+        "goal-not-target-check",
+        check = MessageValue::Count(check)
+    )
+}
+
+fn reading_unit_msg(check: i64, given: &str, expected: &str) -> Message {
+    message!(
+        messages,
+        "goal-unit-mismatch-reading",
+        check = MessageValue::Count(check),
+        expected = MessageValue::Text(expected.to_owned()),
+        given = MessageValue::Text(given.to_owned())
+    )
+}
+
+fn unit_mismatch_msg(check: usize, given: &str, expected: &str) -> Message {
+    message!(
+        messages,
+        "goal-unit-mismatch-baseline",
+        check = MessageValue::Count(i64::try_from(check).unwrap_or(i64::MAX)),
+        given = MessageValue::Text(given.to_owned()),
+        expected = MessageValue::Text(expected.to_owned())
+    )
+}
+
+fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
 }

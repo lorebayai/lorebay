@@ -6,12 +6,12 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, Caller,
-    CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
+    AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
+    Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack, CheckpointResult,
     CheckpointResultAdded, CheckpointSteps, ConfidenceLevel, CreatedTask, DecisionInput,
     DecisionItem, DeclineTaskInput, HistoryPageInput, KnowledgeProposalVendor, LatestCheckpoint,
     NamespaceTaskSummary, NewCheckpoint, NewTask, NotePassage, NotePassageInput, OpenNote,
-    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, RequestRelay,
+    OpenNoteInput, OpenNoteKind, PageArgument, PageOptions, ParentTask, PersonRef, RequestRelay,
     ResultConfidence, ResultDeliverable, ResultDeliverableTombstone, ResultSection,
     ReturnTaskInput, ReviewTaskInput, ReviewTaskResult, ReviewerRef, SpaceIdentity, TargetKind,
     TaskCancelCode, TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason,
@@ -115,6 +115,9 @@ pub(crate) struct TaskLinkResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -774,6 +777,9 @@ pub(crate) struct VerifiedActorResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -952,6 +958,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     holder_id: Option<String>,
     holder: Option<String>,
@@ -965,6 +974,9 @@ pub(crate) struct TaskSummaryResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     planner_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    planner_agent_sponsor: Option<PersonRef>,
     last_activity_at: ApiTime,
     #[schema(required = true)]
     latest_checkpoint: Option<LatestCheckpointResponse>,
@@ -1039,6 +1051,9 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     state_changed_agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    state_changed_agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
     result_version: i64,
@@ -1145,6 +1160,9 @@ pub(crate) struct CheckpointResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     headline: String,
     #[schema(required = true)]
     body: Option<String>,
@@ -1181,6 +1199,9 @@ pub(crate) struct TaskResultVersionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     agent_vendor: Option<KnowledgeProposalVendor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    agent_sponsor: Option<PersonRef>,
     created_at: ApiTime,
     review: ApiTaskReviewState,
     review_words: String,
@@ -1473,6 +1494,7 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
     type Error = ApiProblem;
 
     fn try_from(outcome: VerifiedOutcome) -> Result<Self, Self::Error> {
+        let (vendor, sponsor) = mark_fields(outcome.by.mark);
         Ok(Self::builder()
             .id(outcome.id)
             .pass(outcome.pass)
@@ -1480,7 +1502,8 @@ impl TryFrom<VerifiedOutcome> for VerifiedOutcomeResponse {
                 .kind(outcome.by.kind)
                 .id(outcome.by.id)
                 .name(outcome.by.name)
-                .vendor(outcome.by.vendor.map(|mark| *mark))
+                .vendor(vendor)
+                .sponsor(sponsor)
                 .build())
             .evidence(outcome.evidence)
             .note(outcome.note)
@@ -1990,6 +2013,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
     type Error = ApiProblem;
 
     fn try_from(task: TaskSummary) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(task.agent_mark);
+        let (planner_agent_vendor, planner_agent_sponsor) = mark_fields(task.planner_agent_mark);
         Ok(Self::builder()
             .claim(task.claim.map(TryInto::try_into).transpose()?)
             .flags(task.flags)
@@ -2010,14 +2035,16 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .person_id(task.person_id)
             .agent_id(task.agent_id)
             .agent_name(task.agent_name)
-            .agent_vendor(task.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
-            .planner_agent_vendor(task.planner_agent_vendor.map(|mark| *mark))
+            .planner_agent_vendor(planner_agent_vendor)
+            .planner_agent_sponsor(planner_agent_sponsor)
             .last_activity_at(api_time(task.last_activity_at)?)
             .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
@@ -2130,16 +2157,26 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
     }
 }
 
+fn waiting_responses(
+    requests: Vec<lorebay_core::TaskWaitingRequest>,
+) -> Vec<TaskWaitingRequestResponse> {
+    requests.into_iter().map(Into::into).collect()
+}
+
 fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
     links
         .into_iter()
-        .map(|link| TaskLinkResponse {
-            task_id: link.task_id,
-            key: link.key,
-            title: link.title,
-            state: link.state.into(),
-            agent_name: link.agent_name,
-            agent_vendor: link.agent_vendor.map(|mark| *mark),
+        .map(|link| {
+            let (agent_vendor, agent_sponsor) = mark_fields(link.agent_mark);
+            TaskLinkResponse {
+                task_id: link.task_id,
+                key: link.key,
+                title: link.title,
+                state: link.state.into(),
+                agent_name: link.agent_name,
+                agent_vendor,
+                agent_sponsor,
+            }
         })
         .collect()
 }
@@ -2164,19 +2201,17 @@ impl TryFrom<TaskRead> for TaskResponse {
         summary.flags = flags;
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
+        let (state_changed_agent_vendor, state_changed_agent_sponsor) =
+            mark_fields(task.state_changed_agent_mark.clone());
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
-            .waiting_requests(
-                read.waiting_requests
-                    .into_iter()
-                    .map(TaskWaitingRequestResponse::from)
-                    .collect::<Vec<_>>(),
-            )
+            .waiting_requests(waiting_responses(read.waiting_requests))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .state_changed_agent_vendor(task.state_changed_agent_vendor.as_deref().cloned())
+            .state_changed_agent_vendor(state_changed_agent_vendor)
+            .state_changed_agent_sponsor(state_changed_agent_sponsor)
             .result(
                 task.result
                     .clone()
@@ -2279,6 +2314,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
     type Error = ApiProblem;
 
     fn try_from(checkpoint: Checkpoint) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(checkpoint.agent_mark);
         Ok(Self::builder()
             .id(checkpoint.id)
             .at(api_time(checkpoint.at)?)
@@ -2288,7 +2324,8 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
                     .name(checkpoint.agent.name)
                     .build(),
             )
-            .agent_vendor(checkpoint.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .headline(checkpoint.headline)
             .body(checkpoint.body)
             .steps(checkpoint.steps.map(Into::into))
@@ -2324,13 +2361,15 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
     type Error = ApiProblem;
 
     fn try_from(version: TaskResultVersion) -> Result<Self, Self::Error> {
+        let (agent_vendor, agent_sponsor) = mark_fields(version.agent_mark);
         Ok(Self::builder()
             .version(version.version)
             .result(TaskResultResponse::try_from(version.result)?)
             .person(version.person)
             .agent_id(version.agent_id)
             .agent_name(version.agent_name)
-            .agent_vendor(version.agent_vendor.map(|mark| *mark))
+            .agent_vendor(agent_vendor)
+            .agent_sponsor(agent_sponsor)
             .created_at(api_time(version.created_at)?)
             .review(version.review)
             .review_words(version.review_words)
@@ -2339,6 +2378,13 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .verdicts(api_items(version.verdicts)?)
             .build())
     }
+}
+
+/// The two fields an answer gives for an agent's mark.
+pub(crate) fn mark_fields(
+    mark: Option<Box<AgentMark>>,
+) -> (Option<KnowledgeProposalVendor>, Option<PersonRef>) {
+    mark.map(|mark| (mark.vendor, mark.sponsor)).unzip()
 }
 
 fn agent_identity(agent: AgentIdentity) -> AgentIdentityResponse {

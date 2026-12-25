@@ -12,7 +12,7 @@ use super::decision_channel::DecisionChannel;
 use super::people::people_names;
 use super::person_request_list::{own_party_approval_mark, person};
 use super::task_marks::{MarkSlot, add_agent_marks};
-use super::{KnowledgeError, KnowledgeProposalVendor, PersonRequestError, PersonRequestPerson};
+use super::{AgentMark, KnowledgeError, PersonRequestError, PersonRequestPerson};
 use crate::domain::stored::wire_time;
 use crate::entity::{
     space_knowledge_version as version, space_person_request as request, space_request_relay,
@@ -56,7 +56,7 @@ pub struct KnowledgeWriterAgent {
     pub name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub mark: Option<Box<AgentMark>>,
 }
 
 /// What a version's row says about where it came from.
@@ -250,7 +250,7 @@ impl Lookups {
                 self.agents.get(&id).map(|name| KnowledgeWriterAgent {
                     id: id.to_string(),
                     name: name.clone(),
-                    vendor: None,
+                    mark: None,
                 })
             });
         Ok(Some(KnowledgeWriter {
@@ -293,7 +293,7 @@ impl Lookups {
 }
 
 fn mark_slot(agent: &mut KnowledgeWriterAgent) -> MarkSlot<'_> {
-    (&agent.id, &mut agent.vendor)
+    (&agent.id, &mut agent.mark)
 }
 
 async fn read_lookups(

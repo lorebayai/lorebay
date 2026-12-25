@@ -1426,7 +1426,7 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         .as_array()
         .unwrap()
         .clone();
-    identities.swap(0, 1);
+    identities.rotate_left(1);
     assert_grouped_roster(&expected, identities);
     let dave = login(&server, "dave").await;
     assert_eq!(list(&server, &dave, &members_path()).await, json!(expected));
@@ -1470,9 +1470,9 @@ fn assert_grouped_roster(expected: &[Value], identities: Vec<Vec<(String, &str)>
         .iter()
         .zip([
             ("bob", "Ada Member"),
-            ("alice", "Zoe Owner"),
             ("carol", "carol"),
             ("dave", "dave"),
+            ("alice", "Zoe Owner"),
         ])
         .zip(identities)
     {
@@ -1517,7 +1517,7 @@ async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &
     }
     for (query, usernames) in [
         (vec![("role", "viewer")], vec!["dave"]),
-        (vec![("role", "contributor")], vec!["bob", "alice", "carol"]),
+        (vec![("role", "contributor")], vec!["bob", "carol", "alice"]),
         (vec![("kind", "agent"), ("role", "viewer")], vec!["dave"]),
         (
             vec![("kind", "person"), ("q", " ZOE owner ")],
@@ -1525,7 +1525,7 @@ async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &
         ),
         (
             vec![("kind", "agent"), ("q", "shared AGENT")],
-            vec!["bob", "alice", "carol", "dave"],
+            vec!["bob", "carol", "dave", "alice"],
         ),
         (vec![("q", "second AGENT")], vec!["alice"]),
         (
@@ -1546,7 +1546,7 @@ async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &
             assert_eq!(page["items"][0]["agents"], json!([]));
         }
         if query.contains(&("role", "viewer")) {
-            assert_eq!(page["items"][0]["agents"], expected[3]["agents"]);
+            assert_eq!(page["items"][0]["agents"], expected[2]["agents"]);
         }
         if query.contains(&("q", "second AGENT")) {
             assert_eq!(page["items"][0]["agents"].as_array().unwrap().len(), 1);
