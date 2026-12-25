@@ -1,11 +1,12 @@
 use reqwest::{Method, StatusCode};
+use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::{Value, json};
 
 use super::helpers::{body, read, requests_path};
 use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    authorize_for_client_with, call, create_space, list_page, login, namespace_path, request,
-    two_people,
+    authorize_for_client_with, call, call_error, create_space, list_page, login, namespace_path,
+    request, two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
@@ -142,6 +143,39 @@ async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
     let worded = answer["say"].is_string() && answer["address"].is_string();
     assert!(worded, "{answer}");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn review_ask_is_refused_when_sign_in_ends_during_its_write() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let task = create_task(&server, &agent, "team", "Ship notes").await;
+    end_sign_ins_when_request_is_raised(&server.directory.open_database().await).await;
+    let mut finish = json!({"task_id":task["task_id"],"state":"done"});
+    finish["reviewer"] = json!(person_id(&server, &alice, "bob").await);
+    finish["result"] = json!({"headline":"Done"});
+    let refused = call_error(&server, &agent, "finish_task", finish).await;
+    assert_eq!(refused["code"], "agent_sign_in.ended", "{refused}");
+    server.stop().await;
+}
+
+/// Ends every agent sign-in inside the write that raises a request, after its call is admitted.
+#[expect(clippy::disallowed_methods, reason = "SeaQuery has no trigger builder")]
+async fn end_sign_ins_when_request_is_raised(database: &impl ConnectionTrait) {
+    let trigger = if database.get_database_backend() == DbBackend::Postgres {
+        "CREATE FUNCTION end_sign_ins() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN UPDATE agent_sign_in SET ended_at = created_at, end_reason = 'refresh_reused';
+        RETURN NEW; END; $$;
+        CREATE TRIGGER end_sign_ins AFTER INSERT ON space_person_request
+        FOR EACH ROW EXECUTE FUNCTION end_sign_ins()"
+    } else {
+        "CREATE TRIGGER end_sign_ins AFTER INSERT ON space_person_request
+        BEGIN UPDATE agent_sign_in SET ended_at = created_at, end_reason = 'refresh_reused'; END"
+    };
+    database.execute_unprepared(trigger).await.unwrap();
 }
 
 #[tokio::test]

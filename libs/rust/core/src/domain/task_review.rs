@@ -8,6 +8,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::PersonRequestError;
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::{people_names, person_by_username};
@@ -333,7 +334,11 @@ pub(super) async fn ask_task_review(
     );
     let shared = answers_shared_channel(write, caller)
         .await
-        .map_err(anyhow::Error::from)?;
+        .map_err(|error| match error {
+            PersonRequestError::Caller(error) => TaskError::Caller(error),
+            PersonRequestError::Database(error) => TaskError::Database(error),
+            other => TaskError::Internal(other.into()),
+        })?;
     let (say, address) = if shared {
         (None, None)
     } else {
