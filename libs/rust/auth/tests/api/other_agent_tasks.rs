@@ -21,22 +21,22 @@ use super::named_agents::{
 };
 use super::tokens::token_caller;
 
-struct Team {
-    harness: AuthHarness,
-    auth: AuthState,
-    parts: Parts,
-    alice: Value,
-    prompt: SpaceJoinPrompt,
-    now: SystemTime,
+pub(super) struct Team {
+    pub harness: AuthHarness,
+    pub auth: AuthState,
+    pub parts: Parts,
+    pub alice: Value,
+    pub prompt: SpaceJoinPrompt,
+    pub now: SystemTime,
 }
 
-struct Chat {
-    tool: Value,
-    caller: Caller,
+pub(super) struct Chat {
+    pub tool: Value,
+    pub caller: Caller,
 }
 
 impl Team {
-    async fn new(db: &TestDatabase, people: &[&str]) -> Result<Self> {
+    pub async fn new(db: &TestDatabase, people: &[&str]) -> Result<Self> {
         let (harness, auth, parts) = agent_org(db, people).await?;
         let now = aligned_now()?;
         harness.clock.set(now);
@@ -52,7 +52,7 @@ impl Team {
         })
     }
 
-    async fn space(&self, name: &str) -> Result<SpaceJoinPrompt> {
+    pub async fn space(&self, name: &str) -> Result<SpaceJoinPrompt> {
         let owner = token_caller(&self.auth, token(&self.alice)?, "org-a").await?;
         let space = create_space_as_owner(
             &self.auth.library,
@@ -63,7 +63,7 @@ impl Team {
         Ok(get_space_join_prompt(&self.auth.library, &owner, &space.id).await?)
     }
 
-    async fn chat(&self, person: &Value, prompt: &SpaceJoinPrompt, name: &str) -> Result<Chat> {
+    pub async fn chat(&self, person: &Value, prompt: &SpaceJoinPrompt, name: &str) -> Result<Chat> {
         let tool = connection(&self.auth, token(person)?, &format!("{name} tool")).await?;
         seed_joined_agent(&self.auth, prompt, &tool, name).await?;
         let caller = resolve_agent(&self.parts, token(&tool)?)

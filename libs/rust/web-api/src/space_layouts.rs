@@ -111,7 +111,8 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let save: LayoutSave = body(&state, request, "Send the revision and the widgets.").await?;
+    let shape = message!(messages, "web-api-validation-failed-layout-body");
+    let save: LayoutSave = body(&state, request, shape).await?;
     let call = (WriteOperation::ChangeSpaceLayout, "PATCH", LAYOUT);
     mutate(
         &state,
@@ -148,8 +149,8 @@ pub(crate) async fn template<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: SpaceTemplateBody =
-        body(&state, request, "Send a template and the revision.").await?;
+    let shape = message!(messages, "web-api-validation-failed-layout-template-body");
+    let body: SpaceTemplateBody = body(&state, request, shape).await?;
     let call = (WriteOperation::ChangeSpaceTemplate, "PATCH", TEMPLATE);
     mutate(
         &state,
@@ -189,7 +190,8 @@ pub(crate) async fn restore<S: WebApiState>(
     key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
-    let body: RestoreLayoutBody = body(&state, request, "Send the page and the revision.").await?;
+    let shape = message!(messages, "web-api-validation-failed-layout-restore-body");
+    let body: RestoreLayoutBody = body(&state, request, shape).await?;
     let call = (WriteOperation::RestoreSpaceLayout, "POST", RESTORE);
     mutate(
         &state,

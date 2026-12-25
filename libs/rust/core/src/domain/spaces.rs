@@ -2045,7 +2045,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
-        AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AnswerRequest,
+        AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
         AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
         ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate, ChangeKnowledgeEntry,
@@ -2163,6 +2163,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | ChangeTask
         | ChangeTenant
         | CreateAccount
+        | AddRun
         | CreateAgentSignIn
         | CreateCliSignIn
         | DeleteCliSignIn

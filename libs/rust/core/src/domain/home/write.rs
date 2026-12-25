@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use lorebay_messages::message;
 use lorebay_storage::{Scope as ErasureScope, ScopeKind};
 
 use sea_orm::sea_query::{LockType, OnConflict};
@@ -29,7 +30,7 @@ use crate::entity::{
     space_goal as goal,
 };
 use crate::repository::SpaceRepository;
-use crate::{CallTarget, Caller, CallerError, Write, WriteOperation};
+use crate::{CallTarget, Caller, CallerError, Write, WriteOperation, messages};
 
 pub(in crate::domain) const MAX_WIDGETS: usize = 50;
 const MAX_PINS: usize = 100;
@@ -213,7 +214,12 @@ pub async fn change_home_layout(
 }
 
 fn known_template(key: &str) -> Result<&'static HomeTemplate, HomeError> {
-    template(key).ok_or_else(|| invalid("template", "Choose a template."))
+    template(key).ok_or_else(|| {
+        invalid(
+            "template",
+            message!(messages, "core-validation-failed-template"),
+        )
+    })
 }
 
 /// Replaces the widgets with another template's, keeping the pins.
@@ -255,7 +261,10 @@ pub async fn hide_home_suggestion(
     let known = matches!(suggestion, "setup_line" | "switch")
         || kinds::is_kind(&write.state().settings().widget_kinds, suggestion);
     if !known {
-        return Err(invalid("suggestion", "Choose a suggestion Home shows."));
+        return Err(invalid(
+            "suggestion",
+            message!(messages, "core-validation-failed-home-suggestion"),
+        ));
     }
     let row = actor.home(write.transaction()).await?;
     match row.filter(|row| suggestion == "setup_line" && !row.setup_line_hidden) {
@@ -291,7 +300,7 @@ pub async fn change_home_pins(
                 _ => {
                     return Err(invalid(
                         "kind",
-                        "Home pins hold goals and Knowledge entries.",
+                        message!(messages, "core-validation-failed-home-pin-kind"),
                     ));
                 }
             };
@@ -343,7 +352,10 @@ pub async fn add_home_open(
 ) -> Result<(), HomeError> {
     let actor = Actor::begin(write, caller, namespace, WriteOperation::AddHomeOpen).await?;
     if !OPEN_KINDS.contains(&kind) {
-        return Err(invalid("kind", "Choose a kind of item Home opens."));
+        return Err(invalid(
+            "kind",
+            message!(messages, "core-validation-failed-home-open-kind"),
+        ));
     }
     let Some(row) = actor.home(write.transaction()).await? else {
         write.finish_without_record();

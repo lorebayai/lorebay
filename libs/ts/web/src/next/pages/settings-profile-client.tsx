@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 import type {
+  DownloadRefusal,
   ProfileAccount,
   ProfileField,
   ProfilePanel,
@@ -45,6 +46,12 @@ function savedMessage(field: ProfileField): string {
   }
 }
 
+const downloadNotices = new Map<string, DownloadRefusal>([
+  ["export.expired", "expired"],
+  ["export.refused", "refused"],
+  ["export.voided", "voided"],
+]);
+
 export function SettingsProfileClient({
   viewerId,
   returnPath,
@@ -59,7 +66,8 @@ export function SettingsProfileClient({
   exportHref?: string;
 }) {
   const router = useRouter();
-  const downloadRefused = useSearchParams().get("notice") === "export.refused";
+  const notice = useSearchParams().get("notice") ?? "";
+  const downloadRefusal = downloadNotices.get(notice);
   const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
@@ -216,7 +224,7 @@ export function SettingsProfileClient({
                 setSave({ field, state: "error", message: connectionMissing });
             }}
             exportHref={exportHref}
-            downloadRefused={downloadRefused}
+            downloadRefusal={downloadRefusal}
             onRetry={refresh}
           />
         );

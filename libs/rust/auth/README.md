@@ -65,7 +65,7 @@ for `posts` unless the tool declares `true`, or is `verified` and declares
 `false`. Agent sign-ins keep their bindings on refresh. Browser session creation
 takes `FOR NO KEY UPDATE` on the account, writes the session and device as
 account-scoped `CreateSession`, keeping existing sessions live, and resets the
-address rate limit on password or hosted sign-in commit. Refresh tokens rotate:
+address rate limit at password/hosted sign-in. Refresh tokens rotate, bar runs':
 a 10 s retry on the token's own route returns the successor; later reuse on any
 refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
 record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
@@ -85,7 +85,7 @@ Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
 `retention_rules(sign_in_retention)` deletes ended `agent_sign_in` rows
 with dependents, sessions unused 430d or ended 30d with history, devices 400d,
 attempt keys after 1h, and setup links and their confirms 30d past expiry.
-Replaced setup codes answer `setup_link.ended`.
+Replaced setup codes answer `setup_link.ended`. `add_run` adds a run's sign-in.
 `remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.

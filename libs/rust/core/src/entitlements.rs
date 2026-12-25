@@ -450,6 +450,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::CreateStepUp
         | WriteOperation::RecordStepUpOpener
         | WriteOperation::BindAgentSession
+        | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
         | WriteOperation::DeleteExpiredConsentHandOffs

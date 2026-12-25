@@ -130,7 +130,7 @@ impl WebApiState for AppState {
             let state = AuthState::from_ref(self);
             let session = caller.agent_session_key.as_deref();
             let (created, session_start) =
-                create_agent_space(&state, caller, input, keyed, session)
+                create_agent_space(&state, caller, input, keyed, (session, false))
                     .await
                     .map_err(|error| Box::new(Problem::from(error)))?;
             let session_start = lorebay_auth::session_start_response(session_start)

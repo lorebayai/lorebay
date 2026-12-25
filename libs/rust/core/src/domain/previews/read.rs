@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use lorebay_messages::{Message, message};
 use lorebay_renderer::{
     ArchiveListing, Facts, LISTING_PART, PackPrefix, PackRange, PreviewKind, PreviewText,
     RenditionKind, read_pack, read_pack_index,
@@ -33,7 +34,7 @@ use crate::entity::{render_job, space_agent_file as file, space_agent_file_versi
 use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
 use crate::{
     ActorChannel, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileAt, FileStreams,
-    LibraryState, OperationHandle, TenantError,
+    LibraryState, OperationHandle, TenantError, messages,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -106,8 +107,8 @@ pub struct PreviewLive {
 
 #[derive(Debug, Error)]
 pub enum PreviewError {
-    #[error("{0}")]
-    BrowserOnly(String),
+    #[error("{}", .0.english())]
+    BrowserOnly(Message),
     #[error(transparent)]
     File(#[from] AgentFileError),
     /// A rendition asked for before it is recorded, with its state and a failed one's reason.
@@ -116,6 +117,16 @@ pub enum PreviewError {
         state: &'static str,
         reason: Option<String>,
     },
+}
+
+impl PreviewError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::BrowserOnly(detail) => detail.clone(),
+            Self::File(error) => error.to_string().into(),
+            Self::NotReady { .. } => message!(messages, "previews-not-ready"),
+        }
+    }
 }
 
 impl From<CallerError> for PreviewError {
@@ -303,12 +314,12 @@ pub async fn read_preview_live(
     Ok(live.map_err(gone_since_read)?)
 }
 
-pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
+pub(crate) fn browser_only_refusal(state: &LibraryState) -> Message {
     let web = Url::parse(&state.settings().web_base).ok();
     let host = web.as_ref().map_or("this host", |url| {
         &url[Position::BeforeHost..Position::AfterPort]
     });
-    lorebay_http::browser_only_detail(host).english()
+    lorebay_http::browser_only_detail(host)
 }
 
 /// A live version the caller may read, and the name and size that decide its renditions.

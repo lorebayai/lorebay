@@ -544,8 +544,9 @@ pub(super) async fn record_file_work(
     time: i64,
 ) -> Result<String, AgentFileError> {
     let title = task.title.clone();
+    let latest = task.last_activity_at.max(stored_time(time)?);
     let mut task = task.into_active_model();
-    task.last_activity_at = Set(stored_time(time)?);
+    task.last_activity_at = Set(latest);
     TaskRepository::builder()
         .connection(write.transaction())
         .build()

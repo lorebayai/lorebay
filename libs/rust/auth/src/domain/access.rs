@@ -16,9 +16,11 @@ use uuid::Uuid;
 
 use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
+use super::agents::holds_current_refresh;
 use super::caller::VerifiedCaller;
 use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
 use super::person_sign_in::Identity;
+use super::personal_context::is_personal_tool;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent, agent_sign_in};
@@ -273,7 +275,7 @@ async fn accept_agent_sign_in(
             ended_sign_in_error(&snapshot, &sign_in, ctx.timers, ctx.words, ctx.clock).await?,
         );
     }
-    if wire_time(sign_in.refresh_expires_at) <= now {
+    if !holds_current_refresh(&sign_in, now) {
         return Err(AccessError::Unauthorized);
     }
     let kind = tenant_kind(&snapshot, &tenant_id).await?;
@@ -465,7 +467,8 @@ pub(crate) async fn request_audience_in_transaction(
         return Ok(RequestAudience::Direct);
     }
     let row = verified_agent_sign_in(transaction, caller, clock, timers, words).await?;
-    Ok(if row.posts {
+    // Nobody reads an unattended run's answers alone, so it is told what a posting tool is.
+    Ok(if !is_personal_tool(&row) {
         RequestAudience::SharedChannel
     } else {
         RequestAudience::Direct
@@ -507,12 +510,16 @@ async fn live_sign_in_agent(
     {
         return Err(AccessError::Unauthorized.into());
     }
+    refuse_deleted_account(transaction, row.account_id).await?;
+    if !matches!(row.end_reason.as_deref(), Some("removed" | "left")) {
+        refuse_inactive_account(transaction, row.account_id).await?;
+    }
     if row.ended_at.is_some() || row.end_reason.is_some() {
         return Err(ended_sign_in_error(transaction, row, timers, words, clock)
             .await?
             .into());
     }
-    if wire_time(row.refresh_expires_at) <= unix_millis(clock.now()).map_err(anyhow::Error::from)? {
+    if !holds_current_refresh(row, unix_millis(clock.now()).map_err(anyhow::Error::from)?) {
         return Err(AccessError::Unauthorized.into());
     }
     let agent = live_agent_in_connection(

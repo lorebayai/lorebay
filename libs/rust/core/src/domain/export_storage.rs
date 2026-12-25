@@ -265,6 +265,30 @@ impl PurgeTable {
     }
 }
 
+/// Ends the exports a deleted account's people started: their files are queued for erasure,
+/// and the next retention sweep removes their contents index and records.
+pub async fn end_exports_started_by(
+    tx: &DatabaseTransaction,
+    tenants: &[Uuid],
+    people: &[Uuid],
+) -> Result<(), StorageError> {
+    let repo = ExportRepository::builder().connection(tx).build();
+    let rows = repo
+        .lock_started_by(tenants, people)
+        .await
+        .map_err(storage_db)?;
+    let locations = rows
+        .iter()
+        .filter_map(|row| row.storage_key.as_deref())
+        .map(location)
+        .collect::<Result<Vec<_>, _>>()?;
+    let now = database_now(tx).await.map_err(storage_db)?.fixed_offset();
+    queue_erased_bytes(tx, &locations, PurgeClass::Hour, now).await?;
+    repo.end(rows.iter().map(|row| row.id))
+        .await
+        .map_err(storage_db)
+}
+
 pub(super) async fn lapse_exports(write: &mut Write<'_>) -> anyhow::Result<bool> {
     write.begin_server_operation()?;
     let rows = {
