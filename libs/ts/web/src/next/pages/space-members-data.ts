@@ -497,6 +497,7 @@ export function buildLeaveData(
   preview: RemovalPreview,
   person: RosterPerson,
   rows: readonly RosterPerson[],
+  requestsLabel: (count: number) => string,
 ): RemovalData {
   const recipients = rows
     .filter(
@@ -525,24 +526,15 @@ export function buildLeaveData(
     recipients,
   }));
 
-  const positiveRequests = preview.requests.filter((group) => group.count > 0);
-  const totalRequests = positiveRequests.reduce(
-    (sum, group) => sum + group.count,
-    0,
-  );
-  const firstRecipient = positiveRequests[0]?.recipient;
-  const requestGroups =
-    totalRequests > 0 && firstRecipient
-      ? [
-          {
-            id: "requests",
-            label: `${pluralCount(totalRequests, "open request", "open requests")} will pass to ${firstRecipient.name}`,
-            defaultId: firstRecipient.id,
-            defaultName: firstRecipient.name,
-            recipients,
-          },
-        ]
-      : [];
+  const requestGroups = preview.requests
+    .filter((group) => group.count > 0)
+    .map((group) => ({
+      id: `requests:${group.recipient.id}`,
+      label: requestsLabel(group.count),
+      defaultId: group.recipient.id,
+      defaultName: group.recipient.name,
+      recipients,
+    }));
 
   return {
     agents,

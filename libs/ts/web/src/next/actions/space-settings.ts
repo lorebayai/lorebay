@@ -70,6 +70,7 @@ const archivePreview = z.tuple([
     tasks_canceled: z.int().nonnegative(),
     planned_tasks_returned: z.int().nonnegative(),
     requests_withdrawn: z.int().nonnegative(),
+    goals_frozen: z.int().nonnegative(),
   }),
 ]);
 

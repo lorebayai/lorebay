@@ -53,7 +53,7 @@ const changeSchema = z.strictObject({
 
 const leaveSchema = z.strictObject({
   namespace: liveSlug,
-  space: liveSlug,
+  space: z.uuid(),
   goals: z.record(z.string(), z.string()).optional(),
   requests: z.string().optional(),
   confirm: z.literal(true).optional(),

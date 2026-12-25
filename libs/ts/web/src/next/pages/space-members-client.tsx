@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
 import {
@@ -108,6 +109,7 @@ export function SpaceMembersClient({
   addPeopleOutside?: ReactNode;
   spaceMembersEnd?: ReactNode;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const phone = usePhone();
@@ -124,6 +126,7 @@ export function SpaceMembersClient({
   const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
+  const leaveDefaultsRef = useRef<Readonly<Record<string, string>>>({});
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
@@ -192,7 +195,7 @@ export function SpaceMembersClient({
     try {
       const answer = await leaveSpaceAction({
         namespace: namespace.slug,
-        space: space.slug,
+        space: space.id,
         idempotencyKey: newIdempotencyKey(),
       });
       if (!answer.ok) {
@@ -202,7 +205,7 @@ export function SpaceMembersClient({
           refusal: memberActionRefusal(
             answer.code,
             answer.detail,
-            "Lorebay couldn’t load the leave details.",
+            t("web.spaces.leave.loadError"),
             {
               action: "leave",
               spaceName: space.name,
@@ -220,14 +223,23 @@ export function SpaceMembersClient({
         router.refresh();
         return;
       }
-      setRemoval(buildLeaveData(answer.value, person, rows));
+      const data = buildLeaveData(answer.value, person, rows, (count) =>
+        t("web.spaces.leave.requestsPassingOn", { count }),
+      );
+      leaveDefaultsRef.current = Object.fromEntries(
+        (data.requestGroups ?? []).map((group) => [
+          group.id,
+          group.defaultId ?? "",
+        ]),
+      );
+      setRemoval(data);
       setDialog({ kind: "leave", id: person.id });
     } catch (error) {
       if (isRedirect(error)) return;
       setRemoval({
         agents: [],
         goals: [],
-        refusal: "Lorebay couldn’t load the leave details.",
+        refusal: t("web.spaces.leave.loadError"),
       });
       setDialog({ kind: "leave", id: person.id });
     } finally {
@@ -491,12 +503,18 @@ export function SpaceMembersClient({
     if (inFlightRef.current) return;
     if (change.kind === "leave") {
       const goals: Record<string, string> = {};
+      let requests: string | undefined;
       for (const [key, value] of Object.entries(recipients)) {
         if (key.startsWith("goal:") && value) {
           goals[key.slice("goal:".length)] = value;
+        } else if (
+          key.startsWith("requests:") &&
+          value &&
+          value !== leaveDefaultsRef.current[key]
+        ) {
+          requests = value;
         }
       }
-      const requests = recipients.requests || undefined;
       const scope = JSON.stringify({ kind: "leave", goals, requests });
       const idempotencyKey = confirmKeyFor(scope);
       inFlightRef.current = true;
@@ -506,7 +524,7 @@ export function SpaceMembersClient({
       try {
         const answer = await leaveSpaceAction({
           namespace: namespace.slug,
-          space: space.slug,
+          space: space.id,
           confirm: true,
           idempotencyKey,
           ...(Object.keys(goals).length > 0 ? { goals } : {}),
@@ -522,10 +540,7 @@ export function SpaceMembersClient({
           return;
         }
         if (answer.code === "unavailable") {
-          setConfirmError(
-            answer.detail ??
-              "Lorebay couldn’t get the result of this change. Try again.",
-          );
+          setConfirmError(answer.detail ?? t("web.spaces.leave.unavailable"));
           return;
         }
         confirmKeyRef.current = undefined;
@@ -539,7 +554,7 @@ export function SpaceMembersClient({
           refusal: memberActionRefusal(
             answer.code,
             answer.detail,
-            "Lorebay couldn’t leave this space.",
+            t("web.spaces.leave.confirmError"),
             {
               action: "leave",
               spaceName: space.name,
@@ -551,9 +566,7 @@ export function SpaceMembersClient({
           redirecting = true;
           return;
         }
-        setConfirmError(
-          "Lorebay couldn’t get the result of this change. Try again.",
-        );
+        setConfirmError(t("web.spaces.leave.unavailable"));
       } finally {
         inFlightRef.current = false;
         if (!redirecting) setConfirmPending(false);

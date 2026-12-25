@@ -673,7 +673,7 @@ export function SpaceSettingsClient({
   }
 
   const archived = space.state === "archived";
-  const mayArchive = !archived && !space.held && space.role === "owner";
+  const mayArchive = !archived && space.role === "owner";
   const mayRestore = archived && !space.held && space.role === "owner";
   const mayDelete = archived && space.role === "owner";
 
@@ -736,7 +736,9 @@ export function SpaceSettingsClient({
               : updated.archived_at,
         }));
         setConfirmation(undefined);
-        setReceipt(`${updated.name} was archived.`);
+        setReceipt(
+          t("web.spaces.archive.archivedReceipt", { space: updated.name }),
+        );
         router.refresh();
       }
     } finally {
@@ -775,7 +777,9 @@ export function SpaceSettingsClient({
         archivedBy: null,
         archivedAt: null,
       }));
-      setReceipt(`${updated.name} was restored.`);
+      setReceipt(
+        t("web.spaces.archive.restoredReceipt", { space: updated.name }),
+      );
       router.refresh();
     } finally {
       inFlightRef.current = false;
@@ -1146,18 +1150,15 @@ export function SpaceSettingsClient({
       dialogKey: id,
       dialog: {
         tone: "danger",
-        title: `Archive ${space.name}?`,
+        title: t("web.spaces.archive.confirmTitle", { space: space.name }),
         description: personal
-          ? "The space becomes read-only and leaves your space switcher."
-          : `The space becomes read-only and leaves everyone’s space switcher and ${namespace.name}’s default spaces.`,
-        confirmLabel: "Archive the space",
-        cancelLabel: "Keep the space",
+          ? t("web.spaces.archive.descriptionPersonal")
+          : t("web.spaces.archive.descriptionOrg"),
+        confirmLabel: t("web.spaces.archive.confirmLabel"),
+        cancelLabel: t("web.spaces.archive.cancelLabel"),
         confirmLoading: pending?.kind === "archive" || undefined,
-        confirmLoadingLabel: "Archiving…",
+        confirmLoadingLabel: t("web.spaces.archive.confirmLoadingLabel"),
         finalFocus: () => archiveButton.current,
-        onConfirm: () => {
-          void requestArchive({ id });
-        },
         onOpenChange: (open, details) => {
           if (open) return;
           if (inFlightRef.current || details.returnValue === "confirm") {
@@ -1191,6 +1192,12 @@ export function SpaceSettingsClient({
                 count: counts.requests_withdrawn,
               })}
             </li>
+            <li>
+              {t("web.spaces.archive.goalsFrozen", {
+                count: counts.goals_frozen,
+              })}
+            </li>
+            {!personal && <li>{t("web.spaces.archive.notified")}</li>}
           </ul>
         ),
         children: error && (
@@ -1397,9 +1404,8 @@ export function SpaceSettingsClient({
             ? [
                 {
                   id: "archive",
-                  label: "Archive",
-                  value:
-                    "Makes the space read-only and hides it from the switcher.",
+                  label: t("web.spaces.archive.rowLabel"),
+                  value: t("web.spaces.archive.rowValue"),
                   action: mayArchive ? (
                     <Button
                       ref={archiveButton}
@@ -1408,7 +1414,7 @@ export function SpaceSettingsClient({
                         void requestArchive();
                       }}
                     >
-                      Archive…
+                      {t("web.spaces.archive.button")}
                     </Button>
                   ) : undefined,
                 },
