@@ -14,9 +14,9 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::helpers::{
-    CHALLENGE, CREDENTIALS_FILE, PASSWORD, REDIRECT, Server, VERIFIER, WAIT, assert_json_error,
-    assert_success, body, context_revision, create, create_entry, create_gated_space, create_task,
-    list_items, oauth, query, space_path,
+    CHALLENGE, CREDENTIALS_FILE, PASSWORD, REDIRECT, SECOND_USERNAME, Server, VERIFIER, WAIT,
+    assert_json_error, assert_success, body, context_revision, create, create_entry,
+    create_gated_space, create_task, list_items, oauth, query, space_path, team,
 };
 use crate::network::{LOSE_CONTEXT_WRITE, Proxy};
 
@@ -812,6 +812,49 @@ async fn agent_shell_refuses_person_only_command() {
         assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
         "lorebay namespace list runs only as a person."
     );
+}
+
+#[tokio::test]
+async fn member_remove_waits_for_person_in_agent_shell() {
+    let server = team().await;
+    let space = create(&server, "Ops").await;
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--role",
+        "contributor",
+        "--space",
+        &space,
+    ];
+    assert_success(&server.run(&add).await);
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "member-change",
+    )
+    .await;
+    let list = ["member", "list", "--space", &space, "--json"];
+    let before = list_items(&server.run(&list).await);
+
+    let remove = &["member", "remove", SECOND_USERNAME][..];
+    let make_viewer = &["member", "change", SECOND_USERNAME, "--role", "viewer"][..];
+    for command in [remove, make_viewer] {
+        let args = [command, &["--space", &space, "--json"]].concat();
+        let asked = run_shell(&server, &env, &args).await;
+        assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+        let answer = body(&asked);
+        assert_eq!(answer["outcome"], "waiting", "{answer}");
+        let link = answer["request"]["short_link"].as_str().unwrap();
+        assert!(
+            answer["destination"].is_string() && !link.is_empty(),
+            "{answer}"
+        );
+    }
+    assert_eq!(list_items(&server.run(&list).await), before);
 }
 
 #[tokio::test]

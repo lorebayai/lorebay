@@ -68,6 +68,9 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
+    /// An agent's person may not make this member change; `role` is the lowest that may.
+    #[error("{}", self.message().english())]
+    MemberRoleRequired { role: SpaceRole, space: String },
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
@@ -102,6 +105,7 @@ impl SpaceAccessError {
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
             | Self::LayoutRoleRequired { .. }
+            | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
@@ -151,6 +155,7 @@ impl SpaceAccessError {
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
@@ -295,6 +300,22 @@ pub async fn resolve_caller_namespace(
             async |handle| namespace_at(state, caller, namespace, handle).await,
         )
         .await
+}
+
+fn member_role_required(role: SpaceRole, space: Value) -> Message {
+    if role == SpaceRole::Owner {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-owners",
+            space = space
+        )
+    } else {
+        message!(
+            messages,
+            "core-access-role-not-allowed-member-leads",
+            space = space
+        )
+    }
 }
 
 async fn namespace_at(

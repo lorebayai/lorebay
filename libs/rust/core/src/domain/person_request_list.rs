@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names_for_reader, qualifies_for_caller};
+use super::control_members::stored_member;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -812,7 +813,8 @@ fn projection_people(
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
-        people.extend([Some(row.requested_by), row.waits_on]);
+        let member = stored_member(row).map(|member| member.person);
+        people.extend([Some(row.requested_by), row.waits_on, member]);
     }
     for (child, _) in children {
         people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
@@ -1152,18 +1154,8 @@ impl RequestProjection<'_> {
                     version: Some(1),
                 });
         }
-        // A control Approval's target is the record its change is on.
         if row.operation.is_some() {
-            return row.space_id.and_then(|id| {
-                self.spaces.get(&id).map(|space| PersonRequestEntry {
-                    kind: "space".into(),
-                    id: id.to_string(),
-                    key: None,
-                    path: String::new(),
-                    title: space.name.clone(),
-                    version: Some(1),
-                })
-            });
+            return self.control_target(row);
         }
         if row.kind == "agent_join" {
             return row.requester_agent_id.map(|id| PersonRequestEntry {
@@ -1189,6 +1181,31 @@ impl RequestProjection<'_> {
         } else {
             (proposals.len() == 1).then(|| proposals[0].target.clone())
         }
+    }
+
+    // A control Approval's target is the record its change is on.
+    fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
+        let (kind, id, title) = match stored_member(row) {
+            Some(member) => match member.agent {
+                Some(agent) => ("agent", agent, self.agents.get(&agent).cloned()),
+                None => {
+                    let name = self.names.get(&member.person.to_string()).cloned();
+                    ("person", member.person, name)
+                }
+            },
+            None => {
+                let space = self.spaces.get(&row.space_id?)?;
+                ("space", row.space_id?, Some(space.name.clone()))
+            }
+        };
+        Some(PersonRequestEntry {
+            kind: kind.into(),
+            id: id.to_string(),
+            key: None,
+            path: String::new(),
+            title: title.unwrap_or_default(),
+            version: Some(1),
+        })
     }
 
     fn agent_open_count(&self, row: &space_person_request::Model) -> Option<i64> {

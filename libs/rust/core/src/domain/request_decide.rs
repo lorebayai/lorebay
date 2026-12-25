@@ -15,11 +15,12 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
-use super::control_operations;
+use super::control_operations::{self, Prepared};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
+use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
@@ -113,6 +114,19 @@ const JOIN_OK_WEB_ONLY_DETAIL: &str =
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
+    /// The change asked for can never be made, so the approval only withdrew the request.
+    Withdrawn(Box<DecidedRequest>),
+}
+
+/// A request already withdrawn refuses an approval, so only this approval can have withdrawn it.
+fn approved(decided: DecidedRequest) -> ApproveRequestOutcome {
+    let status = decided.request.details.status;
+    let decided = Box::new(decided);
+    if status == PersonRequestStatus::Withdrawn {
+        ApproveRequestOutcome::Withdrawn(decided)
+    } else {
+        ApproveRequestOutcome::Done(decided)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -210,7 +224,7 @@ pub async fn approve_request(
         },
     )
     .await
-    .map(|decided| ApproveRequestOutcome::Done(Box::new(decided)))
+    .map(approved)
 }
 
 pub async fn approve_request_in_namespace(
@@ -235,7 +249,7 @@ pub async fn approve_request_in_namespace(
         },
     )
     .await
-    .map(|decided| ApproveRequestOutcome::Done(Box::new(decided)))
+    .map(approved)
 }
 
 pub async fn decline_request(
@@ -1770,8 +1784,13 @@ async fn resolve_immediate(
         ask_policy_about_kind(write, caller, row).await?;
         control_operations::prepare_change(write, caller, row).await?
     } else {
-        None
+        Prepared::Nothing
     };
+    if let Prepared::Withdraw { cause, words } = &change {
+        let end = (*cause, words.as_str(), stored_id(caller.person_id()));
+        *row = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now).await?;
+        return Ok(());
+    }
     let decider = kind_decider(caller)?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
@@ -1804,8 +1823,8 @@ async fn resolve_immediate(
             .await?;
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
-    if let Some(change) = change {
-        control_operations::make_change(write, change, row).await?;
+    if let Prepared::Change(control, approver) = change {
+        control_operations::make_change(write, (control, approver), row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));

@@ -14,7 +14,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
-use super::control_operations::{self, ControlOperation, ResolveAsk};
+use super::control_members::member_name;
+use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
@@ -334,28 +335,35 @@ async fn control_approval(
         channel: Some(ActorChannel::Web),
         ..caller.clone()
     };
-    control_operations::authorize(write, control, &person, space_id).await?;
-    let resolved = control.resolve(
-        ResolveAsk::builder()
-            .tenant_kind(caller.tenant_kind)
-            .space_name(authorized.space.name.as_str())
-            .arguments(input.arguments)
-            .build(),
-    )?;
-    let subject = WriteSubject::ControlOperation {
-        operation: control.operation(),
-        subject: resolved.subject.as_ref(),
-    };
+    let asked = Value::Object(input.arguments.clone());
+    // Before `resolve` looks anyone up: a person without the right learns nothing of whom they name.
+    let approver =
+        control_operations::authorize(write, control, &person, (space_id, &asked)).await?;
+    let ask = ResolveAsk::builder()
+        .tenant_kind(caller.tenant_kind)
+        .space(space_id)
+        .space_name(authorized.space.name.as_str())
+        .approver(&approver)
+        .arguments(input.arguments)
+        .build();
+    let resolved = control.resolve(write, ask).await?;
     open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let space = space_id.to_string();
-    write
-        .allow_write(
-            caller,
-            WriteOperation::AskApproval,
-            Some(&space),
-            Some(subject),
-        )
-        .await??;
+    if resolved.limited {
+        let own = resolved.subject.as_ref().map(OwnSubject::subject);
+        let subject = WriteSubject::ControlOperation {
+            operation: control.operation(),
+            subject: own.as_ref(),
+        };
+        write
+            .allow_write(
+                caller,
+                WriteOperation::AskApproval,
+                Some(&space),
+                Some(subject),
+            )
+            .await??;
+    }
     let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
     let mut row = new_request(
         caller,
@@ -739,6 +747,15 @@ async fn ask_words(
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<(Option<String>, Option<String>), PersonRequestError> {
+    // A team bot gets no sentence or address to repeat where others read them.
+    let audience = write
+        .state()
+        .request_audience(write.transaction(), caller)
+        .await
+        .map_err(audience_refusal)?;
+    if audience == RequestAudience::SharedChannel {
+        return Ok((None, None));
+    }
     let (waiting, address) = waiting_words(write, caller, row, RequestWordClass::Urgent)
         .await?
         .unzip();
@@ -836,10 +853,12 @@ async fn control_words(
         .await?
         .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;
+    let member = member_name(transaction, row, Some(caller)).await?;
+    let arguments = row.arguments.clone().unwrap_or_default();
     Ok(Some(format!(
         "Raised {key}: {} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",
         agent.name,
-        control.asks(&space.name)
+        control.asks(&space.name, &member, &arguments)
     )))
 }
 

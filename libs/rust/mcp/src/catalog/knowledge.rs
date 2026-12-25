@@ -27,16 +27,18 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
 pub(super) fn ask_approval() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings or make its new join code, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. That form needs space_id and takes no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
+        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, or add, change or remove its members, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. That form needs space_id and takes no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
         json!({
             "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string"},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"value":{"type":"string"}},"required":["name","value"],"additionalProperties":false}},
             "meanwhile":{"type":"string"}, "task_id":{"type":"string"},
-            "operation":{"type":"string", "enum":["change_space","rotate_join_code"]},
-            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code takes none.", "properties":{
+            "operation":{"type":"string", "enum":["change_space","rotate_join_code","add_member","change_member","remove_member"]},
+            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code takes none. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. person, member and sponsor take a username or person ID; an agent member takes its name or ID.", "properties":{
                 "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
                 "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
-                "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]}
+                "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
+                "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
+                "role":{"type":"string","enum":["owner","admin","contributor","viewer"]}
             }, "additionalProperties":false}
         }),
         &[],
@@ -244,7 +246,7 @@ pub(super) fn answer_request() -> (ToolName, Tool) {
 pub(super) fn decline_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::DeclineRequest,
-        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link. A no to a change of a space's settings or join code is recorded there too, not by a tool.",
+        "Record your person's own no to an Approval that asks them, in their name, with their exact words in quote. Only what they said in answer to this request counts: never use their words about something else, or your own judgment. No tool records a yes: your person clicks Approve at the request's link. A no to a change of a space's settings, join code or members is recorded there too, not by a tool.",
         json!({"request_id":request_id(), "reason":{"type":"string"}, "quote":{"type":"string"},
             "version":{"type":"integer","minimum":1}}),
         &["request_id"],

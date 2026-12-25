@@ -3,8 +3,9 @@ use serde_json::{Value, json};
 
 use super::helpers::{body, read, requests_path};
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, create_space,
-    list_page, login, namespace_path, request, two_people,
+    REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
+    authorize_for_client_with, call, create_space, list_page, login, namespace_path, request,
+    two_people,
 };
 use crate::idempotency::{replay, send};
 use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
@@ -65,6 +66,22 @@ async fn ask_approval_links_into_inbox_when_space_pages_are_off() {
         "{words}"
     );
     assert!(!asked["say"].as_str().unwrap().contains(&link), "{asked}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_approval_gives_no_sentence_or_address_to_shared_channel() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let client = server.register_client("Ledger").await;
+    let bot = authorize_for_client_with(&server, &client, &alice, REDIRECT_URI, Some(true)).await;
+    let to = person_id(&server, &alice, "alice").await;
+    let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
+    let asked = call(&server, &bot.tokens, "ask_approval", input).await;
+    assert_eq!(asked["status"], "pending", "{asked}");
+    let worded = !asked["say"].is_null() || !asked["address"].is_null();
+    assert!(!worded, "{asked}");
     server.stop().await;
 }
 
