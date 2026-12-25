@@ -147,35 +147,49 @@ async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
 
 #[tokio::test]
 async fn review_ask_is_refused_when_sign_in_ends_during_its_write() {
+    let ended = "ended_at = created_at, end_reason = 'refresh_reused'";
+    let refused = finish_for_review_while_sign_in_is_set(ended).await;
+    assert_eq!(refused["code"], "agent_sign_in.ended", "{refused}");
+}
+
+#[tokio::test]
+async fn review_ask_is_not_found_when_sign_in_lapses_during_its_write() {
+    let refused = finish_for_review_while_sign_in_is_set("refresh_expires_at = created_at").await;
+    assert_eq!(refused["code"], "not_found.generic", "{refused}");
+    let detail = "It doesn't exist or you don't have access.";
+    assert_eq!(refused["detail"], detail, "{refused}");
+}
+
+/// Changes the agent's sign-in inside the write that raises the review, after the call is admitted.
+#[expect(clippy::disallowed_methods, reason = "SeaQuery has no trigger builder")]
+async fn finish_for_review_while_sign_in_is_set(assignments: &str) -> Value {
     let server = two_people().await;
     let alice = server.tokens().await;
     create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let agent = authorize_for(&server, &alice, "Asker").await;
     let task = create_task(&server, &agent, "team", "Ship notes").await;
-    end_sign_ins_when_request_is_raised(&server.directory.open_database().await).await;
+    let database = server.directory.open_database().await;
+    let update = format!("UPDATE agent_sign_in SET {assignments};");
+    let trigger = if database.get_database_backend() == DbBackend::Postgres {
+        format!(
+            "CREATE FUNCTION set_sign_in() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN {update} RETURN NEW; END; $$;
+            CREATE TRIGGER set_sign_in AFTER INSERT ON space_person_request
+            FOR EACH ROW EXECUTE FUNCTION set_sign_in()"
+        )
+    } else {
+        format!(
+            "CREATE TRIGGER set_sign_in AFTER INSERT ON space_person_request BEGIN {update} END"
+        )
+    };
+    database.execute_unprepared(&trigger).await.unwrap();
     let mut finish = json!({"task_id":task["task_id"],"state":"done"});
     finish["reviewer"] = json!(person_id(&server, &alice, "bob").await);
     finish["result"] = json!({"headline":"Done"});
     let refused = call_error(&server, &agent, "finish_task", finish).await;
-    assert_eq!(refused["code"], "agent_sign_in.ended", "{refused}");
     server.stop().await;
-}
-
-/// Ends every agent sign-in inside the write that raises a request, after its call is admitted.
-#[expect(clippy::disallowed_methods, reason = "SeaQuery has no trigger builder")]
-async fn end_sign_ins_when_request_is_raised(database: &impl ConnectionTrait) {
-    let trigger = if database.get_database_backend() == DbBackend::Postgres {
-        "CREATE FUNCTION end_sign_ins() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN UPDATE agent_sign_in SET ended_at = created_at, end_reason = 'refresh_reused';
-        RETURN NEW; END; $$;
-        CREATE TRIGGER end_sign_ins AFTER INSERT ON space_person_request
-        FOR EACH ROW EXECUTE FUNCTION end_sign_ins()"
-    } else {
-        "CREATE TRIGGER end_sign_ins AFTER INSERT ON space_person_request
-        BEGIN UPDATE agent_sign_in SET ended_at = created_at, end_reason = 'refresh_reused'; END"
-    };
-    database.execute_unprepared(trigger).await.unwrap();
+    refused
 }
 
 #[tokio::test]

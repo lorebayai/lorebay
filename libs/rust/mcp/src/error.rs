@@ -477,6 +477,7 @@ impl From<TaskError> for ToolError {
             TaskError::Access(TaskAccessError::Space(error @ SpaceAccessError::Held { .. })) => {
                 Self::from_space_access(&error)
             }
+            TaskError::Caller(error) => Self::from_caller(&error),
             TaskError::InvalidCursor => Self::invalid_cursor(),
             TaskError::InvalidPageSize(_) => Self::invalid_limit(),
             TaskError::NoChanges(error) => error.into(),
