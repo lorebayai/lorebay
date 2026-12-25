@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
@@ -57,13 +58,19 @@ import {
 } from "../../../../shell/route-navigation";
 import css from "./org-spaces-view.module.css";
 
-const filters = {
-  all: "All visibility",
-  open: "Open",
-  private: "Private",
-  archived: "Archived",
-};
-export type SpaceFilter = keyof typeof filters;
+const filterKeys = {
+  all: "web.spaces.orgSpaces.allVisibility",
+  open: "web.spaces.orgSpaces.open",
+  private: "web.spaces.orgSpaces.private",
+  archived: "web.spaces.orgSpaces.archived",
+} as const;
+const filterAriaKeys = {
+  all: "web.spaces.orgSpaces.allVisibility",
+  open: "web.spaces.orgSpaces.openVisibility",
+  private: "web.spaces.orgSpaces.privateVisibility",
+  archived: "web.spaces.orgSpaces.archivedVisibility",
+} as const;
+export type SpaceFilter = keyof typeof filterKeys;
 export type DirectoryDialogState =
   { kind: "space" | "owner"; id: string } | { kind: "create" };
 
@@ -130,7 +137,7 @@ type DirectorySelection =
 
 const pageSize = 12;
 function isSpaceFilter(value: unknown): value is SpaceFilter {
-  return typeof value === "string" && Object.hasOwn(filters, value);
+  return typeof value === "string" && Object.hasOwn(filterKeys, value);
 }
 
 function pageOf<T>(items: readonly T[], page: number) {
@@ -141,19 +148,6 @@ function pageOf<T>(items: readonly T[], page: number) {
     shown,
   };
 }
-
-const paginationLabels: PaginationLabels = {
-  previous: "Previous",
-  previousPage: "Previous page of spaces",
-  next: "Next",
-  nextPage: "Next page of spaces",
-  page: (page) => `Spaces page ${page}`,
-  range: (range, total) => (
-    <>
-      {range} of {total} spaces
-    </>
-  ),
-};
 
 function SpacePages({
   label,
@@ -166,7 +160,17 @@ function SpacePages({
   page: number;
   onPage: (value: number) => void;
 }) {
+  const t = useTranslations();
   if (total <= pageSize) return null;
+  const paginationLabels: PaginationLabels = {
+    previous: t("web.spaces.orgSpaces.previous"),
+    previousPage: t("web.spaces.orgSpaces.previousPage"),
+    next: t("web.spaces.orgSpaces.next"),
+    nextPage: t("web.spaces.orgSpaces.nextPage"),
+    page: (number) => t("web.spaces.orgSpaces.pageLabel", { page: number }),
+    range: (range, count) =>
+      t("web.spaces.orgSpaces.pageRange", { range, total: count }),
+  };
   return (
     <Pagination
       className={css.pager}
@@ -216,6 +220,7 @@ export function OrgSpacesView({
   onRestore,
   onCreate,
 }: OrgSpacesViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const titleId = useId();
@@ -280,7 +285,13 @@ export function OrgSpacesView({
   const selectedId = dialog && "id" in dialog ? dialog.id : undefined;
   const selected = spaces.find(({ id }) => id === selectedId);
   const size = phone ? "touch" : "lg";
-  const moreTitle = `More in ${organization}`;
+  const moreTitle = t.rich("web.spaces.orgSpaces.moreIn", {
+    organization,
+    bdi: (chunks) => <bdi>{chunks}</bdi>,
+  });
+  const morePagesLabel = t("web.spaces.orgSpaces.morePagesLabel", {
+    organization: `\u2068${organization}\u2069`,
+  });
   const empty = !loading && state !== "error" && spaces.length === 0;
   const mayCreate = Boolean(
     create &&
@@ -565,10 +576,12 @@ export function OrgSpacesView({
             ) : privateSpace ? (
               <p className={css.visibility}>
                 <LockKeyhole size={14} aria-hidden="true" />
-                Private
+                {t("web.spaces.orgSpaces.private")}
               </p>
             ) : identityOnly ? (
-              <p className={css.visibility}>Open</p>
+              <p className={css.visibility}>
+                {t("web.spaces.orgSpaces.open")}
+              </p>
             ) : null}
             {(!privateSpace || href) && space.about && <p>{space.about}</p>}
           </div>
@@ -588,14 +601,20 @@ export function OrgSpacesView({
             className={css.join}
             aria-label={
               privateSpace
-                ? `Join as Space owner… ${space.name}`
-                : `Join ${space.name}`
+                ? t("web.spaces.orgSpaces.joinAsOwnerLabel", {
+                    space: `\u2068${space.name}\u2069`,
+                  })
+                : t("web.spaces.orgSpaces.joinLabel", {
+                    space: `\u2068${space.name}\u2069`,
+                  })
             }
             onClick={() => {
               selectJoin(space);
             }}
           >
-            {privateSpace ? "Join as Space owner…" : "Join"}
+            {privateSpace
+              ? t("web.spaces.orgSpaces.joinAsOwner")
+              : t("web.spaces.orgSpaces.join")}
           </Button>
         )}
       </li>
@@ -614,7 +633,7 @@ export function OrgSpacesView({
         open({ kind: "create" });
       }}
     >
-      Create a space
+      {t("web.spaces.orgSpaces.createSpace")}
     </Button>
   );
   const controls = (
@@ -630,15 +649,16 @@ export function OrgSpacesView({
             more.current?.focus({ preventScroll: true });
           }}
         >
-          {moreTitle} <span className={css.moreCount}>{others.length}</span>
+          <span>{moreTitle}</span>{" "}
+          <span className={css.moreCount}>{others.length}</span>
         </Button>
       )}
       <div className={css.tools}>
         <SearchField
           data-section-search=""
           className={css.search}
-          label="Search spaces"
-          placeholder="Search spaces"
+          label={t("web.spaces.orgSpaces.searchSpaces")}
+          placeholder={t("web.spaces.orgSpaces.searchSpaces")}
           value={query}
           onValueChange={(value) => {
             onQuery(value);
@@ -658,20 +678,20 @@ export function OrgSpacesView({
           >
             <SelectTrigger
               className={css.filter}
-              aria-label={
-                filter === "all" ? filters.all : filters[filter] + " visibility"
-              }
+              aria-label={t(filterAriaKeys[filter])}
             >
               <ListFilter size={16} aria-hidden="true" />
-              <SelectValue>{filters[filter]}</SelectValue>
+              <SelectValue>{t(filterKeys[filter])}</SelectValue>
             </SelectTrigger>
-            <SelectContent aria-label="Space visibility">
+            <SelectContent
+              aria-label={t("web.spaces.orgSpaces.spaceVisibility")}
+            >
               <SelectList>
-                {Object.entries(filters)
-                  .filter(([key]) => showArchivedFilter || key !== "archived")
-                  .map(([key, label]) => (
+                {(Object.keys(filterKeys) as SpaceFilter[])
+                  .filter((key) => showArchivedFilter || key !== "archived")
+                  .map((key) => (
                     <SelectItem key={key} value={key}>
-                      {label}
+                      {t(filterKeys[key])}
                     </SelectItem>
                   ))}
               </SelectList>
@@ -681,7 +701,10 @@ export function OrgSpacesView({
       </div>
       {yours.length === 0 && others.length === 0 && (
         <div className={css.noMatch}>
-          <NoListMatches message="No match" onClear={clear} />
+          <NoListMatches
+            message={t("web.spaces.orgSpaces.noMatch")}
+            onClear={clear}
+          />
         </div>
       )}
     </div>
@@ -694,7 +717,7 @@ export function OrgSpacesView({
       ref={directory}
     >
       <header className={css.heading}>
-        <h1 id={titleId}>All spaces</h1>
+        <h1 id={titleId}>{t("web.spaces.orgSpaces.allSpaces")}</h1>
         {back && (
           <Button
             size={size}
@@ -705,7 +728,7 @@ export function OrgSpacesView({
               followRouteLink(event, back, navigation.onNavigate);
             }}
           >
-            Back
+            {t("web.spaces.orgSpaces.back")}
           </Button>
         )}
         {!phone && !empty && createAction}
@@ -739,19 +762,22 @@ export function OrgSpacesView({
       )}
       {state === "error" ? (
         <PageListState
-          title="Couldn’t load spaces"
-          line="The server couldn’t load your spaces right now. Try again or reload the page."
-          action={{ label: "Try again", onClick: onRetry }}
+          title={t("web.spaces.orgSpaces.loadErrorTitle")}
+          line={t("web.spaces.orgSpaces.loadErrorLine")}
+          action={{
+            label: t("web.spaces.orgSpaces.tryAgain"),
+            onClick: onRetry,
+          }}
           pose="error"
         />
       ) : empty ? (
         <PageListState
-          title="No spaces yet"
-          line="Spaces you’re in will appear here."
+          title={t("web.spaces.orgSpaces.emptyTitle")}
+          line={t("web.spaces.orgSpaces.emptyLine")}
           action={
             showCreate && !offline
               ? {
-                  label: "Create a space",
+                  label: t("web.spaces.orgSpaces.createSpace"),
                   onClick: () => {
                     open({ kind: "create" });
                   },
@@ -769,11 +795,15 @@ export function OrgSpacesView({
             showFilters={showVisibility}
             showPeopleFaces={showVisibility}
             showGoals={routeIsVisible(navigation, "goals")}
-            title={filter === "archived" ? "Archived spaces" : "Your spaces"}
+            title={
+              filter === "archived"
+                ? t("web.spaces.orgSpaces.archivedSpaces")
+                : t("web.spaces.orgSpaces.yourSpaces")
+            }
             controls={controls}
             pager={
               <SpacePages
-                label="Your spaces pages"
+                label={t("web.spaces.orgSpaces.yourSpacesPages")}
                 total={yours.length}
                 page={yourPages.shown}
                 onPage={onPage}
@@ -790,7 +820,7 @@ export function OrgSpacesView({
                 {morePages.rows.map(browse)}
               </ul>
               <SpacePages
-                label={`${moreTitle} pages`}
+                label={morePagesLabel}
                 total={others.length}
                 page={morePages.shown}
                 onPage={onMorePage}
