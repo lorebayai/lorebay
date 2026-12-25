@@ -620,6 +620,7 @@ fn transport(state: &AppState) -> Router<AppState> {
         MCP_SURFACE,
         Some(MCP_SURFACE),
     )
+    .merge(lorebay_mcp::slug_routes())
 }
 
 fn private_headers(router: Router) -> Router {

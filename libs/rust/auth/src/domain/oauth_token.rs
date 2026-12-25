@@ -49,17 +49,6 @@ pub(crate) enum TokenGrant {
     RunCode(RunCodeExchange),
 }
 
-impl TokenGrant {
-    pub(crate) fn set_target_tenant(&mut self, tenant: String) {
-        match self {
-            Self::AuthorizationCode(exchange) => exchange.target_tenant = Some(tenant),
-            Self::DeviceCode { target_tenant, .. } => *target_tenant = Some(tenant),
-            Self::RefreshToken(refresh) => refresh.target_tenant = Some(tenant),
-            Self::RunCode(exchange) => exchange.target_tenant = Some(tenant),
-        }
-    }
-}
-
 #[derive(Debug, Error)]
 pub(crate) enum TokenError {
     #[error("This account was deleted.")]

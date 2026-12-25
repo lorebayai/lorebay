@@ -30,7 +30,8 @@ use super::database::daemon_sqlite;
 use super::fixtures::write_users;
 use super::worker_events::{PRINTED_LINE, WorkerEvent, record_worker_event};
 use super::{
-    Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api, namespace_path,
+    DEVICE_A, Directory, NAMESPACE, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    api, create_password_session_ok, mcp_path_for, namespace_path,
 };
 
 mod start;
@@ -49,6 +50,7 @@ pub struct Server {
     pub mcp_resource: String,
     pub api_issuer: String,
     space_id: OnceLock<String>,
+    org_id: OnceLock<String>,
     task: ServerTask,
     pub directory: Directory,
 }
@@ -111,6 +113,7 @@ impl Server {
             public_url,
             directory,
             space_id: OnceLock::new(),
+            org_id: OnceLock::new(),
             task,
         };
         server
@@ -214,6 +217,42 @@ impl Server {
 
     pub fn space_id(&self) -> &str {
         self.space_id.get().unwrap()
+    }
+
+    pub async fn namespace_id(&self, token: Option<&str>, slug: &str) -> String {
+        if slug == NAMESPACE
+            && let Some(cached) = self.org_id.get()
+        {
+            return cached.clone();
+        }
+        let session = match token {
+            Some(token) => token.to_owned(),
+            None => create_password_session_ok(self, DEVICE_A).await["access_token"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        };
+        let response = self
+            .internal(Method::GET, &format!("/v1/namespaces/{slug}"), "127.0.0.1")
+            .bearer_auth(&session)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = response.json().await.unwrap();
+        let id = body["id"].as_str().unwrap().to_owned();
+        if slug == NAMESPACE {
+            let _ = self.org_id.set(id.clone());
+        }
+        id
+    }
+
+    pub async fn team_id(&self) -> String {
+        self.namespace_id(None, NAMESPACE).await
+    }
+
+    pub async fn mcp_path(&self) -> String {
+        mcp_path_for(NAMESPACE, &self.team_id().await)
     }
 
     pub fn api_base(&self) -> String {
@@ -390,6 +429,7 @@ impl Server {
             public_url,
             directory,
             space_id: OnceLock::new(),
+            org_id: OnceLock::new(),
             task,
         };
         server

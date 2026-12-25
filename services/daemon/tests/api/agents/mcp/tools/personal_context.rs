@@ -7,8 +7,8 @@ use uuid::Uuid;
 use crate::comments::server_with_comments;
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, REDIRECT_URI, Server, VERSION_HEADER, assert_problem,
-    authorize_for, authorize_for_client_with, create_space, login, mcp_path, namespace_space_path,
-    request, request_body,
+    authorize_for, authorize_for_client_with, create_space, login, namespace_space_path, request,
+    request_body,
 };
 use crate::space_members::helpers::add as add_member;
 use crate::tasks::helpers as tasks;
@@ -19,7 +19,11 @@ async fn call_pc(server: &Server, tokens: &Value, name: &str, args: Value) -> (H
     body["params"]["arguments"] = args;
     let resp = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, NEWEST_VERSION)

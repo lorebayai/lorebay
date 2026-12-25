@@ -1161,7 +1161,7 @@ async fn assert_namespaced_browser_replay_preserves_session(
     current_refresh: &str,
     session_id: &str,
 ) -> Value {
-    let team = format!("{}/team", server.mcp_resource);
+    let team = format!("{}/team/{}", server.mcp_resource, server.team_id().await);
     let replay = server
         .token_request(&[
             ("grant_type", "refresh_token"),

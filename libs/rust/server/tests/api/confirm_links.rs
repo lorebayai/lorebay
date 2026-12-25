@@ -513,6 +513,20 @@ async fn expire(server: &ConfirmServer, table: &str, filter: SimpleExpr) -> Resu
     Ok(())
 }
 
+async fn team_mcp_address(server: &ConfirmServer, browser: &str) -> Result<String> {
+    let team: Value = server
+        .request(Method::GET, "/v1/namespaces/team")
+        .bearer_auth(browser)
+        .send()
+        .await?
+        .json()
+        .await?;
+    Ok(format!(
+        "http://127.0.0.1:8080/mcp/team/{}",
+        team["id"].as_str().context("missing team id")?
+    ))
+}
+
 #[tokio::test]
 async fn create_confirm_link_returns_feature_unsupported_when_no_notifier_offers_email()
 -> Result<()> {
@@ -529,10 +543,11 @@ async fn create_confirm_link_returns_feature_unsupported_when_no_notifier_offers
         let public = server.addresses.0.unwrap();
         let browser = browser_session(internal, "alice").await;
         let cli = network_cli_credentials(public, internal, "http://127.0.0.1:8080/api").await;
+        let mcp_address = team_mcp_address(&server, &browser).await?;
         let agent = oauth_agent_connection(
             (public, internal),
             &browser,
-            &json!({"mcp_address":"http://127.0.0.1:8080/mcp/team"}),
+            &json!({"mcp_address": mcp_address}),
             "Confirm example",
         )
         .await;

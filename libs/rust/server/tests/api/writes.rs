@@ -1844,7 +1844,7 @@ async fn assert_failing_mcp_caller_resolver(
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri("/team")
+                .uri("/team/00000000-0000-7000-8000-000000000001")
                 .header("content-type", "application/json")
                 .body(Body::from("{}"))
                 .unwrap(),

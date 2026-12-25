@@ -126,6 +126,7 @@ pub struct PendingJoinHandoff {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceJoinPrompt {
+    pub namespace: crate::NamespaceIdentity,
     pub space: SpaceIdentity,
     pub join_code: String,
     pub mcp_address: String,
@@ -197,7 +198,7 @@ pub async fn get_space_join_prompt(
     caller: &Caller,
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    Ok(join_prompt_in_namespace(state, caller, target).await?.0)
+    join_prompt_in_namespace(state, caller, target).await
 }
 
 /// Whether a tool that is already live still gets its connect step.
@@ -222,7 +223,7 @@ pub async fn get_space_join_prompt_for_tool(
     request: JoinPromptRequest<'_>,
     live_tools: &[String],
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
-    let (mut prompt, namespace_slug) = join_prompt_in_namespace(state, caller, target).await?;
+    let mut prompt = join_prompt_in_namespace(state, caller, target).await?;
     let tool = request
         .tool
         .or_else(|| live_tools.first().map(String::as_str))
@@ -242,7 +243,8 @@ pub async fn get_space_join_prompt_for_tool(
                 slug: &prompt.space.slug,
                 code: &prompt.join_code,
             },
-            namespace_slug: &namespace_slug,
+            namespace_id: &prompt.namespace.id,
+            namespace_slug: &prompt.namespace.slug,
             address: &prompt.mcp_address,
         },
     );
@@ -250,7 +252,7 @@ pub async fn get_space_join_prompt_for_tool(
         prompt.connect_step = Some(join_prompt_connect::connect_step(
             state,
             tool,
-            &namespace_slug,
+            &prompt.namespace.slug,
             &prompt.mcp_address,
         ));
     }
@@ -261,7 +263,7 @@ async fn join_prompt_in_namespace(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-) -> Result<(SpaceJoinPrompt, String), AgentMembershipError> {
+) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     caller.person()?;
     state
         .run_read(
@@ -288,11 +290,12 @@ async fn join_prompt_in_namespace(
                         .map_err(SpaceAccessError::from)?
                         .remove(&caller.tenant_id)
                         .ok_or(AgentMembershipError::NotFound)?;
-                let address = state.settings().mcp_address(&namespace.slug);
+                let address = state.settings().mcp_address(&namespace.slug, &namespace.id);
                 let code = authorized.space.join_code.clone();
                 let prompt =
                     join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
                 let answer = SpaceJoinPrompt {
+                    namespace: crate::NamespaceIdentity::new(caller.tenant_kind, namespace),
                     space: authorized.identity(handle.transaction()).await?,
                     join_code: code,
                     mcp_address: address,
@@ -301,7 +304,7 @@ async fn join_prompt_in_namespace(
                     connect_step: None,
                     connected_tool: None,
                 };
-                Ok((answer, namespace.slug))
+                Ok(answer)
             },
         )
         .await

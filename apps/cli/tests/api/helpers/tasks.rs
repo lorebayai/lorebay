@@ -4,7 +4,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::{
-    PostgresDatabase, Server, assert_success, body, create, mcp_path, output_args, space_path,
+    PostgresDatabase, Server, assert_success, body, create, mcp_path_for, output_args, space_path,
+    token_tenant_id,
 };
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
@@ -418,9 +419,10 @@ async fn call_task_tool(
     mut arguments: Value,
 ) {
     arguments["task_id"] = task["task_id"].clone();
+    let tenant_id = token_tenant_id(agent["access_token"].as_str().unwrap());
     let response = server
         .client
-        .post(format!("{}{}", server.url, mcp_path()))
+        .post(format!("{}{}", server.url, mcp_path_for(&tenant_id)))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("accept", "application/json, text/event-stream")
         .header("mcp-protocol-version", "2026-07-28")

@@ -1587,7 +1587,8 @@ async fn personal_namespace_space_refuses_a_visibility() {
     let agent = connect_personal_agent(&server, &alice, TEST_USERNAME).await;
     let bearer = alice["access_token"].as_str().unwrap();
     let before_count = personal_space_count(&server, bearer).await;
-    let mcp = format!("/mcp/{TEST_USERNAME}");
+    let id = server.namespace_id(Some(bearer), TEST_USERNAME).await;
+    let mcp = format!("/mcp/{TEST_USERNAME}/{id}");
     assert_agent_refuses_personal_visibility(&server, &agent, &mcp).await;
     assert_eq!(personal_space_count(&server, bearer).await, before_count);
     let ok = invoke_at(

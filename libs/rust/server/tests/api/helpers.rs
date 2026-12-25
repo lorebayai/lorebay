@@ -16,6 +16,7 @@ use axum::extract::FromRef;
 use axum::http::{Extensions, HeaderMap, Method, StatusCode};
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use jsonwebtoken::dangerous::insecure_decode_claims;
 use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver,
@@ -1255,18 +1256,25 @@ pub async fn json_call(
     mounted_body(&response, status)
 }
 
+pub fn mcp_team_path(token: &str) -> String {
+    let claims = insecure_decode_claims::<Value>(token).unwrap();
+    let tenant_id = claims["tenant_id"].as_str().unwrap();
+    format!("/mcp/team/{tenant_id}")
+}
+
 pub async fn mcp_tool_call(
     public: SocketAddr,
     token: &str,
     name: &str,
     arguments: Value,
 ) -> String {
+    let path = mcp_team_path(token);
     let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
     mounted_request(
         public,
         (
             "POST",
-            "/mcp/team",
+            &path,
             Some(token),
             "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n",
             &payload,

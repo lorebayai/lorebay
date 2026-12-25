@@ -153,10 +153,10 @@ pub async fn metadata(
             format!("{api_origin}/.well-known/oauth-authorization-server{api_path}"),
         ),
         (
-            format!("/.well-known/oauth-protected-resource{mcp_path}/{{namespace}}"),
+            format!("/.well-known/oauth-protected-resource{mcp_path}/{{namespace}}/{{id}}"),
             format!(
-                "{mcp_origin}/.well-known/oauth-protected-resource{mcp_path}/{}",
-                namespace.slug
+                "{mcp_origin}/.well-known/oauth-protected-resource{mcp_path}/{}/{}",
+                namespace.slug, namespace.id
             ),
         ),
     ] {

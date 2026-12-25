@@ -115,8 +115,8 @@ impl AuthorizationRequest {
         (status = 200, body = SignInRequestResponse),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only; sign_in.wrong_account", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic, including malformed or unresolvable authorization parameters", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic, including other malformed authorization parameters and a slug that isn't the organization's", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed, for a resource that isn't an MCP address; sign_in.app_refused, with its cause and the document's host", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.too_many_app_checks. retry_at gives the time to try again.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -134,9 +134,7 @@ pub(crate) async fn get_sign_in_request(
     let details = authorization::read_sign_in_request(&state, caller.account_id, &input)
         .await
         .map_err(|error| match error {
-            AuthorizationError::InvalidParameter(_) | AuthorizationError::InvalidTarget => {
-                not_found_problem().into()
-            }
+            AuthorizationError::InvalidParameter(_) => not_found_problem().into(),
             other => AuthProblem::from(other),
         })?;
     Ok((

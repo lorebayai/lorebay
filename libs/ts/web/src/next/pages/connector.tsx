@@ -15,6 +15,8 @@ import { withAreas } from "../messages";
 
 export { generateMetadata } from "../auth/auth-page";
 
+const canonicalUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+
 const Page = withAuthPageRetry(async function ConnectorPage({
   params,
 }: {
@@ -31,9 +33,11 @@ const Page = withAuthPageRetry(async function ConnectorPage({
   const namespace = liveSlug.safeParse(
     singleQuery(url.searchParams, "namespace"),
   );
-  const address = namespace.success
-    ? `${host.bases.mcp.replace(/\/+$/u, "")}/${namespace.data}`
-    : undefined;
+  const id = singleQuery(url.searchParams, "id");
+  const address =
+    namespace.success && id && canonicalUuid.test(id)
+      ? `${host.bases.mcp.replace(/\/+$/u, "")}/${namespace.data}/${id}`
+      : undefined;
 
   return (
     <ConnectorView

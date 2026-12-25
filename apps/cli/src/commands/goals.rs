@@ -2,13 +2,12 @@ use std::io::{self, IsTerminal, Write};
 
 use chrono::{DateTime, NaiveDate};
 use clap::ArgMatches;
-use lorebay_types::is_reserved;
 use reqwest::Method;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::addressing::{Space, resolve_sign_in};
+use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalRound, GoalSet,
     OutputMode, Page,
@@ -123,7 +122,6 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
 const GOALS: &str = "goals";
 const MEMBERS: &str = "members";
 const TITLE_LIMIT: usize = 200;
-const USERNAME_MAX_BYTES: usize = 63;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -943,15 +941,6 @@ async fn list_query(
         }
     }
     Ok(query)
-}
-
-fn valid_username(value: &str) -> bool {
-    let edge = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    value.len() <= USERNAME_MAX_BYTES
-        && value.bytes().next().is_some_and(edge)
-        && value.bytes().next_back().is_some_and(edge)
-        && value.bytes().all(|byte| edge(byte) || byte == b'-')
-        && !is_reserved(value)
 }
 
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {

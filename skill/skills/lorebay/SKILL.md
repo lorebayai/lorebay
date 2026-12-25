@@ -29,7 +29,10 @@ otherwise use MCP alone and tell your person why, with your name in
 `Harbor`'s place: "Lorebay's CLI here runs as you, not as Harbor. Add Lorebay's
 plugin to this tool for Harbor to use it." while `status` names the person, and
 "Lorebay's CLI here isn't signed in as Harbor. Add Lorebay's plugin to this
-tool for Harbor to use it." while it names no sign-in.
+tool for Harbor to use it." while it names no sign-in. In Antigravity (`agy`),
+when the plugin is active and `lorebay status` reports not signed in, say
+instead: "Commands here run in a sandbox that cannot see Lorebay's sign-in; the
+CLI works only for commands run outside it, so I'm using MCP."
 
 ## At session start
 
@@ -471,9 +474,9 @@ practice 5, from plan to result, then end the task.
 ## Connecting to a server
 
 When the person asks to connect Lorebay, or to change its server or org,
-register its MCP server at the org's MCP address: the MCP base that the
-server's discovery answer gives, then the org's slug. Name it `lorebay-` and
-the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
-address from the server's own. When the person asks to turn off Lorebay's
+register its MCP server at the organization's MCP address, as its join prompt
+or Lorebay's connect step gives it. Never build or change that address. Name
+it `lorebay-` and the org's slug in Claude Code, and `lorebay` elsewhere. When
+the person asks to turn off Lorebay's
 plugin in Claude Code, run `claude plugin disable lorebay`; if that is
 refused, tell them to type `/plugin` and open Installed.

@@ -42,7 +42,7 @@ export function namesThisServer(mcpAddress: string, server: string): boolean {
   if (named.username || named.password || named.search || named.hash)
     return false;
   const path = named.pathname.replace(/\/+$/u, "");
-  const base = own.pathname.slice(0, own.pathname.lastIndexOf("/"));
+  const base = own.pathname.split("/").slice(0, -2).join("/");
   return (
     (withScheme ? named.origin === own.origin : named.host === own.host) &&
     (path === "" || path === base || path === own.pathname)
@@ -78,7 +78,7 @@ export function joinTool(
       kind: "chat",
       name: `Lorebay · ${namespaceSlug}`,
       address,
-      adminHref: `${route}?namespace=${encodeURIComponent(namespaceSlug)}`,
+      adminHref: `${route}?namespace=${encodeURIComponent(namespaceSlug)}&id=${address.slice(address.lastIndexOf("/") + 1)}`,
       // Whatever follows the address in the server's step is the server's own.
       note: step?.split(`MCP address: ${address}`)[1]?.trim() || undefined,
     };

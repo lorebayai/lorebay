@@ -242,7 +242,10 @@ pub(crate) async fn agent_tokens_in(
     session: &Value,
     namespace: &str,
 ) -> Value {
-    let resource = format!("{}/{namespace}", server.mcp_resource);
+    let id = server
+        .namespace_id(Some(session["access_token"].as_str().unwrap()), namespace)
+        .await;
+    let resource = format!("{}/{namespace}/{id}", server.mcp_resource);
     let code = server
         .approve_code_for(
             client_id,

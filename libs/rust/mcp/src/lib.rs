@@ -943,10 +943,13 @@ struct ResourceMethodError {
     error_description: &'static str,
 }
 
-fn protected_resource(library: &LibraryState, slug: &str) -> ProtectedResourceResponse {
+fn protected_resource(
+    library: &LibraryState,
+    target: &lorebay_core::McpTarget,
+) -> ProtectedResourceResponse {
     let settings = library.settings();
     ProtectedResourceResponse::builder()
-        .resource(settings.mcp_address(slug))
+        .resource(settings.mcp_address(&target.slug, &target.id))
         .authorization_servers([settings.authorization_server.clone()])
         .bearer_methods_supported(["header"])
         .build()

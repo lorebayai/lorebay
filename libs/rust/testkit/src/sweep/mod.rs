@@ -168,14 +168,17 @@ pub async fn foreign_calls_from(
 
     let response = server
         .client
-        .post(format!("{}/{}", server.mcp, target.namespace.slug))
+        .post(format!(
+            "{}/{}/{}",
+            server.mcp, target.namespace.slug, target.namespace.id
+        ))
         .bearer_auth(&agent.bearer)
         .header("accept", "application/json, text/event-stream")
         .json(&serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/list", "params":{}}))
         .send()
         .await?;
     routes::problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
-    record(ledger, Method::POST.as_str(), "/mcp/{namespace}");
+    record(ledger, Method::POST.as_str(), "/mcp/{namespace}/{id}");
     Ok(())
 }
 
