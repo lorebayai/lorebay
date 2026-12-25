@@ -44,6 +44,11 @@ use helpers::{
 mod agent_file_stores;
 #[expect(
     clippy::unwrap_used,
+    reason = "agent status scenario setup and outcome assertions"
+)]
+mod agent_status;
+#[expect(
+    clippy::unwrap_used,
     reason = "change-index scenario setup and outcome assertions"
 )]
 mod catch_up;
