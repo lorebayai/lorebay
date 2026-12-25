@@ -1,9 +1,14 @@
+"use client";
+
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { DiffView } from "@lorebay/ui/diff-view";
+import type { Formats } from "@lorebay/ui/format";
 import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
+import type { Translate } from "@lorebay/ui/messages";
 import css from "./focused-review.module.css";
 import {
   existingRule,
@@ -12,12 +17,16 @@ import {
   type ReviewContext,
 } from "./review-model";
 
-function formatExactPercent(count: number, max: number) {
-  const format = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-  return `${format.format((count / max) * 100)}%`;
+function formatExactPercent(format: Formats, count: number, max: number) {
+  return format.number(count / max, {
+    style: "percent",
+    maximumFractionDigits: 2,
+  });
 }
 
 export function ruleImpact(
+  t: Translate,
+  format: Formats,
   context: ReviewContext,
   rule: ReviewChange,
   after: string,
@@ -60,20 +69,25 @@ export function ruleImpact(
     const maxAfter = afterPercent(maxUsed + additional);
     const afterLabel =
       minAfter === maxAfter
-        ? `${String(minAfter)}%`
-        : `${String(minAfter)}–${String(maxAfter)}%`;
+        ? format.percent(minAfter / 100)
+        : t("web.knowledge.ruleConfirmation.range", {
+            min: format.percent(minAfter / 100),
+            max: format.percent(maxAfter / 100),
+          });
     const needed = Math.ceil(additional / step);
-    const leftText =
-      share > 100
-        ? "0% is left."
-        : share === 100
-          ? "Less than 1% is left."
-          : `${String(100 - share)}% is left.`;
+    const leftKind = share > 100 ? "zero" : share === 100 ? "underOne" : "some";
     return {
-      text: `Rules limit ${String(share)}% → ${afterLabel}`,
+      text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
+        before: format.percent(share / 100),
+        after: afterLabel,
+      }),
       restriction:
         additional > 0 && minUsed + additional > max
-          ? `This change needs ${String(needed)}% of the Rules limit. ${leftText}`
+          ? t("web.knowledge.ruleConfirmation.restriction", {
+              needed: format.percent(needed / 100),
+              leftKind,
+              left: format.percent(Math.max(0, 100 - share) / 100),
+            })
           : undefined,
     };
   }
@@ -81,21 +95,33 @@ export function ruleImpact(
   const { used } = ruleLimit;
   const next = Math.max(0, used + additional);
   return {
-    text: `Rules limit ${formatExactPercent(used, max)} → ${formatExactPercent(next, max)}`,
+    text: t("web.knowledge.ruleConfirmation.impactTextFormatted", {
+      before: formatExactPercent(format, used, max),
+      after: formatExactPercent(format, next, max),
+    }),
     restriction:
       next > max && additional > 0
-        ? `This change needs ${formatExactPercent(additional, max)} of the Rules limit. ${formatExactPercent(Math.max(0, max - used), max)} is left.`
+        ? t("web.knowledge.ruleConfirmation.restriction", {
+            needed: formatExactPercent(format, additional, max),
+            leftKind: "some",
+            left: formatExactPercent(format, Math.max(0, max - used), max),
+          })
         : undefined,
   };
 }
 
-export function ruleOperation(rule: ReviewChange, context: ReviewContext) {
+export type RuleOperation = "add" | "update" | "move" | "rename" | "remove";
+
+export function ruleOperation(
+  rule: ReviewChange,
+  context: ReviewContext,
+): RuleOperation {
   const existing = existingRule(rule, context);
   if (rule.kind === "remove" || (rule.rule === false && existing))
-    return "Remove";
-  if (rule.kind === "move") return "Move";
-  if (rule.kind === "rename") return "Rename";
-  return existing ? "Update" : "Add";
+    return "remove";
+  if (rule.kind === "move") return "move";
+  if (rule.kind === "rename") return "rename";
+  return existing ? "update" : "add";
 }
 
 export type RuleConfirmationSnapshot = {
@@ -120,27 +146,29 @@ export function RuleConfirmation({
   snapshot?: RuleConfirmationSnapshot;
   entries: Readonly<Record<string, MarkdownEntryLink>>;
 }) {
+  const t = useTranslations();
   const operation = ruleOperation(rule, context);
   const space = context.space.name;
   const summary = summaryRevision(rule);
-  const consequence = {
-    Add: `This adds the Rule to ${space}. Agents read it in full at the start of every session in this space.`,
-    Update: `This updates the Rule in ${space}. Agents read the updated wording in full at the start of every session in this space.`,
-    Move: `This moves the Rule in ${space}. Agents still read it in full at the start of every session in this space.`,
-    Rename: `This renames the Rule in ${space}. Agents still read it in full at the start of every session in this space.`,
-    Remove: `This removes the Rule from ${space}. Agents no longer read it at the start of every session in this space.`,
-  }[operation];
+  const consequence = t.rich("web.knowledge.ruleConfirmation.consequence", {
+    operation,
+    space,
+    value: (name) => <bdi>{name}</bdi>,
+  });
   return (
     <>
       {snapshot ? (
         <div className={css.ruleWords}>
           <p className={css.meta}>
-            Proposal {snapshot.proposal}, revision {snapshot.revision}
+            {t("web.knowledge.ruleConfirmation.snapshotMeta", {
+              proposal: snapshot.proposal,
+              revision: snapshot.revision,
+            })}
           </p>
           <h2>{rule.title}</h2>
           <dl className={css.ruleSnapshot}>
             <div>
-              <dt>Before</dt>
+              <dt>{t("web.knowledge.ruleConfirmation.before")}</dt>
               <dd>
                 <MarkdownView
                   markdown={rule.before}
@@ -150,7 +178,7 @@ export function RuleConfirmation({
               </dd>
             </div>
             <div>
-              <dt>After</dt>
+              <dt>{t("web.knowledge.ruleConfirmation.after")}</dt>
               <dd>
                 <MarkdownView
                   markdown={after}
@@ -161,7 +189,7 @@ export function RuleConfirmation({
             </div>
           </dl>
           <div className={css.ruleClaim}>
-            <strong>Agent’s claim</strong>
+            <strong>{t("web.knowledge.ruleConfirmation.agentClaim")}</strong>
             <AgentMark {...snapshot.agent} />
             <p>{snapshot.claim}</p>
           </div>
@@ -189,7 +217,7 @@ export function RuleConfirmation({
       <div className={css.consequence}>
         <p>{consequence}</p>
         <p className={css.meta}>
-          {impact?.text ?? "Rules limit use is unavailable."}
+          {impact?.text ?? t("web.knowledge.ruleConfirmation.unavailable")}
         </p>
         {impact?.restriction && (
           <p className={css.outcome} role="status">

@@ -1,5 +1,6 @@
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
@@ -21,11 +22,11 @@ use crate::repository::{
     GoalPursuitRepository, GoalRepository, MemberRepository, PersonRepository,
     PersonRequestRepository, SpaceRepository,
 };
-use crate::{Caller, Write};
+use crate::{Caller, Write, messages};
 
 struct RestorablePursuit {
     pursuit: space_goal_pursuit::Model,
-    agent_name: String,
+    agent_name: Option<String>,
 }
 
 struct GoalTakeBackPlan {
@@ -47,7 +48,7 @@ pub(in crate::domain) async fn not_me_goal(
         write,
         caller,
         target,
-        (recorded, step, input.quote.as_deref(), "goal confirmation"),
+        (recorded, step, input.quote.as_deref(), "goal"),
     )
     .await?;
     let plan = build_plan(write, caller, prep.row, prep.relay).await?;
@@ -201,12 +202,9 @@ async fn restorable_pursuit(
     if !sponsor || !live_sponsor {
         return Ok(None);
     }
-    let agent_name = agent
-        .agent_name
-        .unwrap_or_else(|| "the pursuing agent".to_owned());
     Ok(Some(RestorablePursuit {
         pursuit,
-        agent_name,
+        agent_name: agent.agent_name,
     }))
 }
 
@@ -214,30 +212,57 @@ async fn preview_lines(
     write: &Write<'_>,
     caller: &Caller,
     plan: &GoalTakeBackPlan,
-) -> Result<Vec<String>, PersonRequestError> {
+) -> Result<Vec<Message>, PersonRequestError> {
     let goal_key = format_key(KeyKind::Goal, plan.goal.number);
-    let req_key = format_key(
+    let goal = || Value::Text(goal_key.clone());
+    let request = Value::Text(format_key(
         KeyKind::Request,
         plan.request.number.ok_or(PersonRequestError::NotFound)?,
-    );
+    ));
     if !plan.stands {
         return Ok(vec![
-            format!("Keeps {goal_key} {}", plan.goal.state),
-            format!("Keeps {req_key} resolved"),
+            message!(
+                messages,
+                "request-take-back-keeps-goal",
+                goal = goal(),
+                state = Value::Text(plan.goal.state.clone())
+            ),
+            message!(
+                messages,
+                "request-take-back-keeps-resolved",
+                request = request
+            ),
         ]);
     }
     let owner_id = plan.goal.owner_person_id.to_string();
     let names = people_names(write.transaction(), &caller.tenant_id, from_ref(&owner_id)).await?;
-    let owner = names
-        .get(&owner_id)
-        .map(String::as_str)
-        .unwrap_or("its owner");
+    let reopens = match names.get(&owner_id) {
+        Some(owner) => message!(
+            messages,
+            "request-take-back-reopens",
+            request = request,
+            person = Value::Text(owner.clone())
+        ),
+        None => message!(
+            messages,
+            "request-take-back-reopens-owner",
+            request = request
+        ),
+    };
     let mut lines = vec![
-        format!("Makes {goal_key} active again with its checks as they were"),
-        format!("Reopens {req_key} waiting on {owner}"),
+        message!(messages, "request-take-back-activates-goal", goal = goal()),
+        reopens,
     ];
     if let Some(restorable) = &plan.pursuit {
-        lines.push(format!("Returns {} to {goal_key}", restorable.agent_name));
+        lines.push(match &restorable.agent_name {
+            Some(agent) => message!(
+                messages,
+                "request-take-back-returns-agent",
+                agent = Value::Text(agent.clone()),
+                goal = goal()
+            ),
+            None => message!(messages, "request-take-back-returns-pursuer", goal = goal()),
+        });
     }
     Ok(lines)
 }

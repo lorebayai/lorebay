@@ -45,6 +45,8 @@ use crate::me::{self, namespaces};
         person_sign_in::delete_cli_sign_in,
         person_sign_in::list_tokens,
         me::read,
+        me::appearance::read,
+        me::appearance::change,
         me::password::change,
         me::profile::change,
         me::identities::list,

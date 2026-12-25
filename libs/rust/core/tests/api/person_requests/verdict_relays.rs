@@ -5,6 +5,7 @@ use lorebay_core::{
     TaskVerdictOutcome, TaskWrite, accept_task, delete_task, finish_task, not_me_request,
     read_not_me_states, read_person_request, read_task, return_task,
 };
+use lorebay_messages::Message;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -142,7 +143,7 @@ async fn void_decision(
                     hold: None,
                     undo: None,
                     confirm: Some(true),
-                    preview: Some(preview),
+                    preview: Some(preview.iter().map(Message::english).collect()),
                 },
             )
             .await

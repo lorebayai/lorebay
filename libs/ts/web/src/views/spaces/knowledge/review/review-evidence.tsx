@@ -35,6 +35,8 @@ import css from "./focused-review.module.css";
 
 export type DiffLayout = "inline" | "side-by-side";
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function ResultPreview({
   proposal,
   decisions,
@@ -48,6 +50,7 @@ function ResultPreview({
   drafts: ReviewDrafts;
   selected: Change;
 }) {
+  const t = useTranslations();
   const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const approved = previewApprovals(proposal, decisions, drafts, selected.id);
@@ -75,13 +78,23 @@ function ResultPreview({
   return (
     <div className={css.preview}>
       <header className={css.head}>
-        <h3>Preview as approved</h3>
-        <p className={css.meta}>Folder · {folder}</p>
+        <h3>{t("web.knowledge.reviewEvidence.previewAsApproved")}</h3>
+        <p className={css.meta}>
+          {t.rich("web.knowledge.reviewEvidence.folderLabel", {
+            folder,
+            value: (name) => <bdi>{name}</bdi>,
+          })}
+        </p>
       </header>
       <section className={css.previewEntry}>
         <h4>{entry?.name ?? proposal.title}</h4>
         {removed ? (
-          <p>Removed from {folder}.</p>
+          <p>
+            {t.rich("web.knowledge.reviewEvidence.removedFrom", {
+              folder,
+              value: (name) => <bdi>{name}</bdi>,
+            })}
+          </p>
         ) : entry && !entry.proposed ? (
           <>
             {entry.summary && <p className={css.meta}>{entry.summary}</p>}
@@ -93,7 +106,12 @@ function ResultPreview({
             />
           </>
         ) : (
-          <p>No new entry in {folder}.</p>
+          <p>
+            {t.rich("web.knowledge.reviewEvidence.noNewEntry", {
+              folder,
+              value: (name) => <bdi>{name}</bdi>,
+            })}
+          </p>
         )}
       </section>
     </div>
@@ -229,11 +247,15 @@ export function ChangeEvidence({
             )}
             {!!change.similar?.length && (
               <p className={css.effect}>
-                Similar entries · {change.similar.join(" · ")}
+                {t("web.knowledge.reviewEvidence.similarEntries", {
+                  entries: change.similar.map(isolate).join(" · "),
+                })}
               </p>
             )}
             <p className={css.effect} dir="auto">
-              {edited ? `Moves to ${edited}.` : change.placement}
+              {edited
+                ? t("web.knowledge.movesTo", { folder: isolate(edited) })
+                : change.placement}
             </p>
             <ResultPreview
               context={context}

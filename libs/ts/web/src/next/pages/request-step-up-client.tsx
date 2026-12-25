@@ -282,7 +282,10 @@ export function RequestStepUpClient({
           mode: "declining",
           pending: false,
           declineError:
-            outcome.detail ??
+            refusalText(t, {
+              detail: outcome.detail,
+              messageKey: outcome.messageKey,
+            }) ??
             t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
         }));
         return;

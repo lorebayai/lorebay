@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
 
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::{Value, json};
@@ -16,6 +17,7 @@ use crate::events::{
     KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED, KNOWLEDGE_REMOVED,
     REQUEST_RESOLVED,
 };
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, PinLockRepository,
@@ -43,6 +45,7 @@ use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
     KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRejection, SpaceAccessError,
+    agent_only,
 };
 
 #[derive(Clone, Debug)]
@@ -60,7 +63,7 @@ pub struct StepUpWait {
     pub waiting_on: String,
     pub request_id: String,
     pub short_link: Option<String>,
-    pub detail: String,
+    pub detail: Message,
     /// Where the person approves, when only their click in a browser is missing.
     #[builder(default = None)]
     pub destination: Option<String>,
@@ -527,10 +530,10 @@ async fn refuse_rule_relay(
     PersonRequestError::RuleStepUpRelay {
         request_id: locked.parent.id,
         tool_name: sign_in.tool_name,
-        detail: format!(
+        detail: agent_only(format!(
             "The change to {} isn't approved yet. It changes a Rule, so {person_name} approves it at {link}.",
             locked.entry.path
-        ),
+        )),
     }
 }
 
@@ -827,14 +830,13 @@ async fn check_parent_child_state(
         return Err(PersonRequestError::Decided);
     }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
+        let number = parent.number.ok_or(PersonRequestError::NotFound)?;
         return Err(super::request_ask::invalid(
             "proposal",
-            &format!(
-                "{} reverses a change taken back by Not me; approve it or dismiss it.",
-                format_key(
-                    KeyKind::Request,
-                    parent.number.ok_or(PersonRequestError::NotFound)?
-                )
+            message!(
+                messages,
+                "core-validation-failed-reversing-proposal",
+                request = MessageValue::Text(format_key(KeyKind::Request, number))
             ),
         ));
     }
@@ -1223,12 +1225,17 @@ async fn try_spend_rule_step_up(
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Step-up page served without a request short link"))?;
         (
-            format!("{key} changes a Rule, so it steps up. Approve it on the step-up page: {link}"),
+            message!(
+                messages,
+                "request-approval-rule-step-up",
+                request = MessageValue::Text(key),
+                link = MessageValue::Text(link.clone())
+            ),
             Some(link),
         )
     } else {
         (
-            super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
+            message!(messages, "core-server-feature-unsupported-rule-step-up"),
             None,
         )
     };
@@ -1404,14 +1411,13 @@ pub async fn dismiss_person_request(
     let (locked, _) =
         decision_person_request(write, caller, space, proposal_id, (operation, None, None)).await?;
     if locked.parent.reverses_decision.is_none() {
+        let number = locked.parent.number.ok_or(PersonRequestError::NotFound)?;
         return Err(super::request_ask::invalid(
             "proposal",
-            &format!(
-                "{} isn't a reversing proposal; only a reversing proposal is dismissed.",
-                format_key(
-                    KeyKind::Request,
-                    locked.parent.number.ok_or(PersonRequestError::NotFound)?
-                )
+            message!(
+                messages,
+                "core-validation-failed-not-reversing-proposal",
+                request = MessageValue::Text(format_key(KeyKind::Request, number))
             ),
         ));
     }
@@ -1507,11 +1513,11 @@ async fn decision_relay(
         && locked.proposal.status == "pending"
         && super::knowledge_rules::is_rule_change(&locked.entry, &locked.proposal)
     {
-        return Err(PersonRequestError::RelayNotAllowed(format!(
+        return Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
             "The change to {} isn't approved yet. {}",
             locked.entry.path,
             super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL
-        )));
+        ))));
     }
     let relay = if matches!(
         operation,
