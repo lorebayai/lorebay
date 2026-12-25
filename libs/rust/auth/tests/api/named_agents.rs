@@ -2088,40 +2088,66 @@ impl CallerPolicy for RefuseJoinWrite {
     }
 }
 
+async fn assert_first_agent_refused(auth: &AuthState, alice: &Value) -> Result<()> {
+    let listed = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/agents"),
+        Value::Null,
+        Some(token(alice)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(listed["items"][0]["state"], "refused", "{listed}");
+    assert!(listed["items"][0]["refusal"].is_string(), "{listed}");
+    Ok(())
+}
+
+async fn open_refused_second_sign_in(
+    auth: &AuthState,
+    limited: &AuthState,
+    alice: &Value,
+) -> Result<(Value, Value, String)> {
+    let first = connection(auth, token(alice)?, "Claude Code").await?;
+    let prompt = team_prompt(auth, alice).await?;
+    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    join_new_agent(
+        limited,
+        token(&first)?,
+        target,
+        "Helper",
+        StatusCode::PAYMENT_REQUIRED,
+    )
+    .await?;
+    let second = connection(auth, token(alice)?, "Claude Code (x)").await?;
+    let unnamed = verified(auth, token(&second)?).await?.library_caller();
+    let input = NewSpace::new("Second".into(), None)?;
+    let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
+        create_named_outcome(auth, &unnamed, input, None).await?
+    else {
+        anyhow::bail!("expected waiting hand-off");
+    };
+    let browser = create_browser_session(auth, "alice").await?;
+    let token_str = waiting
+        .short_link
+        .as_deref()
+        .and_then(|link| link.rsplit('/').next())
+        .context("token")?
+        .to_owned();
+    Ok((second, browser, token_str))
+}
+
 #[tokio::test]
 async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
         let alice = cli_sign_in(&auth, "alice").await?;
-        let first = connection(&auth, token(&alice)?, "Claude Code").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
         let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
-        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
-        join_new_agent(
-            &limited,
-            token(&first)?,
-            target,
-            "Helper",
-            StatusCode::PAYMENT_REQUIRED,
-        )
-        .await?;
-        let second = connection(&auth, token(&alice)?, "Claude Code (x)").await?;
-        let unnamed = verified(&auth, token(&second)?).await?.library_caller();
-        let input = NewSpace::new("Second".into(), None)?;
-        let lorebay_auth::CreateSpaceOutcome::Waiting(waiting) =
-            create_named_outcome(&auth, &unnamed, input, None).await?
-        else {
-            anyhow::bail!("expected waiting hand-off");
-        };
-        let browser = create_browser_session(&auth, "alice").await?;
-        let token_str = waiting
-            .short_link
-            .as_deref()
-            .and_then(|link| link.rsplit('/').next())
-            .context("token")?;
+        let (second, browser, token_str) =
+            open_refused_second_sign_in(&auth, &limited, &alice).await?;
         let refused_auth = harness.with_policy(&auth, Arc::new(RefuseJoinWrite))?;
         let sponsor = verified(&refused_auth, token(&browser)?).await?;
-        let confirm = lorebay_auth::decide_hand_off(&refused_auth, &sponsor, token_str, true).await;
+        let confirm =
+            lorebay_auth::decide_hand_off(&refused_auth, &sponsor, &token_str, true).await;
         assert!(matches!(
             confirm,
             Err(NamedAgentError::Caller(CallerError::Refused(_)))
@@ -2130,16 +2156,26 @@ async fn create_space_second_sign_in_confirm_respects_caller_policy_refusal() ->
             .await?
             .context("caller")?;
         assert_eq!(caller.agent, None);
-        let person = Some(token(&alice)?);
-        let listed = auth_json(
-            &auth,
-            (Method::GET, "/namespaces/org-a/agents"),
-            Value::Null,
-            person,
-            StatusCode::OK,
+        assert_first_agent_refused(&auth, &alice).await?;
+
+        // Confirming under JoinLimit::Join attaches the sign-in without clearing the refusal.
+        let sponsor = verified(&limited, token(&browser)?).await?;
+        lorebay_auth::decide_hand_off(&limited, &sponsor, &token_str, true).await?;
+        assert_first_agent_refused(&auth, &alice).await?;
+        let attached = resolve_agent(&parts, token(&second)?)
+            .await?
+            .context("attached caller")?;
+        let still_refused = lorebay_auth::create_space_for_agent(
+            &limited,
+            &attached,
+            NewSpace::new("Later".into(), None)?,
+            None,
         )
-        .await?;
-        assert!(listed["items"][0]["refusal"].is_string(), "{listed}");
+        .await;
+        assert!(matches!(
+            still_refused,
+            Err(NamedAgentError::Caller(CallerError::Refused(_)))
+        ));
         Ok(())
     })
     .await
@@ -4951,10 +4987,6 @@ async fn assert_host_withdrawal_preview(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one collision rule covers both declared and self-described tool identities"
-)]
 async fn vendor_continuations(
     auth: &lorebay_auth::AuthState,
     (person, browser): (&Value, &Value),
