@@ -6,9 +6,9 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
-    Caller, FoundLink, KnowledgeProposalVendor, LinkKind, LinkedSpace, NamespaceIdentity,
-    TenantError, VendorMark, find_link, read_namespace, read_request_link, read_space_link,
-    short_link_address, space_address, valid_link_token,
+    Caller, FoundLink, KnowledgeProposalVendor, LinkReadError, NamespaceIdentity, TenantError,
+    VendorMark, find_link, goal_link_error, goal_link_json, read_goal_link, read_namespace,
+    read_request_link, read_space_link, request_link_json, space_link_json, valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
@@ -748,6 +748,9 @@ pub(crate) async fn get_link(
         .map_err(|error| internal_problem(&error, "short link read"))?
     {
         Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
+        Some(FoundLink::Goal { tenant_id, goal_id }) => {
+            goal_link(&state, &caller, &token, (&tenant_id, &goal_id)).await
+        }
         Some(FoundLink::Request {
             tenant_id,
             request_id,
@@ -781,6 +784,27 @@ async fn hand_off_link(
         .into_response())
 }
 
+async fn goal_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    token: &str,
+    (tenant_id, goal_id): (&str, &str),
+) -> Result<Response, AuthProblem> {
+    let reader = link_reader(state, caller, tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let link = read_goal_link(&state.library, &reader, goal_id, None)
+        .await
+        .map_err(|error| match goal_link_error(error) {
+            LinkReadError::Internal(error) => {
+                AuthProblem::from(internal_problem(error.as_ref(), "short link read"))
+            }
+            LinkReadError::NotFound => not_found_problem().into(),
+        })?;
+    let web = &state.library.settings().web_base;
+    Ok((no_store_headers(), Json(goal_link_json(web, token, link))).into_response())
+}
+
 async fn space_link(
     state: &AuthState,
     caller: &VerifiedCaller,
@@ -793,36 +817,8 @@ async fn space_link(
     let link = read_space_link(&state.library, &reader, token)
         .await
         .map_err(|error| link_problem(error.code(), &error))?;
-    let (id, slug, space) = match &link.space {
-        LinkedSpace::Member(space) => (
-            &space.id,
-            &space.slug,
-            serde_json::json!({
-                "id": space.id,
-                "slug": space.slug,
-                "name": space.name,
-                "state": space.state,
-                "archived_by": space.archived_by,
-                "archived_at": space.archived_at,
-                "hold": space.hold,
-            }),
-        ),
-        LinkedSpace::Found(space) => (&space.id, &space.slug, serde_json::json!(space)),
-    };
     let web = &state.library.settings().web_base;
-    Ok((
-        no_store_headers(),
-        Json(serde_json::json!({
-            "kind": "space",
-            "id": id,
-            "short_link": short_link_address(web, LinkKind::Space, token),
-            "address": space_address(web, &link.namespace.slug, slug),
-            "namespace": link.namespace,
-            "space": space,
-            "notice": null,
-        })),
-    )
-        .into_response())
+    Ok((no_store_headers(), Json(space_link_json(web, token, link))).into_response())
 }
 
 async fn request_link(
@@ -838,35 +834,9 @@ async fn request_link(
         .await
         .map_err(|error| link_problem(error.code(), &error))?;
     let web = &state.library.settings().web_base;
-    let namespace = &link.namespace.slug;
-    let address = match (&link.space, &link.key) {
-        (Some(space), Some(key)) => {
-            format!(
-                "{}/requests/{key}",
-                space_address(web, namespace, &space.slug)
-            )
-        }
-        _ => format!(
-            "{}/{namespace}?request={}",
-            web.trim_end_matches('/'),
-            link.id
-        ),
-    };
-    let space = link
-        .space
-        .map(|space| serde_json::json!({"id": space.id, "slug": space.slug, "name": space.name}));
     Ok((
         no_store_headers(),
-        Json(serde_json::json!({
-            "kind": "request",
-            "id": link.id,
-            "key": link.key,
-            "short_link": short_link_address(web, LinkKind::Request, token),
-            "address": address,
-            "namespace": link.namespace,
-            "space": space,
-            "notice": null,
-        })),
+        Json(request_link_json(web, token, link)),
     )
         .into_response())
 }

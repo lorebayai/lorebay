@@ -22,9 +22,22 @@ pub(crate) struct AgentRepository<'a, C> {
     pub connection: &'a C,
 }
 
+/// Which of a person's connected tools a read keeps.
+#[derive(Clone, Copy)]
+enum Tools {
+    All,
+    /// Those that don't post, so the person's chat carries a notice to them.
+    Relaying,
+}
+
 impl<C: ConnectionTrait> AgentRepository<'_, C> {
-    pub async fn connected_for(&self, tenant: Uuid, person: Uuid) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, None).await
+    pub async fn connected_for(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.connected_with(tenant, person, now, Tools::All).await
     }
 
     /// Lists the sponsor's non-refused, non-disconnected agents with a live tool sign-in.
@@ -53,7 +66,8 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, Some(now)).await
+        self.connected_with(tenant, person, now, Tools::Relaying)
+            .await
     }
 
     pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
@@ -69,14 +83,15 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         &self,
         tenant: Uuid,
         person: Uuid,
-        relay_now: Option<i64>,
+        now: i64,
+        tools: Tools,
     ) -> Result<Vec<Model>, DbErr> {
         let mut connections = live_connections(tenant);
-        connections.and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()));
-        if let Some(now) = relay_now {
-            connections
-                .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?))
-                .and_where(sign_in::Column::Posts.eq(false));
+        connections
+            .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
+            .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
+        if matches!(tools, Tools::Relaying) {
+            connections.and_where(sign_in::Column::Posts.eq(false));
         }
         connected_agents(tenant, connections)
             .filter(Column::SponsorPersonId.eq(person))
