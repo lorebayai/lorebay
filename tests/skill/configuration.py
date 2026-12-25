@@ -7,7 +7,7 @@ from pathlib import Path
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
 OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
-SCENARIOS = range(1, 25)
+SCENARIOS = range(1, 26)
 
 
 class RunInterrupted(Exception):
