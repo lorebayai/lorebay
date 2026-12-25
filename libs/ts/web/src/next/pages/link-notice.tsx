@@ -540,7 +540,6 @@ async function finishNotice(
 // A typed address of a page that isn't built goes to its nearest neighbor that is.
 const standIns: Partial<Record<string, RouteId>> = {
   home: "start",
-  api_reference: "start",
   settings_export: "settings",
   settings_appearance: "settings",
   settings_tokens: "settings",
