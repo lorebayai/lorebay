@@ -32,7 +32,7 @@ use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::request_short_link;
 use super::space_access::{
-    READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
@@ -2533,14 +2533,13 @@ pub(super) async fn listing_space(
     caller: &Caller,
     space: &str,
     filters: &TaskFilters,
-) -> Result<Uuid, TaskError> {
+) -> Result<AuthorizedSpace, TaskError> {
     let roles = if filters.claimable {
         WRITE_ROLES
     } else {
         READ_ROLES
     };
-    let authorized = check_space(OperationAccess::Read(handle), caller, space, roles).await?;
-    Ok(authorized.space.id)
+    Ok(check_space(OperationAccess::Read(handle), caller, space, roles).await?)
 }
 
 pub(super) async fn filter_goal(

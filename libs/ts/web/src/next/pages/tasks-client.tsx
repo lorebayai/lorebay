@@ -353,18 +353,24 @@ export function TasksClient({
         "my_agents",
       )
     : undefined;
-  // Given to a list with tasks, the view would add the button to its header too.
+  const serverPrompt = first.prompt;
   const prompt =
-    agents && !filtered && tasks.length === 0
+    serverPrompt?.kind === "copy"
       ? {
-          kind: "connect" as const,
-          onOpen: () => {
-            router.push(
-              connectToolAddress(agents, scene.namespace, scene.spaceId),
-            );
-          },
+          kind: "copy" as const,
+          label: serverPrompt.label,
+          text: serverPrompt.text,
         }
-      : undefined;
+      : serverPrompt?.kind === "connect" && agents
+        ? {
+            kind: "connect" as const,
+            onOpen: () => {
+              router.push(
+                connectToolAddress(agents, scene.namespace, scene.spaceId),
+              );
+            },
+          }
+        : undefined;
   return (
     <TasksListView
       {...scene}

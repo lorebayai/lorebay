@@ -27,6 +27,26 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         self.connected_with(tenant, person, None).await
     }
 
+    /// Lists the sponsor's non-refused, non-disconnected agents with a live tool sign-in.
+    pub async fn connected_tools_for(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut connections = live_connections();
+        connections
+            .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
+            .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
+        connected_agents(tenant, connections)
+            .filter(Column::SponsorPersonId.eq(person))
+            .filter(Column::RefusalCode.is_null())
+            .order_by_asc(Column::NameKey)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn relaying_for(
         &self,
         tenant: Uuid,
