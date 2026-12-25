@@ -79,10 +79,20 @@ confirmation, which stays open until the server replies. After a change
 with no answer, the role and Remove both stay locked while the record is
 open. After a removal, the record stays open as a former member's.
 
+A role change that needs a fresh sign-in waits in the tab (bound to the
+viewer, namespace, member, role, current role, preview and idempotency key)
+and sends the browser to Sign in with `resume=<key>` in `next`. On return it
+goes on once with the same key. For a server's own role, it checks the list
+again first; if the list changed, the confirmation reopens with a warning
+above the buttons and waits for a new confirmation. If the account,
+namespace, member or role changed, or the change is no longer available, it
+stops and shows a notice above the list.
+
 Storybook: A role change on its way · A role change saved · A role change
-refused · A role change with no answer · A removal being checked · A
-removal that couldn't be checked · A removal refused · A removal with no
-answer.
+refused · A role change with no answer · A role change whose preview changed
+after sign-in · A role change whose preview changed after sign-in on a
+phone · A removal being checked · A removal that couldn't be checked · A
+removal refused · A removal with no answer.
 
 ## Members that load or fail
 
