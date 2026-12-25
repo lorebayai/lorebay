@@ -651,6 +651,7 @@ export default async function LinkNoticePage() {
         if (ruleStepUp) {
           return {
             kind: "rule_step_up" as const,
+            viewerId: viewer.userId,
             model: ruleStepUp,
             webBase: host.bases.web,
           };
@@ -700,12 +701,18 @@ export default async function LinkNoticePage() {
     );
   if (page.value.kind === "rule_step_up") {
     return (
-      <Messages areas={["requests", "knowledge"]}>
-        <RequestStepUpClient
-          initial={page.value.model}
-          webBase={page.value.webBase}
-        />
-      </Messages>
+      <StandaloneNoticeClient
+        webBase={page.value.webBase}
+        reader={page.value.viewerId}
+        returnPath={address}
+      >
+        <Messages areas={["requests", "knowledge"]}>
+          <RequestStepUpClient
+            initial={page.value.model}
+            webBase={page.value.webBase}
+          />
+        </Messages>
+      </StandaloneNoticeClient>
     );
   }
   const { viewerId, namespace, notice, moved } = page.value;
