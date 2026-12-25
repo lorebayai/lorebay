@@ -16,7 +16,7 @@ document's version, the public API base address in monospace with copy, and a
 single link back to the start page. Below the header, an index column stays in
 view on wide screens with a search field (matching route path, method, summary,
 operation ID or problem code) and route groups ordered by their first resource
-segment or OpenAPI tag.
+segment.
 
 The main column opens with the document's description when present, followed by
 grouped route sections. Each route is a sheet with a colored method chip (`GET`,
@@ -84,7 +84,8 @@ overflow; wide code or paths scroll inside their own containers.
 ┌───────────────────────────────┐
 │ Lorebay                  Back │
 │ API reference          v1.0.0 │
-│ https://api.lorebay.example.com [Copy]│
+│https://api.lorebay.example.com│
+│ [Copy]                        │
 ├───────────────────────────────┤
 │ [Search routes…             ] │
 ├───────────────────────────────┤
@@ -117,6 +118,7 @@ search action that returns focus to the search field.
 Stories in Storybook:
 
 - Search with no matches
+- Search with no matches on a phone
 
 ## Loading
 
