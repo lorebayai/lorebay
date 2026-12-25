@@ -123,6 +123,7 @@ function SignInRow({
                 {" "}
                 <HarnessLogo
                   harness={agent.harness}
+                  namedBy={agent.name}
                   className={styles.signInHarness}
                 />
               </>

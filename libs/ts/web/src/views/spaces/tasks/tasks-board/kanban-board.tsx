@@ -147,7 +147,11 @@ export function CardAgent({
         {name}
       </span>
       {agent?.harness && (
-        <HarnessLogo harness={agent.harness} presentation="nested" />
+        <HarnessLogo
+          harness={agent.harness}
+          namedBy={name}
+          presentation="nested"
+        />
       )}
     </span>
   );

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Bot } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { Card } from "../../../primitives/card";
 import {
@@ -224,6 +225,62 @@ export const Phone: Story = {
       </Tray>
     </PhoneStoryShell>
   ),
+};
+
+export const SameName: Story = {
+  render: () => {
+    const codex = world.harnesses.find(({ id }) => id === "codex");
+    if (!codex) throw new Error("Sample harnesses must include Codex.");
+    return (
+      <div className={styles.stage}>
+        <Card className={styles.sheet}>
+          <div className={styles.caseList}>
+            <div className={styles.case}>
+              <span className={styles.caseName}>Same name</span>
+              <div className={styles.example}>
+                <AgentLabel name={codex.name} tint={1}>
+                  <HarnessLogo harness={codex.id} namedBy={codex.name} />
+                </AgentLabel>
+              </div>
+            </div>
+            <div className={styles.case}>
+              <span className={styles.caseName}>Same name, verified</span>
+              <div className={styles.example}>
+                <AgentLabel name={codex.name} tint={1}>
+                  <HarnessLogo
+                    harness={codex.id}
+                    namedBy={codex.name}
+                    provenance="verified"
+                  />
+                </AgentLabel>
+              </div>
+            </div>
+            <div className={styles.case}>
+              <span className={styles.caseName}>Different name</span>
+              <div className={styles.example}>
+                <AgentLabel name={scoutAgent.name} tint={scoutAgent.tint}>
+                  <HarnessLogo
+                    harness={scoutAgent.harness}
+                    namedBy={scoutAgent.name}
+                  />
+                </AgentLabel>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const codexButton = canvas.getByRole("button", { name: "Codex" });
+    await expect(codexButton).toBeVisible();
+    const verified = canvas.getByRole("button", { name: "Verified tool" });
+    await expect(verified).toBeVisible();
+    verified.focus();
+    await expect(verified).toHaveFocus();
+    await userEvent.hover(codexButton);
+  },
 };
 
 export const InsideLink: Story = {

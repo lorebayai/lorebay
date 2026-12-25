@@ -93,6 +93,7 @@ export function AgentMark({
                   <HarnessLogo
                     harness={harness}
                     provenance={provenance}
+                    namedBy={name}
                     presentation={
                       header ? "named" : nested || picker ? "nested" : "icon"
                     }
