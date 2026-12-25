@@ -49,12 +49,12 @@ pub(crate) struct UnrenderableProblem {
     reason: &'static str,
 }
 
-pub(crate) fn render_problem(error: JobError) -> Response {
+pub(crate) fn render_problem(error: JobError, busy_retry_after: Duration) -> Response {
     match error {
         JobError::Busy | JobError::ShuttingDown => shared_problem(
             RENDER_BUSY,
             message!(messages, "render-busy"),
-            Some(RETRY_AFTER),
+            Some(busy_retry_after),
         ),
         JobError::NoSandbox(_) => shared_problem(
             RENDER_UNAVAILABLE,
@@ -75,7 +75,7 @@ pub(crate) fn render_problem(error: JobError) -> Response {
 
 const REASON_PASSWORD_PROTECTED: &str = "password_protected";
 const REASON_TEXT_CHANGED: &str = "text_changed";
-const RETRY_AFTER: Duration = Duration::from_secs(1);
+// Fixed: Lorebay's server waits its own minute, whatever a renderer that is down asks for.
 const UNAVAILABLE_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 fn shared_problem(code: ErrorCode, detail: Message, retry_after: Option<Duration>) -> Response {
@@ -89,7 +89,7 @@ fn shared_problem(code: ErrorCode, detail: Message, retry_after: Option<Duration
     .into_response()
 }
 
-fn unrenderable(reason: &'static str) -> Response {
+pub(crate) fn unrenderable(reason: &'static str) -> Response {
     ProblemResponse::from(
         Problem::builder()
             .code(RENDER_UNRENDERABLE)

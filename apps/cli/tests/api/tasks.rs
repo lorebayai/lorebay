@@ -193,13 +193,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
         vec!["task", "show", &address],
         vec!["task", "show", id, "--space", &space],
         vec!["task", "show", "#T-1", "--space", &space],
-        vec![
-            "task",
-            "show",
-            &format!("team/{space}#T-1"),
-            "--namespace",
-            "ignored",
-        ],
+        vec!["task", "show", &format!("team/{space}#T-1")],
     ] {
         let read = server.run(&output_args("json", &args)).await;
         assert_success(&read);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "../../../primitives/button";
 import {
   SegmentedControl,
@@ -11,7 +12,11 @@ import { lastSeenChapter } from "./layout";
 import type { GoalRoad } from "./records";
 import css from "./road.module.css";
 
-const levels = ["Overview", "Chapters", "Detail"] as const;
+const levelKeys = [
+  "ui.goals.chapterStrip.overview",
+  "ui.goals.chapterStrip.chapters",
+  "ui.goals.chapterStrip.detail",
+] as const;
 
 export const ChapterStrip = memo(function ChapterStrip({
   scene,
@@ -34,6 +39,7 @@ export const ChapterStrip = memo(function ChapterStrip({
   trackVisits: boolean;
   task?: { active?: string; arrivals?: ReactNode };
 }) {
+  const t = useTranslations();
   const [hover, setHover] = useState<string>();
   const [focus, setFocus] = useState<string>();
   const seen = trackVisits ? lastSeenChapter(scene) : -1;
@@ -48,7 +54,7 @@ export const ChapterStrip = memo(function ChapterStrip({
         <nav
           className={css.stripMarks}
           data-ticks={dense || undefined}
-          aria-label="Chapters"
+          aria-label={t("ui.goals.chapterStrip.chaptersLabel")}
           style={
             {
               "--seen-share":
@@ -65,10 +71,15 @@ export const ChapterStrip = memo(function ChapterStrip({
               type="button"
               key={chapter.id}
               aria-label={
-                chapter.name +
-                ", " +
-                chapter.dates +
-                (at === seen ? " · You were here" : "")
+                at === seen
+                  ? t("ui.goals.chapterStrip.chapterSeen", {
+                      name: chapter.name,
+                      dates: chapter.dates,
+                    })
+                  : t("ui.goals.chapterStrip.chapter", {
+                      name: chapter.name,
+                      dates: chapter.dates,
+                    })
               }
               aria-current={
                 (task ? task.active === chapter.id : chapter.live)
@@ -98,7 +109,7 @@ export const ChapterStrip = memo(function ChapterStrip({
                   {at === seen && (
                     <>
                       {" "}
-                      <span>You were here</span>
+                      <span>{t("ui.goals.chapterStrip.youWereHere")}</span>
                     </>
                   )}
                 </span>
@@ -107,7 +118,9 @@ export const ChapterStrip = memo(function ChapterStrip({
           ))}
         </nav>
         {scene.round && scene.chapters.length > 0 && (
-          <span className={css.roundAge}>Updated {scene.round.age}</span>
+          <span className={css.roundAge}>
+            {t("ui.goals.chapterStrip.updated", { age: scene.round.age })}
+          </span>
         )}
       </div>
       <div className={css.stripTools}>
@@ -121,22 +134,22 @@ export const ChapterStrip = memo(function ChapterStrip({
               trailingIcon={ArrowRight}
               onClick={goHome}
             >
-              Now
+              {t("ui.goals.chapterStrip.now")}
             </Button>
           </div>
         )}
         <SegmentedControl
           size={task ? "page-action" : "touch"}
           orientation={enlargedText ? "vertical" : "horizontal"}
-          aria-label="Canvas zoom"
+          aria-label={t("ui.goals.chapterStrip.zoom")}
           value={String(level)}
           onValueChange={(value) => {
             if (typeof value === "string") zoom(Number(value));
           }}
         >
-          {levels.map((label, i) => (
-            <SegmentedControlItem key={label} value={String(i)}>
-              {label}
+          {levelKeys.map((key, i) => (
+            <SegmentedControlItem key={key} value={String(i)}>
+              {t(key)}
             </SegmentedControlItem>
           ))}
         </SegmentedControl>

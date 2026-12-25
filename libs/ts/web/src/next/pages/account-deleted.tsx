@@ -1,11 +1,13 @@
 import { host } from "@host";
 import { gate } from "../../server/gate";
 import { continueAfterDeletionAction } from "../actions/account-deleted";
-import { AuthLinkNotice, withAuthPageRetry } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authPageMetadata,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { AccountDeletedClient } from "./account-deleted-client";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("account_deleted");
 

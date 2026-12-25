@@ -20,12 +20,10 @@ import {
   type UnsubscribeCategory,
 } from "../../views/catch-up/notifications/unsubscribe/unsubscribe-view";
 import { keepEmailSettings, unsubscribeAction } from "../actions/unsubscribe";
-import { withAuthPageRetry } from "../auth/auth-page";
+import { authPageMetadata, withAuthPageRetry } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { noticeWayBack } from "./notice-namespace";
 import { UnsubscribeClient } from "./unsubscribe-client";
-
-import { authPageMetadata } from "../auth/auth-page";
 
 export const generateMetadata = authPageMetadata("unsubscribe");
 

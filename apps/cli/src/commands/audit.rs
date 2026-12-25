@@ -50,7 +50,7 @@ pub(super) async fn run(command: AuditCommand, store: &Store, json: bool) -> Res
     }
     let listing = Listing::builder()
         .path(path)
-        .command(audit_next_command(namespace, &query))
+        .command(audit_next_command(&session.sign_in.slug, &query))
         .query(query)
         .columns(vec!["Time", "Actor", "Kind", "Target", "Space"])
         .fields(vec!["occurred_at", "actor", "kind", "target", "space"])

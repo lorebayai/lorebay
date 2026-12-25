@@ -1,3 +1,4 @@
+import type { Translate } from "../../../../messages";
 import type { FileThumbnailPreview } from "../../files/file-thumbnail";
 
 export type CheckState = "passed" | "says" | "failed" | "unchecked";
@@ -12,6 +13,7 @@ export interface Check {
   evidence?: { name: string; href: string; source: string };
   claimedBy?: string;
   decidedBy?: string;
+  viewerDecides?: boolean;
   reset?: string;
 }
 
@@ -204,7 +206,11 @@ export interface Tally {
 }
 
 /** What came of a chapter, in words. At most two: the calm form. */
-export function tallies(chapter: Chapter, max = 2): readonly Tally[] {
+export function tallies(
+  t: Translate,
+  chapter: Chapter,
+  max = 2,
+): readonly Tally[] {
   const of = (kind: ThingKind) =>
     chapter.things.filter((thing) => thing.kind === kind).length;
   const made = of("made");
@@ -214,21 +220,24 @@ export function tallies(chapter: Chapter, max = 2): readonly Tally[] {
   if (chapter.tasksDone)
     list.push({
       kind: "done",
-      text: `${count(chapter.tasksDone, "task")} done`,
+      text: t("ui.goals.liveRoad.tasksDone", { count: chapter.tasksDone }),
     });
-  if (made) list.push({ kind: "made", text: count(made, "result") });
+  if (made)
+    list.push({
+      kind: "made",
+      text: t("ui.goals.liveRoad.results", { count: made }),
+    });
   if (stopped)
-    list.push({ kind: "stopped", text: `${count(stopped, "task")} failed` });
-  if (decided) list.push({ kind: "decided", text: count(decided, "decision") });
+    list.push({
+      kind: "stopped",
+      text: t("ui.goals.liveRoad.tasksFailed", { count: stopped }),
+    });
+  if (decided)
+    list.push({
+      kind: "decided",
+      text: t("ui.goals.liveRoad.decisions", { count: decided }),
+    });
   return list.slice(0, max);
-}
-
-export function chapterSays(chapter: Chapter): string {
-  return [
-    ...tallies(chapter, 4).map(({ text }) => text),
-    ...(chapter.tasksOpen ? [`${count(chapter.tasksOpen, "task")} open`] : []),
-    ...(chapter.notes ? [count(chapter.notes, "note")] : []),
-  ].join(", ");
 }
 
 export function passedChecks(chapter: Chapter): readonly Thing[] {

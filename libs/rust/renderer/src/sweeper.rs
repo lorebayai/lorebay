@@ -6,21 +6,20 @@ use tracing::error;
 
 use crate::sandbox::DockerSandboxes;
 
-/// Removes sandboxes a crashed renderer left, at start and every 30 seconds.
-pub(crate) async fn run(sandboxes: DockerSandboxes, shutdown: CancellationToken) {
+/// Removes sandboxes a crashed renderer left, at start and then at each `every`.
+pub(crate) async fn run(sandboxes: DockerSandboxes, every: Duration, shutdown: CancellationToken) {
     tokio::select! {
         biased;
         () = shutdown.cancelled() => {},
-        () = sweep(sandboxes) => {},
+        () = sweep(sandboxes, every) => {},
     }
 }
 
 // No live sandbox passes 50 seconds, so replicas sharing one engine never remove each other's.
 const ORPHAN_AGE: Duration = Duration::from_secs(60);
-const SWEEP_EVERY: Duration = Duration::from_secs(30);
 
-async fn sweep(sandboxes: DockerSandboxes) {
-    let mut ticks = interval(SWEEP_EVERY);
+async fn sweep(sandboxes: DockerSandboxes, every: Duration) {
+    let mut ticks = interval(every);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticks.tick().await;

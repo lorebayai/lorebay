@@ -18,9 +18,11 @@ async fn namespace_list_prints_personal_namespace_before_org() {
     assert_eq!(
         stdout(&text),
         format!(
-            "Slug\tName\tKind\tRole\tWaiting\n{}\t{}\tpersonal\t\t0\nteam\tTeam\torg\tadmin\t0\n",
+            "Slug\tName\tKind\tRole\tWaiting\tID\n{}\t{}\tpersonal\t\t0\t{}\nteam\tTeam\torg\tadmin\t0\t{}\n",
             personal["slug"].as_str().unwrap(),
             personal["name"].as_str().unwrap(),
+            personal["id"].as_str().unwrap(),
+            items[1]["id"].as_str().unwrap(),
         )
     );
     let json = server.run(&["namespace", "list", "--json"]).await;
@@ -45,9 +47,10 @@ async fn namespace_show_prints_record_with_plain_permissions() {
     assert_eq!(
         stdout(&text),
         format!(
-            "Name: Team\nSlug: team\nKind: org\nAddress: {}\nRole: admin\nPermissions: {}\n",
+            "Name: Team\nSlug: team\nKind: org\nAddress: {}\nRole: admin\nPermissions: {}\nID: {}\n",
             record["address"].as_str().unwrap(),
             permissions.join(", "),
+            record["id"].as_str().unwrap(),
         )
     );
     let json = server.run(&["namespace", "show", "team", "--json"]).await;
@@ -56,13 +59,13 @@ async fn namespace_show_prints_record_with_plain_permissions() {
 }
 
 #[tokio::test]
-async fn namespace_show_requires_sign_in_for_named_namespace() {
+async fn namespace_show_refuses_namespace_without_sign_in() {
     let server = Server::start().await;
     server.login().await;
     let items = read(&server, "/namespaces").await["items"].clone();
     let personal = items[0]["slug"].as_str().unwrap();
     let refused = server.run(&["namespace", "show", personal, "--json"]).await;
-    assert_json_error(&refused, 3, "cli.login_required");
+    assert_json_error(&refused, 4, "not_found.generic");
     let conflicting = server
         .run(&[
             "namespace",

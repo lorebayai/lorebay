@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -31,6 +32,7 @@ export function NowChapterCard({
   taskCheckpoint?: { incoming: boolean };
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <article
       className={css.now}
@@ -49,9 +51,11 @@ export function NowChapterCard({
         <div className={css.nowHead}>
           {onOpen && (
             <button type="button" className={css.nowLabel} onClick={onOpen}>
-              {label ?? "Now"} <Icon icon={ChevronRight} />
+              {label ?? t("ui.goals.nowCard.now")} <Icon icon={ChevronRight} />
               {taskCheckpoint?.incoming && (
-                <span className={css.checkpointNew}>New</span>
+                <span className={css.checkpointNew}>
+                  {t("ui.goals.nowCard.new")}
+                </span>
               )}
             </button>
           )}
@@ -67,7 +71,8 @@ export function NowChapterCard({
       {children}
       {more && (
         <button type="button" className={css.smallMore} onClick={more.open}>
-          {more.count} more <Icon icon={ChevronRight} />
+          {t("ui.goals.nowCard.more", { count: more.count })}{" "}
+          <Icon icon={ChevronRight} />
         </button>
       )}
     </article>

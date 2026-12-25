@@ -160,7 +160,7 @@ pub fn save_agent_credentials(server: &Server, dir_name: &str, agent_tokens: &Va
     entry["access_token"] = agent_tokens["access_token"].clone();
     entry["expires_at"] = json!(u64::MAX);
     let saved = json!({
-        "current_server": entry["bases"]["api"],
+        "current": {"server": entry["bases"]["api"], "namespace": entry["namespace_id"]},
         "sign_ins": [entry],
     });
     fs::write(home.join(CREDENTIALS_FILE), saved.to_string()).unwrap();
