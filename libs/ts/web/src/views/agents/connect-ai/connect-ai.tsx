@@ -135,11 +135,17 @@ export function ConnectedNextStep({
   const [refused, setRefused] = useState(false);
   const size = phone ? "touch" : "lg";
   const words =
-    tool === "claude-code" || tool === "codex"
-      ? messageWords[tool].connected
-      : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
+    tool === "antigravity"
+      ? "Antigravity is connected. Go back to it and say what you want to work on."
+      : tool === "claude-code" || tool === "codex"
+        ? messageWords[tool].connected
+        : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
   const text =
-    tool === "codex" ? message : tool === "claude-code" ? undefined : prompt;
+    tool === "codex"
+      ? message
+      : tool === "claude-code" || tool === "antigravity"
+        ? undefined
+        : prompt;
   // Claude Code's line has nothing under it, so its message stays one click away.
   const again = tool === "claude-code" ? message : undefined;
   return (

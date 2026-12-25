@@ -6,6 +6,7 @@ import {
   registryItems,
   registryLargeItems,
   registryStatusDetails,
+  registryWithAntigravity,
   registryNamespace as namespace,
   registryViewer as jordan,
 } from "../../../sample/agent-registry";
@@ -211,6 +212,36 @@ export const RegistryFiltersOnAPhone: Story = {
     await expect(
       await page.findByText("Search and filter agents"),
     ).toBeVisible();
+  },
+};
+
+export const RegistryWithAntigravity: Story = {
+  name: "Agents registry with Antigravity",
+  args: { items: registryWithAntigravity },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByText("Antigravity 2")).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("combobox", { name: /Vendor/u }),
+    );
+    const option = await page.findByRole("option", { name: "Antigravity" });
+    await waitFor(() => expect(option).toBeVisible());
+  },
+};
+
+export const RegistryWithAntigravityOnAPhone: Story = {
+  name: "Agents registry with Antigravity on a phone",
+  args: { phone: true, items: registryWithAntigravity },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await expect(await canvas.findByText("Antigravity 2")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("combobox", { name: /Vendor/u }),
+    );
+    const option = await page.findByRole("option", { name: "Antigravity" });
+    await waitFor(() => expect(option).toBeVisible());
   },
 };
 

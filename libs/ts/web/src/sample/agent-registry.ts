@@ -116,6 +116,31 @@ const moreAgents: readonly (Pick<RegistryAgentRecord, "name" | "status"> & {
   ),
 ];
 
+export const registryWithAntigravity: readonly RegistryAgentRecord[] = [
+  ...registryItems,
+  ...(["Finch", "Wren"] as const).map((name, index) => {
+    const sponsor = requiredFixture(
+      world.people.find(
+        ({ name: who }) => who === (index === 0 ? "Priya Nair" : "Elena Ortiz"),
+      ),
+      "sponsor",
+    );
+    const space = requiredFixture(world.spaces[index], "space");
+    return {
+      id: slug(name),
+      name,
+      vendor: { code: "antigravity", name: "Antigravity" },
+      sponsor: { id: sponsor.id, name: sponsor.name },
+      spaces: [{ id: space.id, name: space.name }],
+      private_spaces: 0,
+      status: index === 0 ? ("working" as const) : ("idle" as const),
+      last_task_at: "2026-11-30T09:45:00Z",
+      sign_ins: [{ last_used_at: "2026-11-30T09:50:00Z" }],
+      disconnected: null,
+    };
+  }),
+];
+
 export const registryLargeItems: readonly RegistryAgentRecord[] = [
   ...moreAgents.map(
     ({ name, vendor, sponsor, spaces, hidden = 0, status }) => ({

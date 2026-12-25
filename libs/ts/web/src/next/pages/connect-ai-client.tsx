@@ -35,7 +35,7 @@ const tools = joinToolCatalog.map(({ code, label }) => ({
   kind:
     code === "claude-app"
       ? ("chat" as const)
-      : code === "claude-code" || code === "codex"
+      : code === "claude-code" || code === "codex" || code === "antigravity"
         ? ("message" as const)
         : ("other" as const),
 }));
@@ -134,7 +134,7 @@ export function ConnectAi({
         : answer.namespace?.id === namespace.id;
       // The right to create a space can end after the card is drawn, which leaves no words to give.
       const empty =
-        tool === "claude-code" || tool === "codex"
+        tool === "claude-code" || tool === "codex" || tool === "antigravity"
           ? !answer.connect_message
           : tool === "claude-app" && !answer.prompt;
       if (!answered || empty) {

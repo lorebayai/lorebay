@@ -89,6 +89,9 @@ const tools = [
   "Claude",
   "Codex",
   "Cursor",
+  "Copilot CLI",
+  "Gemini CLI",
+  "Antigravity",
   "Other compatible tool",
 ];
 const healthDefaults = [

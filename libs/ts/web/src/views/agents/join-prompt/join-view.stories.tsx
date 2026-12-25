@@ -138,6 +138,78 @@ export const ConnectCodexPhone: Story = {
   play: ConnectCodex.play,
 };
 
+export const ConnectAntigravity: Story = {
+  ...story("connect-antigravity"),
+  name: "Connect Antigravity",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy the message" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "More" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(
+      page.getByRole("button", { name: "Do it by hand" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  },
+};
+
+export const ConnectAntigravityPhone: Story = {
+  ...story("connect-antigravity", true),
+  name: "Connect Antigravity on a phone",
+  play: ConnectAntigravity.play,
+};
+
+export const AntigravityDoItByHand: Story = {
+  ...story("connect-antigravity"),
+  name: "Antigravity, Do it by hand",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Do it by hand" }),
+    );
+    const steps = await page.findByText(/agy is connected to/u);
+    await waitFor(() => expect(steps).toBeVisible());
+    const commands = Array.from(
+      canvasElement.ownerDocument.body.querySelectorAll("code"),
+    ).map((node) => node.textContent);
+    await expect(
+      commands.some((text) => /agy mcp add lorebay/u.test(text)),
+    ).toBe(true);
+  },
+};
+
+export const WaitingForAntigravity: Story = {
+  ...story("connect-antigravity-waiting"),
+  name: "Waiting for Antigravity",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const waiting = await page.findByText(/Waiting for Antigravity…/u);
+    await waitFor(() => expect(waiting).toBeVisible());
+  },
+};
+
+export const AntigravityMessageShown: Story = {
+  ...story("antigravity-message-shown"),
+  name: "Antigravity connected, message shown",
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const done = await page.findByText(
+      "When Antigravity says it joined, you're done.",
+    );
+    await waitFor(() => expect(done).toBeVisible());
+    await expect(page.queryByText(/Waiting for Antigravity…/u)).toBeNull();
+  },
+};
+
+export const AntigravityMessageShownPhone: Story = {
+  ...story("antigravity-message-shown", true),
+  name: "Antigravity connected, message shown on a phone",
+  play: AntigravityMessageShown.play,
+};
+
 export const DoItByHand: Story = {
   ...story("connect-codex"),
   name: "Do it by hand",
