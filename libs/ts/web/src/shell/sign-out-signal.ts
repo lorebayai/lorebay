@@ -12,6 +12,7 @@ import { flushSync } from "react-dom";
 import { latestNavigation } from "../live/navigation-start";
 import { firstRetryMs, nextRetryMs } from "../live/page-reads";
 import { routePath } from "../routes";
+import { navigationTarget } from "../routes/web-address";
 import { isUnansweredStatus } from "./action-result";
 
 let senderId: string | undefined;
@@ -249,7 +250,9 @@ export function useSignOutRedirect(
         flushSync(() => {
           setSignedOut(true);
         });
-        window.location.replace(new URL(returnPath, new URL(base).origin).href);
+        window.location.replace(
+          navigationTarget(base, returnPath, base)?.href ?? signInHref,
+        );
         return false;
       }
       const unanswered =
