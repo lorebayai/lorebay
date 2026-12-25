@@ -572,49 +572,56 @@ function renderHomeSentence(
   value: HomeSentence,
   onNavigate?: (href: string) => void,
 ) {
-  return (
-    <>
-      <span className={css.sentenceGreeting}>
-        {value.greeting.kind === "noSpace"
-          ? t("web.home.sentence.noSpace")
-          : t.rich("web.home.sentence.greeting", {
-              name: value.greeting.name,
-              person: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-        {value.clauses.length ? " " : ""}
-      </span>
-      {value.clauses.map((clause, index) => {
-        const body = renderClauseBody(t, clause);
-        const href = onNavigate ? clause.href : undefined;
-        const ending =
-          index + 1 === value.clauses.length
-            ? t("web.home.sentence.clauseEnd")
-            : `${t("web.home.sentence.clauseSeparator")} `;
-        return (
-          <span key={clause.kind} className={css.sentenceClause}>
-            {href ? (
-              <a
-                href={href}
-                title={
-                  clause.kind === "goal" && clause.goal.name !== clause.text
-                    ? clause.goal.name
-                    : undefined
-                }
-                onClick={(event) => {
-                  followRouteLink(event, href, onNavigate);
-                }}
-              >
-                {body}
-              </a>
-            ) : (
-              body
-            )}
-            {ending}
-          </span>
-        );
-      })}
-    </>
+  const greeting = (
+    <span className={css.sentenceGreeting}>
+      {value.greeting.kind === "noSpace"
+        ? t("web.home.sentence.noSpace")
+        : t.rich("web.home.sentence.greeting", {
+            name: value.greeting.name,
+            person: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+    </span>
   );
+  const clauseContent = (clause: SentenceClause) => {
+    const body = renderClauseBody(t, clause);
+    const href = onNavigate ? clause.href : undefined;
+    return href ? (
+      <a
+        href={href}
+        title={
+          clause.kind === "goal" && clause.goal.name !== clause.text
+            ? clause.goal.name
+            : undefined
+        }
+        onClick={(event) => {
+          followRouteLink(event, href, onNavigate);
+        }}
+      >
+        {body}
+      </a>
+    ) : (
+      body
+    );
+  };
+  const [first, second] = value.clauses;
+  if (!first) return greeting;
+  const clauses = second
+    ? t.rich("web.home.sentence.two", {
+        first: (chunks) => <span className={css.sentenceClause}>{chunks}</span>,
+        firstBody: () => clauseContent(first),
+        second: (chunks) => (
+          <span className={css.sentenceClause}>{chunks}</span>
+        ),
+        secondBody: () => clauseContent(second),
+      })
+    : t.rich("web.home.sentence.one", {
+        first: (chunks) => <span className={css.sentenceClause}>{chunks}</span>,
+        firstBody: () => clauseContent(first),
+      });
+  return t.rich("web.home.sentence.withClauses", {
+    g: () => greeting,
+    c: () => clauses,
+  });
 }
 
 /** Edit layout and its end unmount the control in use; focus follows to the next one. */
@@ -2030,7 +2037,10 @@ function HomePageContent({
             {pending.length ? (
               <p className={css.listFacts}>
                 {t("web.home.view.waitingFacts", {
+                  waitingNumber: pending.length,
                   waiting: format.number(pending.length),
+                  blockingNumber: pending.filter(({ blocking }) => blocking)
+                    .length,
                   blocking: format.number(
                     pending.filter(({ blocking }) => blocking).length,
                   ),

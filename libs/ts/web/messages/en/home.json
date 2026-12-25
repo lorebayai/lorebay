@@ -189,7 +189,28 @@
       "waitingOnYou": "Waiting on you",
       "alsoDecide": "You can also decide",
       "knowledgeEntries": "Knowledge entries",
-      "liveViews": "Live views"
+      "liveViews": "Live views",
+      "changeGoalUpdates": "Goal updates",
+      "changeResults": "Results",
+      "changeAnswers": "Answers",
+      "changeKnowledge": "Knowledge changes",
+      "changePeopleAndLiveViews": "People and live views",
+      "agentWaiting": "Waiting",
+      "agentFailed": "Failed",
+      "agentQuiet": "Quiet",
+      "agentWorking": "Working",
+      "agentIdle": "Idle",
+      "connectionConnected": "Connected",
+      "connectionDisconnected": "Disconnected",
+      "connectionNeedsSignIn": "Needs sign-in",
+      "connectionReadsOnly": "Reads only",
+      "connectionUnused": "Unused",
+      "connectionWaitingOk": "Waiting for OK",
+      "feedGroupRequests": "Requests",
+      "feedGroupResultsAndTasks": "Results and tasks",
+      "feedGroupGoals": "Goals",
+      "feedGroupPeopleAndSpaces": "People and spaces",
+      "feedGroupSecurity": "Security"
     }
   },
   "sentence": {
@@ -204,8 +225,9 @@
     "goalOff": "<goal>{name}</goal> <status>is off track</status>",
     "goalRisk": "<goal>{name}</goal> <status>is at risk</status>",
     "goalOn": "<goal>{name}</goal> <status>is on track</status>",
-    "clauseSeparator": ";",
-    "clauseEnd": "."
+    "withClauses": "<g>greeting</g> <c>clauses</c>",
+    "one": "<first><firstBody>clause</firstBody>.</first>",
+    "two": "<first><firstBody>first</firstBody>;</first> <second><secondBody>second</secondBody>.</second>"
   },
   "pagination": {
     "pages": "Pages",
@@ -267,7 +289,16 @@
     "cantOpenReported": "<reporterMark>{reporter}</reporterMark> can’t open this",
     "cantOpenReportedAsk": "<reporterMark>{reporter}</reporterMark> can’t open this <ask>· Ask <contactMark>{contact}</contactMark></ask>",
     "accessUnknown": "Access unknown",
-    "cantOpenDetailAsk": "{source} · Ask {contact}"
+    "cantOpenDetailAsk": "{source} · Ask {contact}",
+    "activityResult": "Result",
+    "activityTask": "Task",
+    "activityGoal": "Goal",
+    "activitySpace": "Space",
+    "activityOrg": "Org",
+    "activityKnowledge": "Knowledge",
+    "activityComment": "Comment",
+    "activityReply": "Reply",
+    "activitySecurity": "Security"
   },
   "widgets": {
     "optionsLabel": "{title} options",
@@ -284,12 +315,12 @@
     "kindReview": "Review",
     "kindGoalDecision": "Goal decision",
     "nothingWaiting": "Nothing is waiting on you",
-    "waitingCountLabel": "{count} waiting on you",
+    "waitingCountLabel": "{number, plural, one {{count} waiting on you} other {{count} waiting on you}}",
     "waitingRequests": "{count, plural, one {request} other {requests}}",
     "answer": "Answer",
     "review": "Review",
-    "moreInInboxLabel": "{count} more in the Inbox",
-    "more": "{count} more",
+    "moreInInboxLabel": "{number, plural, one {{count} more in the Inbox} other {{count} more in the Inbox}}",
+    "more": "{number, plural, one {{count} more} other {{count} more}}",
     "meanwhile": "Meanwhile, <askerMark>{asker}</askerMark>: <textMark>{text}</textMark>"
   },
   "knowledgeFocus": {
@@ -321,7 +352,7 @@
     "stillLoading": "Still loading…",
     "lastUpdated": "Last updated <ageMark>{age}</ageMark>",
     "openTitle": "Open <titleMark>{title}</titleMark>",
-    "waitingFacts": "{waiting} waiting · {blocking} blocking · Oldest {oldest}",
+    "waitingFacts": "{waitingNumber, plural, one {{waiting} waiting} other {{waiting} waiting}} · {blockingNumber, plural, one {{blocking} blocking} other {{blocking} blocking}} · Oldest {oldest}",
     "waitingKindQuestion": "{count, plural, one {# question} other {# questions}}",
     "waitingKindApproval": "{count, plural, one {# approval} other {# approvals}}",
     "waitingKindReview": "{count, plural, one {# review} other {# reviews}}",

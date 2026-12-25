@@ -77,6 +77,7 @@ const openKinds: Readonly<Record<string, string>> = {
   agent: "agent",
   space: "space",
 };
+const saveFailed = "The Home layout was not saved.";
 
 type Editing = {
   base: HomeLayoutAnswer;
@@ -435,7 +436,7 @@ export function HomeClient({
         throw new SaveRefused(
           t("web.shell.home.tooMany", { limit: homeWidgetLimit }),
         );
-      throw new Error(t("web.shell.home.saveFailed"));
+      throw new Error(saveFailed);
     },
     onCancel: () => {
       setEditing(undefined);
@@ -625,16 +626,16 @@ export function HomeClient({
             return;
           }
           router.refresh();
-          throw new Error(t("web.shell.home.saveFailed"));
+          throw new Error(saveFailed);
         });
       }}
       onLayoutChange={async (next) => {
         const result = await save(saved, merge(saved.widgets, next.items));
         const current = "home" in result ? result.home.layout : null;
-        if (!current) throw new Error(t("web.shell.home.saveFailed"));
+        if (!current) throw new Error(saveFailed);
         keep(current);
         // A thrown refusal is what tells the person to try again.
-        if (!result.ok) throw new Error(t("web.shell.home.saveFailed"));
+        if (!result.ok) throw new Error(saveFailed);
         return { current: viewLayout(current) };
       }}
       onOpenAddress={open}

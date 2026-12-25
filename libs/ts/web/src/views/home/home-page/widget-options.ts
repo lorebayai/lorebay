@@ -1,13 +1,14 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { WidgetKind } from "./catalog";
 import type { HomePageViewProps } from "./home-page-view";
-import { changeKinds, healthWords } from "./model";
+import { healthWords } from "./model";
 import {
   agentInSpace,
   signInAgents,
   toolStateLabel,
   toolStates,
 } from "./widget-order";
+import { requestKindText } from "./widgets";
 
 export type Option = { value: string; label: string };
 export type Filter = { key: string; label: string; options: readonly Option[] };
@@ -187,6 +188,82 @@ const values = (
       compare,
     ),
   );
+const mapped = (
+  options: readonly (string | undefined)[],
+  labelOf: (value: string) => string,
+  compare: (a: string, b: string) => number,
+) =>
+  [...new Set(options.filter((item): item is string => !!item))]
+    .map((value) => ({ value, label: labelOf(value) }))
+    .sort((a, b) => compare(a.label, b.label));
+
+function requestKindLabel(t: Translate, kind: string): string {
+  switch (kind) {
+    case "Question":
+    case "Approval":
+    case "Review":
+    case "Goal decision":
+      return requestKindText(t, kind);
+    default:
+      return kind;
+  }
+}
+
+function agentStateLabel(t: Translate, state: string): string {
+  switch (state) {
+    case "Waiting":
+      return t("web.home.widgetOptions.filters.agentWaiting");
+    case "Failed":
+      return t("web.home.widgetOptions.filters.agentFailed");
+    case "Quiet":
+      return t("web.home.widgetOptions.filters.agentQuiet");
+    case "Working":
+      return t("web.home.widgetOptions.filters.agentWorking");
+    case "Idle":
+      return t("web.home.widgetOptions.filters.agentIdle");
+    default:
+      return state;
+  }
+}
+
+function connectionLabel(t: Translate, code: string): string {
+  switch (code) {
+    case "connected":
+    case "live":
+      return t("web.home.widgetOptions.filters.connectionConnected");
+    case "disconnected":
+      return t("web.home.widgetOptions.filters.connectionDisconnected");
+    case "needs_sign_in":
+    case "expired":
+      return t("web.home.widgetOptions.filters.connectionNeedsSignIn");
+    case "reads_only":
+    case "read-only":
+      return t("web.home.widgetOptions.filters.connectionReadsOnly");
+    case "unused":
+      return t("web.home.widgetOptions.filters.connectionUnused");
+    case "waiting_for_ok":
+      return t("web.home.widgetOptions.filters.connectionWaitingOk");
+    default:
+      return code;
+  }
+}
+
+function feedGroupLabel(t: Translate, group: string): string {
+  switch (group) {
+    case "Requests":
+      return t("web.home.widgetOptions.filters.feedGroupRequests");
+    case "Results and tasks":
+      return t("web.home.widgetOptions.filters.feedGroupResultsAndTasks");
+    case "Goals":
+      return t("web.home.widgetOptions.filters.feedGroupGoals");
+    case "People and spaces":
+      return t("web.home.widgetOptions.filters.feedGroupPeopleAndSpaces");
+    case "Security":
+      return t("web.home.widgetOptions.filters.feedGroupSecurity");
+    default:
+      return group;
+  }
+}
 
 export function widgetOptions(
   t: Translate,
@@ -239,10 +316,11 @@ export function widgetOptions(
       {
         key: "kind",
         label: kindLabel,
-        options: values(
+        options: mapped(
           queue.requests
             .filter(({ target }) => allowed(target.spaceId))
             .map((item) => item.kind),
+          (kind) => requestKindLabel(t, kind),
           compare,
         ),
       },
@@ -305,8 +383,9 @@ export function widgetOptions(
       {
         key: "state",
         label: t("web.home.widgetOptions.filters.status"),
-        options: values(
+        options: mapped(
           agents.map((item) => item.state),
+          (state) => agentStateLabel(t, state),
           compare,
         ),
       },
@@ -321,8 +400,9 @@ export function widgetOptions(
       {
         key: "connection",
         label: t("web.home.widgetOptions.filters.connection"),
-        options: values(
+        options: mapped(
           agents.map((item) => item.connection),
+          (code) => connectionLabel(t, code),
           compare,
         ),
       },
@@ -367,10 +447,13 @@ export function widgetOptions(
       {
         key: "kind",
         label: kindLabel,
-        options: changeKinds(t).map((kind, index) => ({
-          value: String(index),
-          label: kind.charAt(0).toUpperCase() + kind.slice(1),
-        })),
+        options: key([
+          ["0", t("web.home.widgetOptions.filters.changeGoalUpdates")],
+          ["1", t("web.home.widgetOptions.filters.changeResults")],
+          ["2", t("web.home.widgetOptions.filters.changeAnswers")],
+          ["3", t("web.home.widgetOptions.filters.changeKnowledge")],
+          ["4", t("web.home.widgetOptions.filters.changePeopleAndLiveViews")],
+        ]),
       },
     ],
     feed: [
@@ -397,8 +480,9 @@ export function widgetOptions(
       {
         key: "kind",
         label: kindLabel,
-        options: values(
+        options: mapped(
           widgets.feed.map((item) => item.group),
+          (group) => feedGroupLabel(t, group),
           compare,
         ),
       },

@@ -59,6 +59,38 @@ import { BookOpen, Link2Off, Radio, Target } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { agentEntry, healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
+import { requestKindText } from "./widgets";
+
+function activityKindLabel(
+  t: Translate,
+  kind: NonNullable<Activity["kind"]>,
+): string {
+  switch (kind) {
+    case "Question":
+    case "Approval":
+    case "Review":
+    case "Goal decision":
+      return requestKindText(t, kind);
+    case "Result":
+      return t("web.home.secondary.activityResult");
+    case "Task":
+      return t("web.home.secondary.activityTask");
+    case "Goal":
+      return t("web.home.secondary.activityGoal");
+    case "Space":
+      return t("web.home.secondary.activitySpace");
+    case "Org":
+      return t("web.home.secondary.activityOrg");
+    case "Knowledge":
+      return t("web.home.secondary.activityKnowledge");
+    case "Comment":
+      return t("web.home.secondary.activityComment");
+    case "Reply":
+      return t("web.home.secondary.activityReply");
+    case "Security":
+      return t("web.home.secondary.activitySecurity");
+  }
+}
 
 export type { ResultCard } from "@lorebay/ui/latest-results";
 type SecondaryKind =
@@ -386,7 +418,7 @@ function Feed({
         ) : (
           record.note
         ),
-        mark: record.kind,
+        mark: record.kind && activityKindLabel(t, record.kind),
         open: () => {
           onOpen(
             record.object ?? record.title ?? record.text ?? record.note,

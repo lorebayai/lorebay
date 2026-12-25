@@ -89,9 +89,7 @@
     "title": "Home",
     "loading": "Loading Home",
     "loadFailed": "Home couldn’t load.",
-    "saveFailed": "The Home layout was not saved.",
-    "tooMany": "Home holds at most {limit} widgets. Remove some, then save.",
-    "you": "You"
+    "tooMany": "Home holds at most {limit} widgets. Remove some, then save."
   },
   "stateView": {
     "offline": "You’re offline. Your last view is shown here.",

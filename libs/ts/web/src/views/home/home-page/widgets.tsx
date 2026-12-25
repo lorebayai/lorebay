@@ -380,7 +380,7 @@ function AgentFace({
   );
 }
 
-function requestKindText(t: Translate, kind: Request["kind"]): string {
+export function requestKindText(t: Translate, kind: Request["kind"]): string {
   switch (kind) {
     case "Question":
       return t("web.home.widgets.kindQuestion");
@@ -554,6 +554,7 @@ export function WaitingContents({
         <p
           className={css.waitNumber}
           aria-label={t("web.home.widgets.waitingCountLabel", {
+            number: requests.length,
             count: format.number(requests.length),
           })}
         >
@@ -632,11 +633,15 @@ export function WaitingContents({
               followRouteLink(event, inboxHref, onNavigate);
             }}
             aria-label={t("web.home.widgets.moreInInboxLabel", {
+              number: more,
               count: format.number(more),
             })}
           >
             <span dir="auto">
-              {t("web.home.widgets.more", { count: format.number(more) })}
+              {t("web.home.widgets.more", {
+                number: more,
+                count: format.number(more),
+              })}
             </span>
             <Icon icon={ChevronRight} />
           </a>

@@ -206,7 +206,7 @@ async function readWaiting(context: HomeContext) {
     ...answer.items.map((row, index) =>
       knowledgeBatch(row, queue[index] as Request, {
         id: context.personId,
-        name: context.t("web.shell.home.you"),
+        name: "",
       }),
     ),
     ...answer.also_decide.map(
