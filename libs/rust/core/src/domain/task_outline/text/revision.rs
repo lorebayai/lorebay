@@ -191,6 +191,17 @@ async fn analyze_events(
             None => {}
         }
     }
+    apply_child_and_snapshot_checks(read, &mut rebuilt, (other, planned, changed_child_titles))
+        .await?;
+    finalize_batch_checks(read, &batch).await?;
+    Ok(rebuilt)
+}
+
+async fn apply_child_and_snapshot_checks(
+    read: &OutlineRead<'_>,
+    rebuilt: &mut RebuiltChanges,
+    (other, planned, changed_child_titles): (BTreeSet<Uuid>, BTreeSet<Uuid>, BTreeSet<Uuid>),
+) -> Result<(), TaskError> {
     for id in changed_children(read, other, &planned).await? {
         if planned.contains(&id) {
             rebuilt.dropped_children.insert(id);
@@ -212,8 +223,7 @@ async fn analyze_events(
             rebuilt.live_scope_changed = true;
         }
     }
-    finalize_batch_checks(read, &batch).await?;
-    Ok(rebuilt)
+    Ok(())
 }
 
 #[derive(Default)]

@@ -10,11 +10,13 @@ use lorebay_core::{
     TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
     TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
     accept_task, add_checkpoint, agent_join_code, answer_request, approve_person_request,
-    ask_question, change_task, claim_task, create_space_as_owner, finish_task, plan_task,
-    read_person_request_by_proposal_id, read_task_outline_text, rename_agent_memberships,
-    resolve_space, return_task, review_task, submit_person_request, withdraw_person_request,
+    ask_question, change_task, claim_task, create_space_as_owner, decode_task_id, finish_task,
+    plan_task, read_person_request_by_proposal_id, read_task_outline_text,
+    rename_agent_memberships, resolve_space, return_task, review_task, submit_person_request,
+    withdraw_person_request,
 };
 use std::time::Duration;
+use tokio::time::timeout;
 
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -1370,7 +1372,7 @@ async fn assert_checkpoint_result_resets_part1(fixture: &Fixture) {
 #[tokio::test]
 async fn read_task_outline_text_catches_late_commits_in_space_and_cross_space_rename() {
     with_postgres(async |fixture| {
-        tokio::time::timeout(
+        timeout(
             Duration::from_secs(30),
             assert_late_commits_and_cross_space_rename(fixture),
         )
@@ -1419,8 +1421,7 @@ async fn append_filler_events(fixture: &Fixture, count: usize) {
 async fn append_event_in_tx(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
-    kind: &str,
-    operation: &str,
+    (kind, operation): (&str, &str),
     space_id: Option<Uuid>,
     record: (&str, Uuid),
 ) {
@@ -1468,12 +1469,11 @@ async fn assert_late_commit_in_space(
     let space = resolve_space(&late_tx, &fixture.agent, SPACE)
         .await
         .unwrap();
-    let task_uuid: Uuid = lorebay_core::decode_task_id(task.task_id.expose()).unwrap();
+    let task_uuid: Uuid = decode_task_id(task.task_id.expose()).unwrap();
     append_event_in_tx(
         &late_tx,
         fixture.person.tenant_id.parse().unwrap(),
-        TASK_CHANGED.name,
-        "ChangeTask",
+        (TASK_CHANGED.name, "ChangeTask"),
         Some(space.id.parse().unwrap()),
         ("task", task_uuid),
     )
@@ -1560,8 +1560,7 @@ async fn assert_late_cross_space_agent_rename(
     append_event_in_tx(
         &late_rename,
         fixture.person.tenant_id.parse().unwrap(),
-        AGENT_RENAMED.name,
-        "JoinSpace",
+        (AGENT_RENAMED.name, "JoinSpace"),
         Some(side.id.parse().unwrap()),
         ("agent", fixture.agent.agent_id().unwrap()),
     )
@@ -1591,7 +1590,14 @@ async fn assert_late_cross_space_agent_rename(
         .unwrap();
     assert_ne!(after.text, before.text);
     assert_ne!(after.revision, before.revision);
+    assert_cross_space_agent_rename_under_open_tx(fixture, task, &after).await;
+}
 
+async fn assert_cross_space_agent_rename_under_open_tx(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    after: &TaskOutlineText,
+) {
     let blocker = fixture.database.begin().await.unwrap();
     blocker
         .query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
