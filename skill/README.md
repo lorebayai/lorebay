@@ -47,11 +47,11 @@ Codex's own settings decide what else works:
   `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
 - `codex exec` has nobody to ask: what needs approval doesn't run.
 
-Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Update with
-`claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay` or `codex
-plugin marketplace upgrade lorebay`. To switch tags, remove the marketplace (`claude plugin
-marketplace remove lorebay` or `codex plugin marketplace remove lorebay`) and reinstall.
-Claude Code takes a new copy only when the version in its manifest changes.
+Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main`
+at start; Claude Code updates only with auto-update on under `/plugin`. When the server ships
+a newer plugin, the agent asks once and updates after a yes; Claude Code < 2.1.324 fails on a
+commit pin (`Remote branch ... not found`), so update it. Manual: `claude plugin marketplace
+update lorebay && claude plugin update lorebay@lorebay`, or `codex plugin marketplace upgrade lorebay`.
 
 Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
 give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`
