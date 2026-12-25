@@ -1,15 +1,14 @@
-use std::collections::BTreeMap;
-use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_config::{Checks, SectionSources, SectionsError, load_sections};
+use lorebay_config::{Checks, SectionSources, load_sections, process_environment};
 use lorebay_telemetry::{Config as TelemetryConfig, ServiceInfo, init};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
+use tracing::info;
 use typed_builder::TypedBuilder;
 
 use crate::{SidecarConfig, convert, serve_sidecar};
@@ -49,7 +48,6 @@ enum Command {
 }
 
 const CONFIG_ENV_PREFIX: &str = "LOREBAY_RENDERER";
-const CONFIG_ENV_SEPARATOR: &str = "__";
 
 #[tokio::main]
 async fn serve() -> Result<()> {
@@ -57,12 +55,12 @@ async fn serve() -> Result<()> {
     let sources = SectionSources::builder()
         .env_prefix(CONFIG_ENV_PREFIX)
         .dotenv_file(dotenv.exists().then_some(dotenv))
-        .environment(configuration_environment()?)
+        .environment(process_environment(CONFIG_ENV_PREFIX)?)
         .build();
     let loaded = load_sections::<SidecarConfig>(&sources)?;
-    Checks::new(loaded.unknown).finish()?;
-    let config = loaded.settings;
-    config.check()?;
+    let mut checks = Checks::new(loaded.unknown);
+    let settings = loaded.settings.check(&mut checks.root());
+    let numbers_set = checks.finish()?;
     let _telemetry = init(
         &ServiceInfo::builder()
             .name(env!("CARGO_PKG_NAME"))
@@ -71,11 +69,12 @@ async fn serve() -> Result<()> {
             .build(),
         &TelemetryConfig::default(),
     )?;
+    log_numbers_set(&numbers_set);
 
     let mut interrupt = signal(SignalKind::interrupt()).context("could not register SIGINT")?;
     let mut terminate = signal(SignalKind::terminate()).context("could not register SIGTERM")?;
     let (stopped, shutdown) = watch::channel(false);
-    let listener = TcpListener::bind(config.listen_address)
+    let listener = TcpListener::bind(settings.listen_address)
         .await
         .context("could not bind listen_address")?;
     let stopper = tokio::spawn(async move {
@@ -85,28 +84,19 @@ async fn serve() -> Result<()> {
         }
         stopped.send_replace(true);
     });
-    let served = serve_sidecar(config, listener, shutdown).await;
+    let served = serve_sidecar(settings, listener, shutdown).await;
     stopper.abort();
     served
 }
 
-fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {
-    env::vars_os()
-        .filter_map(|(key, value)| {
-            let key = key.to_string_lossy().into_owned();
-            let suffix = key.strip_prefix(CONFIG_ENV_PREFIX)?;
-            if !suffix.starts_with(CONFIG_ENV_SEPARATOR) {
-                return None;
-            }
-            Some(
-                value
-                    .into_string()
-                    .map(|value| (key.clone(), value))
-                    .map_err(|_| SectionsError::Invalid {
-                        key,
-                        reason: "value must be valid UTF-8".into(),
-                    }),
-            )
-        })
-        .collect()
+fn log_numbers_set(numbers_set: &[(String, String)]) {
+    if numbers_set.is_empty() {
+        return;
+    }
+    let numbers = numbers_set
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    info!("numbers set in the configuration: {numbers}");
 }

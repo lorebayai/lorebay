@@ -1,11 +1,11 @@
 use std::path::Path;
-use std::time::Duration;
 
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
 use crate::FileKind;
 use crate::convert::{ConvertError, failed};
+use crate::job::ConvertLimits;
 use crate::tool::{SCRATCH, Tool, read_capped};
 
 // Sources are hostile: local files only, through a fixed list of demuxers, so no playlist reaches another file or the network.
@@ -38,15 +38,15 @@ pub(crate) struct VideoStream {
     pub(crate) pix_fmt: Option<String>,
 }
 
-/// Runs `ffprobe` on `path` for at most 10 seconds; it fails when the report passes 1 MiB or isn't JSON.
-pub(crate) fn probe(path: &Path) -> Result<Probe, ConvertError> {
+/// Runs `ffprobe` on `path` for at most `probe_time`; it fails when the report passes 1 MiB or isn't JSON.
+pub(crate) fn probe(path: &Path, limits: &ConvertLimits) -> Result<Probe, ConvertError> {
     let report_path = Path::new(SCRATCH).join(REPORT_FILE);
     let exit = Tool::new(FFPROBE)
         .args(FFPROBE_INPUT)
         .args(SHOW_ENTRIES)
         .args([path])
         .stdout_to(&report_path)?
-        .run(FFPROBE_LIMIT)?;
+        .run(limits.probe_time, limits.tool_poll)?;
     if !exit.success {
         return Err(failed(exit.stderr));
     }
@@ -69,7 +69,6 @@ const AAC: &str = "aac";
 const AUDIO_STREAM: &str = "audio";
 const BROWSER_PIXEL_FORMATS: [&str; 2] = ["yuv420p", "yuvj420p"];
 const FFPROBE: &str = "/usr/bin/ffprobe";
-const FFPROBE_LIMIT: Duration = Duration::from_secs(10);
 // ffprobe writes each disposition as 0 or 1.
 const FLAG_SET: u8 = 1;
 const H264: &str = "h264";

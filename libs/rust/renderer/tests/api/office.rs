@@ -5,8 +5,9 @@ use anyhow::{Context, Result, bail};
 use bytes::BytesMut;
 use image::load_from_memory;
 use lorebay_renderer::{
-    Extract, ExtractedRun, Facts, FileKind, HiddenKind, HiddenRun, PreviewKind, PreviewRenderer,
-    RenderError, RenderRequest, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
+    Extract, ExtractedRun, Facts, FileKind, HiddenKind, HiddenRun, OutputConfig, PreviewKind,
+    PreviewRenderer, RenderError, RenderRequest, RendererClient, RenditionKind, SIDECAR_KINDS,
+    SidecarConfig, read_pack,
 };
 use reqwest::header::{CONTENT_TYPE, TRAILER};
 use reqwest::{Client, StatusCode};
@@ -339,6 +340,26 @@ async fn extract_office_fails_when_text_passes_bound() -> Result<()> {
     request.bound = TALL_BOUND;
     let response = post_render(&Client::new(), &app.base, &request).await?;
     assert_unrenderable(response, "failed").await?;
+    app.stop().await
+}
+
+#[tokio::test]
+async fn render_office_spreadsheet_shows_configured_rows() -> Result<()> {
+    let config = SidecarConfig::builder()
+        .sandbox(TestSidecar::sandbox(RENDERER_IMAGE, TEST_CONCURRENCY).await?)
+        .output(OutputConfig::builder().table_rows(50).build())
+        .build();
+    let app = TestSidecar::configured(config).await?;
+    let source = MockServer::start().await;
+    serve_source(&source, TALL_ROUTE, TALL_FODS.to_vec()).await;
+    let tall = office_target(TALL_ROUTE, FileKind::Spreadsheet, RenditionKind::Text);
+    let request = office_request(&source, tall, FODS, TALL_FODS.len())?;
+    let (table, _) = render_text(&app.client()?, &request).await?;
+    assert_eq!(
+        table["cut"],
+        json!({"shown": 50, "total": TALL_ROWS, "unit": "rows"}),
+        "a sheet shows as many rows as configured and counts the rest"
+    );
     app.stop().await
 }
 

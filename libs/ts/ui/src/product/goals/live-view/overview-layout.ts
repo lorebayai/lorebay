@@ -1,5 +1,6 @@
+import type { Translate } from "../../../../messages";
 import type { Chapter, Step } from "./records";
-import { count, tallies } from "./records";
+import { tallies } from "./records";
 
 type CaptionWidths = (words: string, lines: number) => number;
 
@@ -11,21 +12,25 @@ type Stop = {
   step?: Step;
 };
 
-export function chapterTally(chapter: Chapter) {
+export function chapterTally(t: Translate, chapter: Chapter) {
   const dead = chapter.things.filter(
     (thing) => thing.kind === "dead-end",
   ).length;
-  const counts = tallies(chapter, 4);
+  const counts = tallies(t, chapter, 4);
   const result = counts.find(({ kind }) => kind === "made");
   const lines = [
     result?.text,
-    dead ? count(dead, "dead end") : undefined,
+    dead ? t("ui.goals.liveRoad.deadEnds", { count: dead }) : undefined,
     ...counts.filter((item) => item !== result).map(({ text }) => text),
   ].filter(Boolean);
-  return lines.slice(0, 2).join(" · ") || count(chapter.notes, "note");
+  return (
+    lines.slice(0, 2).join(" · ") ||
+    t("ui.goals.liveRoad.notes", { count: chapter.notes })
+  );
 }
 
 export function overviewLayout(
+  t: Translate,
   past: readonly Chapter[],
   live: Chapter | undefined,
   steps: readonly Step[],
@@ -37,6 +42,7 @@ export function overviewLayout(
   widths: CaptionWidths,
 ) {
   return layoutOverview(
+    t,
     past,
     live,
     steps,
@@ -56,15 +62,16 @@ export function periodOverviewLayout(
   return layoutOverview(...args, true);
 }
 
-export function overviewPeriodLines(chapter: Chapter) {
+export function overviewPeriodLines(t: Translate, chapter: Chapter) {
   return {
     dates: chapter.dates,
-    tally: `${count(chapter.tasksDone, "task")} ended`,
-    spend: chapter.spend ?? "Spend not reported",
+    tally: t("ui.goals.liveRoad.tasksEnded", { count: chapter.tasksDone }),
+    spend: chapter.spend ?? t("ui.goals.liveRoad.spendNotReported"),
   };
 }
 
 function layoutOverview(
+  t: Translate,
   past: readonly Chapter[],
   live: Chapter | undefined,
   steps: readonly Step[],
@@ -84,7 +91,7 @@ function layoutOverview(
     kind: "chapter",
     chapter,
     title: chapter.name,
-    tally: period ? undefined : chapterTally(chapter),
+    tally: period ? undefined : chapterTally(t, chapter),
   }));
   const planned: Stop[] = steps.map((step) => ({
     kind: "step",
@@ -95,7 +102,10 @@ function layoutOverview(
     const hidden = past.length - visible;
     const stops: Stop[] = [{ kind: "start", title: startLabel }];
     if (hidden)
-      stops.push({ kind: "earlier", title: String(hidden) + " earlier" });
+      stops.push({
+        kind: "earlier",
+        title: t("ui.goals.overviewRoad.earlierCount", { count: hidden }),
+      });
     stops.push(...chapters.slice(hidden));
     if (live) stops.push({ kind: "now", title: live.name, chapter: live });
     stops.push(...planned.slice(0, next));
@@ -103,8 +113,10 @@ function layoutOverview(
       stops.push({
         kind: "more",
         title: next
-          ? String(planned.length - next) + " more"
-          : count(planned.length, "step"),
+          ? t("ui.goals.overviewRoad.moreCount", {
+              count: planned.length - next,
+            })
+          : t("ui.goals.overviewRoad.stepsCount", { count: planned.length }),
       });
     const boxes: {
       stop: Stop;
@@ -125,7 +137,7 @@ function layoutOverview(
         ) + 3,
         stop.tally ? widths(stop.tally, 1) : 0,
         ...(period && stop.chapter
-          ? Object.values(overviewPeriodLines(stop.chapter)).map((words) =>
+          ? Object.values(overviewPeriodLines(t, stop.chapter)).map((words) =>
               widths(words, width >= 520 ? 1 : 3),
             )
           : []),

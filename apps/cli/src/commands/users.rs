@@ -40,7 +40,10 @@ pub(super) async fn run(
                 mode,
                 Listing::builder()
                     .path(api_path(&[NAMESPACES, namespace, USERS])?)
-                    .command(format!("person list --namespace {}", shell_word(namespace)))
+                    .command(format!(
+                        "person list --namespace {}",
+                        shell_word(&session.sign_in.slug)
+                    ))
                     .columns(vec!["Username"])
                     .fields(vec!["username"])
                     .build(),

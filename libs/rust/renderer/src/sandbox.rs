@@ -22,7 +22,7 @@ use tokio_util::task::task_tracker::TaskTrackerToken;
 use tracing::{error, warn};
 use uuid::Uuid;
 
-use crate::config::{SandboxConfig, SandboxRuntime};
+use crate::config::{SandboxRuntime, SandboxSettings};
 use crate::runtime::{BoxError, SandboxRun};
 
 /// Runs each job's sandbox as a container through the Docker Engine API.
@@ -30,7 +30,7 @@ use crate::runtime::{BoxError, SandboxRun};
 pub(crate) struct DockerSandboxes {
     cleanup: TaskTracker,
     docker: Docker,
-    settings: SandboxConfig,
+    settings: SandboxSettings,
     shutdown: CancellationToken,
 }
 
@@ -41,11 +41,13 @@ pub(crate) struct Removal {
     runtime: Handle,
     resources: Option<(OwnedSemaphorePermit, TaskTrackerToken)>,
     shutdown: CancellationToken,
+    shutdown_timeout: Duration,
+    retry: Duration,
 }
 
 impl DockerSandboxes {
     pub(crate) fn connect(
-        settings: &SandboxConfig,
+        settings: &SandboxSettings,
         shutdown: CancellationToken,
     ) -> Result<Self, DockerError> {
         Ok(Self {
@@ -63,7 +65,10 @@ impl DockerSandboxes {
                 "sandboxes run under runc, outside gVisor; only the compose stack may"
             );
         }
-        if !matches!(timeout(CHECK_TIMEOUT, self.docker.ping()).await, Ok(Ok(_))) {
+        if !matches!(
+            timeout(self.settings.docker_timeout, self.docker.ping()).await,
+            Ok(Ok(_))
+        ) {
             error!(
                 key = "sandbox.docker_host",
                 "Docker is unreachable; renders fail until it answers"
@@ -71,7 +76,10 @@ impl DockerSandboxes {
             return;
         }
         let image = self.docker.inspect_image(&self.settings.image);
-        if !matches!(timeout(CHECK_TIMEOUT, image).await, Ok(Ok(_))) {
+        if !matches!(
+            timeout(self.settings.docker_timeout, image).await,
+            Ok(Ok(_))
+        ) {
             error!(
                 key = "sandbox.image",
                 "could not inspect the sandbox image; renders fail until it is available"
@@ -167,10 +175,17 @@ impl DockerSandboxes {
             runtime: Handle::current(),
             resources: Some((slot, self.cleanup.token())),
             shutdown: self.shutdown.clone(),
+            shutdown_timeout: self.settings.docker_timeout,
+            retry: self.settings.docker_retry,
         })
     }
 
     fn spec(&self, attempt_id: Uuid) -> ContainerCreateBody {
+        let memory = i64::try_from(self.settings.memory).unwrap_or(i64::MAX);
+        let scratch_mount = format!(
+            "rw,noexec,nosuid,nodev,size={},mode=1777",
+            self.settings.scratch
+        );
         ContainerCreateBody {
             image: Some(self.settings.image.clone()),
             cmd: Some(vec![CONVERT.into()]),
@@ -192,14 +207,14 @@ impl DockerSandboxes {
                 // The converter reads only its stdin, so a hostile file reaches nothing.
                 network_mode: Some(NO_NETWORK.into()),
                 readonly_rootfs: Some(true),
-                nano_cpus: Some(NANO_CPUS),
-                // The memory cgroup charges the 2 GiB scratch tmpfs, which leaves the converter 2 GiB.
-                memory: Some(MEMORY_BYTES),
-                memory_swap: Some(MEMORY_BYTES),
-                tmpfs: Some(HashMap::from([(SCRATCH.into(), SCRATCH_MOUNT.into())])),
+                nano_cpus: Some(i64::from(self.settings.cpus) * NANOS_PER_CPU),
+                // The memory cgroup charges the scratch tmpfs, which leaves the converter the rest.
+                memory: Some(memory),
+                memory_swap: Some(memory),
+                tmpfs: Some(HashMap::from([(SCRATCH.into(), scratch_mount)])),
                 cap_drop: Some(vec![ALL_CAPABILITIES.into()]),
                 security_opt: Some(vec![NO_NEW_PRIVILEGES.into()]),
-                pids_limit: Some(PIDS_LIMIT),
+                pids_limit: Some(self.settings.processes),
                 log_config: Some(HostConfigLogConfig {
                     typ: Some(NO_LOGS.into()),
                     config: None,
@@ -217,17 +232,18 @@ impl Drop for Removal {
         let id = take(&mut self.id);
         let resources = self.resources.take();
         let shutdown = self.shutdown.clone();
+        let (shutdown_timeout, retry) = (self.shutdown_timeout, self.retry);
         self.runtime.spawn(async move {
             tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
-                    match timeout(SHUTDOWN_REMOVE_TIMEOUT, remove(&docker, &id)).await {
+                    match timeout(shutdown_timeout, remove(&docker, &id)).await {
                         Ok(Ok(())) => {},
                         Ok(Err(error)) => warn!(%error, container = %id, "could not remove a sandbox; the sweep will"),
                         Err(_) => warn!(container = %id, "sandbox removal timed out; the sweep will"),
                     }
                 },
-                () = remove_until_done(&docker, &id) => {},
+                () = remove_until_done(&docker, &id, retry) => {},
             }
             drop(resources);
         });
@@ -235,23 +251,17 @@ impl Drop for Removal {
 }
 
 const ALL_CAPABILITIES: &str = "ALL";
-const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const CONVERT: &str = "convert";
-const MEMORY_BYTES: i64 = 4 << 30;
-const NANO_CPUS: i64 = 2_000_000_000;
+const NANOS_PER_CPU: i64 = 1_000_000_000;
 const NO_LOGS: &str = "none";
 const NO_NETWORK: &str = "none";
 const NO_NEW_PRIVILEGES: &str = "no-new-privileges";
 const NOT_FOUND: u16 = 404;
-const PIDS_LIMIT: i64 = 512;
-const REMOVE_RETRY: Duration = Duration::from_secs(1);
 const SANDBOX_LABEL: &str = "lorebay.renderer.sandbox";
 const SANDBOX_NAME_PREFIX: &str = "lorebay-renderer-";
 const SANDBOX_USER: &str = "65532:65532";
 const SCRATCH: &str = "/scratch";
 const SCRATCH_ENV: [&str; 2] = ["HOME=/scratch", "TMPDIR=/scratch"];
-const SCRATCH_MOUNT: &str = "rw,noexec,nosuid,nodev,size=2g,mode=1777";
-const SHUTDOWN_REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn exit_code(docker: &Docker, id: &str) -> Result<i64, BoxError> {
     let mut wait = pin!(docker.wait_container(id, None));
@@ -278,9 +288,9 @@ async fn remove(docker: &Docker, id: &str) -> Result<(), DockerError> {
     }
 }
 
-async fn remove_until_done(docker: &Docker, id: &str) {
+async fn remove_until_done(docker: &Docker, id: &str, retry: Duration) {
     while let Err(error) = remove(docker, id).await {
         warn!(%error, container = %id, "could not remove a sandbox");
-        sleep(REMOVE_RETRY).await;
+        sleep(retry).await;
     }
 }

@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use crate::convert::{ConvertError, Converted, failed};
-use crate::job::SandboxJob;
-use crate::lines::LINES_MAX_BYTES;
+use crate::job::{ConvertLimits, SandboxJob};
+use crate::lines::LineLimits;
 use crate::odf::{self, OdfText, SheetCells, TextSink};
 use crate::pack::{Pack, write_pack};
 use crate::text::{lines_text, table_text};
@@ -24,13 +24,13 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
     pdf::still(&converted_pdf(source, job)?)
 }
 
-/// Each page or slide as LibreOffice lays it out, at 1,600 px on its long side, or 1,000 px to fit the bound, with
-/// 160 px strips. The facts give the page count and, for a deck of up to 500 slides, each slide's hash.
+/// Each page or slide as LibreOffice lays it out, sized as `pdf::pages` sizes them. The facts give the page count and,
+/// for a deck of up to 500 slides, each slide's hash.
 pub(crate) fn pages(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let pdf = converted_pdf(source, job)?;
     match job.file_kind {
-        FileKind::Slides => pdf::slide_pages(&pdf, job.bound),
-        _ => pdf::pages(&pdf, job.bound),
+        FileKind::Slides => pdf::slide_pages(&pdf, job),
+        _ => pdf::pages(&pdf, job),
     }
 }
 
@@ -45,7 +45,7 @@ pub(crate) fn extract(
     let flat = flat_file(source, job)?;
     let odf = read_within_bound(&flat, job)?;
     let places = match job.file_kind {
-        FileKind::Document => document_places(&flat, &odf.paragraph_starts, started)?,
+        FileKind::Document => document_places(&flat, &odf.paragraph_starts, started, &job.limits)?,
         _ => Some(odf.places),
     };
     let extract = Extract::builder()
@@ -66,9 +66,9 @@ pub(crate) fn extract(
 pub(crate) fn text(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let keep = match job.text_sha256 {
         Some(_) => usize::try_from(HASHED_KEEP).map_err(failed)?,
-        None => TEXT_KEEP,
+        None => job.limits.output.text_size + TEXT_KEEP_PAST,
     };
-    let odf = odf::read_flat(&flat_file(source, job)?, job.file_kind, keep)?;
+    let odf = odf::read_flat(&flat_file(source, job)?, job.file_kind, keep, &job.limits)?;
     if let Some(expected) = &job.text_sha256 {
         check_unchanged(&odf.text, expected)?;
     }
@@ -77,7 +77,14 @@ pub(crate) fn text(source: &[u8], job: &SandboxJob) -> Result<Converted, Convert
             table_text(&odf, &job.hidden_runs)?,
             sheet_facts(&odf.sheets)?,
         ),
-        _ => (lines_text(&odf, &job.hidden_runs)?, Facts::default()),
+        _ => {
+            let limits = LineLimits::builder()
+                .max_bytes(job.limits.output.text_size)
+                .max_lines(job.limits.output.text_lines)
+                .build();
+            let lines = lines_text(&odf, &job.hidden_runs, limits)?;
+            (lines, Facts::default())
+        }
     };
     let mut pack = Pack::default();
     pack.part(TEXT_PART, JSON, json);
@@ -94,12 +101,14 @@ pub(crate) fn convert_with(
     input: &Path,
     format: &str,
     limit: Duration,
+    limits: &ConvertLimits,
 ) -> Result<PathBuf, ConvertError> {
     let started = Instant::now();
-    let mut exit = soffice(input, format, limit)?;
+    let mut exit = soffice(input, format, limit, limits)?;
     // A fresh profile's first start asks for a restart, which LibreOffice's own launcher gives it.
     if exit.code == Some(RESTART_REQUESTED) {
-        exit = soffice(input, format, limit.saturating_sub(started.elapsed()))?;
+        let left = limit.saturating_sub(started.elapsed());
+        exit = soffice(input, format, left, limits)?;
     }
     if !exit.success {
         return Err(exit.failed(&format!("LibreOffice {}", exit.ending())));
@@ -136,9 +145,6 @@ const MIN_RUN_BYTES: u64 = 37;
 const OLE_MAGIC: &[u8] = &[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const OUT_DIR: &str = "/scratch/out";
 const PDF: &str = "pdf";
-// The PDF sits in scratch and in memory at once, which leaves PDFium room to draw it, or lopdf to parse it for
-// places, within the sandbox's 4 GiB.
-const PDF_LIMIT: u64 = 512 << 20;
 // Bookmarks become named destinations, each giving the page its paragraph starts on.
 const PLACES_PDF: &str = r#"pdf:writer_pdf_Export:{"ExportBookmarksToPDFDestination":{"type":"boolean","value":"true"}}"#;
 // LibreOffice seeds RAND() and RANDBETWEEN() afresh at each start; this seeds them alike, so conversions agree.
@@ -157,26 +163,26 @@ const SOFFICE_FLAGS: [&str; 7] = [
     "--nofirststartwizard",
     "-env:UserInstallation=file:///scratch/office",
 ];
-// Past the 1,000,000 bytes the lines form shows, so the line break ending its last shown line is kept too.
-const TEXT_KEEP: usize = 1_100_000;
-const _: () = assert!(TEXT_KEEP > LINES_MAX_BYTES);
+// Past the bytes the lines form shows, so the line break ending its last shown line is kept too.
+const TEXT_KEEP_PAST: usize = 100_000;
 const TEXT_PART: &str = "text";
-const THREADS: &str = "2";
-// LibreOffice sizes its thread pool by the host's cores, not by the sandbox's two CPUs and 512 pids.
+// LibreOffice sizes its thread pool by the host's cores, not by the sandbox's CPUs and processes.
 const THREADS_VARIABLE: &str = "MAX_CONCURRENCY";
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
 
 fn converted_pdf(source: &[u8], job: &SandboxJob) -> Result<Vec<u8>, ConvertError> {
     check_unlocked(source)?;
     let input = write_source(source, job.extension.as_deref())?;
-    read_capped(&convert_with(&input, PDF, TOOL_LIMIT)?, PDF_LIMIT)
+    let pdf = convert_with(&input, PDF, TOOL_LIMIT, &job.limits)?;
+    read_capped(&pdf, job.limits.pdf_size)
 }
 
 /// Converts the unlocked source with LibreOffice to its kind's flat ODF.
 fn flat_file(source: &[u8], job: &SandboxJob) -> Result<PathBuf, ConvertError> {
     check_unlocked(source)?;
     let input = write_source(source, job.extension.as_deref())?;
-    convert_with(&input, flat_format(job.file_kind)?, TOOL_LIMIT)
+    let format = flat_format(job.file_kind)?;
+    convert_with(&input, format, TOOL_LIMIT, &job.limits)
 }
 
 fn flat_format(file_kind: FileKind) -> Result<&'static str, ConvertError> {
@@ -195,6 +201,7 @@ fn read_within_bound(flat: &Path, job: &SandboxJob) -> Result<OdfText, ConvertEr
         flat,
         job.file_kind,
         usize::try_from(job.bound).map_err(failed)?,
+        &job.limits,
     )?;
     let runs = u64::try_from(odf.runs.len()).map_err(failed)?;
     let least = odf
@@ -227,6 +234,7 @@ fn document_places(
     flat: &Path,
     paragraph_starts: &[u64],
     started: Instant,
+    limits: &ConvertLimits,
 ) -> Result<Option<Vec<u64>>, ConvertError> {
     let left = || TOOL_LIMIT.saturating_sub(started.elapsed());
     if left().is_zero() {
@@ -238,11 +246,11 @@ fn document_places(
     if limit.is_zero() {
         return Ok(None);
     }
-    let output = match convert_with(&marked, PLACES_PDF, limit) {
+    let output = match convert_with(&marked, PLACES_PDF, limit, limits) {
         Err(ConvertError::TimedOut(_)) => return Ok(None),
         output => output?,
     };
-    let pdf = read_capped(&output, PDF_LIMIT)?;
+    let pdf = read_capped(&output, limits.pdf_size)?;
     places::page_places(&pdf, paragraph_starts).map(Some)
 }
 
@@ -275,14 +283,19 @@ fn capped_json(extract: &Extract, bound: u64) -> Result<Vec<u8>, ConvertError> {
     Ok(writer.into_inner().into_inner())
 }
 
-fn soffice(input: &Path, format: &str, limit: Duration) -> Result<ToolExit, ConvertError> {
+fn soffice(
+    input: &Path,
+    format: &str,
+    limit: Duration,
+    limits: &ConvertLimits,
+) -> Result<ToolExit, ConvertError> {
     Tool::new(SOFFICE)
         .args(SOFFICE_FLAGS)
         .args(["--convert-to", format, "--outdir", OUT_DIR])
         .args([input.as_os_str()])
-        .env(THREADS_VARIABLE, THREADS)
+        .env(THREADS_VARIABLE, &limits.threads.to_string())
         .env(REPEATABLE_RANDOM, REPEATABLE_RANDOM_ON)
-        .run(limit)
+        .run(limit, limits.tool_poll)
 }
 
 fn output_path(input: &Path, format: &str) -> Result<PathBuf, ConvertError> {
