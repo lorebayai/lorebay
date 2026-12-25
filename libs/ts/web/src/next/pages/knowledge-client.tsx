@@ -432,20 +432,20 @@ function KnowledgeWorkspace({
   }, []);
 
   const holdMove = useContext(HoldMove);
+  const editing = editor !== undefined;
+  useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
   const unsaved =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   useEffect(() => {
     if (!unsaved) return;
-    const release = holdMove();
     const ask = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
     window.addEventListener("beforeunload", ask);
     return () => {
-      release();
       window.removeEventListener("beforeunload", ask);
     };
-  }, [unsaved, holdMove]);
+  }, [unsaved]);
   useBackStep(editor !== undefined, true, () => {
     if (unsaved) {
       setDialog("discard");
