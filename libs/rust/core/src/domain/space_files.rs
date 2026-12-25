@@ -26,6 +26,7 @@ use super::task_marks::{add_agent_marks, file_slot};
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_agent_file_version, space_task};
+use crate::events::tombstone_read_error;
 use crate::operation::OperationAccess;
 use crate::repository::agent_file_version::FileVersionHistoryRow;
 use crate::repository::{
@@ -708,7 +709,7 @@ impl FileVisibility {
         for group in scopes.chunks(RESULT_BATCH) {
             for tombstone in covering_tombstones(tx, group)
                 .await
-                .map_err(|error| DbErr::Custom(error.to_string()))?
+                .map_err(tombstone_read_error)?
             {
                 covered.insert(tombstone.scope, version_tombstone(tombstone.cause));
             }

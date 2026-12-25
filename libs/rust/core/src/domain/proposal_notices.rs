@@ -10,6 +10,7 @@ use super::knowledge::display_name_or_derived;
 use super::notification_reads::{READ_BATCH, TOMBSTONE_BATCH};
 use super::person_request_list::format_decline_reason;
 use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
+use crate::events::tombstone_read_error;
 
 /// What a proposal's notice is about, as its event names it.
 #[derive(Clone, Copy)]
@@ -185,7 +186,7 @@ async fn load_tombstoned(
             .collect();
         let rows = covering_tombstones(connection, &scopes)
             .await
-            .map_err(|error| DbErr::Custom(error.to_string()))?;
+            .map_err(tombstone_read_error)?;
         let gone_rows = rows
             .into_iter()
             .filter(|row| row.cause != ErasureCause::Removal);

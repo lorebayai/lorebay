@@ -217,8 +217,21 @@ pub(crate) fn committed_prefix(backend: DbBackend) -> Condition {
 const MAX_SQL_LIMIT: u64 = i64::MAX as u64;
 // Cap source rows before filtering or deduplication so every range has bounded work.
 const SCOPE_CANDIDATE_BUDGET: usize = 4_096;
+// An event binds 14 values, and SQLite binds at most 32,766 in one statement.
+const INSERT_BATCH: usize = 500;
 
 async fn insert_events(
+    transaction: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<HashMap<Uuid, (Position, DateTime<Utc>)>, EventError> {
+    let mut inserted = HashMap::with_capacity(events.len());
+    for batch in events.chunks(INSERT_BATCH) {
+        inserted.extend(insert_batch(transaction, batch).await?);
+    }
+    Ok(inserted)
+}
+
+async fn insert_batch(
     transaction: &DatabaseTransaction,
     events: &[Event],
 ) -> Result<HashMap<Uuid, (Position, DateTime<Utc>)>, EventError> {
