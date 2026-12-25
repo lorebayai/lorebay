@@ -112,11 +112,13 @@ function readerGroup(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["group"] {
-  if (whoseChange(req, viewerPersonId)) return "agents";
-  // An out-of-date change waits on nobody.
   const pending = req.proposals.filter((p) => p.status === "pending");
-  if (pending.length > 0 && pending.every((p) => p.outdated)) return "also";
-  return viewerPersonId && req.waits_on?.id === viewerPersonId ? "you" : "also";
+  const outdated = pending.length > 0 && pending.every((p) => p.outdated);
+  // An out-of-date change waits on nobody.
+  if (!outdated && viewerPersonId && req.waits_on?.id === viewerPersonId)
+    return "you";
+  if (whoseChange(req, viewerPersonId)) return "agents";
+  return "also";
 }
 
 const parentSegments = (path: string | null | undefined) =>
@@ -447,7 +449,7 @@ function ownOpen(
   viewerPersonId: string | undefined,
 ) {
   const open = rows
-    .filter((row) => whoseChange(row, viewerPersonId))
+    .filter((row) => readerGroup(row, viewerPersonId) === "agents")
     .flatMap((row) => row.proposals.filter((p) => p.status === "pending"));
   if (!open.length) return undefined;
   const redo = open.filter((p) => p.outdated).length;
