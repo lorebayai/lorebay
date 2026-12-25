@@ -1,15 +1,16 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use aws_lc_rs::aead::{AES_256_GCM_SIV, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use aws_lc_rs::digest::{Context, SHA256};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::super::changes::{
-    changed_children, erasure_fingerprint, event_task, filter_space_outline_events,
-    has_knowledge_conflict, is_unrebuildable_base, knowledge_events, load_outline_events,
-    request_id, request_tasks, reset_for,
+    EVENT_LIMIT, changed_children, erasure_fingerprint, event_task, filter_space_outline_events,
+    has_knowledge_conflict, is_unrebuildable_base, knowledge_events, request_id, request_tasks,
+    reset_for, resets_context,
 };
 use super::super::{OutlineRead, TaskError};
 use crate::TaskState;
@@ -21,15 +22,18 @@ use crate::domain::task_verdicts::{TASK_ACCEPTED, TASK_DECLINED, TASK_RETURNED};
 use crate::domain::task_verified::TASK_ITEM_VERIFIED;
 use crate::events::{
     EVENT_RETENTION, Event, FILE_LINKED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
-    KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
-    REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN,
-    TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED,
-    TASK_UNCLAIMED, has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
+    KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, REQUEST_CREATED, REQUEST_HELD,
+    REQUEST_HOLD_TAKEN_BACK, REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE,
+    REQUEST_WITHDRAWN, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED,
+    TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED, event_by_id, events_in_seq_window,
+    tenant_events_since, tenant_head_event, tenant_max_seq,
 };
 use crate::repository::KnowledgeProposalRepository;
 
-const TEXT_REVISION_VERSION: u8 = 1;
-const TOKEN_LEN: usize = 63;
+const TEXT_REVISION_VERSION: u8 = 2;
+const SEQ_WINDOW_SIZE: i64 = 10_000;
+const WINDOW_DIGEST_LEN: usize = 12;
+const TOKEN_LEN: usize = 82;
 
 #[derive(Default)]
 pub(super) struct RebuiltChanges {
@@ -63,18 +67,32 @@ pub(super) fn reset_revision() -> TaskError {
 
 pub(super) async fn issue_revision(read: &OutlineRead<'_>) -> Result<String, TaskError> {
     let tx = read.handle.transaction();
-    let head = head_event(tx).await.map_err(anyhow::Error::from)?;
+    let head = tenant_head_event(tx, read.task.tenant_id)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let (event_id, max_seq, window_digest) = match head {
+        Some((pos, id)) => {
+            let max_seq = tenant_max_seq(tx, read.task.tenant_id)
+                .await
+                .map_err(anyhow::Error::from)?
+                .unwrap_or(pos.seq);
+            let digest = seq_window_digest(read, max_seq).await?;
+            (id, max_seq, digest)
+        }
+        None => (Uuid::nil(), 0, [0_u8; WINDOW_DIGEST_LEN]),
+    };
     let floor = lorebay_storage::tombstone_window_start(tx)
         .await
         .map_err(anyhow::Error::from)?;
     let token = RevisionToken {
-        event_id: head.map_or_else(Uuid::nil, |(_, id)| id),
+        event_id,
         floor: floor.map(|at| {
             let utc = at.with_timezone(&Utc);
             (utc.timestamp(), utc.timestamp_subsec_nanos())
         }),
         fingerprint: erasure_fingerprint(tx, read.task.tenant_id, floor).await?,
-        uncommitted: has_uncommitted_space_event(tx, read.task.space_id).await?,
+        max_seq,
+        window_digest,
     };
     seal_token(read, &token)
 }
@@ -85,9 +103,6 @@ pub(super) async fn open_and_read_changes(
 ) -> Result<RebuiltChanges, TaskError> {
     let token = open_token(read, encoded)?;
     let tx = read.handle.transaction();
-    if token.uncommitted || has_uncommitted_space_event(tx, read.task.space_id).await? {
-        return Err(reset_revision());
-    }
     let current_floor = lorebay_storage::tombstone_window_start(tx)
         .await
         .map_err(anyhow::Error::from)?
@@ -103,28 +118,68 @@ pub(super) async fn open_and_read_changes(
     {
         return Err(reset_revision());
     }
-    let events = read_events_since(read, token.event_id).await?;
+    let events = read_events_since(read, &token).await?;
     analyze_events(read, encoded.to_owned(), events).await
+}
+
+async fn seq_window_digest(
+    read: &OutlineRead<'_>,
+    max_seq: i64,
+) -> Result<[u8; WINDOW_DIGEST_LEN], TaskError> {
+    let rows = events_in_seq_window(
+        read.handle.transaction(),
+        read.task.tenant_id,
+        read.task.space_id,
+        max_seq.saturating_sub(SEQ_WINDOW_SIZE),
+        max_seq,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    let mut ctx = Context::new(&SHA256);
+    ctx.update(&(rows.len() as u64).to_le_bytes());
+    for (xid, seq, id) in rows {
+        ctx.update(&xid.to_le_bytes());
+        ctx.update(&seq.to_le_bytes());
+        ctx.update(id.as_bytes());
+    }
+    let full = ctx.finish();
+    let mut out = [0_u8; WINDOW_DIGEST_LEN];
+    out.copy_from_slice(&full.as_ref()[..WINDOW_DIGEST_LEN]);
+    Ok(out)
 }
 
 async fn read_events_since(
     read: &OutlineRead<'_>,
-    event_id: Uuid,
+    token: &RevisionToken,
 ) -> Result<Vec<Event>, TaskError> {
     let tx = read.handle.transaction();
-    let head = head_position(tx).await.map_err(anyhow::Error::from)?;
-    if event_id.is_nil() {
-        return (head == Position::START)
+    if token.event_id.is_nil() {
+        return tenant_head_event(tx, read.task.tenant_id)
+            .await
+            .map_err(anyhow::Error::from)?
+            .is_none()
             .then(Vec::new)
             .ok_or_else(reset_revision);
     }
-    let Some(base) = outline_event_by_id(tx, event_id)
+    let Some(base) = event_by_id(tx, token.event_id)
         .await
         .map_err(anyhow::Error::from)?
     else {
         return Err(reset_revision());
     };
-    if base.position == head {
+    if seq_window_digest(read, token.max_seq).await? != token.window_digest {
+        return Err(reset_revision());
+    }
+    let mut events = tenant_events_since(
+        tx,
+        read.task.tenant_id,
+        base.position.xid,
+        token.max_seq,
+        EVENT_LIMIT + 1,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    if events.is_empty() {
         return Ok(Vec::new());
     }
     let age = read
@@ -134,7 +189,15 @@ async fn read_events_since(
     if age < TimeDelta::zero() || age.to_std().is_ok_and(|d| d >= EVENT_RETENTION) {
         return Err(reset_revision());
     }
-    let mut events = load_outline_events(read, base.position, None, "revision").await?;
+    if events.len() as u64 > EVENT_LIMIT {
+        return Err(reset_revision());
+    }
+    events.retain(|event| {
+        ![REQUEST_HELD.name, REQUEST_HOLD_TAKEN_BACK.name].contains(&event.kind.as_str())
+    });
+    if events.iter().any(|event| resets_context(read, event)) {
+        return Err(reset_revision());
+    }
     filter_space_outline_events(read, &mut events);
     Ok(events)
 }
@@ -378,7 +441,8 @@ struct RevisionToken {
     event_id: Uuid,
     floor: Option<(i64, u32)>,
     fingerprint: [u8; 32],
-    uncommitted: bool,
+    max_seq: i64,
+    window_digest: [u8; WINDOW_DIGEST_LEN],
 }
 
 fn cipher_for(read: &OutlineRead<'_>) -> Result<(LessSafeKey, String), TaskError> {
@@ -401,7 +465,8 @@ fn seal_token(read: &OutlineRead<'_>, token: &RevisionToken) -> Result<String, T
     bytes.extend_from_slice(&secs.to_le_bytes());
     bytes.extend_from_slice(&nanos.to_le_bytes());
     bytes.extend_from_slice(&token.fingerprint);
-    bytes.push(u8::from(token.uncommitted));
+    bytes.extend_from_slice(&token.max_seq.to_le_bytes());
+    bytes.extend_from_slice(&token.window_digest);
     cipher
         .seal_in_place_append_tag(
             Nonce::assume_unique_for_key([0_u8; NONCE_LEN]),
@@ -438,15 +503,12 @@ fn open_token(read: &OutlineRead<'_>, encoded: &str) -> Result<RevisionToken, Ta
         1 => Some((secs, nanos)),
         _ => return Err(reset_revision()),
     };
-    let uncommitted = match body[62] {
-        0 => false,
-        1 => true,
-        _ => return Err(reset_revision()),
-    };
+    let max_seq = i64::from_le_bytes(body[62..70].try_into().map_err(|_| reset_revision())?);
     Ok(RevisionToken {
         event_id,
         floor,
         fingerprint: body[30..62].try_into().map_err(|_| reset_revision())?,
-        uncommitted,
+        max_seq,
+        window_digest: body[70..82].try_into().map_err(|_| reset_revision())?,
     })
 }

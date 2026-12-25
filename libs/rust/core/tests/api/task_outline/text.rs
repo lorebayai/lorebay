@@ -12,6 +12,9 @@ use lorebay_core::{
     submit_person_request, withdraw_person_request,
 };
 
+use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
+
 use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
 
 mod parity;
@@ -1243,4 +1246,64 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
     .unwrap();
     assert_eq!(one_after.parts, 1);
     assert!(one_after.text.chars().count() <= 8_000);
+}
+
+#[tokio::test]
+async fn read_task_outline_text_revision_survives_unrelated_open_postgres_tx() {
+    with_postgres(assert_revision_with_open_postgres_tx).await;
+}
+
+async fn assert_revision_with_open_postgres_tx(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Main under open tx").await;
+    let unrelated = fixture.task("Unrelated under open tx").await;
+    let held = fixture.database.begin().await.unwrap();
+    held.query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
+        .await
+        .unwrap();
+
+    save_checkpoint(fixture, &fixture.agent, &task, "Main step", Some("Ready")).await;
+    let before = read_text(fixture, &fixture.agent, &task, empty_input())
+        .await
+        .unwrap();
+    save_checkpoint(fixture, &fixture.agent, &unrelated, "Other", None).await;
+    plan_child_task(fixture, &task, "Planned under open tx").await;
+
+    let at_rev = read_text(
+        fixture,
+        &fixture.agent,
+        &task,
+        part_input(1, Some(&before.revision)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(at_rev.text, before.text);
+
+    let cp = NewCheckpoint {
+        headline: CheckpointHeadline::try_from("Earlier open write".to_owned()).unwrap(),
+        body: None,
+        steps: None,
+    };
+    let outcome = fixture
+        .state
+        .run_write_in_transaction(&held, async |w| {
+            add_checkpoint(w, &fixture.agent, key_target(&task), cp).await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
+        .await
+        .unwrap();
+
+    let at_rev2 = read_text(
+        fixture,
+        &fixture.agent,
+        &task,
+        part_input(1, Some(&before.revision)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(at_rev2.text, before.text);
 }
