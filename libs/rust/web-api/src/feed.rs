@@ -9,13 +9,14 @@ use lorebay_core::{
     SpaceAccessError, list_feed,
 };
 use lorebay_http::{CALLER_BROWSER_ONLY, malformed};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::extract::{ApiPath, ApiQuery};
 use crate::problems::ApiProblem;
-use crate::{ApiCaller, WebApiState};
+use crate::{ApiCaller, WebApiState, messages};
 
 pub(crate) struct CatchUpQuery {
     fields: BTreeMap<String, Vec<String>>,
@@ -73,7 +74,7 @@ impl CatchUpQuery {
                     return Err(ApiProblem::invalid(
                         "cards",
                         "invalid",
-                        "Give at most 100 card IDs.",
+                        message!(messages, "web-api-validation-failed-feed-cards"),
                     ));
                 }
                 ids.insert(card.parse().map_err(|_| malformed())?);
@@ -185,7 +186,7 @@ fn invalid(field: &str) -> ApiProblem {
     ApiProblem::invalid(
         field,
         "invalid",
-        "Give a valid argument for this seen-state read.",
+        message!(messages, "web-api-validation-failed-seen-read"),
     )
 }
 
@@ -235,12 +236,12 @@ pub(crate) async fn list<S: WebApiState>(
 
 pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
     match error {
-        FeedError::BrowserOnly(detail) => ApiProblem::new(CALLER_BROWSER_ONLY, detail),
+        FeedError::BrowserOnly(_) => ApiProblem::new(CALLER_BROWSER_ONLY, error.message()),
         FeedError::Timeout => lorebay_http::server_timeout().into(),
         FeedError::SeenStateUnsupported => lorebay_http::feature_unsupported("seen_state").into(),
         FeedError::PersonOnly(_) => {
             let mut problem = CallerError::PersonRequired.problem();
-            problem.detail = error.to_string().into();
+            problem.detail = error.message();
             problem.into()
         }
         FeedError::NotFound | FeedError::Space(SpaceAccessError::NotFound) => {
@@ -249,7 +250,7 @@ pub(crate) fn feed_problem(error: FeedError) -> ApiProblem {
         FeedError::Caller(error) => error.into(),
         FeedError::Space(error) => error.into(),
         FeedError::Tenant(error) => error.into(),
-        FeedError::Invalid(field, detail) => ApiProblem::invalid(field, "invalid", detail),
+        FeedError::Invalid(field, _) => ApiProblem::invalid(field, "invalid", error.message()),
         other => ApiProblem::internal(&other),
     }
 }

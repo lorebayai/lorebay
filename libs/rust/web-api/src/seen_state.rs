@@ -6,6 +6,7 @@ use axum::{
 use lorebay_core::{
     SeenMark, SeenState, get_since_you_looked, mark_seen_and_drain, require_seen_state,
 };
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +15,7 @@ use utoipa::ToSchema;
 use crate::extract::{ApiJson, ApiPath, ApiQuery};
 use crate::feed::{CatchUpQuery, feed_problem};
 use crate::problems::ApiProblem;
-use crate::{ApiCaller, WebApiState};
+use crate::{ApiCaller, WebApiState, messages};
 
 #[utoipa::path(
     get, path = "/v1/namespaces/{namespace}/since-you-looked", operation_id = "get_since_you_looked",
@@ -96,7 +97,7 @@ pub(crate) async fn mark<S: WebApiState>(
         ApiProblem::invalid(
             "mark",
             "invalid",
-            "Give a supported mark and its arguments.",
+            message!(messages, "web-api-validation-failed-seen-mark"),
         )
     })?;
     let marked = mark_seen_and_drain(
