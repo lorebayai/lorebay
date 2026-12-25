@@ -2337,9 +2337,13 @@ fn project_connection(
         disconnects_at,
         plugin_request: (state == "live"
             && row.sponsor_person_id == index.reader
-            && awaits_plugin(row)
-            && !holds_second_organization(index.reader_sign_ins, row.tenant_id, time.now))
-        .then(|| lorebay_core::plugin_request(time.source_ref)),
+            && awaits_plugin(row))
+        .then(|| sign_in_tool(row))
+        .flatten()
+        .filter(|tool| {
+            !holds_second_organization(index.reader_sign_ins, row.tenant_id, tool, time.now)
+        })
+        .map(|tool| lorebay_core::plugin_request(tool, time.source_ref)),
     })
 }
 

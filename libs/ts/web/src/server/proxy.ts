@@ -499,7 +499,11 @@ export function createProxy(
       for (const [name, value] of Object.entries(changes.headers)) {
         response.headers.set(name, value);
       }
-      for (const change of changes.cookies) response.cookies.set(change);
+      for (const change of changes.cookies) {
+        // Leave ended session cookies on data reads so the follow-up reload still reports why.
+        if (ended && isData) continue;
+        response.cookies.set(change);
+      }
     }
     if (preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");

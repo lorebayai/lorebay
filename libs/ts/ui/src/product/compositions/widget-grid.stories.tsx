@@ -99,7 +99,7 @@ function HomeBoard({
     <>
       <article aria-label="Home board">
         <WidgetGrid
-          title={`Good morning, ${viewer ?? ""}`}
+          title={`Hello, ${viewer ?? ""}`}
           description={
             <>
               <strong>{requestCount} wait on you.</strong> {offTrack}

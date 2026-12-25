@@ -192,6 +192,28 @@
   font: var(--type-body-md);
 }
 
+.coverTools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.coverEdit {
+  --button-ghost-text-color: var(--cover-ink);
+  --button-ghost-hover-text-color: var(--cover-ink);
+  --button-ghost-background-color: color-mix(
+    in oklab,
+    var(--cover-ink) 14%,
+    transparent
+  );
+  --button-ghost-hover-background-color: color-mix(
+    in oklab,
+    var(--cover-ink) 22%,
+    transparent
+  );
+}
+
 .notice {
   padding-block: var(--space-xs);
   background: var(--color-surface-raised);

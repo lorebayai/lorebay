@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   DrawerClose,
   DrawerDescription,
@@ -88,15 +89,16 @@ export function PointerSheetTitle({
 
 export function PointerSheetClose({
   className,
-  "aria-label": label = "Close",
+  "aria-label": label,
 }: {
   className?: string;
   "aria-label"?: string;
 }) {
+  const t = useTranslations();
   return (
     <DrawerClose
       className={cx(styles.close, className)}
-      aria-label={label}
+      aria-label={label ?? t("ui.primitives.dialog.close")}
       data-icon-only=""
     >
       <Icon icon={X} />

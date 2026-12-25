@@ -1,5 +1,7 @@
+import { useTranslations } from "#translator";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useFormats } from "../../../format";
 import { IconButton } from "../../../primitives/icon-button";
 import { cx } from "../../../styles/cx";
 import styles from "./file-preview.module.css";
@@ -17,33 +19,34 @@ export type ImagePreviewLabels = {
 
 export function ImagePreview({
   image,
-  labels: {
-    zoom: zoomLabel = "Zoom",
-    zoomIn = "Zoom in",
-    zoomOut = "Zoom out",
-    imagePreview = "Image preview",
-  },
+  labels: { zoom: zoomLabel, zoomIn, zoomOut, imagePreview },
 }: {
   image: ReactNode;
   labels: ImagePreviewLabels;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [zoom, setZoom] = useState(100);
   return (
     <div className={styles.frame}>
-      <div className={styles.zoomControls} role="group" aria-label={zoomLabel}>
+      <div
+        className={styles.zoomControls}
+        role="group"
+        aria-label={zoomLabel ?? t("ui.files.imagePreview.zoom")}
+      >
         <IconButton
           icon={ZoomOut}
-          label={zoomOut}
+          label={zoomOut ?? t("ui.files.imagePreview.zoomOut")}
           disabled={zoom === minZoom}
           focusableWhenDisabled
           onClick={() => {
             setZoom((value) => Math.max(minZoom, value - zoomStep));
           }}
         />
-        <output aria-live="polite">{zoom}%</output>
+        <output aria-live="polite">{format.percent(zoom / 100)}</output>
         <IconButton
           icon={ZoomIn}
-          label={zoomIn}
+          label={zoomIn ?? t("ui.files.imagePreview.zoomIn")}
           disabled={zoom === maxZoom}
           focusableWhenDisabled
           onClick={() => {
@@ -55,7 +58,7 @@ export function ImagePreview({
         className={cx(styles.view, styles.imageView)}
         tabIndex={0}
         role="region"
-        aria-label={imagePreview}
+        aria-label={imagePreview ?? t("ui.files.imagePreview.imagePreview")}
       >
         <div
           className={styles.image}

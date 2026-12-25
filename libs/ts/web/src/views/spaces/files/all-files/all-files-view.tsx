@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -72,25 +73,26 @@ export type AllFilesViewProps = SceneNavigation & {
   more?: { label: string; show: () => void };
 };
 
-const presets = [
-  ["all", "All"],
-  ["to-review", "To review"],
-  ["accepted", "Accepted"],
-  ["links", "Links"],
-  ["evidence", "Evidence"],
-  ["drafts", "Drafts"],
-  ["mine", "Mine"],
+const presetKeys = [
+  ["all", "web.files.allFiles.presetAll"],
+  ["to-review", "web.files.allFiles.presetToReview"],
+  ["accepted", "web.files.allFiles.presetAccepted"],
+  ["links", "web.files.allFiles.presetLinks"],
+  ["evidence", "web.files.allFiles.presetEvidence"],
+  ["drafts", "web.files.allFiles.presetDrafts"],
+  ["mine", "web.files.allFiles.presetMine"],
 ] as const;
-const orders = [
-  { value: "newest", label: "Newest" },
-  { value: "oldest", label: "Oldest" },
-  { value: "goal", label: "By goal" },
-  { value: "largest", label: "Largest" },
-  { value: "most-versions", label: "Most versions" },
-  { value: "az", label: "A–Z" },
-  { value: "match", label: "Best match" },
-];
+const orderKeys = [
+  { value: "newest", key: "web.files.allFiles.orderNewest" },
+  { value: "oldest", key: "web.files.allFiles.orderOldest" },
+  { value: "goal", key: "web.files.allFiles.orderGoal" },
+  { value: "largest", key: "web.files.allFiles.orderLargest" },
+  { value: "most-versions", key: "web.files.allFiles.orderMostVersions" },
+  { value: "az", key: "web.files.allFiles.orderAz" },
+  { value: "match", key: "web.files.allFiles.orderMatch" },
+] as const;
 export function AllFilesView(props: AllFilesViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const webBase = props.webBase ?? frameBase;
   const searchReleased = isReleased("file_search", props.navigation.released);
@@ -120,8 +122,11 @@ export function AllFilesView(props: AllFilesViewProps) {
         spaceId: props.spaceId,
       })
     : undefined;
-  const visiblePresets = props.presets ?? presets;
-  const allOrders = props.orders ?? orders;
+  const visiblePresets =
+    props.presets ?? presetKeys.map(([value, key]) => [value, t(key)] as const);
+  const allOrders =
+    props.orders ??
+    orderKeys.map(({ value, key }) => ({ value, label: t(key) }));
   const visibleOrders = searchReleased
     ? allOrders
     : allOrders.filter(({ value }) => value !== "match");
@@ -175,11 +180,11 @@ export function AllFilesView(props: AllFilesViewProps) {
       {props.heading && (
         <PageHeader
           className={css.pageHeader}
-          title="All files"
+          title={t("web.files.allFiles.title")}
           actions={
             props.onCopy && (
               <Button size="page-action" variant="ghost" onClick={props.onCopy}>
-                Copy link
+                {t("web.files.allFiles.copyLink")}
               </Button>
             )
           }
@@ -195,8 +200,8 @@ export function AllFilesView(props: AllFilesViewProps) {
               className={css.search}
               value={props.search}
               onValueChange={props.onSearch}
-              placeholder="Search files"
-              label="Search all files"
+              placeholder={t("web.files.allFiles.searchPlaceholder")}
+              label={t("web.files.allFiles.searchLabel")}
             />
           )}
           {props.fields.length > 0 &&
@@ -208,7 +213,10 @@ export function AllFilesView(props: AllFilesViewProps) {
                 value={props.filters}
                 onValueChange={props.onFilters}
                 getResultCount={props.filterCount}
-                labels={{ results: (count) => `${String(count)} files` }}
+                labels={{
+                  results: (count) =>
+                    t("web.files.allFiles.filterResultCount", { count }),
+                }}
               />
             ) : (
               fields
@@ -216,7 +224,7 @@ export function AllFilesView(props: AllFilesViewProps) {
           {props.phone && !props.heading && props.onCopy && (
             <IconButton
               icon={LinkIcon}
-              label="Copy link"
+              label={t("web.files.allFiles.copyLink")}
               onClick={props.onCopy}
             />
           )}
@@ -229,7 +237,7 @@ export function AllFilesView(props: AllFilesViewProps) {
             if (next != null) props.onPreset(next);
           }}
         >
-          <TabsList aria-label="File views">
+          <TabsList aria-label={t("web.files.allFiles.tabsLabel")}>
             {visiblePresets.map(([value, label]) => (
               <TabsTab key={value} value={value}>
                 {label}
@@ -243,7 +251,7 @@ export function AllFilesView(props: AllFilesViewProps) {
           <span role="status">{props.resultCount}</span>
           {visibleOrders.length > 1 && (
             <SortControl
-              label="Order files"
+              label={t("web.files.allFiles.orderLabel")}
               options={visibleOrders}
               value={props.order}
               onValueChange={(order) => {
@@ -255,8 +263,8 @@ export function AllFilesView(props: AllFilesViewProps) {
         </div>
       )}
       {searchReleased && props.matches?.length ? (
-        <section aria-label="Tasks with matches">
-          <CardTitle>Tasks with matches</CardTitle>
+        <section aria-label={t("web.files.allFiles.tasksWithMatches")}>
+          <CardTitle>{t("web.files.allFiles.tasksWithMatches")}</CardTitle>
           <ul className={css.matches}>
             {props.matches.map((match) => (
               <li key={match.id}>
@@ -272,7 +280,7 @@ export function AllFilesView(props: AllFilesViewProps) {
       {props.groups.length === 0 &&
         (isFiltered ? (
           <NoListMatches
-            message={props.noMatchMessage ?? "No match"}
+            message={props.noMatchMessage ?? t("web.files.allFiles.noMatch")}
             onClear={
               hasFilters && !props.search && props.preset === "all"
                 ? undefined
@@ -283,8 +291,7 @@ export function AllFilesView(props: AllFilesViewProps) {
           <SampleRows
             variant="files"
             labels={{
-              filesNote:
-                "No files yet. Files your agents create or link appear here.",
+              filesNote: t("web.files.allFiles.emptyNote"),
             }}
           />
         ))}

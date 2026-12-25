@@ -59,7 +59,7 @@ export function homeSentence({
   links,
 }: HomeReading) {
   if (noSpace) return { greeting: "You’re in no spaces yet", clauses: [] };
-  const greeting = `Good morning, ${name}.`;
+  const greeting = `Hello, ${name}.`;
   const clauses: Clause[] = [];
   if (loading) return { greeting, clauses };
 

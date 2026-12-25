@@ -175,7 +175,10 @@ function invalidTaskDecline(detail: string): never {
 }
 
 function actionResult<T>(run: () => Promise<T>) {
-  return answerAction(run, "Lorebay couldn't load the Inbox. Try again.");
+  return answerAction(run, {
+    detail: "Lorebay couldn't load the Inbox. Try again.",
+    messageKey: "web.catchUp.inbox.loadFailedRetry",
+  });
 }
 
 async function authorize(scope: InboxScope) {
@@ -349,15 +352,21 @@ export async function takeBackKnowledge(
 ) {
   "use server";
 
-  return answerAction(async () => {
-    await authorize(scope);
-    const { idempotencyKey, ...input } = takeBackSchema.parse(write);
-    await call(
-      withdrawKnowledgeProposal,
-      { namespace: scope.namespaceId, ...input },
-      { idempotencyKey },
-    );
-  }, "Lorebay couldn’t take this change back. Try again.");
+  return answerAction(
+    async () => {
+      await authorize(scope);
+      const { idempotencyKey, ...input } = takeBackSchema.parse(write);
+      await call(
+        withdrawKnowledgeProposal,
+        { namespace: scope.namespaceId, ...input },
+        { idempotencyKey },
+      );
+    },
+    {
+      detail: "Lorebay couldn’t take this change back. Try again.",
+      messageKey: "web.catchUp.inbox.takeChangeBackFailedRetry",
+    },
+  );
 }
 
 export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
@@ -413,6 +422,12 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 detail:
                   error.detail ??
                   "Lorebay couldn’t load the decision’s review. Try again.",
+                messageKey:
+                  error.code === "task.result_changed"
+                    ? ("web.catchUp.inbox.resultChanged" as const)
+                    : error.detail === undefined
+                      ? ("web.catchUp.inbox.reviewLoadFailed" as const)
+                      : undefined,
                 retry: error.kind !== "problem" || error.status >= 500,
               };
             },

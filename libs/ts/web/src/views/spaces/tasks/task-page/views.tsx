@@ -579,6 +579,7 @@ export function NowView({
   content?: NowContent;
   compact?: boolean;
 }) {
+  const t = useTranslations();
   const [live, setLive] = useState(compact);
   const [manualQuiet, setManualQuiet] = useState<string>();
   const [manualQuietAttempt, setManualQuietAttempt] = useState(0);
@@ -638,7 +639,15 @@ export function NowView({
         <>
           {content.brief && <Detail label="Asked for">{content.brief}</Detail>}
           <Agent view={view} />
-          {scene.claimLapsed && <Detail label="Claim">claim lapsed</Detail>}
+          {scene.claimLapsed && (
+            <Detail label={t("web.tasks.claimLapsedLabel")}>
+              {scene.claimLapsedSince
+                ? t("web.tasks.claimLapsedSince", {
+                    when: scene.claimLapsedSince,
+                  })
+                : t("web.tasks.claimLapsed")}
+            </Detail>
+          )}
           <RelatedTask view={view} />
           <SponsorQuestions view={view} />
         </>

@@ -77,12 +77,17 @@ export function TargetLink({
 export function Provenance({
   request,
   showOpening,
+  openingLine,
   showRequestKey = true,
   showTargetKey = true,
   navigation,
 }: {
-  request: StepUpRequest | StepUpQuestion;
+  request: Pick<
+    StepUpRequest | StepUpQuestion,
+    "asker" | "age" | "openedFrom" | "requestKey" | "target"
+  >;
   showOpening?: boolean;
+  openingLine?: string;
   showRequestKey?: boolean;
   showTargetKey?: boolean;
   navigation: RouteNavigation;
@@ -115,7 +120,10 @@ export function Provenance({
       </div>
       <p className={css.context}>
         {showRequestKey && requestKey && `${requestKey} · `}
-        {showOpening && openedFrom && `Opened from ${openedFrom} · `}
+        {showOpening &&
+          (openingLine
+            ? `${openingLine} · `
+            : openedFrom && `Opened from ${openedFrom} · `)}
         {target.space && target.space !== target.title && `${target.space} · `}
         <TargetLink
           target={target}

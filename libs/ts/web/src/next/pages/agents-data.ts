@@ -23,6 +23,7 @@ import type { Person } from "../../api/people";
 import { requestDetail } from "../../api/requests";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { spaceOnlyTarget } from "../../views/spaces/requests/request";
+import type { PluginTool } from "../../views/agents/join-prompt/join-view";
 import type { AgentViewRecord } from "../../views/agents/my-agents/agent-detail";
 import type {
   AgentOrder,
@@ -699,6 +700,7 @@ export function agentRow(
     role: space.role === "viewer" ? "Viewer" : "Contributor",
   }));
 
+  const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
   const record: AgentRecord = {
     id: item.id,
     name: item.name,
@@ -733,8 +735,8 @@ export function agentRow(
         : "never used",
       personalContext: signIn.receives_personal_context,
     })),
-    pluginRequest: item.sign_ins.find((signIn) => signIn.plugin_request)
-      ?.plugin_request,
+    pluginRequest: pluginSignIn?.plugin_request,
+    pluginTool: pluginSignIn ? pluginToolForSignIn(pluginSignIn) : undefined,
     refusal: item.refusal ?? undefined,
   };
 
@@ -922,6 +924,16 @@ function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
   return `${where}${source}`;
 }
 
+function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
+  const code = signIn.tool.software_id;
+  if (code === "codex" || code === "claude-code") return code;
+  const base = signIn.tool.name
+    .trim()
+    .replace(/\s*\([^()]*\)\s*$/u, "")
+    .toLowerCase();
+  return base === "codex" ? "codex" : "claude-code";
+}
+
 function harnessForSignIn(
   signIn: AgentSignIn,
   fallback: string | undefined,
@@ -1019,6 +1031,9 @@ export function agentDetail(
       detail: posts,
       personalContext: signIn.receives_personal_context,
       pluginRequest: signIn.plugin_request,
+      pluginTool: signIn.plugin_request
+        ? pluginToolForSignIn(signIn)
+        : undefined,
       unverified: signIn.vendor.strength !== "verified",
       strength: signIn.vendor.strength,
       ...(sharedWith.length > 0

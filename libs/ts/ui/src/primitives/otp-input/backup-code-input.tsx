@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useId,
@@ -42,19 +43,17 @@ const cleanCode = (code: string) =>
 const formatCode = (code: string) =>
   code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4, 8)}` : code;
 const backupMessage = {
-  wrong: "That code didn't work. Check it and try again.",
-  done: "Signed in.",
-};
+  wrong: "ui.primitives.backupCodeInput.wrong",
+  done: "ui.primitives.backupCodeInput.done",
+} as const;
 
 export function BackupCodeInput({
   className,
   disabled,
   status = "idle",
-  message = status === "wrong" || status === "done"
-    ? backupMessage[status]
-    : undefined,
-  incompleteMessage = "A backup code has 8 characters.",
-  verifyLabel = "Verify",
+  message,
+  incompleteMessage,
+  verifyLabel,
   placeholder = "XXXX-XXXX",
   defaultValue = "",
   onValueChange,
@@ -62,6 +61,15 @@ export function BackupCodeInput({
   "aria-describedby": describedBy,
   ...props
 }: BackupCodeInputProps) {
+  const t = useTranslations();
+  const feedbackMessage =
+    message ??
+    (status === "wrong" || status === "done"
+      ? t(backupMessage[status])
+      : undefined);
+  const incompleteText =
+    incompleteMessage ?? t("ui.primitives.backupCodeInput.incomplete");
+  const verifyText = verifyLabel ?? t("ui.primitives.backupCodeInput.verify");
   const [code, setCode] = useState(() => formatCode(cleanCode(defaultValue)));
   const [incomplete, setIncomplete] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -159,13 +167,13 @@ export function BackupCodeInput({
           type="submit"
           disabled={unavailable || readOnly}
         >
-          {verifyLabel}
+          {verifyText}
         </Button>
       </div>
       <VerificationStatus
         id={statusId}
         status={feedbackStatus}
-        message={incomplete ? incompleteMessage : message}
+        message={incomplete ? incompleteText : feedbackMessage}
       />
     </form>
   );

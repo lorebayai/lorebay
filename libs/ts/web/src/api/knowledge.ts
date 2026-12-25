@@ -313,6 +313,7 @@ const knowledgeProposal = z.object({
 const spaceRequest = z.object({
   id: z.string(),
   key: nullableStr,
+  short_link: z.string().nullable().default(null),
   kind: z.string(),
   status: requestStatus,
   cause: nullableStr.optional(),
