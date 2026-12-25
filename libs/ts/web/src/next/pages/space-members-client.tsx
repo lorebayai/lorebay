@@ -204,7 +204,7 @@ export function SpaceMembersClient({
           refusal: memberActionRefusal(
             answer.code,
             answer.detail,
-            t("web.spaces.leave.loadError"),
+            t("web.spaces.leave.loadError", { brand: t("brand") }),
             {
               action: "leave",
               spaceName: space.name,
@@ -239,7 +239,7 @@ export function SpaceMembersClient({
       setRemoval({
         agents: [],
         goals: [],
-        refusal: t("web.spaces.leave.loadError"),
+        refusal: t("web.spaces.leave.loadError", { brand: t("brand") }),
       });
       setDialog({ kind: "leave", id: person.id });
     } finally {
@@ -566,7 +566,10 @@ export function SpaceMembersClient({
           return;
         }
         if (answer.code === "unavailable") {
-          setConfirmError(answer.detail ?? t("web.spaces.leave.unavailable"));
+          setConfirmError(
+            answer.detail ??
+              t("web.spaces.leave.unavailable", { brand: t("brand") }),
+          );
           return;
         }
         confirmKeyRef.current = undefined;
@@ -580,7 +583,7 @@ export function SpaceMembersClient({
           refusal: memberActionRefusal(
             answer.code,
             answer.detail,
-            t("web.spaces.leave.confirmError"),
+            t("web.spaces.leave.confirmError", { brand: t("brand") }),
             {
               action: "leave",
               spaceName: space.name,
@@ -592,7 +595,9 @@ export function SpaceMembersClient({
           redirecting = true;
           return;
         }
-        setConfirmError(t("web.spaces.leave.unavailable"));
+        setConfirmError(
+          t("web.spaces.leave.unavailable", { brand: t("brand") }),
+        );
       } finally {
         inFlightRef.current = false;
         if (!redirecting) setConfirmPending(false);

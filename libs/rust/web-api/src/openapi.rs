@@ -9,6 +9,7 @@ use utoipa::openapi::{Object, OpenApi as Document, RefOr, Required, Type};
 use crate::{
     comments, exports, feed, figures, files, goals, home, knowledge, namespaces, person_requests,
     personal_context, pins, search, seen_state, space_layouts, space_members, spaces, tasks,
+    view_choices,
 };
 
 #[derive(OpenApi)]
@@ -136,6 +137,8 @@ use crate::{
     space_layouts::template,
     space_layouts::restore,
     space_layouts::hide,
+    view_choices::read,
+    view_choices::change,
     exports::create,
     exports::by_scope,
     exports::by_id,

@@ -57,6 +57,12 @@ pub trait RecipientDirectory: Send + Sync {
         accounts: &'a [AccountEmailRead],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountEmailState>>>;
 
+    /// The stop of each account a server ever stopped; the others are left out.
+    fn account_stops<'a>(
+        &'a self,
+        account_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountStop>>>;
+
     /// Reads each candidate with this reader's current access and, for digest items, mutes.
     /// A digest slot in Notice context checks current namespace access and names.
     /// DigestUpdate context checks access and mutes for each Inbox item.
@@ -199,6 +205,15 @@ pub enum AccountEmailState {
     },
 }
 
+/// What a server's stops mean for an account that was ever stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccountStop {
+    /// The account works again: email starts with what is new since `at`, when it last started.
+    Restarted { at: DateTime<Utc> },
+    /// Only the notice of a removal from an org and the account's security notices are emailed.
+    Stopped,
+}
+
 /// The account and namespace from which one batch of candidates must be checked.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -288,6 +303,20 @@ pub struct NotificationFacts {
     /// Current comment facts, read only for an authorized recipient.
     #[builder(default = None)]
     pub comment: Option<Box<CommentNoticeFacts>>,
+    /// The ID and current name of the person of the update's agent; none once they are erased.
+    /// A request's names already word its agent with the person, so its answer may omit this.
+    #[builder(default = None)]
+    pub agent_sponsor: Option<(Uuid, String)>,
+}
+
+impl NotificationFacts {
+    /// The name of the agent's person, where the reader is someone else.
+    pub(crate) fn agent_person(&self, reader: Option<Uuid>) -> Option<String> {
+        self.agent_sponsor
+            .as_ref()
+            .filter(|(person, _)| Some(*person) != reader)
+            .map(|(_, name)| name.clone())
+    }
 }
 
 /// The transient quote and record facts used to render a mention update.
@@ -318,6 +347,7 @@ pub struct RequestFacts {
     pub target_key: Option<String>,
     /// None for a request with no target, which is named by its space alone.
     pub target_title: Option<String>,
+    /// The asker's own words; for an Achievement request, the wordings of the goal's checks.
     pub words: String,
     pub options: Vec<String>,
     /// When it started blocking; set only for a Blocking request.

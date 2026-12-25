@@ -9,6 +9,7 @@ import {
 } from "@ui-sdk/react/combobox";
 import { useState, type ReactElement } from "react";
 import { useTranslations } from "#translator";
+import { matchesFoldedText } from "../../format/search-text";
 import styles from "./markdown-editor.module.css";
 
 export interface MarkdownEditorEntry {
@@ -37,12 +38,10 @@ export function EntryPicker({
   const findEntryLabel = t("ui.patterns.markdownEditor.findEntry");
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
   const results = entries
     .filter(
       ({ name, path }) =>
-        name.toLowerCase().includes(needle) ||
-        path.toLowerCase().includes(needle),
+        matchesFoldedText(name, query) || matchesFoldedText(path, query),
     )
     .slice(0, 6);
 

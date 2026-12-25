@@ -315,7 +315,7 @@ fn device_sign_in_request() -> TableCreateStatement {
 }
 
 fn account() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(Account::Table)
         .col(uuid(Account::Id))
         .primary_key(Index::create().name("account_pkey").col(Account::Id))
@@ -323,12 +323,6 @@ fn account() -> TableCreateStatement {
         .col(uuid_null(Account::AddingTenantId))
         .col(text(Account::Name))
         .col(text_null(Account::Email))
-        .check((
-            "account_email_check",
-            Expr::col(Account::Email)
-                .is_null()
-                .or(length(Account::Email).between(1, 254)),
-        ))
         .col(text_null(Account::EmailKey))
         .col(timestamp_with_time_zone_null(Account::EmailVerifiedAt))
         .col(uuid_null(Account::HostedChangeClaimId))
@@ -343,15 +337,10 @@ fn account() -> TableCreateStatement {
         .col(boolean(Account::SignedInBefore))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
         .col(timestamp_with_time_zone_null(Account::StoppedAt))
+        .col(timestamp_with_time_zone_null(Account::RestartedAt))
         .col(big_integer(Account::DisplayRevision).default(0))
         .col(timestamp_with_time_zone(Account::CreatedAt))
         .col(timestamp_with_time_zone(Account::UpdatedAt))
-        .check((
-            "account_hosted_change_claim_check",
-            Expr::col(Account::HostedChangeClaimId)
-                .is_null()
-                .eq(Expr::col(Account::HostedChangeClaimExpiresAt).is_null()),
-        ))
         .index(
             Index::create()
                 .name("account_namespace_tenant_id_key")
@@ -364,17 +353,15 @@ fn account() -> TableCreateStatement {
                 .unique()
                 .col(Account::EmailKey),
         )
-        .check((
-            "account_name_check",
-            length(Account::Name).between(1, INDEXED_LINE_CEILING),
-        ))
         .foreign_key(
             ForeignKey::create()
                 .name("account_namespace_tenant_id_fkey")
                 .from(Account::Table, Account::NamespaceTenantId)
                 .to(SpaceTenant::Table, SpaceTenant::Id),
         )
-        .to_owned()
+        .to_owned();
+    add_account_checks(&mut table);
+    table
 }
 
 fn account_change() -> TableCreateStatement {
@@ -563,6 +550,26 @@ fn session() -> TableCreateStatement {
     add_session_checks(&mut table);
     add_recovery_checks(&mut table);
     table
+}
+
+fn add_account_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "account_email_check",
+            Expr::col(Account::Email)
+                .is_null()
+                .or(length(Account::Email).between(1, 254)),
+        ))
+        .check((
+            "account_hosted_change_claim_check",
+            Expr::col(Account::HostedChangeClaimId)
+                .is_null()
+                .eq(Expr::col(Account::HostedChangeClaimExpiresAt).is_null()),
+        ))
+        .check((
+            "account_name_check",
+            length(Account::Name).between(1, INDEXED_LINE_CEILING),
+        ));
 }
 
 fn add_recovery_checks(table: &mut TableCreateStatement) {

@@ -14,7 +14,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use jiff::tz::TimeZone;
 use lorebay_auth::{
     AccountInbound, AuthState, NewOrg, OrgPersonJoin, OrgRole, OutsideAccount, SignUpMode,
-    TenantDeletionError, VerifiedCaller, add_org_person, create_org, delete_org_tenant,
+    TenantDeletionError, VerifiedCaller, add_org_person, change_account_stop, create_org,
+    delete_org_tenant,
 };
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Caller, Event, NotificationObjectKind,
@@ -590,6 +591,14 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
         mail.contains("G-1 Launch plan") && mail.contains("asks to confirm: \"Ready; Priced\""),
         "{mail}"
     );
+    let preview = ">alice asks to confirm: &#34;Ready; Priced&#34;</div>";
+    let html: Vec<_> = goals
+        .stub
+        .messages()
+        .into_iter()
+        .filter_map(|m| m.html)
+        .collect();
+    ensure!(html.iter().any(|html| html.contains(preview)), "{html:?}");
     goals.fixture.close().await;
     Ok(())
 }
@@ -597,7 +606,8 @@ async fn digest_asks_owner_to_confirm_goal_whose_checks_pass() -> Result<()> {
 #[tokio::test]
 async fn digest_leaves_achievement_request_out_once_its_surface_is_off() -> Result<()> {
     let mut goals = AchievementDigest::open().await?;
-    goals.fixture.config.release.remove("achievement_requests");
+    let release = &mut goals.fixture.config.release;
+    release.insert("achievement_requests".into(), false);
     let mail = goals.send().await?;
     ensure!(
         mail.contains("Waiting on you (1)") && !mail.contains("asks to confirm"),
@@ -620,10 +630,6 @@ impl AchievementDigest {
         configure(&mut fixture.config);
         configure_security_email(&mut fixture.config, &stub)?;
         configure_digest_email(&mut fixture.config);
-        fixture
-            .config
-            .release
-            .insert("achievement_requests".into(), true);
         let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
         fixture.config.users_file = Some(users);
         let (serving, (public, internal, _)) =
@@ -634,9 +640,10 @@ impl AchievementDigest {
         let people = "/v1/namespaces/team/people";
         let people = json_call(internal, ("GET", people), &alice, Value::Null, 200).await;
         let owner = &people["items"][0]["id"];
+        // The oldest request heads the digest's preheader.
+        pass_every_check(internal, &alice).await;
         let question = json!({"space_id":space,"to":owner,"question":"Which color?"});
         tool(public, &agent, "ask_question", question).await?;
-        pass_every_check(internal, &alice).await;
         serving.abort();
         let _ = serving.await;
         Ok(Self { fixture, stub })
@@ -879,26 +886,84 @@ async fn create_export_sends_no_email_when_account_is_stopped() -> Result<()> {
         .value(Alias::new("stopped_at"), Utc::now().fixed_offset())
         .and_where(Expr::col(Alias::new("id")).eq(account))
         .to_owned();
+    auth.database
+        .write(async |tx| tx.execute(&stop).await)
+        .await?;
     // Due again, the same email is decided a second time.
+    due_again(&auth, sent.id).await?;
+    let decided = settled_export_mail(conn, account).await?;
+
+    assert_eq!(decided.state, DeliveryState::Skipped);
+    assert_eq!(decided.reason.as_deref(), Some("account_stopped"));
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn restarted_account_gets_only_export_mail_from_after_restart() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.bases.web = Some("http://localhost:8080".parse()?);
+    let mut cfg = export_config(&fixture, &stub)?;
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    let (serving, internal, auth) = serve_auth(users_file_builder(cfg)).await?;
+    let (account, _) = start_export(internal, &auth).await?;
+    let conn = auth.database.connection();
+    let old = settled_export_mail(conn, account).await?;
+
+    for stopped in [true, false] {
+        auth.library
+            .run_write(async |write| change_account_stop(write, account, stopped).await)
+            .await?;
+    }
+    due_again(&auth, old.id).await?;
+    let alice = browser_session(internal, "alice").await;
+    request_export(internal, &alice).await;
+    let mails = wait_for(|| async {
+        let mails: Vec<_> = list_deliveries(conn, account)
+            .await?
+            .into_iter()
+            .filter(|mail| mail.type_key == "exports.ready")
+            .collect();
+        let settled = mails
+            .iter()
+            .all(|mail| mail.state != DeliveryState::Pending);
+        Ok((mails.len() == 2 && settled).then_some(mails))
+    })
+    .await?;
+
+    let outcomes: Vec<_> = mails
+        .into_iter()
+        .map(|mail| (mail.id == old.id, mail.state, mail.reason))
+        .collect();
+    let skipped = Some("account_stopped".to_owned());
+    assert_eq!(
+        outcomes,
+        [
+            (true, DeliveryState::Skipped, skipped),
+            (false, DeliveryState::Sent, None)
+        ]
+    );
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+/// Sets a decided email to be decided a second time.
+async fn due_again(auth: &AuthState, delivery: Uuid) -> Result<()> {
     let due = Query::update()
         .table(Alias::new("notification_delivery"))
         .value(Alias::new("state"), "pending")
         .value(Alias::new("next_attempt_at"), Utc::now().fixed_offset())
-        .and_where(Expr::col(Alias::new("id")).eq(sent.id))
+        .and_where(Expr::col(Alias::new("id")).eq(delivery))
         .to_owned();
     auth.database
-        .write(async |tx| {
-            tx.execute(&stop).await?;
-            tx.execute(&due).await
-        })
+        .write(async |tx| tx.execute(&due).await)
         .await?;
-    let decided = settled_export_mail(conn, account).await?;
-
-    assert_eq!(decided.state, DeliveryState::Skipped);
-    assert_eq!(decided.reason.as_deref(), Some("no_access"));
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
     Ok(())
 }
 
@@ -930,15 +995,19 @@ async fn start_export(internal: SocketAddr, auth: &AuthState) -> Result<(Uuid, V
     let account = give_address(auth, "alice").await?;
     let spaces = ("POST", "/v1/namespaces/team/spaces");
     json_call(internal, spaces, &alice, json!({"name":"Cartography"}), 201).await;
+    let started = request_export(internal, &alice).await;
+    Ok((account, started))
+}
+
+async fn request_export(internal: SocketAddr, cookie: &str) -> Value {
     let headers = format!(
         "Content-Type: application/json\r\nIdempotency-Key: {}\r\n",
         Uuid::now_v7()
     );
     let body = json!({"space":"cartography"}).to_string();
     let exports = "/v1/namespaces/team/exports";
-    let create = ("POST", exports, Some(alice.as_str()), &*headers, &*body);
-    let started = mounted_body(&mounted_request(internal, create).await, 201);
-    Ok((account, started))
+    let create = ("POST", exports, Some(cookie), &*headers, &*body);
+    mounted_body(&mounted_request(internal, create).await, 201)
 }
 
 #[tokio::test]

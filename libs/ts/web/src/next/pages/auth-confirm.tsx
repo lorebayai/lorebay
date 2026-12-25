@@ -16,6 +16,7 @@ import {
 import { confirmationKind, opaqueCode } from "../auth/auth-action";
 import {
   AuthLinkNotice,
+  authPageMetadata,
   authRequest,
   singleQuery,
   withAuthPageRetry,
@@ -24,7 +25,7 @@ import { withAreas } from "../messages";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 import { NewPasswordClient } from "./new-password-client";
 
-export { generateMetadata } from "../auth/auth-page";
+export const generateMetadata = authPageMetadata("auth_confirm");
 
 const Page = withAuthPageRetry(async function AuthConfirmPage() {
   const { url } = await authRequest();

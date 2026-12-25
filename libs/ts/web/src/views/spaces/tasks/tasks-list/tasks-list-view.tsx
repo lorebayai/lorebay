@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesFoldedText } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import {
   Menu,
@@ -420,16 +421,14 @@ function matches(
   search: string,
   goalKeys: ReadonlySet<string>,
 ) {
-  const match =
-    !search ||
-    [
-      task.key,
-      task.title,
-      task.reason,
-      task.agent,
-      task.sponsor,
-      task.goalLabel,
-    ].some((text) => text?.toLocaleLowerCase().includes(search));
+  const match = [
+    task.key,
+    task.title,
+    task.reason,
+    task.agent,
+    task.sponsor,
+    task.goalLabel,
+  ].some((text) => text !== undefined && matchesFoldedText(text, search));
   return (
     match &&
     filterKeys.every((key) => {
@@ -452,7 +451,7 @@ export function orderedTasks(
   reader: string,
   readerId?: string,
 ) {
-  const search = address.query.trim().toLocaleLowerCase();
+  const search = address.query;
   const goalKeys = goalFilterKeys(tasks);
   return tasks
     .filter((task) => matches(task, address.filters, search, goalKeys))
@@ -770,7 +769,7 @@ function ScopedTasksList(props: TasksListViewProps) {
   const selected = sidePanel
     ? undefined
     : tasks.find(({ key }) => key === address.record && canOpen(key));
-  const search = address.query.trim().toLocaleLowerCase();
+  const search = address.query;
   const servedSearch =
     served && /\P{White_Space}/u.test(address.query)
       ? address.query

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, HOME_SURFACE};
+use lorebay_core::{Event, HOME_SURFACE, qualified_agent_name};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,6 +32,7 @@ pub(crate) use requests::{
 pub use setup_links::*;
 pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result};
+pub(crate) use tenancy::REMOVED_FROM_ORG;
 
 /// Releases the account's sign-in and security settings.
 pub const SIGN_IN_SECURITY: Surface = Surface("sign_in_security");
@@ -246,6 +247,9 @@ pub struct RenderContext {
     pub comment: Option<Box<CommentNoticeFacts>>,
     #[builder(default = TaskNames::default())]
     pub task_names: TaskNames,
+    /// The name of the person of the update's agent, set only where the reader is someone else.
+    #[builder(default = None)]
+    pub agent_person: Option<String>,
 }
 
 /// What rendered words call a task.
@@ -343,6 +347,16 @@ impl TaskNames {
 impl RenderContext {
     pub(crate) fn name(&self, id: Option<Uuid>) -> Option<&str> {
         self.names.get(&id?).map(String::as_str)
+    }
+
+    /// What a line calls the update's agent: with its person for anyone but them.
+    pub(crate) fn agent_name(&self, id: Uuid) -> String {
+        let person = self.agent_person.as_deref();
+        match self.name(Some(id)) {
+            Some(name) => qualified_agent_name(name, person),
+            None if person.is_some() => qualified_agent_name("agent", person),
+            None => "your agent".into(),
+        }
     }
 
     /// A web link to a path in the tenant's namespace; absent without a web base or a non-blank slug.

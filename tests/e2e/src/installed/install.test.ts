@@ -80,10 +80,7 @@ test("core/deploy/install: Upload and download a 100 MB file", async ({
   const sha256 = uploadHash.digest("hex");
 
   const file = toolRecord<{ id: string; size: number }>(
-    await toolWrite(agent, "upload_file", {
-      store_id: registered.id,
-      sent: fileSize,
-    }),
+    await toolWrite(agent, "upload_file", { store_id: registered.id }),
   );
   expect(file.size).toBe(fileSize);
 

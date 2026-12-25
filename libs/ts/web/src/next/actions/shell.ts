@@ -1,6 +1,5 @@
 "use server";
 
-import { host } from "@host";
 import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 
@@ -11,13 +10,7 @@ import {
   deletedCookie,
   parseDeletedNotice,
 } from "../../server/deleted-notice";
-import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { forgetRecovery } from "../../server/held-recovery";
-import {
-  cookieChange,
-  recoveryCookie,
-  tenantCookie,
-} from "../../server/session-cookie";
+import { signOutChanges } from "../../server/sign-out";
 import type { ActionResult } from "../../shell/action-result";
 import { returnPath, signInAddress } from "../auth/auth-action";
 
@@ -26,25 +19,9 @@ export async function signOutAction(next?: unknown): Promise<never> {
   const session = Object.fromEntries(
     store.getAll().map(({ name, value }) => [name, value]),
   );
-  let changes;
-  try {
-    changes = await host.auth.signOut(session);
-  } catch {
-    changes = host.session.clear(session);
-  }
   // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
-  for (const change of [...changes.cookies, ...forgetRecovery(session)])
-    store.set(change);
-  store.set(clearFreshChallenge());
-  store.set(clearDeletedNotice());
-  store.set(cookieChange(recoveryCookie, "", 0));
-  store.set(tenantCookie, "", {
-    maxAge: 0,
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-  });
+  const { cookies: changes } = await signOutChanges(session);
+  for (const change of changes) store.set(change);
   redirect(
     signInAddress(
       typeof next === "string" && returnPath(next) === next ? next : undefined,

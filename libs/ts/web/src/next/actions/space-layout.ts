@@ -1,5 +1,6 @@
 "use server";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
@@ -11,6 +12,7 @@ import {
   type SpaceLayoutAnswer,
 } from "../../api/layouts";
 import { addSpacePin, moveSpacePin, removeSpacePin } from "../../api/pins";
+import { taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -29,11 +31,14 @@ const saveSchema = changeSpaceLayout.input.strict().extend(ids);
 const setupCardSchema = hideSetupCard.input.strict().extend(ids);
 const unpinSchema = removeSpacePin.input
   .strict()
-  .extend({ ...ids, record: z.uuid() });
+  .extend({ ...ids, record: z.uuid().or(taskId) });
 const repinSchema = moveSpacePin.input
   .strict()
   .extend({ ...unpinSchema.shape, moveKey: z.uuidv7() })
-  .extend({ version: addSpacePin.input.shape.version });
+  .extend({
+    version: addSpacePin.input.shape.version,
+    kind: z.literal("live-view").optional(),
+  });
 
 type LayoutConflict = {
   title: string;
@@ -46,14 +51,14 @@ export type SaveLayoutResult =
   | ActionResult<SpaceLayoutAnswer>
   | { ok: false; code: "layout.changed"; conflict: LayoutConflict };
 
-async function ensureReleased(surface: Surface): Promise<void> {
+async function ensureReleased(surface: Surface, t: Translate): Promise<void> {
   await requireViewer(await requestAddress());
   if (!isReleased(surface, await readReleasedSurfaces())) {
     throw new WebApiError(
       403,
       "access.denied",
       "problem",
-      "This isn’t available on this server.",
+      t("web.spaces.spaceLayout.unavailableOnServer"),
     );
   }
 }
@@ -78,9 +83,10 @@ export async function saveLayoutAction(
   const checked = saveSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...save } = checked.data;
+  const t = await getTranslations();
   type Saved = { layout: SpaceLayoutAnswer } | { conflict: LayoutConflict };
   const answer = await actionAnswer<Saved>(async () => {
-    await ensureReleased("overview");
+    await ensureReleased("overview", t);
     try {
       return {
         layout: await call(changeSpaceLayout, save, { idempotencyKey }),
@@ -95,10 +101,10 @@ export async function saveLayoutAction(
         () => undefined,
       );
       if (!revision.success || !theirs) throw error;
-      const title = error.detail ?? "Somebody else changed the layout.";
+      const title = error.detail ?? t("web.spaces.spaceLayout.layoutChanged");
       return { conflict: { title, revision: revision.data, theirs } };
     }
-  }, "Couldn't save the layout. Try again.");
+  }, t("web.spaces.spaceLayout.saveFailed"));
   if (!answer.ok) return answer;
   return "layout" in answer.value
     ? { ok: true, value: answer.value.layout }
@@ -114,15 +120,15 @@ export async function hideSetupCardAction(
   const t = await getTranslations();
   return actionAnswer(
     async () => {
-      await ensureReleased("overview");
+      await ensureReleased("overview", t);
       const answer = await call(hideSetupCard, change, { idempotencyKey });
       return answer.setup_card;
     },
     !change.hidden
-      ? "Couldn't show Get started. Try again."
+      ? t("web.spaces.spaceLayout.showGetStartedFailed")
       : change.for_everyone
         ? dismissFailed(t)
-        : "Couldn't hide Get started. Try again.",
+        : t("web.spaces.spaceLayout.hideGetStartedFailed"),
   );
 }
 
@@ -132,8 +138,9 @@ export async function unpinAction(
   const checked = unpinSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...pin } = checked.data;
+  const t = await getTranslations();
   return actionAnswer(async () => {
-    await ensureReleased("pins");
+    await ensureReleased("pins", t);
     try {
       await call(removeSpacePin, pin, { idempotencyKey });
     } catch (error) {
@@ -142,7 +149,7 @@ export async function unpinAction(
         throw error;
     }
     return undefined;
-  }, "Couldn't unpin. Try again.");
+  }, t("web.spaces.unpin.failed"));
 }
 
 /** Undoes an unpin. A pin that comes back out of place answers why. */
@@ -151,12 +158,21 @@ export async function repinAction(
 ): Promise<ActionResult<string | undefined>> {
   const checked = repinSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const { idempotencyKey, moveKey, version, place, ...pin } = checked.data;
+  const { idempotencyKey, moveKey, version, kind, place, ...pin } =
+    checked.data;
   const t = await getTranslations();
   return actionAnswer(async () => {
-    await ensureReleased("pins");
+    await ensureReleased("pins", t);
     const { record: target, ...scope } = pin;
-    await call(addSpacePin, { ...scope, target, version }, { idempotencyKey });
+    const addTarget =
+      kind === "live-view"
+        ? `/${scope.namespace}/${scope.space}/tasks/${target}/live`
+        : target;
+    await call(
+      addSpacePin,
+      { ...scope, target: addTarget, version },
+      { idempotencyKey },
+    );
     try {
       await call(moveSpacePin, { ...pin, place }, { idempotencyKey: moveKey });
     } catch (error) {

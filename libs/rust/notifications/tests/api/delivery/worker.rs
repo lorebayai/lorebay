@@ -7,11 +7,11 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_notifications::{
-    Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification, Delivery,
-    DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EventPolicy, Fields, Link,
-    NotificationClass, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
+    AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
+    Delivery, DeliveryIntent, DeliveryState, EmailClass, EmailPace, EmailRule, EventPolicy, Fields,
+    Link, NotificationClass, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
     RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
     list_deliveries,
 };
@@ -21,12 +21,13 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::{
-    CONFIRM, CONFIRM_ADDRESS, PREVIOUS, account_mail, addressed_event, declaration, delivery_when,
-    queue_mail,
+    CONFIRM, CONFIRM_ADDRESS, PREVIOUS, TEST_ADDRESS, account_mail, addressed_event, declaration,
+    delivery_when, queue_mail,
 };
+use crate::batching::{asked, batch_declaration};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, seed_directory, seed_tenant,
-    until, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, moment, run_worker, seed_directory,
+    seed_tenant, until, with_database, worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
@@ -128,6 +129,161 @@ async fn stale_outcome_leaves_new_claim_settlement_intact() -> Result<()> {
             (DeliveryState::Sent, Some("fresh-claim"))
         );
         Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn mail_from_before_restart_is_skipped_and_newer_mail_is_sent() -> Result<()> {
+    with_database(async |db| {
+        let restarted = AT.parse::<DateTime<Utc>>()?;
+        let (events, directory) = asks_around(restarted)?;
+        let account = Uuid::from_u128(1);
+        seed_directory(db, events[0].tenant_id, &directory).await?;
+        let clock = Arc::new(TestClock::new(restarted + TimeDelta::minutes(5)));
+        queue_mail(db, vec![batch_declaration()], &directory, &clock, &events).await?;
+
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier, Some(keys()?))?;
+        let registry = TypeRegistry::new(vec![batch_declaration()])?;
+        let jobs = run_worker(db, registry, settings).await?;
+        let rows = settled(db, account).await;
+        jobs.stop().await;
+
+        let mut outcomes: Vec<_> = rows?
+            .into_iter()
+            .map(|row| (row.purpose, row.state, row.reason))
+            .collect();
+        outcomes.sort_by(|left, right| (&left.0, &left.2).cmp(&(&right.0, &right.2)));
+        let sent = |purpose: &str| (purpose.to_owned(), DeliveryState::Sent, None);
+        let stale = (
+            "request".to_owned(),
+            DeliveryState::Skipped,
+            Some("account_stopped".to_owned()),
+        );
+        assert_eq!(
+            outcomes,
+            [
+                sent("batched"),
+                sent("request"),
+                stale.clone(),
+                stale.clone(),
+                stale.clone(),
+                stale,
+            ],
+            "the summary's hour began before the restart, and its cause came after"
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Six asks in one hour, four before the restart and two after, for one restarted account.
+fn asks_around(restarted: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
+    let (template, mut directory) = fan_out(1)?;
+    let account = Uuid::from_u128(1);
+    let agent = Uuid::now_v7();
+    let events = [-10, -10, -10, -10, 1, 2]
+        .into_iter()
+        .map(|minutes| asked(&template, agent, restarted + TimeDelta::minutes(minutes)))
+        .collect::<Result<Vec<_>>>()?;
+    let ready = CurrentNotification::Ready(NotificationFacts::default());
+    for event in &events {
+        directory.current.insert((account, event.id), ready.clone());
+    }
+    let tenant = template.tenant_id.context("missing org")?;
+    let names = BTreeMap::from([(agent, "Harbor".into()), (tenant, "Acme".into())]);
+    let summary = NotificationFacts::builder().names(names).build();
+    directory
+        .summaries
+        .insert((account, agent), CurrentNotification::Ready(summary));
+    directory.addresses.insert(account, TEST_ADDRESS.into());
+    directory
+        .zones
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account, "UTC".into());
+    directory
+        .stops
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account, AccountStop::Restarted { at: restarted });
+    Ok((events, directory))
+}
+
+#[tokio::test]
+async fn stopped_account_gets_account_security_notice_but_not_agent_sign_in_notice() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let (password, mut directory) = account_mail(1, start)?;
+        let account = password.account_id.context("missing account")?;
+        let sign_in = agent_sign_in(&mut directory, account)?;
+        directory
+            .stops
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(account, AccountStop::Stopped);
+        seed_directory(db, sign_in.tenant_id, &directory).await?;
+        let clock = Arc::new(TestClock::new(start));
+        queue_mail(db, core_types(), &directory, &clock, &[password, sign_in]).await?;
+
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier, None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let rows = settled(db, account).await;
+        jobs.stop().await;
+
+        let mut outcomes: Vec<_> = rows?
+            .into_iter()
+            .map(|row| (row.type_key, row.state, row.reason))
+            .collect();
+        outcomes.sort_by(|left, right| left.0.cmp(&right.0));
+        assert_eq!(
+            outcomes,
+            [
+                (
+                    "account.password_changed".to_owned(),
+                    DeliveryState::Sent,
+                    None
+                ),
+                (
+                    "agents.new_sign_in".to_owned(),
+                    DeliveryState::Skipped,
+                    Some("account_stopped".to_owned())
+                ),
+            ]
+        );
+        Ok(())
+    })
+    .await
+}
+
+fn agent_sign_in(directory: &mut Directory, account: Uuid) -> Result<Event> {
+    let (person, tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let mut event = moment(
+        "agent_sign_in.created",
+        "CreateAgentSignIn",
+        serde_json::Map::new(),
+    )?;
+    event.tenant_id = Some(tenant);
+    event.recipients = vec![person];
+    let connection = RecordRef::builder()
+        .id(Uuid::now_v7())
+        .kind("agent_sign_in");
+    event.refs.record = Some(connection.build());
+    let agent = RecordRef::builder().id(Uuid::now_v7()).kind("agent");
+    event.refs.outermost = Some(agent.build());
+    directory.accounts.insert(person, account);
+    let ready = CurrentNotification::Ready(NotificationFacts::default());
+    directory.current.insert((account, event.id), ready);
+    Ok(event)
+}
+
+async fn settled(db: &TestDatabase, account: Uuid) -> Result<Vec<DeliveryIntent>> {
+    until(async || {
+        let rows = list_deliveries(db.database.connection(), account).await?;
+        let done = rows.iter().all(|row| row.state != DeliveryState::Pending);
+        Ok(done.then_some(rows))
     })
     .await
 }

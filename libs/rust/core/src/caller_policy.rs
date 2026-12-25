@@ -353,6 +353,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::MarkSeen
             | WriteOperation::AddHomeOpen
             | WriteOperation::ChangeHomeLayout
+            | WriteOperation::ChangeViewChoice
             | WriteOperation::ChangeHomePins
             | WriteOperation::ChangeHomeTemplate
             | WriteOperation::CreateHomeLayout

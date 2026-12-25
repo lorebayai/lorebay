@@ -85,3 +85,4 @@ pub mod space_task_verified_item;
 pub mod space_task_verified_outcome;
 pub mod space_tenant;
 pub mod space_tenant_slug;
+pub mod space_view_choice;

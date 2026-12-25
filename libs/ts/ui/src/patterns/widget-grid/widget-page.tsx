@@ -258,8 +258,7 @@ function Columns({
       />
       {edit && (
         <VisuallyHidden id={instructions}>
-          Press Space or Enter to lift, then use arrows to move. Press Space or
-          Enter to drop, or Escape to cancel.
+          {t("ui.patterns.widgetGrid.columnInstructions")}
         </VisuallyHidden>
       )}
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
@@ -288,21 +287,21 @@ export function WidgetPage({
   const gallery = editing?.gallery;
   const templates = editing?.templates;
   const conflict = editing?.conflict;
+  const t = useTranslations();
+  const labels = widgetGridLabels(t, "overview");
   const chooser = gallery?.open
     ? {
         ...gallery,
-        title: "Add a widget",
-        close: "Close the gallery",
+        title: labels.gallery,
+        close: t("ui.patterns.widgetGrid.closeGallery"),
       }
     : templates?.open
       ? {
           ...templates,
-          title: "Templates",
-          close: "Close templates",
+          title: t("ui.patterns.widgetGrid.templates"),
+          close: t("ui.patterns.widgetGrid.closeTemplates"),
         }
       : undefined;
-  const t = useTranslations();
-  const labels = widgetGridLabels(t, "overview");
   const saving = useRef(false);
   const isEditing = editing !== undefined;
   useEffect(() => {
@@ -331,14 +330,14 @@ export function WidgetPage({
             ref={trigger}
             onClick={onEdit}
           >
-            Edit layout
+            {labels.edit}
           </Button>
         ),
       )}
       {before}
       {editing && !phone && (
         <div className={css.toolbar}>
-          <h2>Edit layout</h2>
+          <h2>{labels.edit}</h2>
           <div className={css.actions}>
             {templates && (
               <Button
@@ -352,7 +351,7 @@ export function WidgetPage({
                   templates.onOpenChange(true);
                 }}
               >
-                Templates
+                {t("ui.patterns.widgetGrid.templates")}
               </Button>
             )}
             {editing.onReset && (
@@ -363,7 +362,7 @@ export function WidgetPage({
                 inert={editing.saving}
                 onClick={editing.onReset}
               >
-                Reset to template
+                {labels.resetToTemplate}
               </Button>
             )}
             {gallery && (
@@ -378,7 +377,7 @@ export function WidgetPage({
                   gallery.onOpenChange(true);
                 }}
               >
-                Add widget
+                {labels.addWidget}
               </Button>
             )}
             <Button
@@ -390,7 +389,7 @@ export function WidgetPage({
                 returnFocus();
               }}
             >
-              Cancel
+              {labels.cancel}
             </Button>
             <Button
               variant="primary"
@@ -404,7 +403,7 @@ export function WidgetPage({
                 editing.onSave();
               }}
             >
-              Save
+              {labels.save}
             </Button>
           </div>
         </div>
@@ -426,8 +425,11 @@ export function WidgetPage({
           saveRef={saveTrigger}
         />
         {editing && !phone && (
-          <aside className={css.phoneOrder} aria-label="Phone order">
-            <h3>On a phone</h3>
+          <aside
+            className={css.phoneOrder}
+            aria-label={t("ui.patterns.widgetGrid.phoneOrder")}
+          >
+            <h3>{t("ui.patterns.widgetGrid.onAPhone")}</h3>
             <ol>
               {current.map((item) => (
                 <li key={item.id}>{name(item.kind)}</li>
@@ -462,7 +464,7 @@ export function WidgetPage({
                     templates.onOpenChange(true);
                   }}
                 >
-                  Templates
+                  {t("ui.patterns.widgetGrid.templates")}
                 </Button>
               )}
               {editing.onReset && (
@@ -473,7 +475,7 @@ export function WidgetPage({
                   inert={editing.saving}
                   onClick={editing.onReset}
                 >
-                  Reset to template
+                  {labels.resetToTemplate}
                 </Button>
               )}
               {gallery && (
@@ -488,7 +490,7 @@ export function WidgetPage({
                     gallery.onOpenChange(true);
                   }}
                 >
-                  Add widget
+                  {labels.addWidget}
                 </Button>
               )}
               {editing.afterToolbar}
@@ -519,7 +521,9 @@ export function WidgetPage({
           >
             <div className={css.chooserBody}>
               <div className={css.chooserScroll}>{chooser.content}</div>
-              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+              <PhoneSheetAction variant="primary">
+                {t("ui.patterns.widgetGrid.done")}
+              </PhoneSheetAction>
             </div>
           </PhoneSheetContent>
         </PhoneSheet>
@@ -561,7 +565,7 @@ export function WidgetPage({
               <DialogTitle>{conflict.title}</DialogTitle>
               <DialogClose disabled={editing.saving} />
               <DialogDescription>
-                Choose which layout everyone will see.
+                {t("ui.patterns.widgetGrid.conflictDescription")}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -573,7 +577,7 @@ export function WidgetPage({
                   returnFocus();
                 }}
               >
-                See theirs
+                {t("ui.patterns.widgetGrid.seeTheirs")}
               </Button>
               <Button
                 size="page-action"
@@ -584,7 +588,7 @@ export function WidgetPage({
                   returnFocus();
                 }}
               >
-                Save mine
+                {labels.saveMine}
               </Button>
             </DialogFooter>
           </DialogContent>

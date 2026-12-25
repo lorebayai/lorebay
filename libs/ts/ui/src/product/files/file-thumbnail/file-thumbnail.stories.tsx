@@ -98,8 +98,8 @@ const gallery: readonly Specimen[] = [
     caption: "a grid and its count",
     preview: {
       kind: "sheet",
-      rows: "1,240",
-      cols: "9",
+      rows: 1240,
+      cols: 9,
       cells: [
         ["Plan", "Region", "Monthly", "Yearly", "Student"],
         ["Starter", "US", "$12", "$120", "20%"],
@@ -111,8 +111,8 @@ const gallery: readonly Specimen[] = [
       name: "pricing-every-plan-every-region-2019-2026 (export, do not edit).csv",
       preview: {
         kind: "sheet",
-        rows: "1,284,000",
-        cols: "312",
+        rows: 1284000,
+        cols: 312,
         cells: [
           [
             "Plan, region and payment period",

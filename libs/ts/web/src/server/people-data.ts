@@ -93,6 +93,18 @@ export const readMemberByUsername = cache(
   },
 );
 
+export const readMemberById = cache(
+  async (namespace: string, id: string): Promise<Person | undefined> => {
+    const page = await call(listPeople, {
+      namespace,
+      limit: 1,
+      former: true,
+      person_id: [id],
+    });
+    return page.items[0];
+  },
+);
+
 export const readSponsoredAgents = cache(
   async (namespace: string): Promise<Map<string, SponsoredAgent[]>> => {
     const bySponsor = new Map<string, SponsoredAgent[]>();

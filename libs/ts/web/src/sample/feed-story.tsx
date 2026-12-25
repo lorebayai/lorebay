@@ -334,6 +334,12 @@ function driveCard(
             preview: file.preview ?? resultThumbnail(file),
             note: file.detail,
             state: file.state,
+            stateTone:
+              file.state === "Accepted"
+                ? "accepted"
+                : file.state === "Returned"
+                  ? "returned"
+                  : undefined,
             href: record
               ? routePath("file", {
                   namespace: world.org.slug,

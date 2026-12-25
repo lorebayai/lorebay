@@ -33,13 +33,14 @@ impl DeliveryWorker {
         database: &Database,
         row: &Model,
         context: &RenderContext,
+        restarted: Option<DateTime<Utc>>,
     ) -> Result<Content, Resolution> {
         let scope = reader(row);
         let (Some(tenant), Some(person)) = (scope.tenant_id, scope.person_id) else {
             return Err(unrenderable());
         };
         let namespace = named(&context.names, tenant)?;
-        let window = self.digest_window(database, row).await?;
+        let window = self.digest_window(database, row, restarted).await?;
         let Gathering {
             updates, left_out, ..
         } = self
@@ -104,6 +105,7 @@ impl DeliveryWorker {
         &self,
         database: &Database,
         row: &Model,
+        restarted: Option<DateTime<Utc>>,
     ) -> Result<Range<DateTime<Utc>>, Resolution> {
         let (Some(floor), Some(slot)) = (row.digest_period_started_at, row.slot_at) else {
             return Err(unrenderable());
@@ -120,6 +122,7 @@ impl DeliveryWorker {
                     .prior_digest_slot(row, floor, slot)
                     .await?
                     .unwrap_or(floor);
+                let start = restarted.map_or(start, |at| start.max(at.fixed_offset()));
                 let owned = rows.freeze_digest_start(row, start, now).await?;
                 Ok::<_, sea_orm::DbErr>(owned.then_some(start))
             })
@@ -244,6 +247,7 @@ impl DeliveryWorker {
                 space_paths: row_paths(&space_paths, &update, facts),
                 names: digest_names(&update, facts, kept.get(&update.row.event_id)),
                 task_names: TaskNames::Titles(task.map(|task| task.title.clone())),
+                agent_person: facts.agent_person(Some(gathering.person)),
                 ..gathering.context.clone()
             };
             if let Some((fields, text)) = self.digest_text(&update, facts, &context) {

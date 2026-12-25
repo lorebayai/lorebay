@@ -55,12 +55,13 @@ export function sortSignIns(
   a: ConnectedToolRecord,
   b: ConnectedToolRecord,
   order: ConnectedToolsOrder,
+  compare: (first: string, second: string) => number,
 ) {
   const by =
     order === "agent"
-      ? a.agent.name.localeCompare(b.agent.name)
+      ? compare(a.agent.name, b.agent.name)
       : order === "tool"
-        ? a.name.localeCompare(b.name)
+        ? compare(a.name, b.name)
         : 0;
   return (
     by ||

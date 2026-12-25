@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useLayoutEffect,
@@ -8,6 +9,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { useFormats } from "../../format";
 import {
   moveWidget,
   restoreWidgetPosition,
@@ -144,6 +146,8 @@ export function useWidgetReorder({
   say: (message: string) => void;
   title: (item: WidgetGridItem) => string;
 } & ReturnType<typeof useGridMotion>) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const [lifted, setLifted] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const activePointer = useRef<PointerDrag | null>(null);
@@ -260,8 +264,16 @@ export function useWidgetReorder({
     if (item)
       say(
         commit
-          ? `${title(item)}, moved to ${String(index + 1)} of ${String(layout.length)}`
-          : `Move canceled. ${title(item)} is back at ${String(index + 1)} of ${String(layout.length)}`,
+          ? t("ui.patterns.widgetGrid.dragMovedTo", {
+              widget: title(item),
+              position: number(index + 1, { useGrouping: false }),
+              count: number(layout.length, { useGrouping: false }),
+            })
+          : t("ui.patterns.widgetGrid.dragCanceledAt", {
+              widget: title(item),
+              position: number(index + 1, { useGrouping: false }),
+              count: number(layout.length, { useGrouping: false }),
+            }),
       );
   }
 
@@ -353,8 +365,16 @@ export function useWidgetReorder({
     if (item)
       say(
         commit
-          ? `${title(item)}, dropped at ${String(index + 1)} of ${String(layout.length)}`
-          : `Move canceled. ${title(item)} is back at ${String(index + 1)} of ${String(layout.length)}`,
+          ? t("ui.patterns.widgetGrid.dragDroppedAt", {
+              widget: title(item),
+              position: number(index + 1, { useGrouping: false }),
+              count: number(layout.length, { useGrouping: false }),
+            })
+          : t("ui.patterns.widgetGrid.dragCanceledAt", {
+              widget: title(item),
+              position: number(index + 1, { useGrouping: false }),
+              count: number(layout.length, { useGrouping: false }),
+            }),
       );
   }
 
@@ -378,7 +398,11 @@ export function useWidgetReorder({
       };
       setLifted(item.key);
       say(
-        `${title(item)}, lifted, ${String(index + 1)} of ${String(items.length)}. Arrow keys move it, Space drops it, Escape cancels.`,
+        t("ui.patterns.widgetGrid.dragLifted", {
+          widget: title(item),
+          position: number(index + 1, { useGrouping: false }),
+          count: number(items.length, { useGrouping: false }),
+        }),
       );
       return;
     }
@@ -403,7 +427,11 @@ export function useWidgetReorder({
     refocus.current = item.key;
     update(moveWidget(items, index, next));
     say(
-      `${title(item)}, moved to ${String(next + 1)} of ${String(items.length)}`,
+      t("ui.patterns.widgetGrid.dragMovedTo", {
+        widget: title(item),
+        position: number(next + 1, { useGrouping: false }),
+        count: number(items.length, { useGrouping: false }),
+      }),
     );
   }
 

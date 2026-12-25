@@ -130,6 +130,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

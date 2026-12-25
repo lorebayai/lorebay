@@ -84,6 +84,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+    #[sea_orm(has_many = "super::space_view_choice::Entity")]
+    SpaceViewChoice,
 }
 
 impl Related<super::home_state::Entity> for Entity {
@@ -215,6 +217,12 @@ impl Related<super::space_task_verified_outcome::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::space_view_choice::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceViewChoice.def()
     }
 }
 

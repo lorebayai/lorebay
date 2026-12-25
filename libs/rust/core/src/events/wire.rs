@@ -706,6 +706,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::MarkSeen => "MarkSeen",
         WriteOperation::AddHomeOpen => "AddHomeOpen",
         WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
+        WriteOperation::ChangeViewChoice => "ChangeViewChoice",
         WriteOperation::ChangeHomePins => "ChangeHomePins",
         WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
         WriteOperation::CreateHomeLayout => "CreateHomeLayout",
@@ -844,6 +845,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
         WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout
@@ -1103,6 +1105,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

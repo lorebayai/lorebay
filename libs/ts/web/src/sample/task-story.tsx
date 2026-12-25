@@ -23,10 +23,8 @@ import {
   fileKindName,
   type FileRecord,
 } from "../views/spaces/tasks/task-page/files-model";
-import {
-  tombstoneWords,
-  type FileRecords,
-} from "../views/spaces/files/file-view/file-record";
+import { type FileRecords } from "../views/spaces/files/file-view/file-record";
+import { tombstoneWords } from "./space-files";
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import {
   isUnrequestedDelivery,

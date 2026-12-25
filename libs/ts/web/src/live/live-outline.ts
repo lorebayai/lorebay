@@ -23,6 +23,7 @@ export type LiveOutlinePage = {
   index: Outline;
   chapter?: Outline;
   selected?: number;
+  order?: Order;
 };
 
 type Content = "none" | "changes" | "all";

@@ -571,6 +571,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::MarkSeen
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
+        | WriteOperation::ChangeViewChoice
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

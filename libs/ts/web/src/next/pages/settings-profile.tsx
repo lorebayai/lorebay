@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { pageTitleMetadata } from "../page-metadata";
 
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
@@ -13,6 +14,8 @@ import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsProfileClient } from "./settings-profile-client";
+
+export const generateMetadata = pageTitleMetadata("settings_profile");
 
 export async function renderProfileSettingsPage(
   route: "settings" | "settings_profile",

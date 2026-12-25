@@ -4,8 +4,8 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use crate::inbox::{
-    InboxActionResponse, InboxListItemResponse, InboxNamedResponse, InboxPageResponse,
-    InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
+    InboxActionResponse, InboxAgentResponse, InboxListItemResponse, InboxNamedResponse,
+    InboxPageResponse, InboxRecordResponse, InboxSpaceResponse, InboxUpdateResponse,
 };
 use crate::routes::{
     self, MarkInboxReadRequest, MarkInboxReadResponse, MarkInboxTaskRequest,
@@ -42,6 +42,7 @@ pub fn openapi() -> Document {
         DigestFrequency,
         DigestSettingsResponse,
         InboxActionResponse,
+        InboxAgentResponse,
         InboxListItemResponse,
         InboxNamedResponse,
         InboxPageResponse,
