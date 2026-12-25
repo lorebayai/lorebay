@@ -140,28 +140,7 @@ async fn resolve_result_passages_matches_ten_thousand_one_letter_quotes_on_large
             })
             .collect();
         let file = upload_content(fixture, &task, content.as_bytes()).await;
-        let mut result = TaskResultInput::try_new(
-            TaskResultDraft::builder()
-                .headline(Some("Done".to_owned()))
-                .open(
-                    quotes
-                        .into_iter()
-                        .map(|quote| {
-                            OpenNoteInput::builder()
-                                .text(".")
-                                .passage(Some(
-                                    NotePassageInput::builder()
-                                        .file(file.key.clone())
-                                        .quote(quote)
-                                        .build(),
-                                ))
-                                .build()
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .build(),
-        )
-        .unwrap();
+        let mut result = quote_result(&file.key, &quotes, None);
         resolve_result_passages(
             (&fixture.state, &fixture.streams),
             &fixture.agent,
@@ -173,6 +152,68 @@ async fn resolve_result_passages_matches_ten_thousand_one_letter_quotes_on_large
         .unwrap();
     })
     .await;
+}
+
+#[tokio::test]
+async fn resolve_result_passages_matches_nested_quotes_on_long_line() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Nested quotes").await;
+        let mut content = "a".repeat(3_000_000);
+        content.push_str("\nb");
+        let quotes: Vec<String> = (1..=150).map(|len| "a".repeat(len)).collect();
+        let file = upload_content(fixture, &task, content.as_bytes()).await;
+        let mut result = quote_result(&file.key, &quotes, None);
+        let expected = quote_result(&file.key, &quotes, Some(1));
+        resolve_result_passages(
+            (&fixture.state, &fixture.streams),
+            &fixture.agent,
+            WriteOperation::ChangeTask,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, expected);
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper builds quote passages for lookup tests"
+)]
+fn quote_result(file_key: &str, quotes: &[String], line: Option<i64>) -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Done".to_owned()))
+            .open(
+                quotes
+                    .iter()
+                    .map(|quote| {
+                        let passage = match line {
+                            Some(line) => NotePassageInput::builder()
+                                .file(file_key.to_owned())
+                                .version(1)
+                                .start(line)
+                                .end(line)
+                                .quote(quote.clone())
+                                .build(),
+                            None => NotePassageInput::builder()
+                                .file(file_key.to_owned())
+                                .quote(quote.clone())
+                                .build(),
+                        };
+                        OpenNoteInput::builder()
+                            .text(".")
+                            .passage(Some(passage))
+                            .build()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .build(),
+    )
+    .unwrap()
 }
 
 struct CountingBlobs {

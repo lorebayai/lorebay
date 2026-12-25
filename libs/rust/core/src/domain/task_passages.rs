@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 use std::str;
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::Anchored;
+use aho_corasick::automaton::Automaton;
+use aho_corasick::nfa::contiguous::NFA;
 use futures_util::TryStreamExt;
 use lorebay_storage::StorageError;
 use lorebay_types::TextHiddenRun;
@@ -203,7 +205,7 @@ struct PatternState {
 }
 
 struct ScanContext<'a> {
-    automaton: &'a AhoCorasick,
+    automaton: &'a NFA,
     patterns: Vec<PatternState>,
     dirty: Vec<usize>,
     max_listed: usize,
@@ -320,7 +322,7 @@ async fn find_unique_quote_lines(
     max_listed: usize,
 ) -> Result<Vec<(usize, i64)>, TaskError> {
     let (unique_quotes, pattern_for_quote, tail_keep) = unique_quote_patterns(&file.quotes);
-    let automaton = AhoCorasick::new(&unique_quotes).map_err(|error| anyhow::anyhow!(error))?;
+    let automaton = NFA::new(&unique_quotes).map_err(|error| anyhow::anyhow!(error))?;
     let (location, size, chain) = &file.text_ref;
     let key = streams
         .keys
@@ -396,7 +398,7 @@ fn resolve_pattern_lines(
 
 async fn scan_stream_for_quotes(
     texts: &mut TextsStream,
-    (automaton, pattern_count, tail_keep): (&AhoCorasick, usize, usize),
+    (automaton, pattern_count, tail_keep): (&NFA, usize, usize),
     max_listed: usize,
 ) -> Result<Vec<PatternState>, AgentFileError> {
     let mut state = StreamState {
@@ -479,7 +481,7 @@ fn flush_prefix(state: &mut StreamState, scan: &mut ScanContext<'_>) -> Result<(
     let safe_end = valid_len - state.tail_keep;
     let text = str::from_utf8(&state.line_buf[..valid_len]).map_err(|_| StorageError::Corrupt)?;
     let drain_to = text.floor_char_boundary(safe_end);
-    mark_matches(scan, text);
+    mark_matches(scan, text)?;
     state.line_buf.drain(..drain_to);
     Ok(())
 }
@@ -490,7 +492,7 @@ fn flush_line(state: &mut StreamState, scan: &mut ScanContext<'_>) -> Result<(),
         .strip_suffix(b"\r")
         .unwrap_or(&state.line_buf);
     let line = str::from_utf8(raw).map_err(|_| StorageError::Corrupt)?;
-    mark_matches(scan, line);
+    mark_matches(scan, line)?;
     for id in scan.dirty.drain(..) {
         let pattern = &mut scan.patterns[id];
         pattern.seen_on_line = false;
@@ -504,14 +506,27 @@ fn flush_line(state: &mut StreamState, scan: &mut ScanContext<'_>) -> Result<(),
     Ok(())
 }
 
-fn mark_matches(scan: &mut ScanContext<'_>, text: &str) {
-    for matched in scan.automaton.find_overlapping_iter(text) {
-        let id = matched.pattern().as_usize();
-        if !scan.patterns[id].seen_on_line {
+fn mark_matches(scan: &mut ScanContext<'_>, text: &str) -> Result<(), StorageError> {
+    let mut state = scan
+        .automaton
+        .start_state(Anchored::No)
+        .map_err(|error| StorageError::Other(error.into()))?;
+    for &byte in text.as_bytes() {
+        state = scan.automaton.next_state(Anchored::No, state, byte);
+        if !scan.automaton.is_match(state) {
+            continue;
+        }
+        // Contiguous NFA states list matches longest first, so once one is seen, shorter suffixes ending here are seen too.
+        for index in 0..scan.automaton.match_len(state) {
+            let id = scan.automaton.match_pattern(state, index).as_usize();
+            if scan.patterns[id].seen_on_line {
+                break;
+            }
             scan.patterns[id].seen_on_line = true;
             scan.dirty.push(id);
         }
     }
+    Ok(())
 }
 
 fn format_line_list(lines: &[i64], matching_lines: usize) -> String {
