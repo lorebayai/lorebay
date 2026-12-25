@@ -48,7 +48,7 @@ export function VendorMark({
   }
 
   const tool = kind === "provider" ? undefined : findTool(vendor);
-  if (!tool) return fallback;
+  if (!tool?.mark) return fallback;
   return (
     <svg
       className={cx(styles.mark, className)}

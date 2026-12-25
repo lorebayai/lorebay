@@ -622,6 +622,8 @@ function ConnectionCopy({
   );
 }
 
+const primaryTools = new Set(["claude-app", "claude-code", "codex"]);
+
 export function ToolList({
   tools,
   tool,
@@ -632,8 +634,8 @@ export function ToolList({
 }: {
   /** One full-width row per tool. */
   rows?: boolean;
-  tools: readonly Pick<Tool, "id" | "label" | "kind">[];
-  tool?: Pick<Tool, "id" | "kind">;
+  tools: readonly Pick<Tool, "id" | "label">[];
+  tool?: Pick<Tool, "id">;
   phone: boolean;
   offline: boolean;
   onToolChange: (id: string) => void;
@@ -665,14 +667,16 @@ export function ToolList({
       </span>
     </Button>
   );
-  const more = tools.filter((item) => item.kind === "other");
+  const more = tools.filter((item) => !primaryTools.has(item.id));
   return (
     <div className={styles.stack} data-phone={rows || undefined}>
       <div className={styles.toolOptions}>
-        {tools.filter((item) => item.kind !== "other").map(choice)}
+        {tools.filter((item) => primaryTools.has(item.id)).map(choice)}
       </div>
       {more.length > 0 && (
-        <Disclosure defaultOpen={tool?.kind === "other"}>
+        <Disclosure
+          defaultOpen={tool !== undefined && !primaryTools.has(tool.id)}
+        >
           <DisclosureTrigger variant="inline">More</DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
