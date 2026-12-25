@@ -8,7 +8,7 @@ import { getLocale } from "next-intl/server";
 
 import type { Surface } from "../api/discovery";
 import { listNamespaces } from "../api/namespaces";
-import type { NavMode } from "../host";
+import type { Bases, NavMode } from "../host";
 import { isReleased } from "../capabilities";
 import { isRouteId, pageRoute, type PageRouteEntry } from "../routes";
 import { modeRedirect } from "../routes/page-navigation";
@@ -20,6 +20,7 @@ import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import {
   acceptsSignIn,
+  endedSignInAddress,
   getViewer,
   refusesSignIn,
   requireViewer,
@@ -61,12 +62,21 @@ async function refusesCookieAs(code: string): Promise<boolean> {
 /** Whether the server refuses the cookie's sign-in because its account is deleted. */
 export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
 
+const signInEnded = async () =>
+  (await headers()).has(signInEndedHeader) ||
+  (await refusesCookieAs("session.ended"));
+
 /** `signIn`, saying so where the server ended the browser's sign-in. */
 export async function withEndedNotice(signIn: URL): Promise<URL> {
-  const ended =
-    (await headers()).has(signInEndedHeader) ||
-    (await refusesCookieAs("session.ended"));
-  return ended ? sayEnded(signIn) : signIn;
+  return (await signInEnded()) ? sayEnded(signIn) : signIn;
+}
+
+/** Where the browser's sign-in ended, the sign-in address that says so and returns to `path`. */
+export async function endedSignIn(
+  bases: Bases,
+  path: string,
+): Promise<URL | undefined> {
+  return (await signInEnded()) ? endedSignInAddress(bases, path) : undefined;
 }
 
 // Only a refusal redirects: an outage is left to the page's own reads and their failed states.
