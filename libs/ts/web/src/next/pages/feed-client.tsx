@@ -336,12 +336,6 @@ function project(
   }
 
   const task = card.record.kind === "task";
-  const requestKinds = {
-    question: "Question",
-    proposal: "Review",
-    result: "Review",
-    approval: "Approval",
-  } as const;
 
   function lineWords(line: FeedCard["lines"][number]) {
     const href = line.folded.length
@@ -352,14 +346,20 @@ function project(
       line.kind,
     );
     // TODO(#1424): feed line schema has no request kind or blocking field yet.
-    const request =
-      line.kind === "request_opened"
-        ? /^request opened: (question|approval|proposal|result)( · Blocking)?\b/u.exec(
-            line.text,
-          )
-        : null;
     const requestKind =
-      request && requestKinds[request[1] as keyof typeof requestKinds];
+      line.kind === "request_opened"
+        ? /^Asked for review of\b/u.test(line.text)
+          ? "Review"
+          : /^Asked to approve\b|^Asked for approval\b/u.test(line.text)
+            ? "Approval"
+            : /^Proposed\b/u.test(line.text)
+              ? "Review"
+              : /^Asked\b/u.test(line.text)
+                ? "Question"
+                : undefined
+        : undefined;
+    const requestBlocking =
+      Boolean(requestKind) && / · Blocking$/u.test(line.text);
     return {
       id: line.changes.join(","),
       byline:
@@ -406,7 +406,7 @@ function project(
         line.text
       ),
       figure: requestKind ? (
-        <RequestChip kind={requestKind} blocking={Boolean(request[2])} />
+        <RequestChip kind={requestKind} blocking={requestBlocking} />
       ) : undefined,
     };
   }
@@ -430,8 +430,9 @@ function project(
     if (!record) continue;
     if (counts.result_delivered) {
       // TODO(#1424): feed line schema has no structured delivered result title yet.
-      const title = text.replace(/^result delivered: /u, "");
-      keepNewest(deliveries, { record, at, title });
+      const title = text.replace(/^(?:Delivered |result delivered: )/u, "");
+      if (title !== "a result" && title !== "a result on a removed task")
+        keepNewest(deliveries, { record, at, title });
     }
     const review = counts.verdict_accepted
       ? {
@@ -457,7 +458,6 @@ function project(
   ) => ({
     id: record.id,
     title: heading,
-    preview: { kind: "md" as const, head: heading, lines: [] },
     state,
     stateTone,
     href: link(record),
@@ -505,8 +505,12 @@ function project(
           {Object.hasOwn(feedStateKeys, card.record.state)
             ? t(feedStateKeys[card.record.state as keyof typeof feedStateKeys])
             : `${card.record.state[0]?.toUpperCase() ?? ""}${card.record.state.slice(1).replaceAll("_", " ")}`}
-        </StateChip>{" "}
-        · {t("web.catchUp.feed.changeCount", { count: card.count })}
+        </StateChip>
+        {!(
+          card.lines.length === 1 &&
+          card.lines[0]?.folded.length &&
+          card.lines[0].changes.length === card.count
+        ) && <> · {t("web.catchUp.feed.changeCount", { count: card.count })}</>}
       </>
     ),
     changes: card.lines.filter((line) => !line.folded.length).map(lineWords),

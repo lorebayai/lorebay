@@ -109,6 +109,13 @@ import { watchReadReturn } from "./use-fresh-read";
 const phoneMedia = "(width <= 760px)";
 const noHold = new Set<string>();
 const empty = {};
+const handOffReasonKeys = {
+  role_changed: "web.catchUp.inbox.reasonRoleChanged",
+  member_removed: "web.catchUp.inbox.reasonMemberRemoved",
+  member_left: "web.catchUp.inbox.reasonMemberLeft",
+  person_removed: "web.catchUp.inbox.reasonPersonRemoved",
+  person_left: "web.catchUp.inbox.reasonPersonLeft",
+} as const;
 type Older = "idle" | "loading" | "error" | "done";
 type ClientText =
   | {
@@ -1792,7 +1799,13 @@ export function InboxClient({
         actor: entry.by?.name,
         text: [
           [entry.from?.name, entry.to?.name].filter(Boolean).join(" → "),
-          entry.reason,
+          entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
+            ? t(
+                handOffReasonKeys[
+                  entry.reason as keyof typeof handOffReasonKeys
+                ],
+              )
+            : entry.reason,
         ]
           .filter(Boolean)
           .join(" · "),
