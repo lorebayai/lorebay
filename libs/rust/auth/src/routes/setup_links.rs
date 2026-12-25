@@ -364,7 +364,10 @@ async fn setup_link_org(state: &AuthState) -> Result<Option<String>, SetupLinkEr
 
 async fn read_confirm_request(request: Request, state: &AuthState) -> Result<(), AuthProblem> {
     let (parts, body) = request.into_parts();
-    let bytes = Bytes::from_request(Request::new(body), state)
+    let mut unread = Request::new(body);
+    // `with_request_limits` already holds the body to `body.limit`.
+    DefaultBodyLimit::disable().apply(&mut unread);
+    let bytes = Bytes::from_request(unread, state)
         .await
         .map_err(|_| AuthProblem::from(malformed()))?;
     if !bytes.is_empty() {
