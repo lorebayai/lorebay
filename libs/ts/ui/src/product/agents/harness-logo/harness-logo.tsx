@@ -34,29 +34,43 @@ const provenanceLabels = {
   unknown: "Unknown tool",
 } satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
-function harnessMatchesName(toolName: string, visibleName?: string): boolean {
+export function harnessNamedBy(
+  visibleName: string | null | undefined,
+  harness?: string,
+): boolean {
   if (!visibleName) return false;
   const shown = visibleName.trim().toLowerCase();
   if (!shown) return false;
+  const toolName = resolveHarness(harness).name;
   if (shown === toolName.trim().toLowerCase()) return true;
   const matchedShown = findTool(shown);
   const matchedTool = findTool(toolName);
   return matchedShown !== undefined && matchedShown.id === matchedTool?.id;
 }
 
-export interface HarnessLogoProps {
+type HarnessLogoBaseProps = {
   /** A known harness identifier or a custom client's display name. */
   harness?: string;
   /** How Lorebay knows the harness. Missing omits the logo. */
   provenance?: HarnessProvenance;
-  /** Visible name beside the logo so a matching tool name isn't read twice. */
-  namedBy?: string;
   variant?: "monochrome" | "brand";
   size?: "row" | "header";
-  /** Use nested when the logo sits inside a link or other interactive control. */
-  presentation?: "icon" | "named" | "nested";
   className?: string;
-}
+};
+
+export type HarnessLogoProps = HarnessLogoBaseProps &
+  (
+    | {
+        /** Use nested when the logo sits inside a link or other interactive control. */
+        presentation?: "icon" | "nested";
+        /** Visible name beside the logo so a matching tool name isn't read twice; null when none is beside it. */
+        namedBy: string | null;
+      }
+    | {
+        presentation: "named";
+        namedBy?: string | null;
+      }
+  );
 
 export function HarnessLogo({
   harness,
@@ -128,16 +142,20 @@ export function HarnessLogo({
     );
   }
 
-  const sameName = harnessMatchesName(name, namedBy);
+  const sameName = harnessNamedBy(
+    namedBy,
+    provenance === "unknown" ? "Unknown tool" : harness,
+  );
   const label = sameName && provenance ? provenanceLabels[provenance] : name;
+  const nested = presentation === "nested";
 
   return (
     <HarnessTooltip
       name={name}
       label={label}
       detail={detail}
-      decorative={sameName && !detail}
-      nested={presentation === "nested"}
+      decorative={sameName && (!detail || nested)}
+      nested={nested}
       markProps={markProps}
       className={className}
     >

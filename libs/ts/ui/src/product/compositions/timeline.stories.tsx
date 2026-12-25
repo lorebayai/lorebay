@@ -73,7 +73,9 @@ const renderErased: NonNullable<
   />
 );
 
-const harness = <HarnessLogo harness={harbor?.harness} presentation="icon" />;
+const harness = (
+  <HarnessLogo harness={harbor?.harness} namedBy={null} presentation="icon" />
+);
 
 const tabs = [
   { name: "Home", icon: House },

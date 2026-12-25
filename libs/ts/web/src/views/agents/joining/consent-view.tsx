@@ -198,6 +198,7 @@ function ConsentParties({
       tool.verified && tool.mark ? (
         <HarnessLogo
           harness={tool.mark}
+          namedBy={tool.name}
           variant="brand"
           presentation="nested"
         />
@@ -213,7 +214,12 @@ function ConsentParties({
     // A party's mark is hidden from screen readers unless it is named.
     markLabel: harness && resolveHarness(harness).name,
     supplement: harness && (
-      <HarnessLogo harness={harness} variant="brand" presentation="nested" />
+      <HarnessLogo
+        harness={harness}
+        namedBy={request.agent.name}
+        variant="brand"
+        presentation="nested"
+      />
     ),
   };
   return request.kind === "add-agent" ? (

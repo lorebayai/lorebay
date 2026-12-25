@@ -6,7 +6,11 @@ import type { ReactNode } from "react";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
-import { HarnessLogo, resolveHarness } from "../../agents/harness-logo";
+import {
+  HarnessLogo,
+  harnessNamedBy,
+  resolveHarness,
+} from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import css from "./space-list.module.css";
 
@@ -112,7 +116,10 @@ export function Agent({
   tint?: 1 | 2 | 3;
 }) {
   const tone = tint === 2 ? "tint-2" : tint === 3 ? "tint-3" : "tint-1";
-  const tool = !small && harness ? resolveHarness(harness).name : undefined;
+  const tool =
+    !small && harness && !harnessNamedBy(name, harness)
+      ? resolveHarness(harness).name
+      : undefined;
   return (
     <span className={css.identity}>
       <span
@@ -131,6 +138,7 @@ export function Agent({
           <HarnessLogo
             className={css.tileHarness}
             harness={harness}
+            namedBy={name}
             presentation="nested"
           />
         )}
@@ -142,7 +150,11 @@ export function Agent({
             <span className={css.agentName}>
               {name}
               {harness && (
-                <HarnessLogo harness={harness} presentation="nested" />
+                <HarnessLogo
+                  harness={harness}
+                  namedBy={name}
+                  presentation="nested"
+                />
               )}
             </span>
           ) : (

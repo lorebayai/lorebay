@@ -93,7 +93,7 @@ export function RegistryAgentMark({
       <span className={css.tileBadge}>
         <HarnessLogo
           harness={agent.harness}
-          namedBy={agent.name}
+          namedBy={agent.name ?? null}
           presentation="nested"
         />
       </span>

@@ -23,6 +23,7 @@ import styles from "./harness-logo-stories.module.css";
 const meta = {
   title: "Product/Agents/HarnessLogo",
   component: HarnessLogo,
+  args: { namedBy: null },
   parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof HarnessLogo>;
 
@@ -44,6 +45,7 @@ function Gallery({ brand = false }: { brand?: boolean }) {
               <div className={styles.item} key={id}>
                 <HarnessLogo
                   harness={id}
+                  namedBy={null}
                   variant={brand ? "brand" : "monochrome"}
                   size="header"
                 />
@@ -89,7 +91,7 @@ const rowCases = [
   [
     "Logo only",
     <AgentLabel name="Harbor">
-      <HarnessLogo harness="claude-app" />
+      <HarnessLogo harness="claude-app" namedBy="Harbor" />
       <span className={styles.meta}>for Miles</span>
     </AgentLabel>,
   ],
@@ -103,10 +105,10 @@ const rowCases = [
   [
     "Same logo, two names",
     <>
-      <HarnessLogo harness="claude-app" size="header" />
-      <HarnessLogo harness="claude-code" size="header" />
-      <HarnessLogo harness="chatgpt" size="header" />
-      <HarnessLogo harness="codex" size="header" />
+      <HarnessLogo harness="claude-app" namedBy={null} size="header" />
+      <HarnessLogo harness="claude-code" namedBy={null} size="header" />
+      <HarnessLogo harness="chatgpt" namedBy={null} size="header" />
+      <HarnessLogo harness="codex" namedBy={null} size="header" />
       <span className={styles.meta}>hover each</span>
     </>,
   ],
@@ -116,14 +118,14 @@ const customCases = [
   [
     "Custom client",
     <AgentLabel name="Scout">
-      <HarnessLogo harness="Scout CLI" />
+      <HarnessLogo harness="Scout CLI" namedBy="Scout" />
       <span className={styles.meta}>for you</span>
     </AgentLabel>,
   ],
   [
     "Unnamed",
     <AgentLabel name="Courier">
-      <HarnessLogo />
+      <HarnessLogo namedBy="Courier" />
     </AgentLabel>,
   ],
   [
@@ -139,7 +141,10 @@ const worstCases = [
       name="Reconciliation helper for EMEA, every vendor batch since October"
       letter="Q"
     >
-      <HarnessLogo harness="claude-code" />
+      <HarnessLogo
+        harness="claude-code"
+        namedBy="Reconciliation helper for EMEA, every vendor batch since October"
+      />
     </AgentLabel>,
   ],
   [
@@ -221,7 +226,7 @@ export const Phone: Story = {
           {phoneHarnesses.map(({ name, harness }) => (
             <div className={styles.phoneRow} key={harness}>
               <AgentLabel name={name}>
-                <HarnessLogo harness={harness} />
+                <HarnessLogo harness={harness} namedBy={name} />
               </AgentLabel>
             </div>
           ))}
@@ -260,6 +265,21 @@ export const SameName: Story = {
               </div>
             </div>
             <div className={styles.case}>
+              <span className={styles.caseName}>
+                Same name, verified, nested
+              </span>
+              <div className={styles.example}>
+                <AgentLabel name={codex.name} tint={1}>
+                  <HarnessLogo
+                    harness={codex.id}
+                    namedBy={codex.name}
+                    provenance="verified"
+                    presentation="nested"
+                  />
+                </AgentLabel>
+              </div>
+            </div>
+            <div className={styles.case}>
               <span className={styles.caseName}>Different name</span>
               <div className={styles.example}>
                 <AgentLabel name={scout.name} tint={scout.tint}>
@@ -278,6 +298,7 @@ export const SameName: Story = {
     const otherButton = canvas.getByRole("button", { name: otherTool });
     await expect(otherButton).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Codex" })).toBeNull();
+    await expect(canvas.queryByRole("img")).toBeNull();
     const verified = canvas.getByRole("button", { name: "Verified tool" });
     await expect(verified).toBeVisible();
     verified.focus();
@@ -291,7 +312,8 @@ export const InsideLink: Story = {
     <div className={styles.stage}>
       <Card className={styles.sheet}>
         <a className={styles.agent} href="#scout">
-          Scout <HarnessLogo harness="cursor" presentation="nested" />
+          Scout{" "}
+          <HarnessLogo harness="cursor" namedBy="Scout" presentation="nested" />
         </a>
       </Card>
     </div>
@@ -373,9 +395,14 @@ const strengthRows: readonly ProvenanceExample[] = [
   { ...missing, name: tide.name, tint: tide.tint },
 ];
 
-function ProvenanceMark({ harness, provenance }: ProvenanceExample) {
+function ProvenanceMark({ name, harness, provenance }: ProvenanceExample) {
   return (
-    <HarnessLogo harness={harness} provenance={provenance} size="header" />
+    <HarnessLogo
+      harness={harness}
+      namedBy={name}
+      provenance={provenance}
+      size="header"
+    />
   );
 }
 
