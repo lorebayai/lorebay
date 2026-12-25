@@ -52,8 +52,11 @@ export type SessionRefresh =
 export interface WebSession {
   /** Reads the session without refreshing it. */
   read(cookies: SessionCookies): Promise<SessionState>;
-  /** Renews the session and leaves cookies intact if the store is unreachable. */
-  refresh(cookies: SessionCookies, headers?: Headers): Promise<SessionRefresh>;
+  /**
+   * Renews the session and leaves cookies intact if the store is unreachable.
+   * `headers` are the browser's own; resolve its address only through `clientAddress`.
+   */
+  refresh(cookies: SessionCookies, headers: Headers): Promise<SessionRefresh>;
   /** Expires the session, tenant and recovery cookies observed on the request. */
   clear(cookies: SessionCookies): CookieChanges;
 }
@@ -243,7 +246,7 @@ export const ossSession: WebSession = {
       answer = await writeProxy(
         refreshSession,
         { refresh_token: session.refreshToken },
-        { headers: headers ?? new Headers(), device: cookies[deviceCookie] },
+        { headers, device: cookies[deviceCookie] },
         null,
       );
     } catch (error) {

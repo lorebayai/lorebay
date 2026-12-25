@@ -103,12 +103,10 @@ export const hostedAccountAuth: WebAuth = {
         kind: "refused",
         code: "sign_up.not_allowed",
         sentence: "Ask your admin to let you in.",
-      };
-    if (callback.state === "ok" && callback.error === "unverified")
-      return {
-        kind: "refused",
-        code: "sign_up.provider_email_unverified",
-        sentence: "Verify your email with the provider.",
+        changes: {
+          cookies: [cookieChange("__Host-lorebay-session-oidc", "", 0)],
+          headers: {},
+        },
       };
     if (callback.state === "ok" && callback.code === "second-step")
       return {

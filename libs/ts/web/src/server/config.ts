@@ -75,11 +75,6 @@ export interface Config {
 
 let config: Config | undefined;
 
-/** Clears the cached configuration so conformance cases can vary proxy settings. */
-export function clearConfig(): void {
-  config = undefined;
-}
-
 /** Loads configuration on first use and reports invalid variables by name. */
 export function getConfig(): Config {
   if (config) return config;

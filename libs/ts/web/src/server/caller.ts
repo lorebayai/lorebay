@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isIP } from "node:net";
 import { headers } from "next/headers.js";
 import { z } from "zod";
 
@@ -202,11 +203,13 @@ function clientAgent(value: string): string {
 }
 
 /** Resolves the browser's address from incoming headers using the configured trusted proxy hops. */
-export function clientAddress(incoming: Headers): string | undefined {
-  const hops = getConfig().proxy.trustedHops;
-  if (hops <= 0) return undefined;
-  const address = incoming.get("x-forwarded-for")?.split(",").at(-hops)?.trim();
-  return address || undefined;
+export function clientAddress(incoming: Pick<Headers, "get">): string | null {
+  const hops = currentRequest()?.trustedHops ?? getConfig().proxy.trustedHops;
+  if (hops <= 0) return null;
+  const raw = incoming.get("x-forwarded-for");
+  if (!raw) return null;
+  const address = raw.split(",").at(-hops)?.trim();
+  return address && isIP(address) !== 0 ? address : null;
 }
 
 type ProxyCall = { headers: Headers; device?: string };

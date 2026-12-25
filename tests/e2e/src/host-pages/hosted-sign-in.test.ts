@@ -106,10 +106,25 @@ test("web/account/accounts: Forward provider callback errors without showing pro
 }) => {
   const web = discovery.bases.web;
   const text = "provider-only-detail";
+  await page.context().addCookies([
+    {
+      name: "__Host-lorebay-session-oidc",
+      value: "verifier",
+      domain: new URL(web).hostname,
+      path: "/",
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
   await page.goto(
     `${web}/auth/callback?state=ok&error=not_allowed&error_description=${text}`,
   );
   await expect(page).toHaveURL(`${web}/sign-in?notice=sign_up.not_allowed`);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === "__Host-lorebay-session-oidc",
+    ),
+  ).toBeUndefined();
   await expect(
     page.getByText(
       "Sign-up is open only to addresses this server’s admins added.",

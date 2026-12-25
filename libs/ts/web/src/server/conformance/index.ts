@@ -1,7 +1,6 @@
 import "server-only";
 
 export { ossAuth } from "../auth";
-export { clearConfig } from "../config";
 export { withRequest } from "../request-scope";
 export {
   deviceCookie,
