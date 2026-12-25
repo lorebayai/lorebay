@@ -640,16 +640,7 @@ async fn is_unfinished_account(
     if !org_matches || account.signed_in_before {
         return Ok(false);
     }
-    if is_deleting(tx, account.id).await?
-        || (AccountPasswordRepository { connection: tx })
-            .set_at(account.id)
-            .await?
-            .is_some()
-        || !(AccountIdentityRepository { connection: tx })
-            .by_account(account.id)
-            .await?
-            .is_empty()
-    {
+    if is_deleting(tx, account.id).await? || has_password_or_identity(tx, account.id).await? {
         return Ok(false);
     }
     let links = AccountPersonRepository { connection: tx }
@@ -658,6 +649,20 @@ async fn is_unfinished_account(
     Ok(links
         .into_iter()
         .all(|link| link.tenant_id == account.namespace_tenant_id))
+}
+
+async fn has_password_or_identity(
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<bool, DbErr> {
+    Ok((AccountPasswordRepository { connection: tx })
+        .set_at(account_id)
+        .await?
+        .is_some()
+        || !(AccountIdentityRepository { connection: tx })
+            .by_account(account_id)
+            .await?
+            .is_empty())
 }
 
 async fn create_unfinished_account(
@@ -778,7 +783,7 @@ async fn add_in_org(
     }
     let link_due = context.cli_sign_in
         && (username_slug.is_some()
-            || is_stopped_former_member(write.transaction(), context, &target_account).await?);
+            || is_former_member_due_link(write.transaction(), context, &target_account).await?);
     let join = OrgTargetJoin::builder()
         .tenant_id(context.tenant_uuid)
         .actor_account_id(context.actor_account_id)
@@ -803,14 +808,14 @@ async fn add_in_org(
         .build())
 }
 
-/// `stopped_at` clears only as this write commits. A Host may stop an account for another reason,
-/// so a stopped account that was never in the org doesn't count.
-async fn is_stopped_former_member(
+/// A link sets the password, so an account with one, or a linked sign-in, gets none. `stopped_at`
+/// clears as this write commits, and a Host may set it on an account that was never in the org.
+async fn is_former_member_due_link(
     tx: &DatabaseTransaction,
     context: &AddContext,
     account: &account::Model,
 ) -> Result<bool, DbErr> {
-    if account.stopped_at.is_none() {
+    if account.stopped_at.is_none() || has_password_or_identity(tx, account.id).await? {
         return Ok(false);
     }
     Ok(AccountPersonRepository { connection: tx }

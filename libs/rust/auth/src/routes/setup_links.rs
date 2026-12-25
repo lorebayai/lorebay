@@ -67,7 +67,7 @@ pub(super) struct CodeQuery {
     post,
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "add_person",
-    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a person whose account was stopped, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a stopped former member whose account has no password or linked sign-in, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request in the same namespace as the same account"),

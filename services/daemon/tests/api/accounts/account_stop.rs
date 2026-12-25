@@ -1,10 +1,9 @@
-use reqwest::{Method, Response, StatusCode, Url};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::accounts::database_accounts::{join_ren, restart_on_database_accounts, sign_in_ren};
 use crate::accounts::device_sign_in::{codes, decide, exchange};
 use crate::accounts::oauth_token::assert_oauth_error;
-use crate::accounts::server_admins::set_password;
 use crate::helpers::{
     DEVICE_A, NAMESPACE, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_for, list, namespace_path,
@@ -111,7 +110,7 @@ async fn adding_a_former_member_back_lifts_the_stop() {
 }
 
 #[tokio::test]
-async fn returning_member_gets_setup_link_and_keeps_password_until_set() {
+async fn returning_member_gets_no_setup_link_and_signs_in_with_old_password() {
     let server = Server::start().await;
     let alice = server.tokens().await;
     let directory = server.stop().await;
@@ -130,20 +129,8 @@ async fn returning_member_gets_setup_link_and_keeps_password_until_set() {
     assert_eq!(added.status(), StatusCode::CREATED);
     let added: Value = added.json().await.unwrap();
     assert_eq!(added["person"]["id"], ren_id);
-    assert_eq!(added["setup_link"]["username"], PERSONAL);
+    assert!(added.get("setup_link").is_none(), "{added}");
     assert_eq!(sign_in_ren(&server).await.status(), StatusCode::CREATED);
-    let url = Url::parse(added["setup_link"]["url"].as_str().unwrap()).unwrap();
-    let code = url
-        .query_pairs()
-        .find(|(name, _)| name == "code")
-        .unwrap()
-        .1;
-    let set = set_password(&server, &code, "another password for ren").await;
-    assert_eq!(set.status(), StatusCode::OK);
-    assert_eq!(
-        sign_in_ren(&server).await.status(),
-        StatusCode::UNAUTHORIZED
-    );
     server.stop().await;
 }
 

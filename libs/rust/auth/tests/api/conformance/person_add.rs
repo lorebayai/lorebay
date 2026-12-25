@@ -30,6 +30,8 @@ use super::super::helpers::{
 use super::driver::IdentityDriver;
 use super::password_change::patch_by_code;
 
+const PASSWORD: &str = "test-password";
+
 struct DirectAddHost {
     fail_org: Option<Uuid>,
     fail_once: AtomicBool,
@@ -265,7 +267,12 @@ async fn account_id(state: &AuthState, username: &str) -> Result<Uuid> {
     )?)
 }
 
-async fn create_account(orgs: &TwoOrgs, username: &str, name: &str) -> Result<Uuid> {
+async fn create_account(
+    orgs: &TwoOrgs,
+    username: &str,
+    name: &str,
+    password: Option<&str>,
+) -> Result<Uuid> {
     let store = orgs.driver.account_store();
     let id = store
         .create(
@@ -273,7 +280,7 @@ async fn create_account(orgs: &TwoOrgs, username: &str, name: &str) -> Result<Uu
             NewAccount::builder()
                 .username(username)
                 .email(None)
-                .password(Some(Secret::from("test-password".to_owned())))
+                .password(password.map(|password| Secret::from(password.to_owned())))
                 .build(),
         )
         .await?;
@@ -506,7 +513,7 @@ async fn add_person_repeat_says_setup_link_is_not_shown_again() -> Result<()> {
 async fn add_person_gives_no_setup_link_to_sign_up_account_new_to_org() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        create_account(&orgs, "cho", "Sam Cho").await?;
+        create_account(&orgs, "cho", "Sam Cho", Some(PASSWORD)).await?;
         let cli = cli_sign_in(orgs.state(), "bob").await?;
 
         let sam = json!({"name": "Sam Cho", "id": "cho"});
@@ -523,11 +530,8 @@ async fn add_person_gives_no_setup_link_to_sign_up_account_new_to_org() -> Resul
 async fn add_person_gives_no_setup_link_to_stopped_account_new_to_org() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        let account = create_account(&orgs, "cho", "Sam Cho").await?;
-        orgs.state()
-            .library
-            .run_write(async |write| change_account_stop(write, account, true).await)
-            .await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        stop_account(orgs.state(), account).await?;
         let cli = cli_sign_in(orgs.state(), "bob").await?;
 
         let sam = json!({"name": "Sam Cho", "id": "cho"});
@@ -537,6 +541,61 @@ async fn add_person_gives_no_setup_link_to_stopped_account_new_to_org() -> Resul
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn add_person_gives_setup_link_to_former_member_without_password_or_identity() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        join_remove_and_stop_cho(orgs.state(), token(&cli)?, account).await?;
+
+        let sam = json!({"name": "Sam Cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert_eq!(added["setup_link"]["username"], "cho");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn add_person_gives_no_setup_link_to_former_member_with_linked_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let orgs = TwoOrgs::setup(db).await?;
+        let account = create_account(&orgs, "cho", "Sam Cho", None).await?;
+        orgs.driver
+            .seed_identity(account, "https://issuer.example", "cho", None)
+            .await?;
+        let cli = cli_sign_in(orgs.state(), "bob").await?;
+        join_remove_and_stop_cho(orgs.state(), token(&cli)?, account).await?;
+
+        let sam = json!({"name": "Sam Cho"});
+        let added = add_to_studio(orgs.state(), token(&cli)?, sam, StatusCode::CREATED).await?;
+
+        assert!(added.get("setup_link").is_none(), "{added}");
+        Ok(())
+    })
+    .await
+}
+
+async fn join_remove_and_stop_cho(state: &AuthState, bearer: &str, account: Uuid) -> Result<()> {
+    let cho = json!({"name": "Sam Cho", "id": "cho"});
+    let added = add_to_studio(state, bearer, cho, StatusCode::CREATED).await?;
+    let person = added["person"]["id"].as_str().context("person id")?;
+    let path = format!("/namespaces/studio/people/{person}");
+    let confirm = json!({"confirm": true});
+    let removed = auth_request(state, Method::DELETE, &path, confirm, Some(bearer)).await?;
+    response_json(removed, StatusCode::OK).await?;
+    stop_account(state, account).await
+}
+
+async fn stop_account(state: &AuthState, account: Uuid) -> Result<()> {
+    state
+        .library
+        .run_write(async |write| change_account_stop(write, account, true).await)
+        .await
 }
 
 #[tokio::test]
@@ -633,7 +692,7 @@ async fn setup_shared_name_candidates(orgs: &TwoOrgs, bearer: &str) -> Result<St
         StatusCode::OK,
     )
     .await?;
-    create_account(orgs, "carol", "Lee Park").await?;
+    create_account(orgs, "carol", "Lee Park", Some(PASSWORD)).await?;
     Ok(bob_person_id)
 }
 
@@ -698,7 +757,7 @@ async fn add_person_lists_choices_when_name_is_shared() -> Result<()> {
 async fn add_person_keeps_accounts_apart_when_names_differ_in_accent() -> Result<()> {
     with_database(async |db| {
         let orgs = TwoOrgs::setup(db).await?;
-        create_account(&orgs, "jose", "José García").await?;
+        create_account(&orgs, "jose", "José García", Some(PASSWORD)).await?;
         let session = create_browser_session(orgs.state(), "alice").await?;
         for (body, status, code) in [
             (
