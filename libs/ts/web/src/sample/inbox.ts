@@ -1058,12 +1058,17 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
       },
       ...(relayedBy && {
         actor: relayedBy,
+        actorIsYou: undefined,
+        noteKind: undefined,
+        outcomeState: undefined,
         by: relayedBy,
         note: `${relayedBy} ${verb.toLowerCase()}`,
         state: "In your name",
       }),
       ...(noActor && {
         actor: undefined,
+        actorIsYou: undefined,
+        noteKind: undefined,
         note: "",
       }),
     }),

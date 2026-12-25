@@ -7,7 +7,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import {
   RequestManagementForm,
   RequestManagementMenu,
@@ -63,25 +63,32 @@ export function receiptOf(
       },
     };
   const outcome = view.outcomes[id];
-  const actor = outcome?.actor ?? item.actor;
+  const actor =
+    outcome?.actor ??
+    (item.actorIsYou ? t("web.catchUp.inbox.you") : item.actor);
   const channel =
     receipt.channelCode === "web"
       ? t("web.catchUp.inbox.onTheWebTitle")
       : receipt.channel;
+  const act = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const txt = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return {
     words:
       outcome?.rich ??
       outcome?.message ??
       (actor
         ? receipt.text
-          ? t("web.catchUp.inbox.receiptByActor", {
-              actor: `\u2068${actor}\u2069`,
+          ? t.rich("web.catchUp.inbox.receiptByActor", {
+              actor,
               verb: verbSelectKey(receipt.verb),
               text: receipt.text,
+              act,
+              txt,
             })
-          : t("web.catchUp.inbox.receiptByActorNoText", {
-              actor: `\u2068${actor}\u2069`,
+          : t.rich("web.catchUp.inbox.receiptByActorNoText", {
+              actor,
               verb: verbSelectKey(receipt.verb),
+              act,
             })
         : receipt.text
           ? t("web.catchUp.inbox.receiptNoActor", {

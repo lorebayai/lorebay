@@ -449,6 +449,8 @@ export function requestRowActivity(
   return {
     ...item,
     actor: row.resolution.by?.name,
+    actorIsYou: undefined,
+    noteKind: undefined,
     note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
@@ -491,7 +493,7 @@ export function updateActivity(
       : undefined;
   const target = show?.not_me;
   const receipt = target && {
-    verb: target.state === "voided" ? t("web.catchUp.inbox.takenBack") : "",
+    verb: target.state === "voided" ? "Taken back" : "",
     text:
       target.state === "voided"
         ? t("web.catchUp.inbox.takenBackByShort", {

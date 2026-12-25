@@ -35,6 +35,10 @@ export type Activity = {
   removedFromSpace?: boolean;
   /** Canonical resolution verb code when resolved. */
   outcomeVerb?: string;
+  /** Structured outcome state for catalog rendering when no rich/message override exists. */
+  outcomeState?: { verb: string; answer: string };
+  /** Identifies whether `note` came from `requestActivity` and may be reworded via catalog. */
+  noteKind?: "request" | "resolved";
   by?: string;
   verb?: string;
   object?: string;
@@ -107,6 +111,11 @@ export function requestActivity(
     actorIsYou: outcome ? !outcome.actor : undefined,
     waiting: !outcome || undefined,
     outcomeVerb: outcome?.verb,
+    outcomeState:
+      outcome && !outcome.rich && !outcome.message
+        ? { verb: outcome.verb, answer: outcome.answer }
+        : undefined,
+    noteKind: outcome ? "resolved" : "request",
     by: asker,
     verb,
     note: `${actor} ${verb}`,

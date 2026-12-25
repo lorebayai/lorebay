@@ -554,7 +554,7 @@ function InboxContent(projection: InboxViewProps) {
       ? {
           ...item,
           waiting: false,
-          outcomeVerb: outcome.verb,
+          outcomeState: undefined,
           state:
             outcome.rich ??
             outcome.message ??
