@@ -1,4 +1,4 @@
-import { formats, matchesFoldedText } from "@lorebay/ui/format";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import type { AgentActivity, AgentIdentity } from "@lorebay/ui/at-work-now";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { TrackRecordProps } from "@lorebay/ui/track-record";
@@ -95,12 +95,10 @@ export function groupFor(status: AgentStatus) {
   );
 }
 
-const defaultCompare = formats("en").compare;
-
 export function sortAgents(
   records: readonly AgentRecord[],
   order: AgentOrder,
-  compare: (a: string, b: string) => number = defaultCompare,
+  compare: (a: string, b: string) => number,
 ) {
   return [...records].sort((first, second) => {
     if (order === "attention") {

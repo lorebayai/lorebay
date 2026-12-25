@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import { routePath } from "../routes";
 import type { HomeKnowledgeReview } from "../views/home/home-page/knowledge-focus";
 import type { HomeContributor } from "../views/home/home-page/model";
@@ -825,7 +826,10 @@ export const homeKnowledgeReviews: Readonly<
               initials: world.me.initial,
             },
             entries: entriesIn(knowledgeLibrary.root),
-            folders: knowledgeFolderOptions(knowledgeLibrary.root),
+            folders: knowledgeFolderOptions(
+              knowledgeLibrary.root,
+              formats("en").compare,
+            ),
             baseHref: `${crewSpace.href}/knowledge`,
             preview: (_proposal, decisions) =>
               projectLibrary(knowledgeLibrary.root, homeProposals, decisions),

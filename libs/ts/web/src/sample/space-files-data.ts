@@ -1281,8 +1281,9 @@ export function searchMatch(
   item: LibraryFile,
   query: string,
 ): SearchMatch | undefined {
-  if (!query) return { rank: 0, line: "" };
+  if (!query.trim()) return { rank: 0, line: "" };
   const q = foldLetters(query).trim();
+  if (!q) return undefined;
   const task = taskOf(item);
   const name = foldLetters(
     [

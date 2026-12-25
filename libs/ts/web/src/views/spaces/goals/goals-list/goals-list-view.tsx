@@ -565,6 +565,7 @@ function ScopedGoalsList({
   }
   const canCheckId = (id: string) =>
     selected?.checks.some((check) => check.id === id && check.canCheck);
+  const hasRawQuery = Boolean(query.trim());
   const queryString = foldLetters(query).trim();
   const dateReference =
     create?.today ??
@@ -577,11 +578,12 @@ function ScopedGoalsList({
 
   function matches(goal: GoalListGoal, selections: FilterSelections) {
     if (
-      queryString &&
-      ![goal.key, goal.title, goal.reason, goal.owner, goal.agent?.name].some(
-        (value) =>
-          value !== undefined && foldLetters(value).includes(queryString),
-      )
+      hasRawQuery &&
+      (!queryString ||
+        ![goal.key, goal.title, goal.reason, goal.owner, goal.agent?.name].some(
+          (value) =>
+            value !== undefined && foldLetters(value).includes(queryString),
+        ))
     )
       return false;
     const view = selections.view?.at(-1);

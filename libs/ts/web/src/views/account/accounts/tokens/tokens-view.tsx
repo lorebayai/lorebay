@@ -250,15 +250,17 @@ function TokensBody({
     offline && dialog?.kind !== "receipt" && dialog?.kind !== "reference"
       ? undefined
       : dialog;
+  const hasRawQuery = Boolean(search?.query.trim());
   const query = search ? foldLetters(search.query).trim() : "";
   const visible = [...tokens]
     .sort((a, b) => format.compare(a.expiry.date, b.expiry.date))
     .filter(
       (record) =>
-        !query ||
-        foldLetters(
-          `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`,
-        ).includes(query),
+        !hasRawQuery ||
+        (Boolean(query) &&
+          foldLetters(
+            `${record.name} ${tokenReach(record)} ${record.reason ?? ""}`,
+          ).includes(query)),
     );
   const confirm = visibleDialog?.kind === "end" && selected;
   const closePane = () => {

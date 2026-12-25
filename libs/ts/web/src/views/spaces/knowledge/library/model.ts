@@ -194,7 +194,10 @@ export interface KnowledgeFolderOption {
   label: string;
 }
 
-export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
+export function knowledgeFolderOptions(
+  root: Folder,
+  compare: (first: string, second: string) => number,
+): KnowledgeFolderOption[] {
   function options(
     folder: Folder,
     path: readonly string[],
@@ -202,7 +205,7 @@ export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
   ): KnowledgeFolderOption[] {
     return folder.folders
       .filter(({ id }) => path.length > 0 || id !== syntheticRulesFolderId)
-      .toSorted(compareNames)
+      .toSorted((a, b) => compareNames(a, b, compare))
       .flatMap((child) => {
         const nextPath = [...path, child.id];
         const names = [...ancestors, child.name];
@@ -266,12 +269,10 @@ export function countsFor(
   return counts;
 }
 
-const defaultCompare = formats("en").compare;
-
 export function compareNames(
   a: { name: string },
   b: { name: string },
-  compare: (first: string, second: string) => number = defaultCompare,
+  compare: (first: string, second: string) => number,
 ) {
   return compare(a.name, b.name);
 }
@@ -289,12 +290,15 @@ export function folderNumbers(folder: Folder) {
   };
 }
 
-export function mostRead(entries: readonly Entry[]) {
+export function mostRead(
+  entries: readonly Entry[],
+  compare: (first: string, second: string) => number,
+) {
   return entries
     .filter(({ removed, proposed }) => !removed && !proposed)
     .map((entry) => ({ entry, count: totalReads(entry) }))
     .filter(({ count }) => count > 0)
-    .sort((a, b) => b.count - a.count || compareNames(a.entry, b.entry))
+    .sort((a, b) => b.count - a.count || compareNames(a.entry, b.entry, compare))
     .slice(0, 5);
 }
 
@@ -319,8 +323,11 @@ export function searchKnowledge(
   levels: readonly Folder[],
   query: string,
   canSeeProposed: boolean,
+  compare: (first: string, second: string) => number,
 ) {
+  if (!query.trim()) return [];
   const term = foldLetters(query).trim();
+  if (!term) return [];
   const path = levels.slice(1).map(({ name }) => name);
   function search(
     at: Folder,
@@ -350,7 +357,7 @@ export function searchKnowledge(
     ];
   }
   return search(folder, path).sort(
-    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry),
+    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry, compare),
   );
 }
 

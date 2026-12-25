@@ -1,4 +1,3 @@
-import { formats } from "@lorebay/ui/format";
 import type { AuditIdentity } from "@lorebay/ui/audit-row";
 import type { DateRangeValue } from "@lorebay/ui/date-picker";
 import { initials, peopleText } from "../members/model";
@@ -119,11 +118,9 @@ export function auditTarget(target: AuditTarget) {
   }
 }
 
-const defaultCompare = formats("en").compare;
-
 export function auditChoices(
   events: readonly AuditEvent[],
-  compare: (a: string, b: string) => number = defaultCompare,
+  compare: (a: string, b: string) => number,
 ) {
   const people = new Map<string, string>();
   const kinds = new Map<string, string>();

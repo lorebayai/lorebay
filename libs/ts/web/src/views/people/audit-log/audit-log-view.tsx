@@ -317,7 +317,9 @@ export function AuditLogView({
             choices={filterChoices(
               "Anyone",
               filters.person,
-              who ?? options.who,
+              who
+                ? [...who].sort((a, b) => format.compare(a.label, b.label))
+                : options.who,
             )}
             onChange={(person) => {
               onFiltersChange({ ...filters, person: person || undefined });

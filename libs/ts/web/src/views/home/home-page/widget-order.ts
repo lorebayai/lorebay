@@ -1,4 +1,3 @@
-import { formats } from "@lorebay/ui/format";
 import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
 import type { Request } from "../../spaces/requests/request";
 import type { HomeAgent, HomeChange, HomeGoal, HomeSpace } from "./model";
@@ -40,13 +39,11 @@ export function matchesAgent(agent: HomeAgent, { filters }: Preferences) {
   );
 }
 
-const defaultCompare = formats("en").compare;
-
 export function orderRequests(
   requests: readonly Request[],
   { order, filters }: Preferences,
   spaces: readonly HomeSpace[],
-  compare: (a: string, b: string) => number = defaultCompare,
+  compare: (a: string, b: string) => number,
 ) {
   const name = (spaceId: string) =>
     spaces.find(({ id }) => id === spaceId)?.name ?? spaceId;

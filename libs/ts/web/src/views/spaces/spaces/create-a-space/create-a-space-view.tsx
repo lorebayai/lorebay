@@ -29,12 +29,17 @@ import {
 import {
   Fragment,
   useId,
+  useRef,
   useState,
   type ReactNode,
   type SubmitEvent,
   type RefObject,
 } from "react";
-import { isValidSpaceSlug, validateSpaceSlug } from "../../space-address";
+import {
+  isValidSpaceSlug,
+  suggestSpaceSlug,
+  validateSpaceSlug,
+} from "../../space-address";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
 import css from "./create-a-space-view.module.css";
 
@@ -94,12 +99,17 @@ export function CreateASpaceView({
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const form = useId();
+  const addressInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialName);
   const [edited, setEdited] = useState(initialAddress);
   const [visibility, setVisibility] =
     useState<SpaceDraft["visibility"]>("Open");
   const [attempted, setAttempted] = useState(initialAddress !== undefined);
-  const slug = edited ?? (name.trim() ? (slugFromName(name) ?? "space") : "");
+  const fallbackSlug = takenSlugs.has("space")
+    ? suggestSpaceSlug("space", takenSlugs)
+    : "space";
+  const slug =
+    edited ?? (name.trim() ? (slugFromName(name) ?? fallbackSlug) : "");
   const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
@@ -237,7 +247,7 @@ export function CreateASpaceView({
             <FieldLabel className={css.label}>
               {t("web.spaces.createSpace.addressLabel")}
             </FieldLabel>
-            <Input value={slug} onValueChange={setEdited} />
+            <Input ref={addressInput} value={slug} onValueChange={setEdited} />
             {addressMessage && (
               <FieldError>
                 {addressMessage
@@ -261,6 +271,7 @@ export function CreateASpaceView({
                 disabled={pending}
                 onClick={() => {
                   setEdited(shownRefusal.suggestion);
+                  addressInput.current?.focus();
                 }}
               >
                 {t.rich("web.spaces.address.trySuggestion", {

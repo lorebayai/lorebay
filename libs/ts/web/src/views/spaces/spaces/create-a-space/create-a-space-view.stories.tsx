@@ -119,9 +119,9 @@ export const AddressTakenElsewhere: Story = {
     await userEvent.click(
       form.getByRole("button", { name: /Try field-planning-2/u }),
     );
-    await expect(form.getByRole("textbox", { name: "Address" })).toHaveValue(
-      "field-planning-2",
-    );
+    const addressInput = form.getByRole("textbox", { name: "Address" });
+    await expect(addressInput).toHaveValue("field-planning-2");
+    await expect(addressInput).toHaveFocus();
   },
 };
 

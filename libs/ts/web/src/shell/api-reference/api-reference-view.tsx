@@ -551,10 +551,12 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
 
+  const hasRawQuery = Boolean(query.trim());
   const normalizedQuery = foldLetters(query).trim();
   const groups: readonly ApiReferenceGroup[] = useMemo(() => {
     if (props.state !== "ready") return [];
-    if (!normalizedQuery) return props.document.groups;
+    if (!hasRawQuery) return props.document.groups;
+    if (!normalizedQuery) return [];
     return props.document.groups
       .map((group) => ({
         ...group,
@@ -563,7 +565,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
         ),
       }))
       .filter((group) => group.operations.length > 0);
-  }, [normalizedQuery, props]);
+  }, [hasRawQuery, normalizedQuery, props]);
 
   const focusSearch = () => {
     const desktop = searchRef.current;

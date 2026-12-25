@@ -1756,7 +1756,7 @@ function HomePageContent({
           href={left || activeEdit ? undefined : headerHref}
           onNavigate={navigation.onNavigate}
           prefs={preference}
-          {...widgetOptions(t, kind, optionData)}
+          {...widgetOptions(t, kind, optionData, format.compare)}
           showSpaceFilter={!left && !subjectSpaceId && takesSpaces(kind)}
           savedScopes={left ? [] : savedScopes}
           onPrefs={
@@ -2632,7 +2632,13 @@ function HomePageContent({
                     onPrefs={(preference) => {
                       changePreferences(read.itemId ?? read.kind, preference);
                     }}
-                    {...widgetOptions(t, read.kind, optionData, true)}
+                    {...widgetOptions(
+                      t,
+                      read.kind,
+                      optionData,
+                      format.compare,
+                      true,
+                    )}
                   />
                 )}
               <IconButton

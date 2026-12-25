@@ -1,4 +1,4 @@
-import { formats, matchesFoldedText } from "@lorebay/ui/format";
+import { matchesFoldedText } from "@lorebay/ui/format";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
 
 const statusLabels = {
@@ -151,11 +151,9 @@ export type RegistryChoices = Record<
   readonly { value: string; label: string }[]
 >;
 
-const defaultCompare = formats("en").compare;
-
 export function registryChoices(
   agents: readonly RegistryAgentRecord[],
-  compare: (a: string, b: string) => number = defaultCompare,
+  compare: (a: string, b: string) => number,
 ): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(

@@ -242,6 +242,7 @@ export function OrgSpacesView({
   );
   const back = allowedRouteHref(base, navigation, backHref);
   const format = useFormats();
+  const hasRawQuery = Boolean(query.trim());
   const nameQuery = foldLetters(query).trim();
   const openHref = (space: DirectorySpace) =>
     allowedRouteHref(base, navigation, space.href, "space", {
@@ -267,7 +268,8 @@ export function OrgSpacesView({
       ? Boolean(space.archived)
       : !space.archived &&
         (filter === "all" || space.visibility.toLowerCase() === filter)) &&
-    foldLetters(space.name).includes(nameQuery);
+    (!hasRawQuery ||
+      (Boolean(nameQuery) && foldLetters(space.name).includes(nameQuery)));
   const yours = readable
     .filter(matches)
     .sort((a, b) => byAttention(a, b, format.compare));

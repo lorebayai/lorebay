@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -337,9 +338,10 @@ function KnowledgeWorkspace({
     () => allEntries.filter(({ removed }) => !removed),
     [allEntries],
   );
+  const format = useFormats();
   const folderOptions = useMemo(
-    () => knowledgeFolderOptions(resolved.root),
-    [resolved.root],
+    () => knowledgeFolderOptions(resolved.root, format.compare),
+    [resolved.root, format.compare],
   );
   const folderByEntryId = useMemo(
     () =>
@@ -1322,7 +1324,7 @@ function KnowledgeWorkspace({
       baseHref: knowledgeBase,
       webBase,
       navigation: scene.navigation,
-      folders: knowledgeFolderOptions(resolved.root),
+      folders: knowledgeFolderOptions(resolved.root, format.compare),
       entryHref: (id) => entryUrlById.get(id),
       preview: (changing, decisions) =>
         previewLibrary(resolved.root, changing, decisions, settledBodies),

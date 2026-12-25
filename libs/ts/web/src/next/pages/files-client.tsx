@@ -150,8 +150,9 @@ function filterGroupsBySearch(
   groups: readonly FileGroup[],
   search: string,
 ): readonly FileGroup[] {
+  if (!search.trim()) return groups;
   const needle = foldLetters(search).trim();
-  if (!needle) return groups;
+  if (!needle) return [];
   return groups.flatMap((group) => {
     const taskMatches =
       foldLetters(group.task.title).includes(needle) ||
