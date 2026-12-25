@@ -100,6 +100,7 @@ type ProfileState =
       onPanelChange: (panel: ProfilePanel | null) => void;
       initialDraft?: string;
       timeZones: readonly string[];
+      deviceZone?: string;
       deviceZoneOffer?: string;
       onDismissZoneOffer: (zone: string) => void;
       onSaveField: (field: ProfileField, value: string) => void;

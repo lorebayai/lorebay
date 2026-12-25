@@ -58,8 +58,8 @@ Hold this order until Legal replies.
   `lorebay.example.com/r/7hq2xk4p`.
 - Resolved elsewhere: use the answered card's receipt in place of its
   decision details and actions. It reads "You answered Refund $500 ·
-  CLI, sam-laptop · 10:24", "You answered Refund $500 · on the web ·
-  10:24" or "Dana answered Refund $500 · on the web · 10:58".
+  CLI, sam-laptop · 10:24 AM", "You answered Refund $500 · on the web ·
+  10:24 AM" or "Dana answered Refund $500 · on the web · 10:58 AM".
 - Words removed: keep the space and target byline without the buoy and
   give only "Question removed · Harbor needs to ask again".
 - Read-only: keep the ask and its context without decision controls or the
@@ -101,7 +101,7 @@ Ledger has October’s paperwork handy.
 Decline… replaces the two actions with a Reason (optional) field followed
 by Decline and Cancel. Sending disables the field and actions and reads
 "Sending…". A decline replaces the decision details and actions with
-"✓ You declined · on the card in Claude · 10:24", followed by the reason
+"✓ You declined · on the card in Claude · 10:24 AM", followed by the reason
 if given. Plain and control Approvals use these same states.
 
 ## Card in chat: a control Approval
@@ -437,7 +437,7 @@ What's holding up the refunds?
 │ Order #4821 is $640, over the $500 cap. Refund in full?                            │
 │ [H / Claude] Harbor · Question · R-12                                              │
 │                                                                                    │
-│ ✓ You answered Refund $500 · on the card in Claude · 10:24                         │
+│ ✓ You answered Refund $500 · on the card in Claude · 10:24 AM                      │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 

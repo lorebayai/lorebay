@@ -3,6 +3,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
     QuerySelect, QueryTrait, RelationTrait, UpdateMany,
 };
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -62,11 +63,12 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     pub async fn tombstone_for_files(
         &self,
         file_ids: &[Uuid],
-        tombstone_line: &str,
-        deleted_name: &str,
+        tombstone_code: &str,
+        tombstone_values: Option<Value>,
+        deleted_name: Option<&str>,
     ) -> Result<(), DbErr> {
         for chunk in file_ids.chunks(RESULT_BATCH) {
-            tombstone_update(tombstone_line, deleted_name)
+            tombstone_update(tombstone_code, tombstone_values.clone(), deleted_name)
                 .filter(Column::FileId.is_in(chunk.iter().copied()))
                 .exec(self.connection)
                 .await?;
@@ -74,8 +76,13 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn tombstone_ids(&self, ids: &[Uuid], tombstone_line: &str) -> Result<(), DbErr> {
-        tombstone_update(tombstone_line, "File")
+    pub async fn tombstone_ids(
+        &self,
+        ids: &[Uuid],
+        tombstone_code: &str,
+        tombstone_values: Option<Value>,
+    ) -> Result<(), DbErr> {
+        tombstone_update(tombstone_code, tombstone_values, None)
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
@@ -111,13 +118,21 @@ impl<C: ConnectionTrait> TaskResultDeliverableRepository<'_, C> {
     }
 }
 
-fn tombstone_update(tombstone_line: &str, deleted_name: &str) -> UpdateMany<Entity> {
+fn tombstone_update(
+    tombstone_code: &str,
+    tombstone_values: Option<Value>,
+    deleted_name: Option<&str>,
+) -> UpdateMany<Entity> {
     Entity::update_many()
         .col_expr(Column::FileId, Expr::value(Option::<Uuid>::None))
         .col_expr(Column::FileVersionNumber, Expr::value(Option::<i64>::None))
         .col_expr(
-            Column::TombstoneLine,
-            Expr::value(tombstone_line.to_owned()),
+            Column::TombstoneCode,
+            Expr::value(tombstone_code.to_owned()),
         )
-        .col_expr(Column::DeletedName, Expr::value(deleted_name.to_owned()))
+        .col_expr(Column::TombstoneValues, Expr::value(tombstone_values))
+        .col_expr(
+            Column::DeletedName,
+            Expr::value(deleted_name.map(str::to_owned)),
+        )
 }

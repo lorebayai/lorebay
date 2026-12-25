@@ -98,10 +98,15 @@ impl ServerHandler for McpServer {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        let tenant_kind = context
+            .extensions
+            .get::<Parts>()
+            .and_then(|parts| parts.extensions.get::<Caller>())
+            .map(|caller| caller.tenant_kind);
         Ok(ListToolsResult::with_all_items(
-            self.tools.listed(&self.released),
+            self.tools.listed(&self.released, tenant_kind),
         ))
     }
 

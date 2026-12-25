@@ -89,7 +89,7 @@ const detail = [
   "Refunding in full is over the $500 refund cap, so a person has to decide.",
   "A partial refund of $320 covers the two late items and keeps the one that arrived.",
   "It's $640, over the $500 refund cap.",
-  "If no answer by 17:00, I'll skip #4821 and list it under Open.",
+  "If no answer by 5:00 PM, I'll skip #4821 and list it under Open.",
 ];
 
 function PhoneFrame({

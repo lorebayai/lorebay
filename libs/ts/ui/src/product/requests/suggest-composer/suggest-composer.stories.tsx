@@ -58,8 +58,8 @@ const fixtures = {
 };
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
-const sent: ReceiptTime = { label: "10:12", dateTime: "10:12" };
-const withdrawn: ReceiptTime = { label: "10:14", dateTime: "10:14" };
+const sent: ReceiptTime = { label: "10:12 AM", dateTime: "10:12" };
+const withdrawn: ReceiptTime = { label: "10:14 AM", dateTime: "10:14" };
 
 function NearbyRow({
   label,

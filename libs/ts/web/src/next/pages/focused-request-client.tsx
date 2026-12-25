@@ -41,8 +41,11 @@ function normalizeAlreadyDecidedText(detail: string): string {
   return detail
     .replaceAll(` CLI, ${unnamedComputer} `, " via CLI ")
     .replaceAll(" CLI, Lorebay CLI ", " via CLI ")
-    .replace(/ CLI, ([^:]+?) at (\d{2}:\d{2}):/u, " via CLI ($1) at $2:")
-    .replace(/ CLI at (\d{2}:\d{2}):/u, " via CLI at $1:");
+    .replace(
+      / CLI, ([^:]+?) at (\d{1,2}:\d{2} [AP]M):/u,
+      " via CLI ($1) at $2:",
+    )
+    .replace(/ CLI at (\d{1,2}:\d{2} [AP]M):/u, " via CLI at $1:");
 }
 
 type FailedWrite = {

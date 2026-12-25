@@ -2369,6 +2369,12 @@ def _format_display_path(raw_key: str) -> str:
     return raw_key
 
 
+def _format_clock(when: time.struct_time) -> str:
+    hour = when.tm_hour % 12 or 12
+    period = "AM" if when.tm_hour < 12 else "PM"
+    return f"{hour}:{when.tm_min:02d} {period}"
+
+
 def _format_last_reached(reached_ts: float | None) -> str:
     if reached_ts is None:
         return "has not reached Lorebay yet"
@@ -2382,8 +2388,8 @@ def _format_last_reached(reached_ts: float | None) -> str:
         today_local.tm_mon,
         today_local.tm_mday,
     ):
-        return f"reached Lorebay at {time.strftime('%H:%M', reached_local)}"
-    return f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', reached_local)}"
+        return f"reached Lorebay at {_format_clock(reached_local)}"
+    return f"reached Lorebay {time.strftime('%Y-%m-%d', reached_local)} {_format_clock(reached_local)}"
 
 
 def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int:
@@ -4086,7 +4092,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
 
 
 _STATUS_REACHED_RE = re.compile(
-    r"has not reached Lorebay yet|reached Lorebay (?:at \d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2})"
+    r"has not reached Lorebay yet|reached Lorebay (?:at \d{1,2}:\d{2} [AP]M|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)"
 )
 _CLAUDE_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>", re.IGNORECASE)
 _CODEX_TOOL_RESPONSE_TYPES = frozenset(
@@ -4306,8 +4312,8 @@ def handle_stop(payload: dict[str, Any]) -> int:
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
         if not isinstance(since_ts, (int, float)) or isinstance(since_ts, bool):
             since_ts = now
-        hh_mm = time.strftime("%H:%M", time.localtime(float(since_ts)))
-        reminded.append((tid, f"{key} has no checkpoint since {hh_mm}."))
+        clock = _format_clock(time.localtime(float(since_ts)))
+        reminded.append((tid, f"{key} has no checkpoint since {clock}."))
 
     if not reminded:
         return 0

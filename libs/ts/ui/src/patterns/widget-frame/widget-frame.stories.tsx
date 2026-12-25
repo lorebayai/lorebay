@@ -513,12 +513,12 @@ function Week({
         >
           <p className={styles.lead}>
             {scope ? "2 deadlines." : "3 deadlines."}{" "}
-            <span>The first is today, by 17:00.</span>
+            <span>The first is today, by 5:00 PM.</span>
           </p>
           <ul className={styles.simpleRows}>
             <li>
               Refund order #4821 in full?
-              <p>Customer research · Harbor asks you · today by 17:00</p>
+              <p>Customer research · Harbor asks you · today by 5:00 PM</p>
             </li>
             <li>
               Q4 customer stories due<p>Customer research · Miles · in 6 d</p>

@@ -1,3 +1,4 @@
+import { host } from "@host";
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import type { z } from "zod";
@@ -24,7 +25,7 @@ import {
   withAuthPageRetry,
 } from "../auth/auth-page";
 import { withAreas } from "../messages";
-import { ConsentClient } from "./consent-client";
+import { ConsentClient, ConsentWrongAccount } from "./consent-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
@@ -133,8 +134,10 @@ async function consentPageContent({ token }: { token?: string }) {
       return <ConsentView state="lapsed" />;
     if (error.code === "sign_in.wrong_account" && error.detail)
       return (
-        <ConsentView
-          state="wrong_account"
+        <ConsentWrongAccount
+          webBase={host.bases.web}
+          reader={access.viewer.userId}
+          returnPath={path}
           message={error.detail}
           action={switchAccount}
         />
@@ -158,6 +161,9 @@ async function consentPageContent({ token }: { token?: string }) {
     record.kind === "first_sign_in" && !choosePosts ? record.posts : undefined;
   return (
     <ConsentClient
+      webBase={host.bases.web}
+      reader={access.viewer.userId}
+      returnPath={path}
       request={prompt}
       tool={tool}
       namespaces={allowed.map((org) => ({

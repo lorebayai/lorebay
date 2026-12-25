@@ -1153,7 +1153,7 @@ rollout.parent.mkdir(parents=True, exist_ok=True)
 if not rollout.exists():
     row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
         "id": "hp-1", "type": "HookPrompt",
-        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 5:36 PM. token=secret-tok-123"}}],
     }}}}}}
     rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
 print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
@@ -1176,7 +1176,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
             harness.turn("second")
             self.assertEqual(harness.stop_hooks, [{
                 "turn": 1, "session_id": session_id, "type": "codex_hook_prompt",
-                "text": "T-1 has no checkpoint since 17:36. token=<redacted>",
+                "text": "T-1 has no checkpoint since 5:36 PM. token=<redacted>",
             }])
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
@@ -1203,7 +1203,7 @@ print(json.dumps({{"type": "thread.started", "thread_id": {session_id!r}}}))
 if not rollout.exists():
     row = {{"type": "event_msg", "payload": {{"type": "item_completed", "item": {{
         "id": "hp-1", "type": "HookPrompt",
-        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 17:36. token=secret-tok-123"}}],
+        "fragments": [{{"type": "text", "text": "T-1 has no checkpoint since 5:36 PM. token=secret-tok-123"}}],
     }}}}}}
     rollout.write_text(json.dumps(row) + "\\n", encoding="utf-8")
     print(json.dumps({{"type": "item.completed", "item": {{"id": "hp-1", "type": "hook_prompt"}}}}))
@@ -1225,14 +1225,14 @@ if not rollout.exists():
             harness.turn("first")
             harness.turn("second")
             self.assertEqual(len(harness.stop_hooks), 1)
-            self.assertEqual(harness.stop_hooks[0]["text"], "T-1 has no checkpoint since 17:36. token=<redacted>")
+            self.assertEqual(harness.stop_hooks[0]["text"], "T-1 has no checkpoint since 5:36 PM. token=<redacted>")
             hp_events = [
                 ev for ev in harness.events
                 if ev.get("type") == "codex_hook_prompt"
                 or (ev.get("type") == "item.completed" and ev.get("item", {}).get("type") == "hook_prompt")
             ]
             self.assertEqual(len(hp_events), 1)
-            self.assertIn("T-1 has no checkpoint since 17:36. token=<redacted>", json.dumps(hp_events[0]))
+            self.assertIn("T-1 has no checkpoint since 5:36 PM. token=<redacted>", json.dumps(hp_events[0]))
             self.assertNotIn("secret-tok-123", json.dumps(harness.events))
 
     def test_codex_resume_turns_keep_reused_stream_hook_prompt_ids(self):

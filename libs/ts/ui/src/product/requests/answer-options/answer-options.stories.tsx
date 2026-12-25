@@ -81,7 +81,7 @@ function Example({
   const initialPick = { option: first, keyboard: true };
   const initial: Partial<Record<Frame, AnswerOptionsInitialState>> = {
     Held: { kind: "held", pick: initialPick },
-    Recorded: { kind: "recorded", pick: initialPick, time: "10:24" },
+    Recorded: { kind: "recorded", pick: initialPick, time: "10:24 AM" },
     "Own answer": { kind: "editor", option: own },
     "Written answer recorded": {
       kind: "recorded",
@@ -90,12 +90,12 @@ function Example({
         keyboard: true,
         text: "Keep the wording and link to the FAQ.",
       },
-      time: "10:24",
+      time: "10:24 AM",
     },
   };
   const alreadyAnswered =
     frame === "Lost race"
-      ? { answer: first.label, picked: second.label, time: "10:24" }
+      ? { answer: first.label, picked: second.label, time: "10:24 AM" }
       : undefined;
   const phone = placement === "phone";
   const card = (

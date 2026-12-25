@@ -87,7 +87,7 @@ async function readWaiting(context: OverviewContext) {
     namespaceId: context.namespaceId,
     viewer: context.userId,
   };
-  const clock = new Intl.DateTimeFormat("en-GB", {
+  const clock = new Intl.DateTimeFormat("en-US", {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",

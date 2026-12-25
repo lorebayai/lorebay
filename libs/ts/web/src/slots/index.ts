@@ -86,6 +86,8 @@ export interface Slots {
   /** Called with `ctx.namespace` null for the person's own Settings. */
   readonly settingsNavItems?: (ctx: HostContext) => readonly NavEntry[];
   readonly namespaceMenuEnd?: (ctx: HostContext) => ReactNode;
+  /** Mounted in the app frame outside its menus, for dialogs opened from a frame menu. Call `useNamespaceMenuButton` for `finalFocus`. */
+  readonly frameDialogs?: (ctx: HostContext) => ReactNode;
   readonly limitLineEnd?: (ctx: HostContext, limit: SlotLimit) => ReactNode;
   readonly spacesTabEmpty?: (ctx: HostContext) => ReactNode;
   /** Below Home in a personal namespace with no space, while it shows no Connect your AI card. */

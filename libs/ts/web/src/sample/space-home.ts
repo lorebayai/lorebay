@@ -51,13 +51,13 @@ const activityKinds: Readonly<
 function minutesAgo(card: StreamCard) {
   const amount = /^(\d+) (min|h) ago$/u.exec(card.time);
   if (amount) return Number(amount[1]) * (amount[2] === "h" ? 60 : 1);
-  const clock = /^(\d+):(\d+) (am|pm)$/u.exec(card.time);
+  const clock = /^(\d+):(\d+) (AM|PM)$/u.exec(card.time);
   if (!clock) return 0;
   const day =
     card.date === "Yesterday"
       ? 24
       : (25 - Number(card.date.split(" ")[1])) * 24;
-  const hours = (Number(clock[1]) % 12) + (clock[3] === "pm" ? 12 : 0);
+  const hours = (Number(clock[1]) % 12) + (clock[3] === "PM" ? 12 : 0);
   return (day + 12 - hours) * 60 - Number(clock[2]);
 }
 

@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Output;
 
+use chrono::{DateTime, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use url::Url;
@@ -759,7 +760,7 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["from"]["name"].as_str().unwrap_or("Unassigned"),
             record["to"]["name"].as_str().unwrap_or("Unassigned"),
             record["cause"].as_str().unwrap(),
-            record["at"].as_str().unwrap()
+            human_time(&record["at"])
         ),
         ("rationale", Value::String(value)) => format!(
             "\"{value}\" — {}",
@@ -1114,12 +1115,13 @@ pub fn assert_decision_receipt(output: &Output, request: &Value, verb: &str, rea
         )
     };
     let key = request["key"].as_str().unwrap();
+    let clock = DateTime::parse_from_rfc3339(time)
+        .unwrap()
+        .with_timezone(&Utc)
+        .format("%-I:%M %p");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        format!(
-            "{key} {verb} by {name}{channel} · {}{reason}\n",
-            &time[11..16]
-        )
+        format!("{key} {verb} by {name}{channel} · {clock}{reason}\n")
     );
 }
 

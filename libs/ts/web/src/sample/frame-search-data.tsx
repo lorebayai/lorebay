@@ -142,7 +142,12 @@ export function agentSearchItem(
     description: space?.name,
     leading: <Tile size="md" tone={tone} letter={name[0] ?? ""} />,
     titleEnd: (
-      <HarnessLogo harness={harness} presentation="nested" size="row" />
+      <HarnessLogo
+        harness={harness}
+        namedBy={name}
+        presentation="nested"
+        size="row"
+      />
     ),
   };
 }

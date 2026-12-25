@@ -271,13 +271,14 @@ export default function AgentClient({
         };
       } catch {
         setOffline(true);
+        refresh();
         return {
           ok: false,
           message: "You appear to be offline. Reconnect and try again.",
         };
       }
     },
-    [detail.id, detail.name, namespace.slug, router, webBase],
+    [detail.id, detail.name, namespace.slug, refresh, router, webBase],
   );
 
   const openPrompt = useCallback(

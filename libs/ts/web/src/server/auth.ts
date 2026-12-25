@@ -35,6 +35,7 @@ export type SignInForm = (
       password: string;
       next: string;
       botCheck?: string;
+      requestLink?: string;
     }
   | { method: "email_link"; email: string; next: string; botCheck?: string }
   | { method: "oidc"; provider: string; next: string; botCheck?: string }
@@ -131,6 +132,7 @@ export type AuthRefusal = {
   sentence: string;
   field?: string;
   suggestion?: string;
+  retryAt?: string;
   changes?: CookieChanges;
 };
 
@@ -318,6 +320,7 @@ export const ossAuth: WebAuth = {
             password: form.password,
             fresh_challenge: form.freshChallenge,
             ...(form.botCheck ? { bot_check: form.botCheck } : {}),
+            ...(form.requestLink ? { request_link: form.requestLink } : {}),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         );
@@ -328,6 +331,7 @@ export const ossAuth: WebAuth = {
             code: error.code,
             sentence: error.detail ?? "Sign-in failed.",
             suggestion: error.suggestion,
+            retryAt: error.retryAt,
           };
         }
         throw error;
@@ -381,6 +385,7 @@ export const ossAuth: WebAuth = {
         sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
         field: field?.field ?? (error.suggestion ? "username" : undefined),
         suggestion: error.suggestion,
+        retryAt: error.retryAt,
       };
     }
   },

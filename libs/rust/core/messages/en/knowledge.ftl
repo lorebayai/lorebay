@@ -65,6 +65,8 @@ knowledge-path-taken = An entry already holds { $path }. Choose another path.
     .title = Path taken
 knowledge-personal-context-delete-effect = Delete your Personal context and discard any pending proposal in { $space }? Changes already sent to Knowledge stay there.
 knowledge-personal-context-share-audience = Your party and people who can decide the change can review it when you send it. Everyone in { $space } can read it after approval.
+knowledge-proposal-changed = Proposal changed since you opened it.
+    .title = Proposal changed
 knowledge-removed-line-hidden =
     { $count ->
         [one] { $count } hidden character removed on line { $line }.

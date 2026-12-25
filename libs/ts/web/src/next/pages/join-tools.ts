@@ -14,6 +14,7 @@ const toolLabels: Readonly<Record<JoinPromptTool, string>> = {
   cursor: "Cursor",
   "copilot-cli": "Copilot CLI",
   "gemini-cli": "Gemini CLI",
+  antigravity: "Antigravity",
   other: "Other compatible tool",
 };
 
@@ -60,7 +61,7 @@ export function joinTool(
   const label = toolLabels[code];
   const address = answer.mcp_address;
   const step = answer.connect_step ?? undefined;
-  if (code === "claude-code" || code === "codex")
+  if (code === "claude-code" || code === "codex" || code === "antigravity")
     return {
       id: code,
       label,

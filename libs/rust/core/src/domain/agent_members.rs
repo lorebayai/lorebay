@@ -31,7 +31,7 @@ use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
     LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
     SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
-    lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
+    fold_letters, lock_tenant_for_write, person_by_id, read_role, require_live_tenant,
 };
 
 /// Longest agent name, in characters.
@@ -2639,6 +2639,7 @@ async fn save_agent_membership(
         account_id: Set(require_stored_id(caller.person_id())?),
         agent_id: Set(Some(agent)),
         agent_name: Set(Some(input.agent.name.clone())),
+        agent_name_folded: Set(Some(fold_letters(&input.agent.name))),
         agent_admission: Set(Some(Uuid::now_v7())),
         session_start_due: Set(false),
         context_revision: Set(None),

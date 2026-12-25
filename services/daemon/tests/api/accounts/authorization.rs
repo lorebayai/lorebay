@@ -1763,7 +1763,10 @@ async fn assert_429_too_many_connects(response: Response, expected_phrase: &str)
     );
     assert_eq!(
         body["detail"],
-        format!("You've started {expected_phrase}. Try again at {retry_at_str}."),
+        format!(
+            "You've started {expected_phrase}. Try again at {} UTC.",
+            lorebay_messages::english_clock(lorebay_messages::ceil_minute(retry_at))
+        ),
         "{body}"
     );
 }

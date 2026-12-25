@@ -1,0 +1,274 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+
+import { latestNavigation } from "../live/navigation-start";
+import { firstRetryMs, nextRetryMs } from "../live/page-reads";
+import { routePath } from "../routes";
+import { navigationTarget } from "../routes/web-address";
+import { isUnansweredStatus } from "./action-result";
+
+let senderId: string | undefined;
+
+function ownSenderId(): string {
+  senderId ??= crypto.randomUUID();
+  return senderId;
+}
+
+export function signOutTarget(
+  webBase: string,
+  next?: string,
+): {
+  base: string;
+  basePath: string;
+  signInHref: string;
+} {
+  const base = webBase.replace(/\/+$/u, "");
+  const signIn = new URL(base + routePath("sign_in"));
+  if (next !== undefined) signIn.searchParams.set("next", next);
+  return {
+    base,
+    basePath: new URL(base).pathname.replace(/\/+$/u, ""),
+    signInHref: signIn.href,
+  };
+}
+
+function openSignOutChannel(basePath: string): BroadcastChannel | undefined {
+  if (typeof BroadcastChannel === "undefined") return undefined;
+  try {
+    return new BroadcastChannel(`lorebay:sign-out:${basePath}`);
+  } catch {
+    return undefined;
+  }
+}
+
+export function announceSignOut(basePath: string): void {
+  const channel = openSignOutChannel(basePath);
+  if (!channel) return;
+  try {
+    channel.postMessage(ownSenderId());
+  } finally {
+    channel.close();
+  }
+}
+
+export function useSignOutListener(
+  basePath: string,
+  onSignOut: () => void,
+): void {
+  const handle = useEffectEvent(onSignOut);
+  useEffect(() => {
+    const channel = openSignOutChannel(basePath);
+    if (!channel) return;
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.data !== ownSenderId()) handle();
+    };
+    channel.addEventListener("message", onMessage);
+    return () => {
+      channel.removeEventListener("message", onMessage);
+      channel.close();
+    };
+  }, [basePath]);
+}
+
+export function useSessionWatch({
+  enabled,
+  watchPopstate = false,
+  shouldRetry,
+  checkOnMount,
+  stopped,
+  onHide,
+  onLook,
+}: {
+  enabled: boolean;
+  watchPopstate?: boolean;
+  shouldRetry: boolean;
+  checkOnMount: boolean;
+  stopped: () => boolean;
+  onHide: () => void;
+  onLook: (signal: AbortSignal, fromRetry: boolean) => Promise<boolean>;
+}): () => void {
+  const lookEvent = useEffectEvent(onLook);
+  const hideEvent = useEffectEvent(onHide);
+  const stoppedEvent = useEffectEvent(stopped);
+  const retryRef = useRef<() => void>(() => {});
+  const retry = useCallback(() => {
+    retryRef.current();
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active: AbortController | undefined;
+    let delay = firstRetryMs;
+    let disposed = false;
+
+    const isStopped = () => disposed || stoppedEvent();
+
+    function cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+      active?.abort();
+      active = undefined;
+    }
+
+    function schedule() {
+      if (
+        isStopped() ||
+        !shouldRetry ||
+        document.visibilityState === "hidden" ||
+        timer !== undefined ||
+        active !== undefined
+      )
+        return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void probe(true);
+      }, delay);
+    }
+
+    async function probe(fromRetry: boolean) {
+      if (
+        isStopped() ||
+        document.visibilityState === "hidden" ||
+        active !== undefined
+      )
+        return;
+      clearTimeout(timer);
+      timer = undefined;
+      const controller = new AbortController();
+      active = controller;
+      const answered = await lookEvent(controller.signal, fromRetry);
+      if (active === controller) active = undefined;
+      if (controller.signal.aborted || isStopped()) return;
+      if (!answered) {
+        delay = nextRetryMs(delay);
+        schedule();
+      }
+    }
+
+    const handleLook = () => {
+      delay = firstRetryMs;
+      void probe(shouldRetry);
+    };
+    retryRef.current = handleLook;
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") handleLook();
+      else cancel();
+    };
+    const handlePageHide = (event: PageTransitionEvent) => {
+      cancel();
+      if (event.persisted) hideEvent();
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hideEvent();
+      handleLook();
+    };
+
+    if (checkOnMount && !shouldRetry) void probe(false);
+    else schedule();
+    window.addEventListener("focus", handleLook);
+    if (watchPopstate) window.addEventListener("popstate", handleLook);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      disposed = true;
+      cancel();
+      retryRef.current = () => {};
+      window.removeEventListener("focus", handleLook);
+      if (watchPopstate) window.removeEventListener("popstate", handleLook);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [checkOnMount, enabled, shouldRetry, watchPopstate]);
+
+  return retry;
+}
+
+export type SignOutState = {
+  signedOut: boolean;
+  restoring: boolean;
+  offline: false | "offline" | "away";
+  retry: () => void;
+};
+
+export function useSignOutRedirect(
+  webBase: string,
+  options: { reader?: string; returnPath: string },
+): SignOutState {
+  const { returnPath } = options;
+  const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
+  const reader = options.reader;
+  const signedOutRef = useRef(false);
+  const [signedOut, setSignedOut] = useState(false);
+  const [restoring, setRestoring] = useState(
+    () => reader !== undefined && latestNavigation().kept === true,
+  );
+  const restoringRef = useRef(
+    reader !== undefined && latestNavigation().kept === true,
+  );
+  const [offline, setOffline] = useState<false | "offline" | "away">(false);
+
+  useSignOutListener(basePath, () => {
+    if (signedOutRef.current) return;
+    signedOutRef.current = true;
+    flushSync(() => {
+      setSignedOut(true);
+    });
+    window.location.replace(signInHref);
+  });
+
+  const retry = useSessionWatch({
+    enabled: reader !== undefined && !signedOut,
+    shouldRetry: offline !== false,
+    checkOnMount: restoring,
+    stopped: () => signedOutRef.current,
+    onHide: () => {
+      restoringRef.current = true;
+      flushSync(() => {
+        setRestoring(true);
+      });
+    },
+    onLook: async (signal) => {
+      if (reader === undefined) return true;
+      const url = new URL(base + "/web/counts");
+      url.searchParams.set("reader", reader);
+      const response = await fetch(url, { signal }).catch(() => undefined);
+      if (signal.aborted || signedOutRef.current) return false;
+      if (response?.status === 401) {
+        signedOutRef.current = true;
+        flushSync(() => {
+          setSignedOut(true);
+        });
+        window.location.replace(
+          navigationTarget(base, returnPath, base)?.href ?? signInHref,
+        );
+        return false;
+      }
+      const unanswered =
+        !response ||
+        isUnansweredStatus(response.status) ||
+        (restoringRef.current && response.status === 500);
+      if (!unanswered) {
+        restoringRef.current = false;
+        setOffline(false);
+        setRestoring(false);
+        return true;
+      }
+      setOffline(response ? "away" : "offline");
+      return false;
+    },
+  });
+
+  return { signedOut, restoring, offline, retry };
+}

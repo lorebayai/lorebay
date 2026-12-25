@@ -155,6 +155,9 @@ async function readKnowledgePage(params: Params, search: Search) {
         viewerPersonId: page.namespace.person_id,
         focusRequestKey: requestKey,
         includeAllOpen: reviewView,
+        stepUpReleased:
+          isReleased("step_up", page.navigation.released) &&
+          isReleased("short_links", page.navigation.released),
       })
     : undefined;
 

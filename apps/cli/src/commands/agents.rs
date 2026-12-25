@@ -14,7 +14,9 @@ use crate::http::{Http, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::spaces::space_name;
-use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
+use super::{
+    Listing, api_path, display_field, display_time, display_value, list_page, list_page_with_total,
+};
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
@@ -281,7 +283,7 @@ fn run_output(body: Value) -> Result<Outcome> {
     let fields = vec![
         Field::SingleLine("Code", code),
         Field::SingleLine("Sign-in", id),
-        Field::SingleLine("Expires", display_field(&body, "expires_at")),
+        Field::SingleLine("Expires", display_time(&body["expires_at"])),
     ];
     Ok(Outcome::new(body, Fields::builder().values(fields).build())
         .with_human_footer(format!(
@@ -469,7 +471,7 @@ fn agent_output(body: Value) -> Outcome {
         Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
     ];
     if let Some(disconnected) = body.get("disconnected").filter(|value| value.is_object()) {
-        let at = disconnected["at"].as_str().unwrap_or_default();
+        let at = display_time(&disconnected["at"]);
         let actor = disconnected["actor"].as_str().unwrap_or("Lorebay");
         let reason = disconnected["reason"].as_str().unwrap_or_default();
         fields.push(Field::SingleLine(
@@ -508,26 +510,23 @@ fn connection_lines(value: &Value) -> String {
                         .unwrap_or_default(),
                 ),
                 ("State", connection["state"].as_str().unwrap_or_default()),
-                (
-                    "Created",
-                    connection["created_at"].as_str().unwrap_or_default(),
-                ),
-                (
-                    "First use",
-                    connection["first_used_at"].as_str().unwrap_or_default(),
-                ),
-                (
-                    "Last use",
-                    connection["last_used_at"].as_str().unwrap_or_default(),
-                ),
             ];
             let mut lines = fields
                 .iter()
                 .map(|(label, value)| format!("{label}: {value}"))
                 .collect::<Vec<_>>();
+            for (label, field) in [
+                ("Created", "created_at"),
+                ("First use", "first_used_at"),
+                ("Last use", "last_used_at"),
+            ] {
+                lines.push(format!("{label}: {}", display_time(&connection[field])));
+            }
             let space = connection["space"]["name"].as_str();
             lines.extend(space.map(|name| format!("Space: {name}")));
-            let disconnects_at = connection["disconnects_at"].as_str();
+            let disconnects_at = connection["disconnects_at"]
+                .as_str()
+                .map(|_| display_time(&connection["disconnects_at"]));
             lines.extend(disconnects_at.map(|at| format!("Disconnects: {at}")));
             // Nobody set it for an unattended run.
             let set_by = connection["posts_set_by"].as_str();
@@ -536,7 +535,9 @@ fn connection_lines(value: &Value) -> String {
             if let Some(ending) = connection.get("ending").filter(|value| value.is_object()) {
                 lines.push(format!(
                     "Ended: {} by {}, {}",
-                    ending["at"], ending["actor"], ending["reason"]
+                    display_time(&ending["at"]),
+                    ending["actor"],
+                    ending["reason"]
                 ));
             }
             lines.join("\n")

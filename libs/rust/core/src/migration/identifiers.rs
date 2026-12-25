@@ -95,7 +95,7 @@ pub(super) enum SpaceAgentFileVersion {
     CreatedAt,
     DeclaredSize,
     EndCode,
-    EndDetail,
+    EndValues,
     ErasedAt,
     ExpiresAt,
     FileId,
@@ -119,7 +119,7 @@ pub(super) enum SpaceAgentFileVersion {
     TextLines,
     TextSize,
     TextStorageKey,
-    Tombstone,
+    TombstoneCode,
     VersionNumber,
 }
 
@@ -233,6 +233,7 @@ pub(super) enum SpaceKnowledge {
     DisplayName,
     Id,
     LatestVersion,
+    NameFolded,
     Number,
     Path,
     PathKey,
@@ -240,6 +241,7 @@ pub(super) enum SpaceKnowledge {
     SpaceId,
     Table,
     TenantId,
+    TextFolded,
     UpdatedAt,
 }
 
@@ -453,6 +455,7 @@ pub(super) enum Space {
     JoiningRole,
     LinkToken,
     Name,
+    NameFolded,
     NextAgentFileNumber,
     NextGoalNumber,
     NextKnowledgeNumber,
@@ -617,7 +620,8 @@ pub(super) enum SpaceTaskResultDeliverable {
     Table,
     TaskResultId,
     TenantId,
-    TombstoneLine,
+    TombstoneCode,
+    TombstoneValues,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -697,6 +701,7 @@ pub(super) enum Member {
     AgentAdmission,
     AgentId,
     AgentName,
+    AgentNameFolded,
     ContextRevision,
     CreatedAt,
     Id,
