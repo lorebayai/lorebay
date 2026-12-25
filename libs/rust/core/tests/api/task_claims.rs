@@ -1004,6 +1004,7 @@ fn relay_state(f: &Fixture) -> (lorebay_core::LibraryState, Caller) {
         &id,
         RelaySignIn {
             posts: false,
+            unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
             vendor: RelayVendor {
@@ -1751,6 +1752,7 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                         headline: "Progress".to_owned().try_into().unwrap(),
                         body: None,
                         steps: None,
+                        result: None,
                     },
                 )
                 .await
@@ -2169,6 +2171,7 @@ async fn assert_ending_hidden(fixture: &Fixture) {
         headline: "Late".to_owned().try_into().unwrap(),
         body: None,
         steps: None,
+        result: None,
     };
     let hidden = refused_state(fixture, task.task_id.expose().to_owned());
     for (state, code) in [

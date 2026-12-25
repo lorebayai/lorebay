@@ -1,3 +1,4 @@
+use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use url::form_urlencoded;
 use uuid::Uuid;
@@ -20,7 +21,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, KnowledgeTarget, LibraryState, OperationHandle, PersonRequest,
-    PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskError, decode_task_id,
+    PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskError, decode_task_id, messages,
 };
 
 pub(super) struct Target {
@@ -48,7 +49,10 @@ pub(super) struct Resolver<'a> {
 impl Resolver<'_> {
     pub async fn add(&self, input: &str, version: Option<i64>) -> Result<Target, PinError> {
         if input.is_empty() || input.contains('\0') {
-            return Err(PinError::InvalidTarget("Send a valid record target."));
+            return Err(PinError::InvalidTarget(message!(
+                messages,
+                "core-validation-failed-pin-target"
+            )));
         }
         let base = self.state.settings().web_base.trim_end_matches('/');
         let path = input
@@ -105,7 +109,10 @@ impl Resolver<'_> {
         let file = parse_key(KeyKind::File, input).is_some();
         let entry = parse_key(KeyKind::Knowledge, input).is_some();
         if !id && !file && !entry {
-            return Err(PinError::InvalidTarget("Send a record key or ID."));
+            return Err(PinError::InvalidTarget(message!(
+                messages,
+                "core-validation-failed-pin-target-key"
+            )));
         }
         if id || file {
             match self.file(input, selection).await {
@@ -162,8 +169,7 @@ impl Resolver<'_> {
         if tenant_space(tx, self.caller, space).await?.0.id != self.space.space.id {
             return Err(PinError::NotFound);
         }
-        let value = decode_address_value(value)
-            .ok_or(PinError::InvalidTarget("Send a valid record address."))?;
+        let value = decode_address_value(value).ok_or_else(invalid_address)?;
         let value = value.as_str();
         match *kind {
             "files" => {
@@ -213,9 +219,10 @@ impl Resolver<'_> {
                 .await
             {
                 Ok(_) if found.is_some() => {
-                    return Err(PinError::InvalidTarget(
-                        "More than one record matches. Use its key or ID.",
-                    ));
+                    return Err(PinError::InvalidTarget(message!(
+                        messages,
+                        "core-validation-failed-pin-target-ambiguous"
+                    )));
                 }
                 Ok(entry) => found = Some(entry),
                 Err(PinError::NotFound) => {}
@@ -527,6 +534,13 @@ fn address_version(query: &str, mut version: Option<i64>) -> Result<Option<i64>,
         version = Some(number);
     }
     Ok(version)
+}
+
+fn invalid_address() -> PinError {
+    PinError::InvalidTarget(message!(
+        messages,
+        "core-validation-failed-pin-target-address"
+    ))
 }
 
 fn decode_address_value(value: &str) -> Option<String> {

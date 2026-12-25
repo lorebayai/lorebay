@@ -15,7 +15,8 @@ use crate::helpers::{
 use crate::space_members;
 
 use super::helpers::{
-    SPACE, append, assert_task_space, create, read, setup, space_member, tasks_path,
+    SPACE, append, assert_task_space, checkpoint_request, create, read, setup, space_member,
+    tasks_path,
 };
 use super::{
     assert_outline_reset_after_write, outline_files, outline_has_object, outline_objects,
@@ -2571,4 +2572,57 @@ async fn assert_two_attempt_structured_sections(
     assert_eq!(v1["result"]["next"], "Add second citation if returned");
     assert_eq!(v1["result"]["confidence"]["level"], "medium");
     assert_eq!(v1["result"]["empty_sections"], json!([]));
+}
+
+#[tokio::test]
+async fn checkpoint_returns_lacks_and_refreshes_outline_draft() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Checkpoint result route").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/{key}", tasks_path());
+    let outline = format!("{path}/outline");
+    let saved = read_settled_outline(&server, &person, &outline).await;
+
+    let response = checkpoint_request(&server, &agent, SPACE, key, "Plan").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first: Value = response.json().await.unwrap();
+    assert!(first["checkpoint"].get("result").is_none());
+    assert_eq!(
+        first["lacks"],
+        json!([
+            {"section": "headline", "name": "Headline"},
+            {"section": "deliverables", "name": "Deliverables"},
+            {"section": "decisions", "name": "Decisions"},
+            {"section": "verified", "name": "Verified"},
+            {"section": "open", "name": "Open"},
+            {"section": "next", "name": "Next"},
+            {"section": "confidence", "name": "Confidence"}
+        ])
+    );
+
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/checkpoints"),
+        json!({"headline": "Step 1", "result": {"headline": "Draft from checkpoint"}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second: Value = response.json().await.unwrap();
+    assert_eq!(
+        second["checkpoint"]["result"]["result"]["headline"],
+        "Draft from checkpoint"
+    );
+    assert_eq!(second["lacks"].as_array().unwrap().len(), 6);
+
+    wait_for_outline_changes(
+        &server,
+        &person,
+        (&outline, saved["revision"].as_str().unwrap()),
+        "checkpoint draft refresh",
+        |page| page["header"]["draft"]["headline"] == "Draft from checkpoint",
+    )
+    .await;
+    server.stop().await;
 }

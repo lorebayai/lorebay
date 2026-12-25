@@ -35,11 +35,8 @@ function checkTimers(target: { readonly facts?: Partial<Facts> }): void {
   }
 }
 
-/** Builds a config with project `core`, this package's journeys, and project `host`, a host's journeys in `specs`. */
-export function coreConfig({ core, host, specs }: CoreConfigOptions) {
-  checkTimers(core);
-  if (host) checkTimers(host);
-  // Playwright's workers load the server-only adapter entry point.
+/** Ensures workers resolve `@lorebay/web`'s server-only adapter entry point. */
+export function ensureReactServerCondition(): void {
   const condition = "--conditions=react-server";
   const nodeOptions = process.env.NODE_OPTIONS;
   if (!nodeOptions?.split(/\s+/).includes(condition)) {
@@ -47,6 +44,13 @@ export function coreConfig({ core, host, specs }: CoreConfigOptions) {
       ? `${nodeOptions} ${condition}`
       : condition;
   }
+}
+
+/** Builds a config with project `core`, this package's journeys, and project `host`, a host's journeys in `specs`. */
+export function coreConfig({ core, host, specs }: CoreConfigOptions) {
+  checkTimers(core);
+  if (host) checkTimers(host);
+  ensureReactServerCondition();
   return defineConfig<object, TargetOptions>({
     fullyParallel: true,
     // A journey signs people in through the pages, the CLI and the consent page, which outlasts the 30-second default.

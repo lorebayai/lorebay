@@ -51,8 +51,14 @@ async function writeUsers(folder: string, lorebayd: string): Promise<string> {
   return users;
 }
 
+export interface StartOptions {
+  readonly previewBase?: (port: number) => string;
+}
+
 /** Starts `lorebayd` and `@lorebay/app` on loopback for one run, and returns their teardown. */
-export default async function startLorebayd(): Promise<() => Promise<void>> {
+export async function startLorebaydWith(
+  options?: StartOptions,
+): Promise<() => Promise<void>> {
   const at = addresses();
   const { lorebayd, app } = builds();
   const folder = await mkdtemp(join(tmpdir(), "lorebay-journeys-"));
@@ -87,6 +93,9 @@ export default async function startLorebayd(): Promise<() => Promise<void>> {
       // An empty value, as a CI matrix sets for SQLite, picks SQLite too.
       databaseUrl:
         process.env.DATABASE_URL || `sqlite:${join(folder, "lorebay.sqlite3")}`,
+      ...(options?.previewBase && {
+        previewBase: options.previewBase(at.ports[0]),
+      }),
     });
     process.env[folderVariable] = folder;
     return teardown;
@@ -94,4 +103,8 @@ export default async function startLorebayd(): Promise<() => Promise<void>> {
     await teardown().catch(() => undefined);
     throw error;
   }
+}
+
+export default function startLorebayd(): Promise<() => Promise<void>> {
+  return startLorebaydWith();
 }

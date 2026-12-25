@@ -914,6 +914,19 @@ async fn invalid_preview_setting_fails_startup_with_its_key() {
 }
 
 #[tokio::test]
+async fn tab_renewal_not_shorter_than_a_grant_fails_startup() {
+    let fixture = Fixture::new().await;
+    let mut config = fixture.config.clone();
+    config.previews.tab_renewed_every = Some("60s".into());
+
+    let error = Server::builder(config).build().await.unwrap_err();
+
+    let line = r#"previews.tab_renewed_every is "60s". Allowed: 1s to 59s."#;
+    assert!(error.to_string().contains(line), "{error}");
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     let fixture = Fixture::new().await;
     let file = fixture.directory.path().join("config.json");

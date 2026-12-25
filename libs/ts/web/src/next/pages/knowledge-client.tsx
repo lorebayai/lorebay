@@ -52,6 +52,7 @@ import {
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
+import { HoldMove } from "../layouts/moved-address";
 import {
   customFolderPathSegments,
   draftChanges,
@@ -430,6 +431,9 @@ function KnowledgeWorkspace({
     };
   }, []);
 
+  const holdMove = useContext(HoldMove);
+  const editing = editor !== undefined;
+  useEffect(() => (editing ? holdMove() : undefined), [editing, holdMove]);
   const unsaved =
     editor !== undefined && hasDraftChanges(editor.draft, editor.base);
   useEffect(() => {

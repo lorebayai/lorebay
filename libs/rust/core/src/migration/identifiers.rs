@@ -568,6 +568,7 @@ pub(super) enum SpaceTask {
 #[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceTaskResult {
     AgentId,
+    CheckpointId,
     ConfidenceLevel,
     ConfidenceReason,
     CreatedAt,
@@ -814,8 +815,11 @@ pub(super) enum AgentArrival {
 #[derive(DeriveIden)]
 pub(super) enum AgentArrivalAck {
     AgentId,
+    CalledAt,
     CreatedAt,
     Id,
+    NewsReadAt,
+    NewsSpaceId,
     RequestFloorSeq,
     SeenSeq,
     SessionKey,

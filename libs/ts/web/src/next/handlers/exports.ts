@@ -20,6 +20,13 @@ const querySchema = z
   .object({ namespace: liveSlug, space: liveSlug.optional() })
   .strict();
 
+const refusalNotices = new Map([
+  ["export.expired", "export.expired"],
+  ["export.not_starter", "export.refused"],
+  ["export.voided", "export.voided"],
+  ["not_found.generic", "export.refused"],
+]);
+
 const copiedHeaders = [
   "content-type",
   "content-length",
@@ -62,7 +69,6 @@ export async function GET(
     const { namespace } = query.data;
     // A space's settings open to its leads only, so every refusal lands on the reader's own.
     refused = webAddress(host.bases, routePath("settings"));
-    refused.searchParams.set("notice", "export.refused");
 
     const upstream = await stream(
       getExportContent,
@@ -89,13 +95,12 @@ export async function GET(
       return response;
     }
 
-    if (
-      refused &&
-      error instanceof WebApiError &&
-      error.kind === "problem" &&
-      (error.code === "not_found.generic" ||
-        error.code === "export.not_starter")
-    ) {
+    const notice =
+      error instanceof WebApiError && error.kind === "problem"
+        ? refusalNotices.get(error.code)
+        : undefined;
+    if (refused && notice) {
+      refused.searchParams.set("notice", notice);
       return NextResponse.redirect(refused, {
         status: 303,
         headers: privateHeaders,

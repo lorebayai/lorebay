@@ -105,10 +105,14 @@ impl Sha256 {
         self.0.update(bytes);
     }
 
+    pub fn finish_bytes(self) -> [u8; 32] {
+        let mut digest = [0; 32];
+        digest.copy_from_slice(self.0.finish().as_ref());
+        digest
+    }
+
     pub fn finish_hex(self) -> String {
-        self.0
-            .finish()
-            .as_ref()
+        self.finish_bytes()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()

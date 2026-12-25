@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::coverage::INVALID_POSITION;
+use super::coverage::invalid_position;
 use super::feed::{FeedError, FeedFilters};
 use super::feed_query::FeedAccess;
 use super::grouping::LIVE_INSTANCE;
@@ -76,7 +76,7 @@ impl AsOf {
 
     pub fn open(access: &FeedAccess<'_>, person: Uuid, encoded: &str) -> Result<Self, FeedError> {
         if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
-            return Err(INVALID_POSITION);
+            return Err(invalid_position());
         }
         let decoded = URL_SAFE_NO_PAD.decode(encoded).ok();
         let token = decoded.and_then(|mut data| {
@@ -91,7 +91,7 @@ impl AsOf {
             .filter(|token| {
                 token.v == 4 && token.tenant_id == access.tenant && token.person_id == person
             })
-            .ok_or(INVALID_POSITION)
+            .ok_or_else(invalid_position)
     }
 
     fn cipher(state: &LibraryState) -> anyhow::Result<RandomizedNonceKey> {

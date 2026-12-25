@@ -91,6 +91,14 @@ impl Job for RetentionJob {
     }
 }
 
+/// A retention batch's write failure, naming the database's own error when the batch failed in it.
+pub fn batch_error(error: WriteError<DbErr>) -> Error {
+    match error {
+        WriteError::Operation(error) => Error::from(error),
+        other => other.into(),
+    }
+}
+
 const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
 /// A shrunken SQLite batch doubles once its work takes less than `WRITE_BOUND` divided by this.
 const BATCH_GROWTH_DIVISOR: u32 = 4;
@@ -392,13 +400,6 @@ fn foreign_key_retry<'a>(
     (backend == Backend::Sqlite && rejected)
         .then(|| target.guarding_all_links())
         .flatten()
-}
-
-fn batch_error(error: WriteError<DbErr>) -> Error {
-    match error {
-        WriteError::Operation(error) => Error::from(error),
-        other => other.into(),
-    }
 }
 
 struct Claim<'a> {

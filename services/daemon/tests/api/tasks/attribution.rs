@@ -59,13 +59,14 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
     assert!(millis(&canceled["state_changed_at"]).as_i64() >= changed["state_changed_at"].as_i64());
-    let fetched = call(
+    let mut fetched = call(
         &server,
         &peer,
         "get_task",
         json!({"task_id":task["task_id"]}),
     )
     .await;
+    fetched.as_object_mut().unwrap().remove("news");
     assert_eq!(fetched, with_millis(canceled.clone()));
     assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;

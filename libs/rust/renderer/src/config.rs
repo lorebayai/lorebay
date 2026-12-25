@@ -1,4 +1,4 @@
-use lorebay_config::Group;
+use lorebay_config::{DurationText, Group};
 use lorebay_types::{Secret, parse_http_origin};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
@@ -20,6 +20,8 @@ pub struct Config {
     pub renderer_url: Option<Url>,
     /// The HTTP(S) origin the sidecar reads files from; unset, the Render listener's own address.
     pub render_source_url: Option<Url>,
+    /// How often an open tab page renews its grant, `1s` to `59s`; `30s` by default.
+    pub tab_renewed_every: Option<DurationText>,
 }
 
 impl Config {

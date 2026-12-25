@@ -9,14 +9,15 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction};
 use serde_json::Value;
 
 use crate::entity::consent_hand_off::{Column, Entity};
+use crate::repository::agent_sign_in::AgentSignInRepository;
 
-/// Registers the removal of consent hand-offs and session deliveries for deleted spaces.
+/// Registers the removal of consent hand-offs, session deliveries and runs' bindings for deleted spaces.
 pub fn space_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(SpaceRowsPurge)]
 }
 
 const NAME: &str = "auth.space_rows";
-const PURGE_STEPS: usize = 2;
+const PURGE_STEPS: usize = 3;
 
 struct SpaceRowsPurge;
 
@@ -61,7 +62,14 @@ impl PurgeFunction for SpaceRowsPurge {
                         let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
                         Ok(deleted.rows_affected())
                     }
-                    _ => delete_scope_agent_deliveries(tx, request.scope, limit).await,
+                    1 => delete_scope_agent_deliveries(tx, request.scope, limit).await,
+                    // A run outlives its space: it keeps its sign-in and starts no session.
+                    _ => Ok(AgentSignInRepository::builder()
+                        .connection(tx)
+                        .build()
+                        .clear_space(request.scope.id, limit)
+                        .await
+                        .map_err(anyhow::Error::from)?),
                 }
             },
         ))

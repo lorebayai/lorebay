@@ -158,3 +158,38 @@ fn split(spans: &[Span], classes: &[(usize, Option<Token>)], room: usize) -> Opt
     }
     Some(split)
 }
+
+#[cfg(test)]
+mod tests {
+    use two_face::acknowledgement::listing;
+
+    use super::SYNTAXES;
+
+    #[test]
+    fn syntax_notices_match_embedded_definitions() {
+        // two-face lists these licenses too, but its `fancy-regex` build leaves their definitions out.
+        let left_out = [
+            ("JavaScript (Babel)", "JavaScript_(Babel)"),
+            ("PowerShell", "PowerShell"),
+            ("Salt State (SLS)", "SLS"),
+            ("Hosts File", "hosts"),
+        ]
+        .map(|(syntax, folder)| {
+            assert!(SYNTAXES.find_syntax_by_name(syntax).is_none(), "{syntax}");
+            format!("syntaxes/02_Extra/{folder}/LICENSE")
+        });
+
+        let notices: String = listing()
+            .for_syntaxes()
+            .iter()
+            .map(|license| (license.rel_path.display().to_string(), &license.text))
+            .filter(|(path, _)| !left_out.contains(path))
+            .map(|(path, text)| format!("\n## Syntax definitions: {path}\n\n{}\n", text.trim_end()))
+            .collect();
+
+        assert!(
+            notices == include_str!("SYNTAX-NOTICES.txt"),
+            "SYNTAX-NOTICES.txt differs from the licenses two-face gives"
+        );
+    }
+}

@@ -14,14 +14,15 @@ use lorebay_http::KeyedWrite;
 use lorebay_problem::Problem;
 use lorebay_types::{Bases, Parts};
 use lorebay_web_api::{
-    ClientHints, GrantRequest, IssueItem, LiveSettings, OpenedGrant, RenewItem, UploadSlots,
-    WebApiState,
+    ClientHints, GrantRequest, IssueItem, LiveSettings, OpenedGrant, OpenedTab, RenewItem,
+    UploadSlots, WebApiState,
 };
+use sea_orm::prelude::DateTimeUtc;
 use serde_json::Value;
 
 use crate::AppState;
 use crate::agent_tools::create_agent_space;
-use crate::preview_grants::PreviewGrants;
+use crate::preview_grants::{PreviewGrants, TabRenewedEvery};
 
 #[derive(Clone)]
 pub(crate) struct WebApiParts {
@@ -35,6 +36,7 @@ pub(crate) struct WebApiParts {
     agent_timers: lorebay_auth::AgentSignInTimers,
     preview_grants: PreviewGrants,
     pub(crate) live_settings: LiveSettings,
+    pub(crate) tab_renewed_every: TabRenewedEvery,
 }
 
 impl WebApiParts {
@@ -61,6 +63,9 @@ impl WebApiParts {
                 .context("missing AgentSignInTimers")?,
             preview_grants: PreviewGrants::new(parts)?,
             live_settings: LiveSettings::from_bases(&bases)?,
+            tab_renewed_every: parts
+                .get::<TabRenewedEvery>()
+                .context("missing TabRenewedEvery")?,
         })
     }
 }
@@ -130,7 +135,7 @@ impl WebApiState for AppState {
             let state = AuthState::from_ref(self);
             let session = caller.agent_session_key.as_deref();
             let (created, session_start) =
-                create_agent_space(&state, caller, input, keyed, session)
+                create_agent_space(&state, caller, input, keyed, (session, false))
                     .await
                     .map_err(|error| Box::new(Problem::from(error)))?;
             let session_start = lorebay_auth::session_start_response(session_start)
@@ -189,5 +194,20 @@ impl WebApiState for AppState {
         token: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<Option<OpenedGrant>>> {
         Box::pin(self.web_api.preview_grants.open(token))
+    }
+
+    fn open_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<Option<OpenedTab>>> {
+        Box::pin(self.web_api.preview_grants.open_tab(token))
+    }
+
+    fn renew_tab_grant<'a>(
+        &'a self,
+        token: &'a str,
+        tab_key: &'a str,
+    ) -> BoxFuture<'a, Result<Option<DateTimeUtc>, PreviewError>> {
+        Box::pin(self.web_api.preview_grants.renew_tab(token, tab_key))
     }
 }

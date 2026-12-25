@@ -219,9 +219,10 @@ enum SpaceTask {
     Title,
 }
 
-#[derive(DeriveIden)]
+#[derive(Clone, Copy, DeriveIden)]
 enum SpaceTaskResult {
     AgentId,
+    CheckpointId,
     CreatedAt,
     Headline,
     Id,
@@ -979,6 +980,16 @@ async fn verify_result_updates(fixture: &Fixture, refs: &TaskFileRefs) {
     exec_fk_error(
         fixture,
         Query::update()
+            .table(SpaceTaskResult::Table)
+            .value(SpaceTaskResult::Version, 0_i64)
+            .value(SpaceTaskResult::CheckpointId, refs.cp_b)
+            .and_where(Expr::col(SpaceTaskResult::TaskId).eq(task_id_expr(refs.space_a, 1))),
+        "space_task_result cross-tenant checkpoint_id update",
+    )
+    .await;
+    exec_fk_error(
+        fixture,
+        Query::update()
             .table(SpaceTaskVerifiedItem::Table)
             .value(
                 SpaceTaskVerifiedItem::TaskResultId,
@@ -1634,51 +1645,60 @@ async fn verify_checkpoint_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
 async fn verify_task_result_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     let task_a = task_id_expr(refs.space_a, 1);
     let task_b = task_id_expr(refs.space_b, 1);
-    for (label, tenant_id, task_id, person_id) in [
+    let columns = [
+        SpaceTaskResult::Id,
+        SpaceTaskResult::TenantId,
+        SpaceTaskResult::TaskId,
+        SpaceTaskResult::Version,
+        SpaceTaskResult::Headline,
+        SpaceTaskResult::PersonId,
+        SpaceTaskResult::AgentId,
+        SpaceTaskResult::NoReviewerYet,
+        SpaceTaskResult::CheckpointId,
+        SpaceTaskResult::CreatedAt,
+        SpaceTaskResult::UpdatedAt,
+    ];
+    for (label, task_id, version, person_id, checkpoint_id) in [
         (
             "space_task_result cross-tenant task_id insert",
-            refs.tenant_a,
             task_b,
+            99_i64,
             refs.person_a,
+            None,
         ),
         (
             "space_task_result cross-tenant person_id insert",
-            refs.tenant_a,
-            task_a,
+            task_a.clone(),
+            99_i64,
             refs.person_b,
+            None,
+        ),
+        (
+            "space_task_result cross-tenant checkpoint_id insert",
+            task_a,
+            0_i64,
+            refs.person_a,
+            Some(refs.cp_b),
         ),
     ] {
-        exec_fk_error(
-            fixture,
-            Query::insert()
-                .into_table(SpaceTaskResult::Table)
-                .columns([
-                    SpaceTaskResult::Id,
-                    SpaceTaskResult::TenantId,
-                    SpaceTaskResult::TaskId,
-                    SpaceTaskResult::Version,
-                    SpaceTaskResult::Headline,
-                    SpaceTaskResult::PersonId,
-                    SpaceTaskResult::AgentId,
-                    SpaceTaskResult::NoReviewerYet,
-                    SpaceTaskResult::CreatedAt,
-                    SpaceTaskResult::UpdatedAt,
-                ])
-                .values_panic([
-                    Uuid::now_v7().into(),
-                    tenant_id.into(),
-                    task_id,
-                    99_i64.into(),
-                    "Cross".into(),
-                    person_id.into(),
-                    refs.agent_a.into(),
-                    false.into(),
-                    refs.now.into(),
-                    refs.now.into(),
-                ]),
-            label,
-        )
-        .await;
+        let mut insert = Query::insert();
+        insert
+            .into_table(SpaceTaskResult::Table)
+            .columns(columns)
+            .values_panic([
+                Uuid::now_v7().into(),
+                refs.tenant_a.into(),
+                task_id,
+                version.into(),
+                "Cross".into(),
+                person_id.into(),
+                refs.agent_a.into(),
+                false.into(),
+                checkpoint_id.into(),
+                refs.now.into(),
+                refs.now.into(),
+            ]);
+        exec_fk_error(fixture, &insert, label).await;
     }
 }
 

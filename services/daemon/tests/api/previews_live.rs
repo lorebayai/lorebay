@@ -14,12 +14,13 @@ use crate::previews::{large_image, preview, ready_state, rendition_state, store_
 use crate::previews_renderer::{Call, Renderer, STILL, pack, refusal, rendered};
 use crate::tasks::helpers::SPACE;
 
-const PREVIEW_BASE: &str = "https://lorebay.test/previews/edge";
-const PAGE_HTML: &[u8] = b"<!doctype html><script>window.x=1</script><p>Page</p>";
+pub(crate) const PREVIEW_BASE: &str = "https://lorebay.test/previews/edge";
+pub(crate) const PAGE_HTML: &[u8] = b"<!doctype html><script>window.x=1</script><p>Page</p>";
 const SCRIPTLESS_HTML: &[u8] = b"<p>Page</p>";
-const SVG_BYTES: &[u8] =
+pub(crate) const SVG_BYTES: &[u8] =
     br##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#c00000"/></svg>"##;
-const CHROME_152_UA: &str = r#""Chromium";v="152", "Google Chrome";v="152", "Not;A,Brand";v="99""#;
+pub(crate) const CHROME_152_UA: &str =
+    r#""Chromium";v="152", "Google Chrome";v="152", "Not;A,Brand";v="99""#;
 
 #[derive(Default)]
 struct HintCase {
@@ -136,11 +137,10 @@ async fn live_page_refuses_other_paths_and_ended_access() {
     server.stop().await;
 }
 
-async fn start_with_renderer(preview_base: Option<&str>) -> (Renderer, Server) {
+pub(crate) async fn start_with_renderer(preview_base: Option<&str>) -> (Renderer, Server) {
     let renderer = Renderer::start().await;
     let server = Server::configured(|settings| {
         renderer.configure(settings);
-        settings["release"]["rich_previews"] = json!(true);
         if let Some(base) = preview_base {
             settings["bases"]["previews"] = json!(base);
         }
@@ -149,12 +149,11 @@ async fn start_with_renderer(preview_base: Option<&str>) -> (Renderer, Server) {
     (renderer, server)
 }
 
-async fn start_bob_preview_server() -> Server {
+pub(crate) async fn start_bob_preview_server() -> Server {
     Server::restart_with_users_configured(
         TempDir::new().unwrap(),
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
-            settings["release"]["rich_previews"] = json!(true);
             settings["previews"]["grant_key"] = json!(KEY_1);
             settings["bases"]["previews"] = json!(PREVIEW_BASE);
         },
@@ -194,7 +193,7 @@ async fn seed_page_and_svg(
     )
 }
 
-async fn answer_still_hold_scriptless(renderer: &mut Renderer) -> Call {
+pub(crate) async fn answer_still_hold_scriptless(renderer: &mut Renderer) -> Call {
     let mut held = None;
     for _ in 0..2 {
         let call = renderer.call().await;

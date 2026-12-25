@@ -142,9 +142,17 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
     server.stop().await;
 }
 
-pub(super) async fn restart_on_database_accounts(
+pub(crate) async fn restart_on_database_accounts(
     directory: Directory,
     server_admins: &[&str],
+) -> Server {
+    restart_on_database_accounts_with(directory, server_admins, |_| {}).await
+}
+
+pub(crate) async fn restart_on_database_accounts_with(
+    directory: Directory,
+    server_admins: &[&str],
+    configure: impl FnOnce(&mut Value),
 ) -> Server {
     let server_admins: Vec<Value> = server_admins
         .iter()
@@ -155,11 +163,12 @@ pub(super) async fn restart_on_database_accounts(
         config["server_admins"] = json!(server_admins);
         config["identity"]["sign_up"] = json!("invite_only");
         config["release"]["sign_up"] = json!(true);
+        configure(config);
     })
     .await
 }
 
-pub(super) async fn sign_in_ren(server: &Server) -> Response {
+pub(crate) async fn sign_in_ren(server: &Server) -> Response {
     server
         .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
         .header("Lorebay-Device", DEVICE_A)
@@ -174,7 +183,7 @@ pub(super) async fn sign_in_ren(server: &Server) -> Response {
 }
 
 /// Signs Ren up through a setup link and joins them to Team; answers the browser session and person ID.
-pub(super) async fn join_ren(server: &Server) -> (Value, String) {
+pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     use crate::helpers::namespace_path;
 
     let link = seed_link(server, "team").await;

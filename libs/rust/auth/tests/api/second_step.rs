@@ -1,10 +1,12 @@
 use std::time::Duration;
 
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{
     AccountInbound, AuthState, InboundError, SecondStepPass, SessionsEnd, delete_account,
-    session_is_live_in,
+    live_sessions_in, session_is_live_in,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -162,6 +164,38 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
             "{refused:?}"
         );
         assert!(!session_is_live_in(database, account, token_sid(&current)?).await?);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn live_sessions_in_returns_only_open_and_recently_used_sessions() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = two_person_org(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let ended = browser_device(&auth, 3).await?;
+        let idle = browser_device(&auth, 4).await?;
+        let path = format!("/me/sessions/{}", token_sid(&ended)?);
+        auth_json(
+            &auth,
+            (Method::DELETE, &path),
+            Value::Null,
+            Some(token(&current)?),
+            StatusCode::OK,
+        )
+        .await?;
+        leave_unused(&auth, token_sid(&idle)?).await?;
+        let ids = [
+            Uuid::now_v7(),
+            token_sid(&current)?,
+            token_sid(&ended)?,
+            token_sid(&idle)?,
+        ];
+        assert_eq!(
+            live_sessions_in(auth.database.connection(), auth.clock.now(), &ids).await?,
+            HashSet::from([token_sid(&current)?]),
+        );
         Ok(())
     })
     .await

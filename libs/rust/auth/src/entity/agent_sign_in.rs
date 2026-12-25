@@ -15,9 +15,12 @@ pub struct Model {
     #[sea_orm(unique_key = "agent_sign_in_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub oauth_client_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub redirect_uri: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub redirect_uri: Option<String>,
     pub sponsor_person_id: Uuid,
+    #[sea_orm(column_type = "Text")]
+    pub kind: String,
+    pub space_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub last_refused_name: Option<String>,
     pub first_used_at: Option<DateTimeWithTimeZone>,
@@ -42,9 +45,12 @@ pub struct Model {
     pub posts: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub posts_source: Option<String>,
-    #[sea_orm(column_type = "Text", unique)]
-    pub refresh_token_hash: String,
-    pub refresh_expires_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub refresh_token_hash: Option<String>,
+    pub refresh_expires_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub run_code_hash: Option<String>,
+    pub run_code_expires_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub renewal_token_hash: Option<String>,
     pub renewal_token_generation: i64,

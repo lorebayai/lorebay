@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use lorebay_messages::{Message, message};
 use lorebay_renderer::{
     ArchiveListing, Facts, LISTING_PART, PackPrefix, PackRange, PreviewKind, PreviewText,
     RenditionKind, read_pack, read_pack_index,
@@ -33,7 +34,7 @@ use crate::entity::{render_job, space_agent_file as file, space_agent_file_versi
 use crate::repository::{AgentFileVersionRepository, RenderJobRepository};
 use crate::{
     ActorChannel, AgentFileError, ByteRange, CallTarget, Caller, CallerError, FileAt, FileStreams,
-    LibraryState, OperationHandle, TenantError,
+    LibraryState, OperationHandle, TenantError, messages,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -104,10 +105,25 @@ pub struct PreviewLive {
     pub bytes: ByteStream<'static>,
 }
 
+/// State of the version's scripts-off rendition (`scriptless` for a page, `display` for an SVG).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreviewTabRendition {
+    Failed,
+    Preparing,
+    Ready,
+}
+
+/// What the server needs to serve or renew a version's tab page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PreviewTab {
+    pub is_page: bool,
+    pub scripts_off: PreviewTabRendition,
+}
+
 #[derive(Debug, Error)]
 pub enum PreviewError {
-    #[error("{0}")]
-    BrowserOnly(String),
+    #[error("{}", .0.english())]
+    BrowserOnly(Message),
     #[error(transparent)]
     File(#[from] AgentFileError),
     /// A rendition asked for before it is recorded, with its state and a failed one's reason.
@@ -116,6 +132,16 @@ pub enum PreviewError {
         state: &'static str,
         reason: Option<String>,
     },
+}
+
+impl PreviewError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::BrowserOnly(detail) => detail.clone(),
+            Self::File(error) => error.to_string().into(),
+            Self::NotReady { .. } => message!(messages, "previews-not-ready"),
+        }
+    }
 }
 
 impl From<CallerError> for PreviewError {
@@ -303,12 +329,31 @@ pub async fn read_preview_live(
     Ok(live.map_err(gone_since_read)?)
 }
 
-pub(crate) fn browser_only_refusal(state: &LibraryState) -> String {
+/// Reads whether a readable frame version is a web page and the state of its scripts-off rendition.
+///
+/// `None` when the caller may read the version but it takes no frame or exceeds the size limit.
+pub async fn read_preview_tab(
+    state: &LibraryState,
+    caller: &Caller,
+    version: Uuid,
+) -> Result<Option<PreviewTab>, PreviewError> {
+    require_preview_browser(state, caller)?;
+    state
+        .run_read(
+            caller,
+            "read_preview_tab",
+            CallTarget::None,
+            async |handle| recorded_tab(handle, (state, caller), version).await,
+        )
+        .await
+}
+
+pub(crate) fn browser_only_refusal(state: &LibraryState) -> Message {
     let web = Url::parse(&state.settings().web_base).ok();
     let host = web.as_ref().map_or("this host", |url| {
         &url[Position::BeforeHost..Position::AfterPort]
     });
-    lorebay_http::browser_only_detail(host).english()
+    lorebay_http::browser_only_detail(host)
 }
 
 /// A live version the caller may read, and the name and size that decide its renditions.
@@ -511,6 +556,37 @@ async fn recorded_live(
     Ok(Some(match kind {
         RenditionKind::Display => RecordedLive::Display(pack),
         _ => RecordedLive::Scriptless(pack),
+    }))
+}
+
+async fn recorded_tab(
+    handle: OperationHandle<'_>,
+    (state, caller): (&LibraryState, &Caller),
+    version: Uuid,
+) -> Result<Option<PreviewTab>, PreviewError> {
+    let asked = ("read_preview_tab", version);
+    let (found, jobs) = readable_version(handle, (state, caller), asked).await?;
+    let renderer = &state.settings().preview_kinds;
+    if found.size > PREVIEW_SIZE_LIMIT || !takes_frame(&found.name, renderer) {
+        return Ok(None);
+    }
+    let (is_page, kind) = match file_kind(&found.name) {
+        Some(PreviewFileKind::Svg) => (false, RenditionKind::Display),
+        Some(PreviewFileKind::Page) => (true, RenditionKind::Scriptless),
+        _ => return Ok(None),
+    };
+    let scripts_off = match recorded_rendition(&found, renderer, &jobs, kind) {
+        Ok(_) => PreviewTabRendition::Ready,
+        Err(PreviewError::NotReady {
+            state: "failed", ..
+        }) => PreviewTabRendition::Failed,
+        Err(PreviewError::NotReady { .. }) => PreviewTabRendition::Preparing,
+        Err(PreviewError::File(AgentFileError::NotFound)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(PreviewTab {
+        is_page,
+        scripts_off,
     }))
 }
 

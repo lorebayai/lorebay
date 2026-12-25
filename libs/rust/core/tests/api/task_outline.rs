@@ -64,6 +64,7 @@ async fn check_cut_checkpoint(fixture: &Fixture) {
         headline: "Newest".to_owned().try_into().unwrap(),
         body: Some(body.clone().try_into().unwrap()),
         steps: None,
+        result: None,
     };
     fixture
         .state
@@ -159,6 +160,7 @@ async fn add_earlier_checkpoint(
                     headline: "Earlier transaction".to_owned().try_into().unwrap(),
                     body: None,
                     steps: None,
+                    result: None,
                 },
             )
             .await
@@ -646,6 +648,7 @@ pub(super) async fn checkpoint(
                     headline: "First checkpoint".to_owned().try_into().unwrap(),
                     body: Some("Checkpoint body".to_owned().try_into().unwrap()),
                     steps: None,
+                    result: None,
                 },
             )
             .await
