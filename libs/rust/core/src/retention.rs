@@ -88,7 +88,6 @@ async fn sweep(context: &JobContext, kept: Duration) -> Result<()> {
     while !context.is_stopping()
         && context.step(database.write(remove_contents)).await? >= RETENTION_BATCH
     {}
-    context.step(database.write(free_scopes)).await?;
     let remove = async |tx: &DatabaseTransaction| remove_exports(tx, kept).await;
     while !context.is_stopping() && context.step(database.write(remove)).await? >= RETENTION_BATCH {
     }
@@ -143,19 +142,6 @@ async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
         .await?;
     }
     Ok(rows.len() as u64)
-}
-
-// A kept record must not hold up the next export of its scope.
-async fn free_scopes(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
-    use export::Column as E;
-    let now = live_database_now(tx).await?;
-    let freed = Query::update()
-        .table(export::Entity)
-        .value(E::RunningScope, None::<String>)
-        .and_where(E::RunningScope.is_not_null())
-        .and_where(E::RetainUntil.lt(now.fixed_offset()))
-        .to_owned();
-    Ok(tx.execute(&freed).await?.rows_affected())
 }
 
 async fn remove_exports(tx: &DatabaseTransaction, kept: Duration) -> Result<u64, DbErr> {

@@ -215,42 +215,17 @@ async fn revoke_exports_advances_while_erasures_overlap() {
 }
 
 #[tokio::test]
-async fn retain_exports_frees_scope_of_abandoned_build() {
+async fn start_export_frees_scope_of_abandoned_build() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
         let state = fresh_state(store, Gates::default());
         let tenant_id = uid(&store.fixture.person.tenant_id);
         let space_id = space_uuid(&state, &store.fixture.person, SPACE).await;
         let stuck = start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
-        update_export(
-            &store.fixture.database,
-            stuck.id,
-            "retain_until",
-            Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset()),
-        )
-        .await;
+        let_time_out(store, stuck.id, "retain_until").await;
 
-        let error = try_start_export(&state, &store.fixture.person, ExportScope::Space(SPACE))
-            .await
-            .unwrap_err();
-        assert!(matches!(error, ExportError::Running { .. }));
-
-        let retention = run_jobs(store, &state, vec![core_job("core.retain_exports")]).await;
-        let fresh = timeout(TIMEOUT, async {
-            loop {
-                match try_start_export(&state, &store.fixture.person, ExportScope::Space(SPACE))
-                    .await
-                {
-                    Ok(export) => break export,
-                    Err(ExportError::Running { .. }) => sleep(Duration::from_millis(50)).await,
-                    Err(error) => panic!("unexpected error starting export: {error}"),
-                }
-            }
-        })
-        .await
-        .unwrap();
+        let fresh = start_export(&state, &store.fixture.person, ExportScope::Space(SPACE)).await;
         assert_ne!(fresh.id, stuck.id);
-        retention.stop().await;
 
         let record_id = Uuid::now_v7();
         insert_export_contents(store, tenant_id, vec![(fresh.id, "record", record_id)]).await;
@@ -274,18 +249,11 @@ async fn start_export_starts_when_conflicting_export_is_removed() {
         store.fixture.space().await;
         let state = fresh_state(store, Gates::default());
         let person = &store.fixture.person;
-        let abandoned = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        update_export(
-            &store.fixture.database,
-            abandoned.id,
-            "retain_until",
-            Expr::val((Utc::now() - TimeDelta::hours(1)).fixed_offset()),
-        )
-        .await;
-        remove_expired_export_after_conflict(&store.fixture.database).await;
+        let running = start_export(&state, person, ExportScope::Space(SPACE)).await;
+        remove_running_export_after_conflict(&store.fixture.database).await;
 
         let fresh = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        assert_ne!(fresh.id, abandoned.id);
+        assert_ne!(fresh.id, running.id);
     })
     .await;
 }
@@ -703,6 +671,28 @@ async fn read_export_content_gives_nothing_about_expired_export_to_another_membe
 }
 
 #[tokio::test]
+async fn read_export_content_says_voided_before_expired_or_asking_to_sign_in() {
+    with_blob_stores(async |store| {
+        store.fixture.space().await;
+        let state = fresh_state(store, Gates::default());
+        let person = &store.fixture.person;
+        let record_id = create_knowledge(&state, person).await;
+        let export = build_export(store, &state, person, ExportScope::Space(SPACE)).await;
+        let space_id = space_uuid(&state, person, SPACE).await;
+        let removed = (ScopeKind::Record, record_id);
+        erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
+        let_time_out(store, export.id, "expires_at").await;
+
+        // Without `fresh_state`, every sign-in is too old to save a file.
+        let stale = store.fixture.state_with(Gates::default());
+        let id = export.id.to_string();
+        let refused = read_export_content(&stale, &store.streams, person, &id, None).await;
+        assert!(matches!(refused, Err(ExportError::Voided { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn retain_exports_removes_record_only_when_kept_period_is_over() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
@@ -741,10 +731,7 @@ async fn get_export_by_scope_returns_failed_export_over_earlier_ready_one() {
         let person = &store.fixture.person;
         build_export(store, &state, person, ExportScope::Space(SPACE)).await;
         let later = start_export(&state, person, ExportScope::Space(SPACE)).await;
-        // What the sweep leaves of an export that was never built.
         let_time_out(store, later.id, "retain_until").await;
-        let freed = Expr::val(None::<String>);
-        update_export(&store.fixture.database, later.id, "running_scope", freed).await;
 
         let scope = ExportRead::Scope(ExportScope::Space(SPACE));
         let read = get_export(&state, person, scope).await.unwrap();
@@ -772,7 +759,7 @@ async fn get_export_reports_export_never_built_as_failed() {
 }
 
 #[tokio::test]
-async fn get_export_by_scope_reports_voided_export() {
+async fn get_export_by_scope_reports_voided_export_past_its_keeping() {
     with_blob_stores(async |store| {
         store.fixture.space().await;
         let state = fresh_state(store, Gates::default());
@@ -782,6 +769,7 @@ async fn get_export_by_scope_reports_voided_export() {
         let space_id = space_uuid(&state, person, SPACE).await;
         let removed = (ScopeKind::Record, record_id);
         erase_scope(store, removed, uid(&person.tenant_id), Some(space_id)).await;
+        let_time_out(store, export.id, "expires_at").await;
 
         let scope = ExportRead::Scope(ExportScope::Space(SPACE));
         let read = get_export(&state, person, scope).await.unwrap();
@@ -1006,21 +994,21 @@ async fn update_export(db: &DatabaseConnection, id: Uuid, column: &str, value: S
     clippy::disallowed_methods,
     reason = "SeaQuery has no statement trigger with a transition table"
 )]
-async fn remove_expired_export_after_conflict(db: &DatabaseConnection) {
+async fn remove_running_export_after_conflict(db: &DatabaseConnection) {
     db.execute_unprepared(
-        "CREATE FUNCTION remove_expired_export_after_conflict() RETURNS trigger
+        "CREATE FUNCTION remove_running_export_after_conflict() RETURNS trigger
         LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM inserted_exports) THEN
-                DELETE FROM export WHERE retain_until < clock_timestamp();
+                DELETE FROM export WHERE running_scope IS NOT NULL;
             END IF;
             RETURN NULL;
         END;
         $$;
 
-        CREATE TRIGGER remove_expired_export_after_conflict AFTER INSERT ON export
+        CREATE TRIGGER remove_running_export_after_conflict AFTER INSERT ON export
         REFERENCING NEW TABLE AS inserted_exports
-        FOR EACH STATEMENT EXECUTE FUNCTION remove_expired_export_after_conflict();",
+        FOR EACH STATEMENT EXECUTE FUNCTION remove_running_export_after_conflict();",
     )
     .await
     .unwrap();

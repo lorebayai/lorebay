@@ -1479,7 +1479,7 @@ async fn assert_voided_export(server: &Server, browser: &Value, path: &str, name
         assert_eq!(
             problem["detail"],
             format!(
-                "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+                "Content was removed from {name} since this export was made. Export it again for a fresh one."
             )
         );
     }

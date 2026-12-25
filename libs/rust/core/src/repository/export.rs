@@ -97,7 +97,8 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.is_in(tenants.iter().copied()))
-            .filter(Column::StartedBy.is_in(people.iter().copied()));
+            .filter(Column::StartedBy.is_in(people.iter().copied()))
+            .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }
@@ -128,12 +129,17 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .is_some())
     }
 
-    pub async fn release_voided(&self, tenant: Uuid, scope: &str) -> Result<(), DbErr> {
+    pub async fn release_voided_or_lapsed(
+        &self,
+        tenant: Uuid,
+        scope: &str,
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::RunningScope, Expr::val(None::<String>))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::RunningScope.eq(scope))
-            .filter(export_is_voided())
+            .filter(export_is_voided().or(Column::RetainUntil.lte(now)))
             .exec(self.connection)
             .await?;
         Ok(())

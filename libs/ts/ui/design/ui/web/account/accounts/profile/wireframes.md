@@ -23,7 +23,8 @@ server's own rule holds the deletion back, Profile shows its refusal in the
 server's own words, and nothing is deleted. A refused export download opens
 Profile with a notice above the tray saying the export doesn't exist or isn't
 the reader's, the same for both. The reader's own expired or voided export says
-which it is there, and to start a new one where this one was started.
+which it is there, and to start a new one in the settings of the organization or
+space it was for.
 
 Stories in Storybook
 

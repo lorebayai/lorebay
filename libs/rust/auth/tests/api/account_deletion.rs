@@ -20,21 +20,24 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
-    EntitlementsCapabilities, ExportError, ExportScope, FreedBytes, Limit, LimitSubject, NewGoal,
-    NewGoalCheck, NewSpace, OperationWriteRecord, OrgRole, PageOptions, Preview, RecordRef, Refs,
-    Refusal, RefusalKind, RoleChange, SetPersonalContextInput, SpaceAccessError, SpaceRole,
-    StoreAsk, TenantError, TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject,
-    add_space_member, create_export_in, create_space_as_owner, get_goal, get_personal_context,
-    list_space_members, person_by_id, read_space, resolve_tenant, set_goal, set_personal_context,
-    tenants_by_id,
+    EntitlementsCapabilities, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
+    FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace, OperationWriteRecord,
+    OrgRole, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
+    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_export_in,
+    create_space_as_owner, get_export, get_goal, get_personal_context, list_space_members,
+    person_by_id, read_space, resolve_tenant, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
     TargetNamespace,
 };
+use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemMembers;
-use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{
+    ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, covering_tombstones,
+};
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
@@ -1249,9 +1252,9 @@ async fn org_a_admin(state: &AuthState, session: &Value) -> Result<Caller> {
     })
 }
 
-/// Starts Alice's export of all of org A, signing in again as it asks, and returns her account.
-async fn export_whole_org(state: &AuthState) -> Result<Uuid> {
-    let admin = org_a_admin(state, &create_browser_session(state, "alice").await?).await?;
+/// Builds `login`'s export of all of org A, signing in again as it asks; a build job must run.
+async fn export_whole_org(state: &AuthState, login: &str) -> Result<(Caller, Uuid)> {
+    let admin = org_a_admin(state, &create_browser_session(state, login).await?).await?;
     let account = Uuid::parse_str(admin.account_id.as_deref().context("account")?)?;
     let call = RouteCall::builder()
         .method("POST")
@@ -1278,23 +1281,61 @@ async fn export_whole_org(state: &AuthState) -> Result<Uuid> {
     else {
         anyhow::bail!("expected to be asked to sign in again");
     };
-    let proof = json!({"method": "password", "login": "alice", "password": "test-password", "fresh_challenge": challenge});
+    let proof = json!({"method": "password", "login": login, "password": "test-password", "fresh_challenge": challenge});
     let response = auth_request(state, Method::POST, "/me/sessions", proof, None).await?;
     let fresh = response_json(response, StatusCode::CREATED).await?;
-    begin(org_a_admin(state, &fresh).await?).await?;
-    Ok(account)
+    let fresh = org_a_admin(state, &fresh).await?;
+    let id = begin(fresh.clone()).await?.id;
+    until(LONG_WAIT, || async {
+        let export = id.to_string();
+        let read = get_export(&state.library, &fresh, ExportRead::Id(&export)).await?;
+        Ok(matches!(read.state, ExportState::Ready).then_some(()))
+    })
+    .await?;
+    Ok((fresh, id))
+}
+
+async fn run_core_job(db: &TestDatabase, parts: &Arc<Parts>, key: &str) -> Result<RunningJobs> {
+    let jobs = lorebay_core::jobs()
+        .into_iter()
+        .filter(|job| job.key() == key)
+        .collect();
+    Ok(JobRunner::start(db.runner_settings(parts.clone()), jobs).await?)
+}
+
+/// The harness parts that can also write and read files.
+fn file_parts(harness: &AuthHarness, state: &AuthState, mut parts: Parts) -> Result<Arc<Parts>> {
+    let provider = parts
+        .get::<Arc<dyn KeyProvider>>()
+        .context("key provider")?;
+    let keys = ScopeKeys::new(state.database.clone(), provider, harness.clock.clone());
+    let blobs = harness.blobs.clone();
+    parts.insert(FileStreams::new(blobs, keys, Root::new("lorebay")?));
+    Ok(Arc::new(parts))
 }
 
 #[tokio::test]
-async fn delete_account_removes_export_records_in_org_left_earlier() -> Result<()> {
+async fn delete_account_ends_only_its_exports_in_org_left_earlier() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (state, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
-        let account = export_whole_org(&state).await?;
+        let (state, parts) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let parts = file_parts(&harness, &state, parts)?;
+        let build = run_core_job(db, &parts, "core.build_exports").await?;
+        let (alice, ended) = export_whole_org(&state, "alice").await?;
+        let (bob, survivor) = export_whole_org(&state, "bob").await?;
+        build.stop().await;
         harness.apply_users(org, "org-a", &["bob"]).await?;
         let connection = db.database.connection();
+        let stored = Query::select()
+            .column(Alias::new("storage_key"))
+            .from(Alias::new("export"))
+            .and_where(Expr::col(Alias::new("id")).eq(ended))
+            .to_owned();
+        let row = connection.query_one(&stored).await?.context("export")?;
+        let file: String = row.try_get("", "storage_key")?;
+        let account = Uuid::parse_str(alice.account_id.as_deref().context("account")?)?;
 
         delete_account(&state, account).await?;
         let deletion = harness.start_job(db).await?;
@@ -1305,17 +1346,18 @@ async fn delete_account_removes_export_records_in_org_left_earlier() -> Result<(
         .await?;
         deletion.stop().await;
 
-        let retention = lorebay_core::jobs()
-            .into_iter()
-            .filter(|job| job.key() == "core.retain_exports")
-            .collect();
-        let settings = db.runner_settings(harness.parts.clone());
-        let retention = lorebay_jobs::JobRunner::start(settings, retention).await?;
+        let queued = Cond::all().add(Expr::col(Alias::new("location")).eq(file));
+        assert!(count_where(connection, "purge_rows", queued).await? > 0);
+        let retention = run_core_job(db, &parts, "core.retain_exports").await?;
         until(LONG_WAIT, || async {
-            Ok((count_where(connection, "export", Cond::all()).await? == 0).then_some(()))
+            let gone = Cond::all().add(Expr::col(Alias::new("id")).eq(ended));
+            Ok((count_where(connection, "export", gone).await? == 0).then_some(()))
         })
         .await?;
         retention.stop().await;
+        let kept = survivor.to_string();
+        let kept = get_export(&state.library, &bob, ExportRead::Id(&kept)).await?;
+        assert!(matches!(kept.state, ExportState::Ready));
         Ok(())
     })
     .await

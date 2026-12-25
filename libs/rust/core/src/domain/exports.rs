@@ -131,7 +131,7 @@ pub enum ExportError {
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error(
-        "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+        "Content was removed from {name} since this export was made. Export it again for a fresh one."
     )]
     Voided { name: String },
 }
@@ -260,7 +260,9 @@ async fn insert_export(
     let repository = ExportRepository::builder()
         .connection(write.transaction())
         .build();
-    repository.release_voided(tenant, &running_scope).await?;
+    repository
+        .release_voided_or_lapsed(tenant, &running_scope, now.fixed_offset())
+        .await?;
     if let Some(running) = insert_unless_running(&repository, &row, &running_scope).await? {
         return Err(ExportError::Running {
             starter: starter_name(write.transaction(), &running).await?,
@@ -446,7 +448,12 @@ async fn read_export(
             let now = database_now(tx).await?;
             let policy = state.caller_policy();
             let (row, access) = own_export(policy, handle, caller, read, now).await?;
-            if has_ended(&row, now) {
+            let voided = connection.is_voided(&row).await?;
+            // Voided outranks expired, and nobody signs in again for a file they can't have.
+            if content && voided {
+                return Err(ExportError::Voided { name: access.name });
+            }
+            if !voided && has_ended(&row, now) {
                 match (content, row.ready_at) {
                     (true, Some(_)) => return Err(ExportError::Expired),
                     // Reported as failed.
@@ -457,7 +464,6 @@ async fn read_export(
             if content {
                 require_fresh_content(state, tx, caller, &row, &access.name).await?;
             }
-            let voided = (!content || row.ready_at.is_none()) && connection.is_voided(&row).await?;
             Ok(ReadExport {
                 row,
                 access,
@@ -631,18 +637,9 @@ pub async fn read_export_content(
     range: Option<ByteRange>,
 ) -> Result<AgentFileContent, ExportError> {
     let ReadExport {
-        row,
-        access,
-        voided,
-        now,
+        row, access, now, ..
     } = read_export(state, caller, ExportRead::Id(id), true).await?;
-    let Some(ready) = row.ready_at else {
-        return Err(if voided {
-            ExportError::Voided { name: access.name }
-        } else {
-            ExportError::NotFound
-        });
-    };
+    let ready = row.ready_at.ok_or(ExportError::NotFound)?;
     let key = match streams
         .keys
         .for_read_guarded(

@@ -55,7 +55,8 @@ const downloadRefusals: Record<
 > = {
   expired: {
     title: "That export has expired",
-    detail: "Start a new export where you started this one.",
+    detail:
+      "Start a new one in the settings of the organization or space it was for.",
   },
   refused: {
     title: "That download was refused",
@@ -64,7 +65,7 @@ const downloadRefusals: Record<
   voided: {
     title: "That export can no longer be downloaded",
     detail:
-      "Content was removed since it was made. Start a new export where you started this one.",
+      "Content was removed since it was made. Start a new one in the settings of the organization or space it was for.",
   },
 };
 
