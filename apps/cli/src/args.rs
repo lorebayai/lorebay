@@ -1308,6 +1308,21 @@ pub(crate) enum SpaceCommand {
         #[arg(long, help = "Print only the text to paste to your agent")]
         prompt_only: bool,
     },
+    /// Leave a space, passing your goals and open requests on.
+    Leave {
+        #[arg(help = "Space slug or ID to leave")]
+        space: String,
+        #[arg(
+            long = "goal",
+            value_name = "GOAL=PERSON",
+            help = "Goal ID or key and the person ID or username to take it"
+        )]
+        goals: Vec<String>,
+        #[arg(long, help = "Person ID or username to take your open requests")]
+        requests: Option<String>,
+        #[arg(long, help = "Confirm after printing the preview")]
+        yes: bool,
+    },
     /// List one page of spaces you can find.
     List {
         #[command(flatten)]

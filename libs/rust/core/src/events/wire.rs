@@ -693,6 +693,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::FinishTask => "FinishTask",
         WriteOperation::JoinSpace => "JoinSpace",
         WriteOperation::JoinSpaceAsOwner => "JoinSpaceAsOwner",
+        WriteOperation::LeaveSpace => "LeaveSpace",
         WriteOperation::LinkFile => "LinkFile",
         WriteOperation::MarkInboxRead => "MarkInboxRead",
         WriteOperation::MarkSeen => "MarkSeen",
@@ -830,6 +831,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::FinishTask => Some(TASK_FINISHED),
         WriteOperation::JoinSpace => None,
         WriteOperation::JoinSpaceAsOwner => None,
+        WriteOperation::LeaveSpace => Some(MEMBER_LEFT),
         WriteOperation::LinkFile => Some(FILE_LINKED),
         WriteOperation::MarkInboxRead | WriteOperation::MarkSeen => None,
         WriteOperation::AddHomeOpen
@@ -1086,6 +1088,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::FinishTask
         | WriteOperation::JoinSpace
         | WriteOperation::JoinSpaceAsOwner
+        | WriteOperation::LeaveSpace
         | WriteOperation::LinkFile
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkSeen
