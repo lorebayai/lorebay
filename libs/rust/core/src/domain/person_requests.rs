@@ -377,7 +377,8 @@ async fn add_kind_details(
     }
     if let Some(control) = control_operations::of(&row)? {
         if decider
-            && let Verdict::AlreadyHolds(words) = control.check(handle.transaction(), &row).await?
+            && let Verdict::AlreadyHolds(words) =
+                control.check(handle.transaction(), &row, caller).await?
         {
             details.already_holds = Some(words);
         }

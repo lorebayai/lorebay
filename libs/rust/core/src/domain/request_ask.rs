@@ -849,7 +849,7 @@ async fn control_words(
         .await?
         .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;
-    let member = member_name(transaction, row).await?;
+    let member = member_name(transaction, row, Some(caller)).await?;
     let arguments = row.arguments.clone().unwrap_or_default();
     Ok(Some(format!(
         "Raised {key}: {} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",

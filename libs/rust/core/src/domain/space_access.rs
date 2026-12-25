@@ -59,9 +59,9 @@ pub enum SpaceAccessError {
     Internal(#[from] anyhow::Error),
     #[error("Only Owners and Admins of {space} can change this.")]
     LayoutRoleRequired { space: String },
-    /// Says who may make a member change that an agent's person may not.
-    #[error("Only {who} of {space} can make this change.")]
-    MemberRoleRequired { space: String, who: &'static str },
+    /// An agent's person may not make this member change; `role` is the lowest that may.
+    #[error("{}", self.message().english())]
+    MemberRoleRequired { role: SpaceRole, space: String },
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
@@ -125,6 +125,19 @@ impl SpaceAccessError {
             Self::Archived { space } => message!(messages, "space-archived", space = text(space)),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::MemberRoleRequired {
+                role: SpaceRole::Owner,
+                space,
+            } => message!(
+                messages,
+                "core-access-role-not-allowed-member-owners",
+                space = text(space)
+            ),
+            Self::MemberRoleRequired { space, .. } => message!(
+                messages,
+                "core-access-role-not-allowed-member-leads",
+                space = text(space)
+            ),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
@@ -139,7 +152,6 @@ impl SpaceAccessError {
             | Self::GoalRoleRequired { .. }
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
-            | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::SponsorRemoved(_) => self.to_string().into(),
         }

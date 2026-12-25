@@ -7,18 +7,21 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_departure::lock_sponsor_work;
-use super::agent_names::qualified_agent_name;
+use super::agent_names::{
+    agent_name, agent_names_for_reader, qualified_agent_name, stored_agent_names,
+};
 use super::control_operations::{
-    ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space, parse, row_space,
+    ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
+    lock_request_and_space, parse, row_space,
 };
 use super::person_request_input::PersonRequestError;
 use super::request_ask::{ApprovalValue, invalid};
-use super::request_decide::lock_request;
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space_membership};
+use super::stored::require_stored_id;
 use crate::entity::{member, space_person, space_person_request};
 use crate::repository::{
-    GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository, SpaceRepository,
+    GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
 use crate::{
     AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationHandle,
@@ -28,11 +31,13 @@ use crate::{
     removal_preview, remove_member,
 };
 
-pub(super) struct AddMember;
-
-pub(super) struct ChangeMember;
-
-pub(super) struct RemoveMember;
+/// The three member changes; they differ only where an arm names one.
+#[derive(Clone, Copy)]
+pub(super) enum MemberChange {
+    Add,
+    Change,
+    Remove,
+}
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -82,30 +87,31 @@ impl StoredMember {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Locks {
-    /// The person and the roster: an addition ends no one's work.
-    Addition,
-    /// Also the person's private context in the space, and their work.
-    Removal,
-    /// Also the work a new role may pass on or end.
-    Role,
-}
-
-impl ControlOperation for AddMember {
+impl ControlOperation for MemberChange {
     fn name(&self) -> &'static str {
-        "add_member"
+        match self {
+            Self::Add => "add_member",
+            Self::Change => "change_member",
+            Self::Remove => "remove_member",
+        }
     }
 
     fn operation(&self) -> WriteOperation {
-        WriteOperation::AddMember
+        match self {
+            Self::Add => WriteOperation::AddMember,
+            Self::Change => WriteOperation::ChangeMember,
+            Self::Remove => WriteOperation::RemoveMember,
+        }
     }
 
     fn asks(&self, space: &str, member: &str, arguments: &Value) -> String {
         let role = stored_value(arguments).ok().and_then(|stored| stored.role);
-        match role {
-            Some(role) => format!("adding {member} to {space} as {}", a_role(role)),
-            None => format!("adding {member} to {space}"),
+        match (self, role.map(a_role)) {
+            (Self::Add, Some(role)) => format!("adding {member} to {space} as {role}"),
+            (Self::Add, None) => format!("adding {member} to {space}"),
+            (Self::Change, Some(role)) => format!("making {member} {role} of {space}"),
+            (Self::Change, None) => format!("changing {member}’s role in {space}"),
+            (Self::Remove, _) => format!("removing {member} from {space}"),
         }
     }
 
@@ -115,18 +121,10 @@ impl ControlOperation for AddMember {
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<Map<String, Value>, PersonRequestError>> {
         async move {
-            let asked: AskedAdd = parse(ask.arguments)?;
-            let person = reference("person", &asked.person)?;
-            let space = ask.space.to_string();
-            let handle = OperationHandle::Read(write.transaction());
-            let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role)
-                .await
-                .map_err(|error| who_may_add(error, ask.space_name, asked.role))?;
-            // The person approves the role they read, whatever the space's default becomes.
-            stored_map(StoredMember {
-                person: addition.person.id,
-                agent: None,
-                role: Some(addition.role),
+            stored_map(match self {
+                Self::Add => refer_addition(write, ask).await?,
+                Self::Change => refer_role_change(write, ask).await?,
+                Self::Remove => refer_removal(write, ask).await?,
             })
         }
         .boxed()
@@ -139,207 +137,24 @@ impl ControlOperation for AddMember {
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
         async move {
             let stored: StoredMember = parse(ask.arguments.clone())?;
-            let role = stored.role()?;
             let transaction = write.transaction();
             let person = read_person(transaction, &ask.approver.tenant_id, stored.person).await?;
-            let member = read_member(transaction, ask.space, person.id).await?;
-            Ok(ResolvedAsk::builder()
-                .prompt(format!(
-                    "Add {} to {} as {}",
-                    person.name,
-                    ask.space_name,
-                    a_role(role)
-                ))
-                .values(vec![
-                    value("Person", person_label(&person)),
-                    value("Role", role.label()),
-                ])
-                .limited(member.is_none())
-                .subject(Some(OwnSubject::Person(person.id.to_string())))
-                .arguments(Value::Object(ask.arguments))
-                .removed(TextSanitizer::new())
-                .build())
-        }
-        .boxed()
-    }
-
-    fn lock<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        caller: &'a Caller,
-        observed: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
-        lock_member_change(write, caller, observed, Locks::Addition).boxed()
-    }
-
-    fn rights<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        approver: &'a Caller,
-        space: &'a str,
-        arguments: &'a Value,
-    ) -> BoxFuture<'a, Result<crate::CallTarget<'a>, PersonRequestError>> {
-        async move {
-            let role = stored_value(arguments)?.role()?;
-            let handle = OperationHandle::Read(write.transaction());
-            if let Err(error) = check_adder(handle, approver, space, role).await {
-                let (name, _) = current_space(
-                    write.transaction(),
-                    super::stored::require_stored_id(space)?,
-                )
-                .await?;
-                return Err(who_may_add(error, &name.name, Some(role)));
-            }
-            Ok(crate::CallTarget::Space(space))
-        }
-        .boxed()
-    }
-
-    fn check<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        row: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
-        async move {
-            let stored = stored_row(row)?;
-            let space = row_space(row)?;
-            let person =
-                read_person(transaction, &row.tenant_id.to_string(), stored.person).await?;
-            if person.removed_at.is_some() {
-                return Ok(Verdict::Refused(SpaceMemberError::UserNotFound.into()));
-            }
-            if read_member(transaction, space, person.id).await?.is_some() {
-                let (space, _) = current_space(transaction, space).await?;
-                return Ok(Verdict::AlreadyHolds(format!(
-                    "{} is already a member of {}.",
-                    person.name, space.name
-                )));
-            }
-            let subject = OwnSubject::Person(person.id.to_string());
-            Ok(Verdict::Ready(Some(subject)))
-        }
-        .boxed()
-    }
-
-    fn change<'a>(
-        &'a self,
-        write: &'a mut Write<'_>,
-        approver: &'a Caller,
-        row: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
-        async move {
-            let stored = stored_row(row)?;
-            let (space, person) = (row_space(row)?.to_string(), stored.person.to_string());
-            add_member(write, approver, (&space, &person), stored.role()?).await?;
-            Ok(())
-        }
-        .boxed()
-    }
-}
-
-impl ControlOperation for ChangeMember {
-    fn name(&self) -> &'static str {
-        "change_member"
-    }
-
-    fn operation(&self) -> WriteOperation {
-        WriteOperation::ChangeMember
-    }
-
-    fn asks(&self, space: &str, member: &str, arguments: &Value) -> String {
-        let role = stored_value(arguments).ok().and_then(|stored| stored.role);
-        match role {
-            Some(role) => format!("making {member} {} of {space}", a_role(role)),
-            None => format!("changing {member}’s role in {space}"),
-        }
-    }
-
-    fn refer<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<Map<String, Value>, PersonRequestError>> {
-        async move {
-            let asked: AskedChange = parse(ask.arguments)?;
-            let transaction = write.transaction();
-            let tenant = &ask.approver.tenant_id;
-            let (person, agent) = match &asked.sponsor {
-                None => {
-                    let member = reference("member", &asked.member)?;
-                    (find_person(transaction, tenant, member).await?.id, None)
-                }
-                Some(sponsor) => {
-                    let target = AgentMemberTarget::builder()
-                        .agent(reference("member", &asked.member)?)
-                        .sponsor(reference("sponsor", sponsor)?)
-                        .build();
-                    let sponsor = find_person(transaction, tenant, target.sponsor).await?;
-                    let member =
-                        find_agent_member(transaction, ask.space, sponsor.id, target).await?;
-                    (sponsor.id, member.agent_id)
-                }
+            let (prompt, values) = match self {
+                Self::Add => addition_words(&ask, &person, stored.role()?),
+                Self::Change => role_change_words(write, &ask, (&person, &stored)).await?,
+                Self::Remove => removal_words(write, &ask, &person).await?,
             };
-            stored_map(StoredMember {
-                person,
-                agent,
-                role: Some(asked.role),
-            })
-        }
-        .boxed()
-    }
-
-    fn resolve<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
-        async move {
-            let stored: StoredMember = parse(ask.arguments.clone())?;
-            let role = stored.role()?;
-            let transaction = write.transaction();
-            let tenant = &ask.approver.tenant_id;
-            let person = read_person(transaction, tenant, stored.person).await?;
-            let (name, label, effects) = match stored.agent {
-                Some(agent) => {
-                    let member = read_agent(transaction, ask.space, (person.id, agent))
-                        .await?
-                        .ok_or(SpaceMemberError::NotFound)?;
-                    let sponsor_role =
-                        active_sponsor_role(transaction, ask.space, person.id).await?;
-                    check_agent_role_cap(role, sponsor_role)?;
-                    let name = agent_label(&person, &member);
-                    (name.clone(), value("Agent", name), Vec::new())
-                }
-                None => {
-                    let member = read_member(transaction, ask.space, person.id)
-                        .await?
-                        .ok_or(SpaceMemberError::NotFound)?;
-                    keep_an_owner(transaction, tenant, &member, Some(role)).await?;
-                    let lowers = role == SpaceRole::Viewer && member.own_role != role.as_str();
-                    let effects = if lowers {
-                        let names = (person.name.clone(), ask.space_name.to_owned());
-                        let membership = (AgentMembershipEffect::Keep, None);
-                        let preview =
-                            removal_preview(write, ask.approver, &member, names, membership)
-                                .await?;
-                        effect_values(preview, "")
-                    } else {
-                        Vec::new()
-                    };
-                    let label = value("Person", person_label(&person));
-                    (person.name.clone(), label, effects)
-                }
-            };
-            let mut values = vec![label, value("New role", role.label())];
-            values.extend(effects);
+            let adds = matches!(self, Self::Add);
+            // Adding someone already in the space asks the limits nothing, as the own call doesn't.
+            let limited = !adds
+                || read_member(transaction, ask.space, person.id)
+                    .await?
+                    .is_none();
             Ok(ResolvedAsk::builder()
-                .prompt(format!(
-                    "Make {name} {} of {}",
-                    a_role(role),
-                    ask.space_name
-                ))
+                .prompt(prompt)
                 .values(values)
-                .subject(None)
+                .limited(limited)
+                .subject(adds.then(|| OwnSubject::Person(person.id.to_string())))
                 .arguments(Value::Object(ask.arguments))
                 .removed(TextSanitizer::new())
                 .build())
@@ -353,7 +168,7 @@ impl ControlOperation for ChangeMember {
         caller: &'a Caller,
         observed: &'a space_person_request::Model,
     ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
-        lock_member_change(write, caller, observed, Locks::Role).boxed()
+        lock_member_change(*self, write, caller, observed).boxed()
     }
 
     fn rights<'a>(
@@ -365,9 +180,12 @@ impl ControlOperation for ChangeMember {
     ) -> BoxFuture<'a, Result<crate::CallTarget<'a>, PersonRequestError>> {
         async move {
             let stored = stored_value(arguments)?;
-            let wanted = stored.role.filter(|_| stored.agent.is_none());
-            let person = stored.agent.is_none().then_some(stored.person);
-            require_manager(write, approver, space, (person, wanted)).await?;
+            match self {
+                Self::Add => require_adder(write, approver, space, stored.role()?).await?,
+                Self::Change | Self::Remove => {
+                    require_manager(write, approver, space, &stored).await?;
+                }
+            }
             Ok(crate::CallTarget::Space(space))
         }
         .boxed()
@@ -377,36 +195,49 @@ impl ControlOperation for ChangeMember {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
+        reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let stored = stored_row(row)?;
-            let role = stored.role()?;
             let space = row_space(row)?;
-            let person =
-                read_person(transaction, &row.tenant_id.to_string(), stored.person).await?;
-            let held = match stored.agent {
-                Some(agent) => read_agent(transaction, space, (person.id, agent)).await?,
-                None => read_member(transaction, space, person.id).await?,
-            };
-            if held
-                .as_ref()
-                .is_some_and(|member| member.own_role != role.as_str())
-            {
-                return Ok(Verdict::Ready(None));
+            if matches!(self, Self::Add) {
+                let tenant = row.tenant_id.to_string();
+                let person = read_person(transaction, &tenant, stored.person).await?;
+                if person.removed_at.is_some() {
+                    return Ok(Verdict::Refused(SpaceMemberError::UserNotFound.into()));
+                }
             }
-            let name = member_name(transaction, row).await?;
-            let (space, _) = current_space(transaction, space).await?;
-            Ok(match held {
-                Some(_) => Verdict::AlreadyHolds(format!(
-                    "{name} is already {} of {}.",
-                    a_role(role),
-                    space.name
-                )),
-                None => Verdict::Gone {
-                    cause: SpaceMemberError::NotFound.code(),
-                    words: format!("{name} is no longer a member of {}.", space.name),
-                },
-            })
+            let held = match stored.agent {
+                Some(agent) => read_agent(transaction, space, (stored.person, agent)).await?,
+                None => read_member(transaction, space, stored.person).await?,
+            };
+            match (self, &held) {
+                (Self::Add, None) => {
+                    let subject = OwnSubject::Person(stored.person.to_string());
+                    return Ok(Verdict::Ready(Some(subject)));
+                }
+                (Self::Change, Some(member)) if member.own_role != stored.role()?.as_str() => {
+                    return Ok(Verdict::Ready(None));
+                }
+                (Self::Remove, Some(_)) => return Ok(Verdict::Ready(None)),
+                _ => {}
+            }
+            let gone = matches!(self, Self::Change) && held.is_none();
+            // A withdrawal's words are stored for every reader; the others answer this one.
+            let name = member_name(transaction, row, (!gone).then_some(reader)).await?;
+            let space = current_space(transaction, space).await?.0.name;
+            let holds = match self {
+                Self::Add => format!("{name} is already a member of {space}."),
+                Self::Change if gone => {
+                    return Ok(Verdict::Gone {
+                        cause: SpaceMemberError::NotFound.code(),
+                        words: format!("{name} is no longer a member of {space}."),
+                    });
+                }
+                Self::Change => format!("{name} is already {} of {space}.", a_role(stored.role()?)),
+                Self::Remove => format!("{name} is no longer a member of {space}."),
+            };
+            Ok(Verdict::AlreadyHolds(holds))
         }
         .boxed()
     }
@@ -417,159 +248,209 @@ impl ControlOperation for ChangeMember {
         approver: &'a Caller,
         row: &'a space_person_request::Model,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
-        async move {
-            let stored = stored_row(row)?;
-            let role = stored.role()?;
-            let (space, person) = (row_space(row)?.to_string(), stored.person.to_string());
-            if let Some(agent) = stored.agent {
-                let id = agent.to_string();
-                let target = AgentMemberTarget::builder()
-                    .agent(id.as_str())
-                    .sponsor(person.as_str())
-                    .resolved(Some((stored.person, agent)))
-                    .build();
-                change_agent_role(write, approver, &space, target, role).await?;
-            } else {
-                let target = (person.as_str(), Some(stored.person));
-                change_member_role(write, approver, &space, target, (role, true)).await?;
-            }
-            Ok(())
+        // Each is boxed alone: one body for all three stacks their frames on the decision path.
+        match self {
+            Self::Add => approve_addition(write, approver, row).boxed(),
+            Self::Change => approve_role_change(write, approver, row).boxed(),
+            Self::Remove => approve_removal(write, approver, row).boxed(),
         }
-        .boxed()
     }
 }
 
-impl ControlOperation for RemoveMember {
-    fn name(&self) -> &'static str {
-        "remove_member"
-    }
+async fn approve_addition(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let stored = stored_row(row)?;
+    let (space, person) = (row_space(row)?.to_string(), stored.person.to_string());
+    add_member(write, approver, (&space, &person), stored.role()?).await?;
+    Ok(())
+}
 
-    fn operation(&self) -> WriteOperation {
-        WriteOperation::RemoveMember
+async fn approve_role_change(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let stored = stored_row(row)?;
+    let role = stored.role()?;
+    let (space, person) = (row_space(row)?.to_string(), stored.person.to_string());
+    if let Some(agent) = stored.agent {
+        let id = agent.to_string();
+        let target = AgentMemberTarget::builder()
+            .agent(id.as_str())
+            .sponsor(person.as_str())
+            .resolved(Some((stored.person, agent)))
+            .build();
+        change_agent_role(write, approver, &space, target, role).await?;
+    } else {
+        let target = (person.as_str(), Some(stored.person));
+        change_member_role(write, approver, &space, target, (role, true)).await?;
     }
+    Ok(())
+}
 
-    fn asks(&self, space: &str, member: &str, _arguments: &Value) -> String {
-        format!("removing {member} from {space}")
-    }
+async fn approve_removal(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let person = stored_row(row)?.person;
+    let (space, id) = (row_space(row)?.to_string(), person.to_string());
+    let target = (id.as_str(), Some(person));
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_member(write, approver, &space, target, confirmed).await?;
+    Ok(())
+}
 
-    fn refer<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<Map<String, Value>, PersonRequestError>> {
-        async move {
-            let asked: AskedRemoval = parse(ask.arguments)?;
+async fn refer_addition(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<StoredMember, PersonRequestError> {
+    let asked: AskedAdd = parse(ask.arguments)?;
+    let person = reference("person", &asked.person)?;
+    let space = ask.space.to_string();
+    let handle = OperationHandle::Read(write.transaction());
+    let addition = eligible_addition(handle, ask.approver, (&space, person), asked.role)
+        .await
+        .map_err(|error| who_may_add(error, ask.space_name, asked.role))?;
+    // The person approves the role they read, whatever the space's default becomes.
+    Ok(StoredMember {
+        person: addition.person.id,
+        agent: None,
+        role: Some(addition.role),
+    })
+}
+
+async fn refer_role_change(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<StoredMember, PersonRequestError> {
+    let asked: AskedChange = parse(ask.arguments)?;
+    let transaction = write.transaction();
+    let tenant = &ask.approver.tenant_id;
+    let (person, agent) = match &asked.sponsor {
+        None => {
             let member = reference("member", &asked.member)?;
-            let tenant = &ask.approver.tenant_id;
-            let person = find_person(write.transaction(), tenant, member).await?;
-            stored_map(StoredMember {
-                person: person.id,
-                agent: None,
-                role: None,
-            })
+            (find_person(transaction, tenant, member).await?.id, None)
         }
-        .boxed()
-    }
+        Some(sponsor) => {
+            let target = AgentMemberTarget::builder()
+                .agent(reference("member", &asked.member)?)
+                .sponsor(reference("sponsor", sponsor)?)
+                .build();
+            let sponsor = find_person(transaction, tenant, target.sponsor).await?;
+            let member = find_agent_member(transaction, ask.space, sponsor.id, target).await?;
+            (sponsor.id, member.agent_id)
+        }
+    };
+    Ok(StoredMember {
+        person,
+        agent,
+        role: Some(asked.role),
+    })
+}
 
-    fn resolve<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        ask: ResolveAsk<'a>,
-    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
-        async move {
-            let stored: StoredMember = parse(ask.arguments.clone())?;
-            let transaction = write.transaction();
-            let tenant = &ask.approver.tenant_id;
-            let person = read_person(transaction, tenant, stored.person).await?;
+async fn refer_removal(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<StoredMember, PersonRequestError> {
+    let asked: AskedRemoval = parse(ask.arguments)?;
+    let member = reference("member", &asked.member)?;
+    let tenant = &ask.approver.tenant_id;
+    let person = find_person(write.transaction(), tenant, member).await?;
+    Ok(StoredMember {
+        person: person.id,
+        agent: None,
+        role: None,
+    })
+}
+
+fn addition_words(
+    ask: &ResolveAsk<'_>,
+    person: &space_person::Model,
+    role: SpaceRole,
+) -> (String, Vec<ApprovalValue>) {
+    let (name, space) = (&person.name, ask.space_name);
+    let prompt = format!("Add {name} to {space} as {}", a_role(role));
+    let values = vec![
+        value("Person", person_label(person)),
+        value("Role", role.label()),
+    ];
+    (prompt, values)
+}
+
+async fn role_change_words(
+    write: &Write<'_>,
+    ask: &ResolveAsk<'_>,
+    (person, stored): (&space_person::Model, &StoredMember),
+) -> Result<(String, Vec<ApprovalValue>), PersonRequestError> {
+    let role = stored.role()?;
+    let transaction = write.transaction();
+    let tenant = &ask.approver.tenant_id;
+    let (name, label, effects) = match stored.agent {
+        Some(agent) => {
+            let member = read_agent(transaction, ask.space, (person.id, agent))
+                .await?
+                .ok_or(SpaceMemberError::NotFound)?;
+            let sponsor_role = active_sponsor_role(transaction, ask.space, person.id).await?;
+            check_agent_role_cap(role, sponsor_role)?;
+            let agent = member.agent_name.as_deref().unwrap_or_default();
+            let name = qualified_agent_name(agent, Some(&person.name));
+            (name.clone(), value("Agent", name), Vec::new())
+        }
+        None => {
             let member = read_member(transaction, ask.space, person.id)
                 .await?
                 .ok_or(SpaceMemberError::NotFound)?;
-            keep_an_owner(transaction, tenant, &member, None).await?;
-            let lead = (person.id.to_string() != ask.approver.person_id)
-                .then(|| super::stored::require_stored_id(&ask.approver.person_id))
-                .transpose()?;
-            let names = (person.name.clone(), ask.space_name.to_owned());
-            let membership = (AgentMembershipEffect::Remove, lead);
-            let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
-            let [access, work] = preview.departure_lines();
-            let mut values = vec![
-                value("Person", person_label(&person)),
-                value("Access", access),
-                value("Work", work),
-            ];
-            values.extend(effect_values(preview, " leaves"));
-            Ok(ResolvedAsk::builder()
-                .prompt(format!("Remove {} from {}", person.name, ask.space_name))
-                .values(values)
-                .subject(None)
-                .arguments(Value::Object(ask.arguments))
-                .removed(TextSanitizer::new())
-                .build())
+            keep_an_owner(transaction, tenant, &member, Some(role)).await?;
+            let lowers = role == SpaceRole::Viewer && member.own_role != role.as_str();
+            let effects = if lowers {
+                let names = (person.name.clone(), ask.space_name.to_owned());
+                let membership = (AgentMembershipEffect::Keep, None);
+                let preview =
+                    removal_preview(write, ask.approver, &member, names, membership).await?;
+                effect_values(preview, "")
+            } else {
+                Vec::new()
+            };
+            let label = value("Person", person_label(person));
+            (person.name.clone(), label, effects)
         }
-        .boxed()
-    }
+    };
+    let prompt = format!("Make {name} {} of {}", a_role(role), ask.space_name);
+    let mut values = vec![label, value("New role", role.label())];
+    values.extend(effects);
+    Ok((prompt, values))
+}
 
-    fn lock<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        caller: &'a Caller,
-        observed: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
-        lock_member_change(write, caller, observed, Locks::Removal).boxed()
-    }
-
-    fn rights<'a>(
-        &'a self,
-        write: &'a Write<'_>,
-        approver: &'a Caller,
-        space: &'a str,
-        arguments: &'a Value,
-    ) -> BoxFuture<'a, Result<crate::CallTarget<'a>, PersonRequestError>> {
-        async move {
-            let person = stored_value(arguments)?.person;
-            require_manager(write, approver, space, (Some(person), None)).await?;
-            Ok(crate::CallTarget::Space(space))
-        }
-        .boxed()
-    }
-
-    fn check<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        row: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
-        async move {
-            let person = stored_row(row)?.person;
-            let space = row_space(row)?;
-            if read_member(transaction, space, person).await?.is_some() {
-                return Ok(Verdict::Ready(None));
-            }
-            let name = member_name(transaction, row).await?;
-            let (space, _) = current_space(transaction, space).await?;
-            Ok(Verdict::AlreadyHolds(format!(
-                "{name} is no longer a member of {}.",
-                space.name
-            )))
-        }
-        .boxed()
-    }
-
-    fn change<'a>(
-        &'a self,
-        write: &'a mut Write<'_>,
-        approver: &'a Caller,
-        row: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
-        async move {
-            let person = stored_row(row)?.person;
-            let (space, id) = (row_space(row)?.to_string(), person.to_string());
-            let target = (id.as_str(), Some(person));
-            let confirmed = RemovalConfirmation::Confirmed;
-            remove_member(write, approver, &space, target, confirmed).await?;
-            Ok(())
-        }
-        .boxed()
-    }
+async fn removal_words(
+    write: &Write<'_>,
+    ask: &ResolveAsk<'_>,
+    person: &space_person::Model,
+) -> Result<(String, Vec<ApprovalValue>), PersonRequestError> {
+    let transaction = write.transaction();
+    let tenant = &ask.approver.tenant_id;
+    let member = read_member(transaction, ask.space, person.id)
+        .await?
+        .ok_or(SpaceMemberError::NotFound)?;
+    keep_an_owner(transaction, tenant, &member, None).await?;
+    let lead = (person.id.to_string() != ask.approver.person_id)
+        .then(|| require_stored_id(&ask.approver.person_id))
+        .transpose()?;
+    let names = (person.name.clone(), ask.space_name.to_owned());
+    let membership = (AgentMembershipEffect::Remove, lead);
+    let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
+    let [access, work] = preview.departure_lines();
+    let mut values = vec![
+        value("Person", person_label(person)),
+        value("Access", access),
+        value("Work", work),
+    ];
+    values.extend(effect_values(preview, " leaves"));
+    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
+    Ok((prompt, values))
 }
 
 /// Whom the request's change is about; none where its operation names no member.
@@ -579,33 +460,33 @@ pub(super) fn stored_member(row: &space_person_request::Model) -> Option<StoredM
         .and_then(|arguments| stored_value(arguments).ok())
 }
 
-/// The member as the change's words name them: a person, or their agent.
+/// The member as the change's words name them: `reader` as this caller reads them, none as stored.
 pub(super) async fn member_name(
     transaction: &DatabaseTransaction,
     row: &space_person_request::Model,
+    reader: Option<&Caller>,
 ) -> Result<String, PersonRequestError> {
     let Some(stored) = stored_member(row) else {
         return Ok(String::new());
     };
-    let person = read_person(transaction, &row.tenant_id.to_string(), stored.person).await?;
+    let tenant = row.tenant_id.to_string();
     let Some(agent) = stored.agent else {
-        return Ok(person.name);
+        return Ok(read_person(transaction, &tenant, stored.person).await?.name);
     };
-    let member = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_agent(row_space(row)?, agent)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    Ok(agent_label(&person, &member))
+    let spaces = [row_space(row)?];
+    let names = match reader {
+        Some(_) => agent_names_for_reader(transaction, &spaces, reader).await?,
+        None => stored_agent_names(transaction, &tenant, &spaces).await?,
+    };
+    Ok(agent_name(&names, agent)?)
 }
 
 /// Locks in the member change's own order, then every request it touches in one ascending pass.
 async fn lock_member_change(
+    change: MemberChange,
     write: &Write<'_>,
     caller: &Caller,
     observed: &space_person_request::Model,
-    locks: Locks,
 ) -> Result<space_person_request::Model, PersonRequestError> {
     let space = row_space(observed)?;
     let stored = stored_row(observed)?;
@@ -622,7 +503,7 @@ async fn lock_member_change(
         .build()
         .lock_space(&space.to_string())
         .await?;
-    if matches!(locks, Locks::Removal) {
+    if matches!(change, MemberChange::Remove) {
         let context = PersonalContextRepository::builder()
             .connection(transaction)
             .build();
@@ -634,46 +515,38 @@ async fn lock_member_change(
             .lock_proposals_for_person(tenant, space, stored.person)
             .await?;
     }
-    if !matches!(locks, Locks::Addition) {
-        lock_member_work(transaction, observed, (&stored, locks)).await?;
+    // An addition ends no one's work.
+    if !matches!(change, MemberChange::Add) {
+        lock_member_work(transaction, observed, (&stored, change)).await?;
     }
-    let row = lock_request(write, &space.to_string(), &observed.id.to_string()).await?;
-    SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_id(&space.to_string())
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    Ok(row)
+    lock_request_and_space(write, space, observed.id).await
 }
 
 async fn lock_member_work(
     transaction: &DatabaseTransaction,
     observed: &space_person_request::Model,
-    (stored, locks): (&StoredMember, Locks),
+    (stored, change): (&StoredMember, MemberChange),
 ) -> Result<(), PersonRequestError> {
     let spaces = [row_space(observed)?];
-    let ends_agents = matches!(locks, Locks::Removal) || stored.role == Some(SpaceRole::Viewer);
-    let members = match stored.agent {
+    let removes = matches!(change, MemberChange::Remove);
+    let ends_agents = removes || stored.role == Some(SpaceRole::Viewer);
+    let (agents, ended): (Vec<Uuid>, Vec<Uuid>) = match stored.agent {
+        Some(agent) => (
+            ends_agents.then_some(agent).into_iter().collect(),
+            Vec::new(),
+        ),
         None if ends_agents => {
-            MemberRepository::builder()
+            let members = MemberRepository::builder()
                 .connection(transaction)
                 .build()
                 .current_agents_in_spaces(&spaces, None, Some(stored.person))
-                .await?
+                .await?;
+            let agents = members.iter().filter_map(|row| row.agent_id).collect();
+            let ended = members.iter().filter(|_| removes).map(|row| row.id);
+            (agents, ended.collect())
         }
-        None | Some(_) => Vec::new(),
+        None => (Vec::new(), Vec::new()),
     };
-    let agents: Vec<Uuid> = match stored.agent {
-        Some(agent) if ends_agents => vec![agent],
-        Some(_) => Vec::new(),
-        None => members.iter().filter_map(|row| row.agent_id).collect(),
-    };
-    let ended: Vec<Uuid> = members
-        .iter()
-        .filter(|_| matches!(locks, Locks::Removal))
-        .map(|row| row.id)
-        .collect();
     if stored.agent.is_none() {
         // The person's own goals pass on first, as their own call takes them.
         GoalRepository::builder()
@@ -687,34 +560,46 @@ async fn lock_member_work(
     Ok(())
 }
 
-/// Core's role rules for changing or removing a member; `person` is none for an agent.
+async fn require_adder(
+    write: &Write<'_>,
+    approver: &Caller,
+    space: &str,
+    role: SpaceRole,
+) -> Result<(), PersonRequestError> {
+    let handle = OperationHandle::Read(write.transaction());
+    if let Err(error) = check_adder(handle, approver, space, role).await {
+        let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
+        return Err(who_may_add(error, &found.name, Some(role)));
+    }
+    Ok(())
+}
+
+/// Core's role rules for changing or removing a member; an agent's row has no Owner rule.
 async fn require_manager(
     write: &Write<'_>,
     approver: &Caller,
     space: &str,
-    (person, wanted): (Option<Uuid>, Option<SpaceRole>),
+    stored: &StoredMember,
 ) -> Result<(), PersonRequestError> {
     let found = check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
-    let required = |who| {
-        SpaceAccessError::MemberRoleRequired {
-            space: found.space.name.clone(),
-            who,
-        }
-        .into()
+    let required = |role| {
+        let space = found.space.name.clone();
+        SpaceAccessError::MemberRoleRequired { role, space }.into()
     };
     if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(required("Owners and Admins"));
+        return Err(required(SpaceRole::Admin));
     }
-    let held = match person {
-        Some(person) => read_member(write.transaction(), found.space.id, person)
+    let held = match stored.agent {
+        None => read_member(write.transaction(), found.space.id, stored.person)
             .await?
             .map(|member| SpaceRole::try_from(member.own_role.as_str()))
             .transpose()
             .map_err(anyhow::Error::from)?,
-        None => None,
+        Some(_) => None,
     };
+    let wanted = stored.role.filter(|_| stored.agent.is_none());
     if !may_change_role(found.role, held, wanted) {
-        return Err(required("Owners"));
+        return Err(required(SpaceRole::Owner));
     }
     Ok(())
 }
@@ -726,13 +611,13 @@ fn who_may_add(
 ) -> PersonRequestError {
     match error {
         SpaceMemberError::Access(SpaceAccessError::PermissionRequired) => {
+            let role = match role {
+                Some(SpaceRole::Owner) => SpaceRole::Owner,
+                _ => SpaceRole::Admin,
+            };
             SpaceAccessError::MemberRoleRequired {
+                role,
                 space: space.to_owned(),
-                who: if role == Some(SpaceRole::Owner) {
-                    "Owners"
-                } else {
-                    "Owners and Admins"
-                },
             }
             .into()
         }
@@ -835,11 +720,6 @@ fn a_role(role: SpaceRole) -> String {
 
 fn person_label(person: &space_person::Model) -> String {
     format!("{} (@{})", person.name, person.username)
-}
-
-fn agent_label(person: &space_person::Model, agent: &member::Model) -> String {
-    let name = agent.agent_name.as_deref().unwrap_or_default();
-    qualified_agent_name(name, Some(&person.name))
 }
 
 /// The preview's records as lines; `agent_verb` follows each agent that leaves.

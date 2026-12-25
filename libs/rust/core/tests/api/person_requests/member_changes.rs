@@ -334,6 +334,65 @@ async fn follows_person(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn ask_approval_says_who_may_change_member_when_person_may_not() {
+    with_postgres(async |fixture| refuses_who(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_who(fixture).await.unwrap()).await;
+}
+
+async fn refuses_who(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Owner).await?;
+    person(fixture, "lee").await?;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    change_space_member_role(state, owner, SPACE, "alice", SpaceRole::Admin).await?;
+    let owners = "Only Owners of Team can make this change.";
+    let raise = json!({"member": "bob", "role": "admin"});
+    for (operation, arguments) in [
+        ("add_member", json!({"person": "lee", "role": "owner"})),
+        ("change_member", raise.clone()),
+        ("remove_member", json!({"member": "bob"})),
+    ] {
+        assert_refused(fixture, (operation, arguments), owners).await;
+    }
+    change_space_member_role(state, owner, SPACE, "alice", SpaceRole::Contributor).await?;
+    let leads = "Only Owners and Admins of Team can make this change.";
+    assert_refused(fixture, ("change_member", raise), leads).await;
+    Ok(())
+}
+
+async fn assert_refused(fixture: &Fixture, asked: (&str, Value), words: &str) {
+    let refused = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await;
+    let error = refused.expect_err("a refused ask");
+    assert_eq!(error.code(), "access.role_not_allowed");
+    assert_eq!(error.to_string(), words);
+}
+
+#[tokio::test]
+async fn ask_approval_names_agent_as_asking_agent_reads_it() {
+    with_postgres(async |fixture| names_agents(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| names_agents(fixture).await.unwrap()).await;
+}
+
+/// The asking agent's own person goes unsaid; anyone else's agent carries theirs.
+async fn names_agents(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    lead_with_agent(fixture, "bob").await?;
+    fixture.agent_named(&fixture.person, "Other agent").await;
+    for (member, sponsor, named) in [
+        ("Other agent", "alice", "making Other agent a Viewer"),
+        ("bob agent", "bob", "making bob's bob agent a Viewer"),
+    ] {
+        let wanted = json!({"member": member, "sponsor": sponsor, "role": "viewer"});
+        let asked = ("change_member", wanted);
+        let asked = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await?;
+        let say = asked.say.unwrap_or_default();
+        assert!(say.contains(named), "{say}");
+    }
+    Ok(())
+}
+
 async fn ask(fixture: &Fixture, operation: &str, arguments: Value) -> anyhow::Result<String> {
     let asked = (operation, arguments);
     let asked = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await?;

@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
-use super::control_members::{AddMember, ChangeMember, RemoveMember};
+use super::control_members::MemberChange;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
 use super::person_request_withdraw::PersonRequestTarget;
@@ -92,6 +92,7 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
+        reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>>;
 
     /// Makes the change in the current write.
@@ -196,6 +197,7 @@ impl ControlOperation for ChangeSpace {
         &'a self,
         transaction: &'a DatabaseTransaction,
         row: &'a space_person_request::Model,
+        _reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let (space, slug) = current_space(transaction, row_space(row)?).await?;
@@ -291,6 +293,7 @@ impl ControlOperation for RotateJoinCode {
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _row: &'a space_person_request::Model,
+        _reader: &'a Caller,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         ready(Ok(Verdict::Ready(None))).boxed()
     }
@@ -312,9 +315,9 @@ impl ControlOperation for RotateJoinCode {
 static OPERATIONS: [&dyn ControlOperation; 5] = [
     &ChangeSpace,
     &RotateJoinCode,
-    &AddMember,
-    &ChangeMember,
-    &RemoveMember,
+    &MemberChange::Add,
+    &MemberChange::Change,
+    &MemberChange::Remove,
 ];
 
 /// The operation an ask names; one only a person makes, or an unknown one, raises nothing.
@@ -422,7 +425,7 @@ pub(super) fn prepare_change<'a>(
         let space = row_space(row)?;
         let arguments = row.arguments.clone().unwrap_or_default();
         let approver = authorize(write, control, caller, (space, &arguments)).await?;
-        let subject = match control.check(write.transaction(), row).await? {
+        let subject = match control.check(write.transaction(), row, caller).await? {
             Verdict::Ready(subject) => subject,
             Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
             Verdict::Refused(refusal) => return Err(refusal),
@@ -464,17 +467,24 @@ async fn lock_in_space(
     caller: &Caller,
     observed: &space_person_request::Model,
 ) -> Result<space_person_request::Model, PersonRequestError> {
-    let space = observed
-        .space_id
-        .ok_or(PersonRequestError::NotFound)?
-        .to_string();
+    let space = observed.space_id.ok_or(PersonRequestError::NotFound)?;
     lock_control_caller(write, caller).await?;
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .share_space(&space)
+        .share_space(&space.to_string())
         .await?;
-    let row = lock_request(write, &space, &observed.id.to_string()).await?;
+    lock_request_and_space(write, space, observed.id).await
+}
+
+/// The last two locks of every control approval: the approved request's row, then its space's.
+pub(super) async fn lock_request_and_space(
+    write: &Write<'_>,
+    space: Uuid,
+    request: Uuid,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let space = space.to_string();
+    let row = lock_request(write, &space, &request.to_string()).await?;
     SpaceRepository::builder()
         .connection(write.transaction())
         .build()
