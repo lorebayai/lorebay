@@ -12,7 +12,7 @@ use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, request_label,
     settle_or_take_back_hold,
 };
-use super::request_relays::{RelayAct, RelayTarget, relay_context};
+use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, relay_words};
 use super::short_links::request_short_link;
 use super::task_leases::{DueVoids, reconcile_request_at};
 use super::{PersonRequestError, PersonRequestPerson, RequestHold};
@@ -27,7 +27,7 @@ use crate::repository::{
     RequestHoldRepository, RequestRelayRepository, ResolvedPick, TaskRepository, TenantRepository,
 };
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
-use crate::{LibrarySettings, WriteOperation};
+use crate::{LibrarySettings, RelaySignIn, WriteOperation};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
@@ -465,7 +465,7 @@ fn not_me_state(
         state.mode = Some(
             if matches!(
                 relay.operation.as_str(),
-                "accept_task" | "return_task" | "decline_task"
+                "accept_task" | "return_task" | "decline_task" | "confirm_goal"
             ) {
                 "preview"
             } else {
@@ -556,6 +556,15 @@ pub async fn not_me_request(
     if observed.kind == "result" {
         return super::verdict_not_me::not_me_verdict(write, caller, target, (&relay, step, input))
             .await;
+    }
+    if relay.operation == "confirm_goal" {
+        return Box::pin(super::goals::not_me_goal(
+            write,
+            caller,
+            target,
+            (&relay, step, input),
+        ))
+        .await;
     }
     if observed.kind != "knowledge" {
         return not_me_decision(write, caller, target, (&relay, step, input.quote)).await;
@@ -776,8 +785,10 @@ async fn not_me_decision(
 ) -> Result<super::DecidedRequest, PersonRequestError> {
     let (mut row, _) =
         lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
+    let before_status = row.status.clone();
     let hold = settle_for_not_me(write, &mut row, (recorded.id, step)).await?;
     if step == NotMeStep::Undo {
+        super::goals::refresh_if_reopened(write, &before_status, &row).await?;
         return judge_undo(write, caller, &row, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, row.id, recorded).await?;
@@ -793,11 +804,85 @@ async fn not_me_decision(
     let removed = context.map_or_else(Vec::new, |context| context.removed);
     let at = write.now_millis()?;
     let before = row.clone();
-    let parent = reopen_request(write, row, relay.person_id).await?;
+    let parent = if row.kind == "achievement" {
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            row,
+            relay.person_id,
+        ))
+        .await?
+    } else {
+        reopen_request(write, row, relay.person_id).await?
+    };
+    super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
+}
+
+pub(super) struct PreviewedNotMe {
+    pub sign_in: Option<RelaySignIn>,
+    pub row: request::Model,
+    pub relay: relay::Model,
+}
+
+pub(super) async fn prepare_preview_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    target: super::PersonRequestTarget<'_>,
+    (recorded, step, quote, kind): (&relay::Model, NotMeStep, Option<&str>, &str),
+) -> Result<PreviewedNotMe, PersonRequestError> {
+    let (row, _) =
+        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
+    let relay = locked_relay(write, caller, row.id, recorded).await?;
+    if step != NotMeStep::Void {
+        let field = if step == NotMeStep::Hold {
+            "hold"
+        } else {
+            "undo"
+        };
+        return Err(super::request_ask::invalid(
+            field,
+            &format!("A {kind} cannot be held or undone; confirm its preview to take it back."),
+        ));
+    }
+    let sign_in = relay_gate(
+        write,
+        caller,
+        RelayTarget::Request(&row),
+        (quote.is_some(), RelayAct::TakeBack),
+    )
+    .await?;
+    Ok(PreviewedNotMe {
+        sign_in,
+        row,
+        relay,
+    })
+}
+
+pub(super) async fn finish_preview_not_me(
+    write: &mut crate::Write<'_>,
+    caller: &crate::Caller,
+    (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
+    input: NotMeRequestInput,
+    preview: Vec<String>,
+) -> Result<Vec<String>, PersonRequestError> {
+    let noun = decision_noun(Some(&relay.operation));
+    if input.confirm != Some(true) || input.preview.is_none() {
+        return Err(PersonRequestError::ConfirmRequired { noun, preview });
+    }
+    if input.preview.as_deref() != Some(preview.as_slice()) {
+        return Err(PersonRequestError::PreviewChanged { noun, preview });
+    }
+    let words = relay_words(
+        write,
+        caller,
+        RelayTarget::Request(request),
+        (sign_in, input.quote, RelayAct::TakeBack),
+    )
+    .await?;
+    Ok(words.map_or_else(Vec::new, |words| words.removed))
 }
 
 /// Voids a relay and records it, once its request waits again.
@@ -875,6 +960,13 @@ pub(super) async fn settle_void(
             relay.person_id,
             at,
         )
+        .await?
+    } else if before.kind == "achievement" {
+        Box::pin(super::goals::reopen_achievement(
+            write,
+            before.clone(),
+            relay.person_id,
+        ))
         .await?
     } else {
         reopen_request(write, before.clone(), relay.person_id).await?
@@ -966,6 +1058,8 @@ pub(super) fn decision_noun(operation: Option<&str>) -> &'static str {
         Some("accept_task") => "acceptance",
         Some("answer_request") => "answer",
         Some("approve_request") => "approval",
+        Some("confirm_goal") => "confirmation",
+        Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
         _ => "decline",
     }

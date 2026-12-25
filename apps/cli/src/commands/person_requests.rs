@@ -84,16 +84,6 @@ pub(super) async fn run(
             let input = decline_input(reason, duplicate_of, text);
             decline(store, (space.as_deref(), &person_request), input).await
         }
-        PersonRequestCommand::Confirm {
-            space,
-            person_request,
-            yes,
-        } => confirm_asked(store, (space.as_deref(), &person_request), (yes, mode)).await,
-        PersonRequestCommand::NotYet {
-            space,
-            person_request,
-            reason,
-        } => answer_not_yet(store, (space.as_deref(), &person_request), &reason).await,
         PersonRequestCommand::List {
             space: Some(space),
             status,
@@ -101,6 +91,42 @@ pub(super) async fn run(
             page,
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
+        other => run_rest(other, store, mode).await,
+    }
+}
+
+async fn run_rest(
+    command: PersonRequestCommand,
+    store: &Store,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    match command {
+        PersonRequestCommand::Confirm {
+            space,
+            person_request,
+            yes,
+            quote,
+        } => {
+            confirm_asked(
+                store,
+                (space.as_deref(), &person_request),
+                (yes, quote.as_deref(), mode),
+            )
+            .await
+        }
+        PersonRequestCommand::NotYet {
+            space,
+            person_request,
+            reason,
+            quote,
+        } => {
+            answer_not_yet(
+                store,
+                (space.as_deref(), &person_request),
+                (&reason, quote.as_deref()),
+            )
+            .await
+        }
         PersonRequestCommand::Revisions {
             space,
             person_request,
@@ -245,19 +271,19 @@ async fn decline(
 async fn confirm_asked(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    (yes, mode): (bool, OutputMode),
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
 ) -> Result<Outcome> {
     let (space, goal, id) = asked_goal(store, space, person_request).await?;
-    goals::confirm((&space, &goal), Some(&id), (yes, mode)).await
+    goals::confirm((&space, &goal), Some(&id), (yes, quote, mode)).await
 }
 
 async fn answer_not_yet(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
-    reason: &str,
+    (reason, quote): (&str, Option<&str>),
 ) -> Result<Outcome> {
     let (space, goal, id) = asked_goal(store, space, person_request).await?;
-    goals::not_yet((&space, &goal), Some(&id), reason).await
+    goals::not_yet((&space, &goal), Some(&id), (reason, quote)).await
 }
 
 async fn asked_goal(

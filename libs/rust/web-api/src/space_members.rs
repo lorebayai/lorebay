@@ -1,5 +1,6 @@
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{
@@ -18,6 +19,7 @@ use lorebay_http::{ApiTime, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -26,9 +28,12 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::page_options;
+use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests_actions::ask_for_change;
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
 use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse, present_string};
+use crate::tasks::present;
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -51,10 +56,15 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// True confirms making a person a Viewer; other role changes ignore it.
-    #[builder(default = false)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    confirm: bool,
+    /// True confirms making a person a Viewer; other role changes ignore it. An agent leaves it out.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    confirm: Option<bool>,
     /// The sponsor's username or person ID when the member is an agent.
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,6 +359,7 @@ fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerRespons
     responses(
         (status = 200, description = "Person is already a space member", body = WriteResult<SpaceMemberResponse>),
         (status = 201, description = "Person added to the space", body = WriteResult<SpaceMemberResponse>),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -371,13 +382,19 @@ pub(crate) async fn add<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddMemberRequest>,
-) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let role = request.role.as_deref().map(parse_role).transpose()?;
-    retry_stale_plan(
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, MEMBERS_ROUTE);
+        let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
+        return ask_for_change(&state, &caller, route, ("add_member", arguments)).await;
+    }
+    let added = retry_stale_plan(
         || add_attempt(state.library(), &caller, (&path.space, key), &request, role),
         ApiProblem::is_stale_plan,
     )
-    .await
+    .await?;
+    Ok(added.into_response())
 }
 
 async fn add_attempt(
@@ -437,6 +454,7 @@ async fn add_attempt(
     request_body = RoleRequest,
     responses(
         (status = 200, body = WriteResult<SpaceMemberResponse>),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -459,22 +477,21 @@ pub(crate) async fn change<S: WebApiState>(
     ApiPath(path): ApiPath<MemberPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RoleRequest>,
-) -> Result<Json<WriteResult<SpaceMemberResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, MEMBER_ROUTE);
+        let arguments = member_arguments(&path.member, &request)?;
+        return ask_for_change(&state, &caller, route, ("change_member", arguments)).await;
+    }
     if let Some(sponsor) = request.sponsor.as_deref() {
         let target = AgentMemberTarget {
             agent: &path.member,
             sponsor,
             resolved: None,
         };
-        let member = change_agent(
-            state.library(),
-            &caller,
-            (&path.space, target),
-            key,
-            &request,
-        )
-        .await?;
-        return Ok(Json(WriteResult::done(member.into())));
+        let place = (path.space.as_str(), target);
+        let member = change_agent(state.library(), &caller, place, key, &request).await?;
+        return Ok(member_response(member));
     }
     let role = parse_role(&request.role)?;
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
@@ -488,7 +505,7 @@ pub(crate) async fn change<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let member = match write_once(state.library(), call, async |write| {
-        let change = (role, request.confirm);
+        let change = (role, request.confirm.unwrap_or_default());
         let member =
             change_space_member_role_in(write, &caller, &space, person_target, change).await?;
         Ok::<_, ApiProblem>((
@@ -513,7 +530,21 @@ pub(crate) async fn change<S: WebApiState>(
             .await?
         }
     };
-    Ok(Json(WriteResult::done(SpaceMemberResponse::from(member))))
+    Ok(member_response(member))
+}
+
+fn member_response(member: SpaceMember) -> Response {
+    Json(WriteResult::done(SpaceMemberResponse::from(member))).into_response()
+}
+
+/// An agent's call names the member in the path, so the ask carries it with the body.
+fn member_arguments(member: &str, body: &impl Serialize) -> Result<Value, ApiProblem> {
+    let mut arguments = serde_json::to_value(body).map_err(anyhow::Error::from)?;
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
+    fields.insert("member".to_owned(), member.into());
+    Ok(arguments)
 }
 
 async fn change_agent(
@@ -584,8 +615,14 @@ async fn change_agent(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveMemberRequest {
-    #[serde(default)]
-    pub confirm: bool,
+    /// True confirms the removal. An agent leaves it out.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub confirm: Option<bool>,
 }
 
 #[utoipa::path(
@@ -600,6 +637,7 @@ pub(crate) struct RemoveMemberRequest {
     request_body = RemoveMemberRequest,
     responses(
         (status = 200, body = OutcomeResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -622,7 +660,12 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiPath(path): ApiPath<MemberPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RemoveMemberRequest>,
-) -> Result<Json<OutcomeResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, MEMBER_ROUTE);
+        let arguments = member_arguments(&path.member, &request)?;
+        return ask_for_change(&state, &caller, route, ("remove_member", arguments)).await;
+    }
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (
         &person[..],
@@ -644,7 +687,7 @@ pub(crate) async fn remove<S: WebApiState>(
             &caller,
             &space,
             person_target,
-            if request.confirm {
+            if request.confirm.unwrap_or_default() {
                 RemovalConfirmation::Confirmed
             } else {
                 RemovalConfirmation::Preview
@@ -661,7 +704,7 @@ pub(crate) async fn remove<S: WebApiState>(
         ))
     })
     .await?;
-    Ok(Json(OutcomeResponse::done()))
+    Ok(Json(OutcomeResponse::done()).into_response())
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {

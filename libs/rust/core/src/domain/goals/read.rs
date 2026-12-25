@@ -412,7 +412,7 @@ async fn goal_board(
     let board = Board::load(
         (tx, state, Some(caller)),
         row,
-        space,
+        &space.space.name,
         (&checks, terms.version),
         &[],
     )

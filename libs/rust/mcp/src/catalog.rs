@@ -31,6 +31,7 @@ pub(crate) enum ToolName {
     CancelTask,
     ChangeTask,
     ClaimTask,
+    ConfirmGoal,
     CreateTask,
     DeclineKnowledge,
     DeclineRequest,
@@ -59,6 +60,7 @@ pub(crate) enum ToolName {
     ListTasks,
     NotMeKnowledge,
     NotMeRequest,
+    NotYetGoal,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -89,10 +91,12 @@ impl ToolName {
             Self::CancelTask => "cancel_task",
             Self::ChangeTask => "change_task",
             Self::ClaimTask => "claim_task",
+            Self::ConfirmGoal => "confirm_goal",
             Self::CreateTask => "create_task",
             Self::DeclineTask => "decline_task",
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
+            Self::NotYetGoal => "not_yet_goal",
             Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
@@ -163,8 +167,10 @@ pub(crate) fn tool_target(
     match name {
         ToolName::AddFinding
         | ToolName::AddRound
+        | ToolName::ConfirmGoal
         | ToolName::GetGoal
         | ToolName::JoinGoal
+        | ToolName::NotYetGoal
         | ToolName::PursueGoal
         | ToolName::ReleaseGoal => {
             arg("goal_id").map(|id| OwnedCallTarget::Object(TargetKind::Goal, id))
@@ -360,6 +366,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         goals::release_goal(),
         goals::add_finding(),
         goals::add_round(),
+        goals::confirm_goal(),
+        goals::not_yet_goal(),
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),
         knowledge::list_person_requests(),
@@ -377,6 +385,18 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::propose_personal_context(),
         list_arrivals(),
     ]
+}
+
+fn get_task() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetTask,
+        "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+        paged(
+            json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
+        ),
+        &["task_id"],
+        true,
+    )
 }
 
 const KEY_DESCRIPTION: &str =
@@ -895,18 +915,6 @@ fn list_tasks() -> (ToolName, Tool) {
         "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &[],
-        true,
-    )
-}
-
-fn get_task() -> (ToolName, Tool) {
-    tool(
-        ToolName::GetTask,
-        "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
-        paged(
-            json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
-        ),
-        &["task_id"],
         true,
     )
 }

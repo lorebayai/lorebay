@@ -18,7 +18,8 @@ Follow these playbook fragments:
   manifests `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` share
   the same metadata and point `skills` at `["./skills/lorebay",
   "./skills/stop-reminder", "./skills/choose", "./skills/clear-choice",
-  "./skills/status"]` (with `./skills/lorebay` remaining the agent practices
+  "./skills/status", "./skills/unattended-run"]` (with `./skills/lorebay`
+  remaining the agent practices
   skill, each command skill setting `disable-model-invocation: true` with
   `agents/openai.yaml` `allow_implicit_invocation: false`, and all `SKILL.md`
   files staying harness-neutral) and `hooks` at `./hooks/hooks.json` with

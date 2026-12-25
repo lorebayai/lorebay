@@ -28,6 +28,8 @@ use super::helpers::{
 
 use super::task_claims::StepClock;
 
+pub(crate) use questions::{backdate, settlement_job_with};
+pub(crate) use relays::relay_state;
 pub(super) use writes::cross_tenant_pass;
 
 #[tokio::test]
@@ -658,6 +660,14 @@ mod writes;
     reason = "integration scenario assertions fail on missing public outcomes"
 )]
 mod control_changes;
+
+#[expect(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on missing public outcomes"
+)]
+mod member_changes;
 
 #[expect(
     clippy::unwrap_used,

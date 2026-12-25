@@ -17,6 +17,7 @@ pub const TOOLS: &[&str] = &[
     "cancel_task",
     "change_task",
     "claim_task",
+    "confirm_goal",
     "propose_knowledge",
     "create_space",
     "create_task",
@@ -52,6 +53,7 @@ pub const TOOLS: &[&str] = &[
     "list_tasks",
     "propose_personal_context",
     "join_goal",
+    "not_yet_goal",
     "pursue_goal",
     "release_goal",
     "return_task",
@@ -205,8 +207,11 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
-        "get_goal" | "join_goal" | "pursue_goal" => json!({"goal_id":target.goal["id"]}),
+        "get_goal" | "join_goal" | "pursue_goal" | "confirm_goal" => {
+            json!({"goal_id":target.goal["id"]})
+        }
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
+        "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
             "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
         "add_round" => json!({"goal_id":target.goal["id"], "headline":"foreign round"}),

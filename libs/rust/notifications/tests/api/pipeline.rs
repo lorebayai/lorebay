@@ -761,7 +761,8 @@ async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Res
                 Ok::<_, anyhow::Error>(())
             })
             .await?;
-        create_waiting_requests(library, &agent, &alice, space).await?;
+        // The harness's auth library refuses an ask from an agent without a sign-in, as this one is.
+        create_waiting_requests(&db.library, &agent, &alice, space).await?;
         let events = until(async || {
             let events = read_events(db.database.connection(), Position::START, 1_000)
                 .await?

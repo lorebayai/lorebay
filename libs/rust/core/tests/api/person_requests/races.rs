@@ -9,6 +9,7 @@ use lorebay_core::{
     add_space_member, end_agent_work, mark_seen, not_me_request, read_not_me_states, remove_agent,
     submit_person_requests,
 };
+use lorebay_core::{AskApproval, ask_approval, resolve_tenant_person_id};
 use lorebay_core::{
     Caller, CreatedTask, DeclineReason, DisplayNameChange, KnowledgeChanges, KnowledgeTarget,
     KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PersonGrantChanges,
@@ -22,6 +23,7 @@ use lorebay_core::{
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use serde_json::{Value, json};
 use tokio::{sync::mpsc, task::JoinHandle, time::timeout};
 use uuid::Uuid;
 
@@ -30,6 +32,7 @@ use super::super::helpers::{
     Fixture, Gate, Gates, Pause, SPACE, TIMEOUT, browser, change_space_member_role, new_task,
     next_pid, page, target, with_postgres,
 };
+use super::control_changes::{approve, ask_on, assert_resolved, lead_with_agent};
 use super::host_kinds::{approve_outside, ask_outside, registered_people, registered_with};
 use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
 
@@ -2075,4 +2078,85 @@ async fn ask_behind_removal(fixture: &Fixture) -> anyhow::Result<()> {
     timeout(TIMEOUT, removal).await???;
     assert!(timeout(TIMEOUT, asking).await??.is_err());
     Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_locks_requests_in_id_order_when_removing_member() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        person(fixture, "lee").await.unwrap();
+        member(fixture, "lee", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let waiting = plain_approval(fixture, &fixture.agent, "lee").await;
+        let removal = ("remove_member", json!({"member": "lee"}));
+        approves_behind_lower_request(fixture, &waiting, removal).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approve_request_locks_requests_in_id_order_when_making_agent_viewer() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let (_, agent) = lead_with_agent(fixture, "bob").await.unwrap();
+        let waiting = plain_approval(fixture, &agent, "bob").await;
+        let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
+        approves_behind_lower_request(fixture, &waiting, ("change_member", wanted)).await;
+    })
+    .await;
+}
+
+async fn plain_approval(fixture: &Fixture, agent: &Caller, to: &str) -> String {
+    let to = resolve_tenant_person_id(&fixture.state, &fixture.person, to)
+        .await
+        .unwrap();
+    let input = json!({"to": to, "action": "Ship it"});
+    let input: AskApproval = serde_json::from_value(input).unwrap();
+    fixture
+        .state
+        .run_write(async |w| ask_approval(w, agent, SPACE, input).await)
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+        .clone()
+}
+
+/// Holds the lower request the change touches: the approval must not hold its own, newer one yet.
+async fn approves_behind_lower_request(fixture: &Fixture, lower: &str, operation: (&str, Value)) {
+    let asked = ask_on(&fixture.state, &fixture.agent, SPACE, operation)
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+        .clone();
+    let holder = fixture.database.begin().await.unwrap();
+    assert!(lock_request_row(&holder, lower).await.unwrap().is_some());
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let state = fixture.state_with(Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    });
+    let (owner, id) = (browser(&fixture.person), asked.clone());
+    let approval = tokio::spawn(async move { approve(&state, &owner, &id).await });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    assert!(lock_request_row(&holder, &asked).await.unwrap().is_some());
+    holder.rollback().await.unwrap();
+    assert_resolved(&approval.await.unwrap().unwrap());
+}
+
+async fn lock_request_row(
+    tx: &DatabaseTransaction,
+    id: &str,
+) -> Result<Option<sea_orm::QueryResult>, sea_orm::DbErr> {
+    let lock = Query::select()
+        .column(Asterisk)
+        .from(Alias::new("space_person_request"))
+        .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(id).unwrap()))
+        .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
+        .to_owned();
+    tx.query_one(&lock).await
 }

@@ -163,6 +163,14 @@ pub(crate) fn require_current_document(
     Err(app_refused(refusal, document_host(client).as_deref()))
 }
 
+// A run's exchange has no consent page to read the document again, so a copy's age doesn't count.
+pub(crate) fn has_accepted_document(state: &AuthState, client: &Model) -> bool {
+    client.metadata_url.is_none()
+        || state.config.client_metadata_documents
+            && client.metadata_fetched_at.is_some()
+            && client.metadata_refusal.is_none()
+}
+
 pub(crate) fn document_host(client: &Model) -> Option<String> {
     let address = Url::parse(client.metadata_url.as_deref()?).ok()?;
     address.host_str().map(str::to_owned)
