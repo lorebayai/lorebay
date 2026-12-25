@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
+use super::control_operations::{self, Verdict};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
@@ -372,6 +373,14 @@ async fn add_kind_details(
         decider || row.requested_by.to_string() == caller.person_id()
     };
     if !party {
+        return Ok(());
+    }
+    if let Some(control) = control_operations::of(&row)? {
+        if decider
+            && let Verdict::AlreadyHolds(words) = control.check(handle.transaction(), &row).await?
+        {
+            details.already_holds = Some(words);
+        }
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -1041,6 +1050,8 @@ pub(super) fn new_parent(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        operation: None,
+        arguments: None,
         cause: None,
         reason: None,
         decided_by: None,

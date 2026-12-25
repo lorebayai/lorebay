@@ -679,6 +679,8 @@ async fn insert_result_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        operation: None,
+        arguments: None,
     };
     PersonRequestRepository::builder()
         .connection(transaction)

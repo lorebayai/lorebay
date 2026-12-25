@@ -679,6 +679,7 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::Space(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
             error @ (PersonRequestError::TooManyCharacters { .. }
