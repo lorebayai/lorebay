@@ -38,13 +38,17 @@ pub(super) async fn run(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options).await,
-        GoalCommand::Confirm { target, yes } => {
+        GoalCommand::Confirm { target, yes, quote } => {
             let (space, goal) = goal_named(store, &target).await?;
-            confirm((&space, &goal), None, (yes, mode)).await
+            confirm((&space, &goal), None, (yes, quote.as_deref(), mode)).await
         }
-        GoalCommand::NotYet { target, reason } => {
+        GoalCommand::NotYet {
+            target,
+            reason,
+            quote,
+        } => {
             let (space, goal) = goal_named(store, &target).await?;
-            not_yet((&space, &goal), None, &reason).await
+            not_yet((&space, &goal), None, (&reason, quote.as_deref())).await
         }
         GoalCommand::Drop {
             target,
@@ -75,19 +79,26 @@ pub(super) async fn run(
             goal,
             space,
             version,
-        } => {
-            let named = records::named(store, space.as_deref(), &goal, RecordKind::Goal).await?;
-            if let (Some(link), Some(flag)) = (named.revision, version)
-                && link != flag
-            {
-                return Err(usage(format!(
-                    "The link names version {link}, and --version names {flag}."
-                )));
-            }
-            let (space, key) = Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)?;
-            read(&space, &key, version.or(named.revision)).await
-        }
+        } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn show(
+    store: &Store,
+    space: Option<&str>,
+    goal: &str,
+    version: Option<i64>,
+) -> Result<Outcome> {
+    let named = records::named(store, space, goal, RecordKind::Goal).await?;
+    if let (Some(link), Some(flag)) = (named.revision, version)
+        && link != flag
+    {
+        return Err(usage(format!(
+            "The link names version {link}, and --version names {flag}."
+        )));
+    }
+    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, GOAL_GROUP)?;
+    read(&space, &key, version.or(named.revision)).await
 }
 
 pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Result<Outcome> {
@@ -499,11 +510,11 @@ enum Previewed {
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (yes, mode): (bool, OutputMode),
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
-    let result = confirm_bound((space, goal), request, (yes, mode), &write).await;
+    let result = confirm_bound((space, goal), request, (yes, quote, mode), &write).await;
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
@@ -514,7 +525,7 @@ pub(super) async fn confirm(
 async fn confirm_bound(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (yes, mode): (bool, OutputMode),
+    (yes, quote, mode): (bool, Option<&str>, OutputMode),
     write: &WriteKey,
 ) -> Result<Outcome> {
     let store = &space.session.store;
@@ -534,7 +545,7 @@ async fn confirm_bound(
                 .as_str()
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .ok_or_else(invalid_response)?;
-            let preview = match previewed(&http, space, (&id.to_string(), request)).await? {
+            let preview = match previewed(&http, space, (&id.to_string(), request, quote)).await? {
                 Previewed::Ready(preview) => preview,
                 Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
             };
@@ -549,7 +560,7 @@ async fn confirm_bound(
         }
     };
     let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
-    let input = json!({"request": request, "revision": target.version, "confirm": true});
+    let input = confirm_body(request, target.version, true, quote);
     let body = http
         .authorized_write(&space.session, (Method::POST, &path), &input, write)
         .await?;
@@ -560,17 +571,34 @@ async fn confirm_bound(
     Ok(goal_outcome(body, lines))
 }
 
+fn confirm_body(
+    request: Option<&str>,
+    revision: Option<i64>,
+    confirm: bool,
+    quote: Option<&str>,
+) -> Value {
+    let mut input = json!({"request": request, "confirm": confirm});
+    if let Some(revision) = revision {
+        input["revision"] = json!(revision);
+    }
+    if let Some(quote) = quote {
+        input["quote"] = json!(quote);
+    }
+    input
+}
+
 async fn previewed(
     http: &Http,
     space: &Space,
-    (goal, request): (&str, Option<&str>),
+    (goal, request, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Previewed> {
+    let input = confirm_body(request, None, false, quote);
     let result = http
         .authorized_without_key(
             &space.session,
             Method::POST,
             &space.path(&[GOALS, goal, "confirm"])?,
-            Some(&json!({"request": request, "confirm": false})),
+            Some(&input),
         )
         .await;
     match result {
@@ -633,10 +661,13 @@ fn print_confirm_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result
 pub(super) async fn not_yet(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    reason: &str,
+    (reason, quote): (&str, Option<&str>),
 ) -> Result<Outcome> {
     let path = space.path(&[GOALS, goal, "not-yet"])?;
-    let input = json!({"request": request, "reason": reason});
+    let mut input = json!({"request": request, "reason": reason});
+    if let Some(quote) = quote {
+        input["quote"] = json!(quote);
+    }
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, Some(&input))
         .await?;

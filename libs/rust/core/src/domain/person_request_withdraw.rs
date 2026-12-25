@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use lorebay_messages::{Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
@@ -129,7 +131,7 @@ pub async fn withdraw_host_request(
             "Request is already stale.".into(),
         ));
     }
-    apply_host_withdrawal(write, tenant, row, (reason.code, &words), now).await?;
+    apply_withdrawal(write, tenant, row, (reason.code, &words, None), now).await?;
     person_request_result(
         tenant,
         None,
@@ -185,54 +187,60 @@ pub(super) async fn prepare_host_decision(
     Ok((words, row))
 }
 
-async fn apply_host_withdrawal(
-    write: &mut Write<'_>,
-    tenant: &str,
+/// Withdraws a request Lorebay ends itself, and gives the stored row.
+pub(super) fn apply_withdrawal<'a>(
+    write: &'a mut Write<'_>,
+    tenant: &'a str,
     row: request::Model,
-    (code, words): (&str, &str),
+    (code, words, actor): (&'a str, &'a str, Option<Uuid>),
     now: chrono::DateTime<Utc>,
-) -> Result<(), PersonRequestError> {
-    let prior_waits_on = row.waits_on;
-    let fixed_now = now.fixed_offset();
-    let mut updated = row.clone().into_active_model();
-    updated.status = Set("withdrawn".into());
-    updated.cause = Set(Some(code.into()));
-    updated.reason = Set(Some(words.into()));
-    updated.open_task_id = Set(None);
-    updated.waits_on = Set(None);
-    updated.decided_by = Set(None);
-    updated.decided_at = Set(Some(fixed_now));
-    let mut row = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(updated)
-        .await?;
-    row.waits_on = prior_waits_on;
-    let (refs, mut metadata) = event_parts(&row, "pending");
-    metadata.insert("cause".into(), json!(code));
-    metadata.insert(
-        "recipients".into(),
-        json!(
-            row.requester_agent_id
-                .is_none()
-                .then_some(row.requested_by)
-                .into_iter()
-                .collect::<Vec<_>>()
-        ),
-    );
-    write.record_kind_metadata(
-        WriteOperation::WithdrawRequest,
-        REQUEST_WITHDRAWN,
-        tenant,
-        (refs, metadata),
-    );
-    super::task_leases::reconcile_request(write, &row).await?;
-    let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
-    // A held join's agent hears through its join.
-    if attached_members.is_empty() {
-        queue_withdrawal(write, &row, fixed_now);
+) -> BoxFuture<'a, Result<request::Model, PersonRequestError>> {
+    async move {
+        let prior_waits_on = row.waits_on;
+        let fixed_now = now.fixed_offset();
+        let mut updated = row.clone().into_active_model();
+        updated.status = Set("withdrawn".into());
+        updated.cause = Set(Some(code.into()));
+        updated.reason = Set(Some(words.into()));
+        updated.open_task_id = Set(None);
+        updated.waits_on = Set(None);
+        updated.decided_by = Set(actor);
+        updated.decided_at = Set(Some(fixed_now));
+        let stored = PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(updated)
+            .await?;
+        let mut row = stored.clone();
+        row.waits_on = prior_waits_on;
+        let (refs, mut metadata) = event_parts(&row, "pending");
+        metadata.insert("cause".into(), json!(code));
+        metadata.insert(
+            "recipients".into(),
+            json!(
+                row.requester_agent_id
+                    .is_none()
+                    .then_some(row.requested_by)
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            ),
+        );
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
+        super::task_leases::reconcile_request(write, &row).await?;
+        let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
+        // A held join's agent hears through its join.
+        if attached_members.is_empty() {
+            queue_withdrawal(write, &row, fixed_now);
+        }
+        end_withdrawn_joins(write, (tenant, None), row.id, &attached_members, now).await?;
+        Ok(stored)
     }
-    end_withdrawn_joins(write, (tenant, None), row.id, &attached_members, now).await
+    .boxed()
 }
 
 /// Ends the pending joins a withdrawn Host request held, and closes each one's lead request.

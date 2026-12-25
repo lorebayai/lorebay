@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, assert_problem, call, call_error, create_space, list_page, login, request,
+    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
+    create_space, list_page, login, request,
 };
 use crate::idempotency::send;
 use crate::tasks::helpers::{setup, setup_on, space_member};
@@ -472,6 +473,135 @@ async fn owner_confirms_goal_over_web_api() {
     .await;
     assert_problem(response, StatusCode::CONFLICT, "goal.state_invalid").await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_decisions_answer_the_same_through_web_api_and_mcp() {
+    let off = setup().await;
+    let denied = call_error(
+        &off.0,
+        &off.2,
+        "confirm_goal",
+        json!({"goal_id": Uuid::now_v7()}),
+    )
+    .await;
+    assert_eq!(denied["code"], "server.feature_unsupported");
+    off.0.stop().await;
+
+    let server = Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["release"]["achievement_requests"] = json!(true),
+    )
+    .await;
+    let (server, person, quill) = setup_on(server).await;
+    let juno = authorize_for(&server, &person, "Juno").await;
+    let bob = login(&server, "bob").await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Dusk").await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = goal["id"].as_str().unwrap();
+    call(&server, &quill, "pursue_goal", json!({"goal_id": goal_id})).await;
+    assert_goal_decision_refusals(&server, (&quill, &bob, &bob_agent), goal_id).await;
+    assert_goal_decision_writes(&server, (&person, &juno, &bob), goal_id).await;
+    server.stop().await;
+}
+
+async fn assert_goal_decision_refusals(
+    server: &Server,
+    (quill, bob, bob_agent): (&Value, &Value, &Value),
+    goal_id: &str,
+) {
+    let pass =
+        json!({"verdict":"pass", "evidence":"https://ci.example.com/1", "wording_version":1});
+    request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/checks/C-1/findings"),
+        pass,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    assert_eq!(
+        call_error(server, quill, "confirm_goal", json!({"goal_id": goal_id})).await["code"],
+        "request.relay_not_allowed"
+    );
+    let web_kept = request(
+        server,
+        quill,
+        Method::POST,
+        &format!("{GOALS}/G-1/confirm"),
+        json!({}),
+    )
+    .await;
+    assert_problem(web_kept, StatusCode::FORBIDDEN, "request.relay_not_allowed").await;
+    assert_eq!(
+        call_error(
+            server,
+            bob_agent,
+            "confirm_goal",
+            json!({"goal_id": goal_id})
+        )
+        .await["code"],
+        "access.role_not_allowed"
+    );
+}
+
+async fn assert_goal_decision_writes(
+    server: &Server,
+    (person, juno, bob): (&Value, &Value, &Value),
+    goal_id: &str,
+) {
+    assert_eq!(
+        call_error(
+            server,
+            juno,
+            "not_yet_goal",
+            json!({"goal_id": goal_id, "reason": "No"})
+        )
+        .await["code"],
+        "validation.failed"
+    );
+    let not_yet = call(
+        server,
+        juno,
+        "not_yet_goal",
+        json!({"goal_id": goal_id, "reason": "Not yet", "quote": "Hold"}),
+    )
+    .await;
+    assert_eq!(not_yet["confirmation"]["not_yet"]["reason"], "Not yet");
+    let pass =
+        json!({"verdict":"pass", "evidence":"https://ci.example.com/1", "wording_version":1});
+    request(
+        server,
+        bob,
+        Method::POST,
+        &format!("{GOALS}/G-1/checks/C-1/findings"),
+        pass,
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let preview = call_error(server, juno, "confirm_goal", json!({"goal_id": goal_id})).await;
+    let revision = preview["preview"][0]["revision"].as_i64().unwrap();
+    let done = call(
+        server,
+        juno,
+        "confirm_goal",
+        json!({"goal_id": goal_id, "revision": revision, "confirm": true, "quote": "Ship G-1"}),
+    )
+    .await;
+    let web_read = list_page(server, person, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp_read = call(server, juno, "get_goal", json!({"goal_id": goal_id})).await;
+    assert_eq!(web_read, mcp_read);
+    assert_eq!(done["state"], "achieved");
+    assert_eq!(done["finished"], web_read["finished"]);
+    assert_eq!(done["confirmation"], Value::Null);
 }
 
 /// G-1 with its one check passed by the pursuing agent; the address and body of that finding.

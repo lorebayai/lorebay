@@ -1261,9 +1261,9 @@ async fn assert_archived_refusals(pins: &PinOps<'_>, record: &str, agent: &Calle
     );
 }
 
-struct RefusePinWrite(WriteOperation);
+pub(super) struct RefuseWrite(pub(super) WriteOperation);
 
-impl CallerPolicy for RefusePinWrite {
+impl CallerPolicy for RefuseWrite {
     fn permissions<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -1284,7 +1284,7 @@ impl CallerPolicy for RefusePinWrite {
                 Ok(Allowance::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
-                        .code("test.pin_frozen")
+                        .code("test.frozen")
                         .sentence("This space is frozen by host policy.")
                         .build(),
                 ))
@@ -1302,7 +1302,7 @@ async fn assert_pin_policy(fixture: &Fixture) {
         WriteOperation::RemovePin,
     ] {
         let state = fixture.state_with(Gates {
-            caller_policy: Some(Arc::new(RefusePinWrite(operation))),
+            caller_policy: Some(Arc::new(RefuseWrite(operation))),
             ..Gates::default()
         });
         let result = if operation == WriteOperation::AddPin {
@@ -1310,7 +1310,7 @@ async fn assert_pin_policy(fixture: &Fixture) {
         } else {
             prepare_pin_record(&state, &fixture.person, SPACE, "F-999", operation).await
         };
-        assert_eq!(code(result.unwrap_err()), "test.pin_frozen");
+        assert_eq!(code(result.unwrap_err()), "test.frozen");
     }
 }
 

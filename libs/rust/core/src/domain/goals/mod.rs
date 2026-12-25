@@ -21,8 +21,10 @@ pub(crate) use departure::{goal_successor, pass_ineligible_goals, preview_passin
 pub use findings::{add_finding, goal_check_id, read_finding};
 pub use finish::{drop_goal, reopen_goal};
 pub use health_job::{CHANGE_GOAL_HEALTH_LEASE, ChangeGoalHealthJob, change_goal_health};
+pub(in crate::domain) use not_me::{not_me_goal, reopen_achievement};
 pub use pursuit::{PursuitTarget, pursue_goal, release_goal};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
+pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub use rounds::{add_round, read_round};
 pub use verifying::join_goal;
@@ -39,6 +41,7 @@ mod finish;
 mod health;
 mod health_job;
 mod input;
+mod not_me;
 mod pursuit;
 mod read;
 mod rounds;
@@ -1190,6 +1193,8 @@ pub enum GoalError {
         given: String,
         expected: String,
     },
+    #[error("{0}")]
+    RelayNotAllowed(String),
     #[error("{0}")]
     RequestDecided(String),
     #[error("{0}")]

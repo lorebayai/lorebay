@@ -30,10 +30,14 @@ use super::super::helpers::{
 use super::super::space_hold::hold_for_review;
 use super::writes::{member, person};
 
-/// A Host that lets the tenant hold one private space, judged when asked and when made.
-struct OnePrivateSpace;
+/// A Host that lets the tenant hold one private space, or a space one person besides its Owner.
+#[derive(Clone, Copy)]
+pub(super) enum OneMore {
+    Person,
+    PrivateSpace,
+}
 
-impl Entitlements for OnePrivateSpace {
+impl Entitlements for OneMore {
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -42,27 +46,39 @@ impl Entitlements for OnePrivateSpace {
         async move {
             let subject = match ask.subject {
                 Some(WriteSubject::ControlOperation {
-                    operation: WriteOperation::ChangeSpace,
+                    operation: WriteOperation::AddMember | WriteOperation::ChangeSpace,
                     subject,
                 }) => subject.copied(),
                 subject => subject,
             };
-            if subject != Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private)) {
-                return Ok(Allowance::Allowed);
-            }
-            let private = Query::select()
+            let (table, column, value, held) = match (self, subject) {
+                (Self::Person, Some(WriteSubject::Person(_))) => ("member", "state", "active", 2),
+                (
+                    Self::PrivateSpace,
+                    Some(WriteSubject::SpaceVisibility(SpaceVisibility::Private)),
+                ) => ("space", "visibility", "private", 1),
+                _ => return Ok(Allowance::Allowed),
+            };
+            let mut rows = Query::select()
                 .column(Alias::new("id"))
-                .from(Alias::new("space"))
-                .and_where(Expr::col(Alias::new("visibility")).eq("private"))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new(column)).eq(value))
                 .to_owned();
-            if transaction.query_all(&private).await?.is_empty() {
+            if matches!(self, Self::Person) {
+                rows.and_where(Expr::col(Alias::new("agent_id")).is_null());
+            }
+            if transaction.query_all(&rows).await?.len() < held {
                 return Ok(Allowance::Allowed);
             }
+            let (code, sentence) = match self {
+                Self::Person => ("test.people", "This plan holds two people in a space."),
+                Self::PrivateSpace => ("test.private_spaces", "This plan holds one private space."),
+            };
             Ok(Allowance::Refused(
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
-                    .code("test.private_spaces")
-                    .sentence("This plan holds one private space.")
+                    .code(code)
+                    .sentence(sentence)
                     .build(),
             ))
         }
@@ -81,7 +97,11 @@ impl Entitlements for OnePrivateSpace {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities::builder()
             .limits_shown(false)
-            .operations(&[WriteOperation::AskApproval, WriteOperation::ChangeSpace] as &[_])
+            .operations(&[
+                WriteOperation::AddMember,
+                WriteOperation::AskApproval,
+                WriteOperation::ChangeSpace,
+            ] as &[_])
             .build()
     }
 
@@ -617,7 +637,7 @@ async fn ask_in(
     ask_on(state, agent, space, ("change_space", arguments)).await
 }
 
-async fn ask_on(
+pub(super) async fn ask_on(
     state: &LibraryState,
     agent: &Caller,
     space: &str,
@@ -639,7 +659,7 @@ async fn ask_change(
     Ok(asked.request.details.id)
 }
 
-async fn approve(
+pub(super) async fn approve(
     state: &LibraryState,
     caller: &Caller,
     id: &str,
@@ -650,7 +670,7 @@ async fn approve(
         .await
 }
 
-fn assert_resolved(outcome: &ApproveRequestOutcome) {
+pub(super) fn assert_resolved(outcome: &ApproveRequestOutcome) {
     let ApproveRequestOutcome::Done(decided) = outcome else {
         panic!("{outcome:?}");
     };
@@ -660,7 +680,10 @@ fn assert_resolved(outcome: &ApproveRequestOutcome) {
     );
 }
 
-async fn request(fixture: &Fixture, id: &str) -> Result<PersonRequest, PersonRequestError> {
+pub(super) async fn request(
+    fixture: &Fixture,
+    id: &str,
+) -> Result<PersonRequest, PersonRequestError> {
     let (request, _) = read_person_request_by_id(&fixture.state, &fixture.person, id).await?;
     Ok(request)
 }
@@ -678,7 +701,10 @@ async fn open_requests(fixture: &Fixture) -> Result<Vec<Option<String>>, PersonR
         .collect())
 }
 
-async fn lead_with_agent(fixture: &Fixture, name: &str) -> anyhow::Result<(Caller, Caller)> {
+pub(super) async fn lead_with_agent(
+    fixture: &Fixture,
+    name: &str,
+) -> anyhow::Result<(Caller, Caller)> {
     let lead = person(fixture, name).await?;
     member(fixture, name, SpaceRole::Admin).await?;
     let agent = fixture.agent_named(&lead, &format!("{name} agent")).await;
@@ -731,7 +757,7 @@ async fn join_code(fixture: &Fixture) -> anyhow::Result<String> {
 
 fn limited(fixture: &Fixture) -> LibraryState {
     fixture.state_with(Gates {
-        entitlements: Some(Arc::new(OnePrivateSpace)),
+        entitlements: Some(Arc::new(OneMore::PrivateSpace)),
         ..Gates::default()
     })
 }

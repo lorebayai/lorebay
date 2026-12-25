@@ -836,7 +836,8 @@ pub(super) async fn end_sponsored_work_in_spaces(
     };
     let spaces = member_spaces(&members);
     let in_scope = |space, agent| pairs.contains(&(space, agent));
-    lock_sponsor_work(transaction, (&spaces, &agents), &[], person.id, in_scope).await?;
+    let locked = (person.id, None);
+    lock_sponsor_work(transaction, (&spaces, &agents), &[], locked, in_scope).await?;
     let rows = departure_rows_in_spaces(
         transaction,
         &agents,
@@ -926,7 +927,7 @@ async fn locked_sponsored_rows(
         transaction,
         (&spaces, &agents),
         &member_ids,
-        require_stored_id(person)?,
+        (require_stored_id(person)?, None),
         |_, _| true,
     )
     .await?;
@@ -2063,11 +2064,12 @@ async fn cascade_departure_tasks(
     Ok((tasks, cascaded))
 }
 
-async fn lock_sponsor_work(
+// `approved` is a request the same write resolves; locked later, it would break the ID order.
+pub(super) async fn lock_sponsor_work(
     transaction: &DatabaseTransaction,
     (spaces, agents): (&[Uuid], &[Uuid]),
     member_ids: &[Uuid],
-    person: Uuid,
+    (person, approved): (Uuid, Option<Uuid>),
     in_scope: impl Fn(Uuid, Uuid) -> bool + Copy,
 ) -> anyhow::Result<()> {
     let scope = DepartureSpaces::Selected(spaces);
@@ -2093,6 +2095,7 @@ async fn lock_sponsor_work(
         .iter()
         .chain(&waiting)
         .map(|row| row.id)
+        .chain(approved)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

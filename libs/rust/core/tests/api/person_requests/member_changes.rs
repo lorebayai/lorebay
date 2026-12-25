@@ -1,0 +1,584 @@
+use std::sync::Arc;
+
+use lorebay_core::{
+    ApproveRequestOutcome, Event, PageOptions, PersonDetails, PersonRequestStatus,
+    RemovalConfirmation, SpaceChanges, SpaceMemberError, SpaceMemberFilters, SpaceRole,
+    WriteOperation, add_space_member, change_agent_member_role, change_person, change_space,
+    list_arrivals, list_space_members, read_person_request_by_id, read_space_agent_member,
+    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id,
+};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use super::super::helpers::{
+    Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
+    rm_person, wait_for_events, with_postgres, with_sqlite,
+};
+use super::super::pins::RefuseWrite;
+use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
+use super::writes::{member, person};
+
+#[tokio::test]
+async fn approve_request_adds_member_when_agent_asked() {
+    with_postgres(async |fixture| adds(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| adds(fixture).await.unwrap()).await;
+}
+
+async fn adds(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "lee").await?;
+    person(fixture, "sam").await?;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    assert_target(fixture, &id, ("person", "lee")).await?;
+    let joining = (None, Some(SpaceRole::Viewer), None);
+    let changes = SpaceChanges::with_access(None, None, None, (None, None), joining)?;
+    let owner = browser(&fixture.person);
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &owner, SPACE, changes).await)
+        .await?;
+    assert!(role_of(fixture, "lee").await?.is_none());
+
+    approve(&fixture.state, &owner, &id).await?;
+    let joined = role_of(fixture, "lee").await?;
+    assert_eq!(joined, Some(SpaceRole::Contributor));
+    let approved = approval_event(fixture, "member.added", &id).await?;
+    add_space_member(&fixture.state, &owner, SPACE, "sam", SpaceRole::Contributor).await?;
+    assert_like_own(fixture, approved, "sam").await?;
+
+    let again = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    let held = request(fixture, &again).await?.details.already_holds;
+    assert_eq!(held.as_deref(), Some("lee is already a member of Team."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refuses_add_when_person_left_organization() {
+    with_postgres(async |fixture| refuses_left(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_left(fixture).await.unwrap()).await;
+}
+
+async fn refuses_left(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lee = person(fixture, "lee").await?;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    rm_person(&fixture.state, TENANT_ID, &lee.person_id).await?;
+
+    let refused = approve(&fixture.state, &browser(&fixture.person), &id).await;
+    assert_eq!(refused.unwrap_err().code(), "member.not_in_tenant");
+    let status = request(fixture, &id).await?.details.status;
+    assert_eq!(status, PersonRequestStatus::Pending);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_changes_member_role_when_agent_asked() {
+    with_postgres(async |fixture| changes(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| changes(fixture).await.unwrap()).await;
+}
+
+async fn changes(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    contributors(fixture, &["lee", "sam"]).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    assert_target(fixture, &id, ("person", "lee")).await?;
+
+    let owner = browser(&fixture.person);
+    approve(&fixture.state, &owner, &id).await?;
+    assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Admin));
+    let approved = approval_event(fixture, "member.changed", &id).await?;
+    change_space_member_role(&fixture.state, &owner, SPACE, "sam", SpaceRole::Admin).await?;
+    assert_like_own(fixture, approved, "sam").await
+}
+
+#[tokio::test]
+async fn approve_request_changes_agent_role_when_agent_asked() {
+    with_postgres(async |fixture| changes_agent(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| changes_agent(fixture).await.unwrap()).await;
+}
+
+async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (bob, agent) = lead_with_agent(fixture, "bob").await?;
+    let other = fixture.agent_named(&bob, "Other agent").await;
+    let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    assert_target(fixture, &id, ("agent", "bob agent")).await?;
+
+    let owner = browser(&fixture.person);
+    approve(&fixture.state, &owner, &id).await?;
+    let changed = read_space_agent_member(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &bob.person_id,
+        agent.agent()?,
+    )
+    .await?;
+    assert_eq!(changed.role, SpaceRole::Viewer);
+    let approved = approval_event(fixture, "member.changed", &id).await?;
+    change_agent_member_role(
+        &fixture.state,
+        &owner,
+        SPACE,
+        other.agent()?,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    assert_like_own(fixture, approved, other.agent()?).await?;
+
+    let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
+    let again = ask(fixture, "change_member", wanted).await?;
+    let held = request(fixture, &again).await?.details.already_holds;
+    let holds = "bob's bob agent is already a Viewer of Team.";
+    assert_eq!(held.as_deref(), Some(holds));
+    remove_agent(&fixture.state, &bob, SPACE, agent.agent()?, true).await?;
+    let outcome = approve(&fixture.state, &owner, &again).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let reason = decided.request.details.reason.as_deref();
+    assert_eq!(
+        reason,
+        Some("bob's bob agent is no longer a member of Team.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_removes_member_when_agent_asked() {
+    with_postgres(async |fixture| removes(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| removes(fixture).await.unwrap()).await;
+}
+
+async fn removes(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    lead_with_agent(fixture, "lee").await?;
+    lead_with_agent(fixture, "sam").await?;
+    let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
+    assert_target(fixture, &id, ("person", "lee")).await?;
+    assert_shows_preview(fixture, &id, "lee").await?;
+
+    let owner = browser(&fixture.person);
+    approve(&fixture.state, &owner, &id).await?;
+    assert!(role_of(fixture, "lee").await?.is_none());
+    let approved = approval_event(fixture, "member.removed", &id).await?;
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &owner, SPACE, "sam", confirmed).await?;
+    assert_like_own(fixture, approved, "sam").await
+}
+
+#[tokio::test]
+async fn approve_request_withdraws_when_member_is_gone() {
+    with_postgres(async |fixture| withdraws_gone(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdraws_gone(fixture).await.unwrap()).await;
+}
+
+async fn withdraws_gone(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    contributors(fixture, &["lee"]).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
+    // A session hears what arrives after its first read.
+    list_arrivals(&fixture.state, &fixture.agent, None).await?;
+
+    let outcome = approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    let ApproveRequestOutcome::Withdrawn(decided) = outcome else {
+        panic!("{outcome:?}");
+    };
+    let request = decided.request;
+    assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
+    let reason = request.details.reason.as_deref();
+    assert_eq!(reason, Some("lee is no longer a member of Team."));
+    assert_eq!(request.decided_by.as_deref(), Some("alice"));
+    let named = |event: &Event| event.metadata.get("request") == Some(&json!(id));
+    assert!(
+        events(fixture, "member.changed", 0)
+            .await?
+            .iter()
+            .all(|e| !named(e))
+    );
+    assert_eq!(events(fixture, "request.withdrawn", 1).await?.len(), 1);
+    let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    let told = arrivals.items.iter();
+    assert!(
+        told.map(|item| &item.request_id)
+            .any(|told| told.as_ref() == Some(&id)),
+        "{arrivals:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_stays_approved_when_it_makes_approver_viewer() {
+    with_postgres(async |fixture| demotes_approver(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| demotes_approver(fixture).await.unwrap()).await;
+}
+
+async fn demotes_approver(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Owner).await?;
+    let myself = json!({"member": fixture.person.person_id, "role": "viewer"});
+    let id = ask(fixture, "change_member", myself).await?;
+
+    let owner = browser(&fixture.person);
+    assert_resolved(&approve(&fixture.state, &owner, &id).await?);
+    // The list caps an agent's role at its person's.
+    let page = PageOptions::new(None, None)?;
+    let filters = SpaceMemberFilters::default();
+    let listed = list_space_members(&fixture.state, &bob, SPACE, page, filters).await?;
+    let demoted = listed
+        .items
+        .iter()
+        .find(|group| group.person.id == fixture.person.person_id)
+        .expect("the approver's row");
+    assert_eq!(demoted.role, SpaceRole::Viewer);
+    assert_eq!(demoted.agents[0].role, SpaceRole::Viewer);
+    let status = request(fixture, &id).await?.details.status;
+    assert_eq!(status, PersonRequestStatus::Resolved);
+    assert_resolved(&approve(&fixture.state, &owner, &id).await?);
+    assert_eq!(events(fixture, "request.resolved", 1).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_answers_approver_who_removed_themselves() {
+    with_postgres(async |fixture| removes_approver(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| removes_approver(fixture).await.unwrap()).await;
+}
+
+async fn removes_approver(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Owner).await?;
+    let myself = json!({"member": fixture.person.person_id});
+    let id = ask(fixture, "remove_member", myself).await?;
+
+    let outcome = approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    assert_resolved(&outcome);
+    let (read, _) = read_person_request_by_id(&fixture.state, &bob, &id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Resolved);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_resolves_when_member_already_left() {
+    with_postgres(async |fixture| resolves_left(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| resolves_left(fixture).await.unwrap()).await;
+}
+
+async fn resolves_left(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    contributors(fixture, &["lee"]).await?;
+    let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
+    let confirmed = RemovalConfirmation::Confirmed;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "lee", confirmed).await?;
+
+    let held = request(fixture, &id).await?.details.already_holds;
+    assert_eq!(held.as_deref(), Some("lee is no longer a member of Team."));
+    assert_resolved(&approve(&fixture.state, &browser(&fixture.person), &id).await?);
+    assert_eq!(events(fixture, "member.removed", 1).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refuses_second_add_past_limit() {
+    with_postgres(async |fixture| adds_together(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| adds_in_turn(fixture).await.unwrap()).await;
+}
+
+async fn adds_together(fixture: &Fixture) -> anyhow::Result<()> {
+    let [first, second] = two_additions(fixture).await?;
+    let held = Pause::default();
+    let limited = |gates: Gates| {
+        fixture.state_with(Gates {
+            entitlements: Some(Arc::new(OneMore::Person)),
+            ..gates
+        })
+    };
+    let paused = limited(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let watched = limited(Gates {
+        report_pid: Some(report_pid),
+        ..Gates::default()
+    });
+    let owner = browser(&fixture.person);
+    let approval = tokio::spawn({
+        let owner = owner.clone();
+        async move { approve(&paused, &owner, &first).await }
+    });
+    held.reached().await;
+    let refused = tokio::spawn(async move { approve(&watched, &owner, &second).await });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    held.release();
+    approval.await??;
+    assert_eq!(refused.await?.unwrap_err().code(), "test.people");
+    assert!(role_of(fixture, "sam").await?.is_none());
+    Ok(())
+}
+
+async fn adds_in_turn(fixture: &Fixture) -> anyhow::Result<()> {
+    let [first, second] = two_additions(fixture).await?;
+    let limited = fixture.state_with(Gates {
+        entitlements: Some(Arc::new(OneMore::Person)),
+        ..Gates::default()
+    });
+    let owner = browser(&fixture.person);
+    approve(&limited, &owner, &first).await?;
+    let error = approve(&limited, &owner, &second).await.unwrap_err();
+    assert_eq!(error.code(), "test.people");
+    let status = request(fixture, &second).await?.details.status;
+    assert_eq!(status, PersonRequestStatus::Pending);
+    assert!(role_of(fixture, "sam").await?.is_none());
+    Ok(())
+}
+
+async fn two_additions(fixture: &Fixture) -> anyhow::Result<[String; 2]> {
+    fixture.space().await;
+    person(fixture, "lee").await?;
+    person(fixture, "sam").await?;
+    let first = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    let second = ask(fixture, "add_member", json!({"person": "sam"})).await?;
+    Ok([first, second])
+}
+
+#[tokio::test]
+async fn approve_request_changes_original_person_when_stranger_takes_username() {
+    with_postgres(async |fixture| follows_person(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| follows_person(fixture).await.unwrap()).await;
+}
+
+async fn follows_person(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lee = person(fixture, "lee").await?;
+    member(fixture, "lee", SpaceRole::Contributor).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    let renamed = PersonDetails::new("old-lee".into(), "old-lee".into())?;
+    fixture
+        .state
+        .run_write(async |w| change_person(w, TENANT_ID, &lee.person_id, renamed).await)
+        .await?;
+    contributors(fixture, &["lee"]).await?;
+
+    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    assert_eq!(role_of(fixture, "old-lee").await?, Some(SpaceRole::Admin));
+    assert_eq!(role_of(fixture, "lee").await?, Some(SpaceRole::Contributor));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_says_who_may_change_member_when_person_may_not() {
+    with_postgres(async |fixture| refuses_who(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_who(fixture).await.unwrap()).await;
+}
+
+async fn refuses_who(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Owner).await?;
+    person(fixture, "lee").await?;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    change_space_member_role(state, owner, SPACE, "alice", SpaceRole::Admin).await?;
+    let owners = "Only Owners of Team can make this change.";
+    let raise = json!({"member": "bob", "role": "admin"});
+    for (operation, arguments) in [
+        ("add_member", json!({"person": "lee", "role": "owner"})),
+        ("change_member", raise.clone()),
+        ("remove_member", json!({"member": "bob"})),
+    ] {
+        assert_refused(fixture, (operation, arguments), owners).await;
+    }
+    change_space_member_role(state, owner, SPACE, "alice", SpaceRole::Contributor).await?;
+    let leads = "Only Owners and Admins of Team can make this change.";
+    // No one is looked up for a person who may not make the change.
+    for asked in [
+        ("change_member", raise),
+        (
+            "change_member",
+            json!({"member": "nobody", "role": "admin"}),
+        ),
+        (
+            "change_member",
+            json!({"member": "bot", "sponsor": "nobody", "role": "viewer"}),
+        ),
+        ("remove_member", json!({"member": "nobody"})),
+    ] {
+        assert_refused(fixture, asked, leads).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ask_approval_answers_policy_refusal_when_person_to_add_is_unknown() {
+    with_postgres(async |fixture| refuses_policy(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_policy(fixture).await.unwrap()).await;
+}
+
+async fn refuses_policy(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let frozen = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseWrite(WriteOperation::AddMember))),
+        ..Gates::default()
+    });
+    let asked = ("add_member", json!({"person": "nobody"}));
+    let refused = ask_on(&frozen, &fixture.agent, SPACE, asked).await;
+    assert_eq!(refused.expect_err("a refused ask").code(), "test.frozen");
+    Ok(())
+}
+
+async fn assert_refused(fixture: &Fixture, asked: (&str, Value), words: &str) {
+    let refused = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await;
+    let error = refused.expect_err("a refused ask");
+    assert_eq!(error.code(), "access.role_not_allowed");
+    assert_eq!(error.to_string(), words);
+}
+
+#[tokio::test]
+async fn ask_approval_names_agent_as_asking_agent_reads_it() {
+    with_postgres(async |fixture| names_agents(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| names_agents(fixture).await.unwrap()).await;
+}
+
+/// The asking agent's own person goes unsaid; anyone else's agent carries theirs.
+async fn names_agents(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    lead_with_agent(fixture, "bob").await?;
+    fixture.agent_named(&fixture.person, "Other agent").await;
+    for (member, sponsor, named) in [
+        ("Other agent", "alice", "making Other agent a Viewer"),
+        ("bob agent", "bob", "making bob's bob agent a Viewer"),
+    ] {
+        let wanted = json!({"member": member, "sponsor": sponsor, "role": "viewer"});
+        let asked = ("change_member", wanted);
+        let asked = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await?;
+        let say = asked.say.unwrap_or_default();
+        assert!(say.contains(named), "{say}");
+    }
+    Ok(())
+}
+
+async fn ask(fixture: &Fixture, operation: &str, arguments: Value) -> anyhow::Result<String> {
+    let asked = (operation, arguments);
+    let asked = ask_on(&fixture.state, &fixture.agent, SPACE, asked).await?;
+    Ok(asked.request.details.id)
+}
+
+async fn contributors(fixture: &Fixture, names: &[&str]) -> anyhow::Result<()> {
+    for name in names {
+        person(fixture, name).await?;
+        member(fixture, name, SpaceRole::Contributor).await?;
+    }
+    Ok(())
+}
+
+async fn role_of(fixture: &Fixture, name: &str) -> anyhow::Result<Option<SpaceRole>> {
+    let id = resolve_tenant_person_id(&fixture.state, &fixture.person, name).await?;
+    match read_space_member(&fixture.state, &fixture.person, SPACE, &id.to_string()).await {
+        Ok(member) => Ok(Some(member.role)),
+        Err(SpaceMemberError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn assert_target(
+    fixture: &Fixture,
+    id: &str,
+    (kind, title): (&str, &str),
+) -> anyhow::Result<()> {
+    let target = request(fixture, id).await?.details.target;
+    let target = target.expect("a member target");
+    assert_eq!((target.kind.as_str(), target.title.as_str()), (kind, title));
+    Ok(())
+}
+
+/// The values a removal's Approval shows say what its own preview says.
+async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow::Result<()> {
+    let preview = RemovalConfirmation::Preview;
+    let owner = browser(&fixture.person);
+    let previewed = remove_space_member(&fixture.state, &owner, SPACE, name, preview).await;
+    let Err(SpaceMemberError::ConfirmPreview(preview)) = previewed else {
+        panic!("{previewed:?}");
+    };
+    let words = serde_json::to_value(request(fixture, id).await?.details.words)?;
+    let shown: Vec<_> = words["values"]
+        .as_array()
+        .expect("the approval's values")
+        .iter()
+        .map(|value| (value["name"].clone(), value["value"].clone()))
+        .collect();
+    let [access, work] = preview.departure_lines();
+    let agent = &preview.agents[0];
+    assert_eq!(shown[1], (json!("Access"), json!(access)));
+    assert_eq!(shown[2], (json!("Work"), json!(work)));
+    let leaves = format!("Agent {} leaves", agent.agent_name);
+    let counts = format!(
+        "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
+        agent.goals_released,
+        agent.tasks_canceled,
+        agent.planned_tasks_returned,
+        agent.requests_withdrawn
+    );
+    assert_eq!(shown[3], (json!(leaves), json!(counts)));
+    Ok(())
+}
+
+async fn events(fixture: &Fixture, kind: &str, minimum: usize) -> anyhow::Result<Vec<Event>> {
+    let wanted = |event: &Event| event.kind == kind;
+    let events = wait_for_events(&fixture.database, minimum, wanted).await?;
+    Ok(events.into_iter().filter(wanted).collect())
+}
+
+async fn approval_event(fixture: &Fixture, kind: &str, id: &str) -> anyhow::Result<Event> {
+    let request = json!(id);
+    let wanted =
+        |event: &Event| event.kind == kind && event.metadata.get("request") == Some(&request);
+    let events = wait_for_events(&fixture.database, 1, wanted).await?;
+    Ok(events
+        .into_iter()
+        .find(wanted)
+        .expect("the approval's event"))
+}
+
+/// The approval's event is the own call's, with the request and the asking agent named.
+async fn assert_like_own(fixture: &Fixture, approved: Event, subject: &str) -> anyhow::Result<()> {
+    let id = match Uuid::parse_str(subject) {
+        Ok(id) => id,
+        Err(_) => resolve_tenant_person_id(&fixture.state, &fixture.person, subject).await?,
+    };
+    // Setup writes the same kind of event about others, and earlier ones about this subject.
+    let wanted = |event: &Event| {
+        event.kind == approved.kind
+            && event.id > approved.id
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    };
+    let events = wait_for_events(&fixture.database, 1, wanted).await?;
+    let own = events
+        .into_iter()
+        .find(wanted)
+        .expect("the own call's event");
+    assert_eq!(approved.operation, own.operation);
+    assert_eq!(approved.actor, own.actor);
+    assert_eq!(approved.metadata["asked_by"], json!(fixture.agent.agent()?));
+    let mut unmarked = approved.metadata.clone();
+    unmarked.retain(|name, _| name != "request" && name != "asked_by");
+    assert!(
+        unmarked.keys().eq(own.metadata.keys()),
+        "{unmarked:?} {:?}",
+        own.metadata
+    );
+    Ok(())
+}
