@@ -5,7 +5,7 @@ use image::load_from_memory;
 use typed_builder::TypedBuilder;
 
 use crate::convert::{ConvertError, Converted, failed};
-use crate::job::SandboxJob;
+use crate::job::{ConvertLimits, SandboxJob};
 use crate::pack::{Pack, write_pack};
 use crate::probe::{FFPROBE_INPUT, Probe, plays_from_source, probe};
 use crate::raster::{STILL_MAX_ASPECT, STILL_WIDTH, add_still, encode, fit_width};
@@ -16,7 +16,7 @@ use crate::{Facts, FileKind};
 /// AAC in M4A for audio. The facts give the duration and whether the source plays.
 pub(crate) fn playable(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let facts = source_facts(source, job.file_kind, &probed);
     let pack = if facts.plays_from_source == Some(true) {
         Vec::new()
@@ -31,13 +31,13 @@ pub(crate) fn playable(source: &[u8], job: &SandboxJob) -> Result<Converted, Con
 /// poster's size, the duration and whether the source plays.
 pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let poster = Path::new(SCRATCH).join(POSTER_FILE);
     let past_one_second = probed.duration_ms.is_some_and(|ms| ms >= POSTER_AT_MS);
     // The picture can end before 1 s while the file lasts that long, as when its sound runs on; the first frame
     // stands in.
-    let written = (past_one_second && write_poster(&input, POSTER_AT_MS, &poster)?)
-        || write_poster(&input, 0, &poster)?;
+    let written = (past_one_second && write_poster(&input, POSTER_AT_MS, &poster, &job.limits)?)
+        || write_poster(&input, 0, &poster, &job.limits)?;
     if !written {
         return Err(failed("the video has no frame to show"));
     }
@@ -61,7 +61,7 @@ pub(crate) fn still(source: &[u8], job: &SandboxJob) -> Result<Converted, Conver
 /// plays; a video with no duration fails.
 pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
     let input = write_source(source, job.extension.as_deref())?;
-    let probed = probe(&input)?;
+    let probed = probe(&input, &job.limits)?;
     let duration_ms = probed
         .duration_ms
         .ok_or_else(|| failed("the video has no duration to space its frames by"))?;
@@ -86,6 +86,7 @@ pub(crate) fn sprite(source: &[u8], job: &SandboxJob) -> Result<Converted, Conve
             "png",
         ],
         &output,
+        &job.limits,
     )?;
     let sheet = load_from_memory(&read_capped(&output, PNG_LIMIT)?).map_err(failed)?;
     let encoded = encode(&sheet).map_err(failed)?;
@@ -122,11 +123,12 @@ const AUDIO_ENCODING: [&str; 13] = [
 const AUDIO_FILE: &str = "playable.m4a";
 const AUDIO_MP4: &str = "audio/mp4";
 const FFMPEG: &str = "/usr/bin/ffmpeg";
-// `ffprobe`'s input flags, plus no stdin and the sandbox's two CPUs for decoding.
-const FFMPEG_INPUT: [&str; 9] = {
+// `ffprobe`'s input flags, plus no stdin.
+const FFMPEG_INPUT: [&str; 7] = {
     let [a, b, c, d, e, f] = FFPROBE_INPUT;
-    [a, b, c, d, e, f, "-nostdin", "-threads", "2"]
+    [a, b, c, d, e, f, "-nostdin"]
 };
+// Fixed: the page reads a sheet by this layout, and stored sheets keep it.
 // Frames fit inside 160 × 90 px, so 10 columns and 20 rows keep a sheet within 1,600 × 1,800.
 const FRAME_MAX_HEIGHT: u32 = 90;
 const FRAME_MAX_WIDTH: u32 = 160;
@@ -135,8 +137,6 @@ const MAX_SPRITE_FRAMES: u64 = 200;
 const MIN_FRAME_INTERVAL_MS: u64 = 1_000;
 // `V` skips attached pictures, which the mov demuxer can list before the movie.
 const MOVIE_STREAM: &str = "0:V:0";
-// FFmpeg sizes encoder and filter threads by the host's cores, not by the sandbox's two CPUs and 512 pids.
-const OUTPUT_THREADS: [&str; 4] = ["-threads", "2", "-filter_threads", "2"];
 const PLAYABLE_PART: &str = "playable";
 // Holds an incompressible 1,600 × 1,800 sheet or 960 × 1,920 poster at 16 bits a channel with alpha.
 const PNG_LIMIT: u64 = 32 << 20;
@@ -237,7 +237,12 @@ fn source_facts(source: &[u8], file_kind: FileKind, probed: &Probe) -> Facts {
 
 /// Answers whether FFmpeg wrote a poster: it exits with success and writes nothing when no frame comes at or after
 /// the seek.
-fn write_poster(input: &Path, seek_ms: u64, poster: &Path) -> Result<bool, ConvertError> {
+fn write_poster(
+    input: &Path,
+    seek_ms: u64,
+    poster: &Path,
+    limits: &ConvertLimits,
+) -> Result<bool, ConvertError> {
     // `add_still` keeps a frame's top 1:2, so cropping to it before scaling bounds every frame at 960 × 1,920;
     // `exact` keeps an odd width, which cropping 4:2:0 would round down.
     let filter = format!(
@@ -259,6 +264,7 @@ fn write_poster(input: &Path, seek_ms: u64, poster: &Path) -> Result<bool, Conve
             "png",
         ],
         poster,
+        limits,
     )?;
     Ok(poster.is_file())
 }
@@ -275,7 +281,7 @@ fn transcode(input: &Path, job: &SandboxJob) -> Result<Vec<u8>, ConvertError> {
         .copied()
         .chain(["-fs", size_limit.as_str()])
         .collect();
-    ffmpeg(&[], input, &options, &output)?;
+    ffmpeg(&[], input, &options, &output, &job.limits)?;
     // `-fs` stops FFmpeg once the file reaches the bound, yet the file it finishes can pass it, so the length decides.
     let bytes = read_capped(&output, job.bound)?;
     if bytes.is_empty() {
@@ -291,15 +297,19 @@ fn ffmpeg(
     input: &Path,
     output_options: &[&str],
     output: &Path,
+    limits: &ConvertLimits,
 ) -> Result<(), ConvertError> {
+    // FFmpeg sizes decoder, encoder and filter threads by the host's cores, not by the sandbox's CPUs and processes.
+    let threads = limits.threads.to_string();
     let exit = Tool::new(FFMPEG)
         .args(FFMPEG_INPUT)
+        .args(["-threads", &threads])
         .args(input_options)
         .args([OsStr::new("-i"), input.as_os_str()])
-        .args(OUTPUT_THREADS)
+        .args(["-threads", &threads, "-filter_threads", &threads])
         .args(output_options)
         .args([output])
-        .run(TOOL_LIMIT)?;
+        .run(TOOL_LIMIT, limits.tool_poll)?;
     if exit.success {
         Ok(())
     } else {

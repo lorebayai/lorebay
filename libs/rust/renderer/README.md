@@ -21,9 +21,8 @@ cargo run --locked --package lorebay-renderer --features sidecar -- serve
 The `sidecar` feature builds the `lorebay-renderer` binary. Its default command,
 `serve`, exposes `POST /v1/renders` and `GET /openapi.json`. A Host can create a
 `RendererClient` with the sidecar's base URL and `SIDECAR_KINDS`, the kinds its
-image offers. The sidecar fetches the source with the request's render grant. A
-source connection has 5 seconds to open and 10 seconds to produce each read. The
-sidecar starts a fresh container from `sandbox.image` that runs
+image offers. The sidecar fetches the source with the request's render grant and
+starts a fresh container from `sandbox.image` that runs
 `lorebay-renderer convert`. The converter reads the job and source bytes on
 stdin and writes a head line and the rendition on stdout: a rendition pack, or
 an extract's bare JSON. The HTTP response streams the pack and finishes with
@@ -54,27 +53,43 @@ The integration task needs Docker and builds the `lorebay-renderer:test` and
 
 ## Configuration
 
-The sidecar reads `.env` from its working directory. Process variables
-override it. Use `LOREBAY_RENDERER__LISTEN_ADDRESS` for the top-level key and
-`LOREBAY_RENDERER__<SECTION>__<FIELD>` for nested keys. Unknown keys refuse
-startup via `Checks`.
+The sidecar reads `.env` from its working directory, and process variables
+override it: `LOREBAY_RENDERER__LISTEN_ADDRESS` for the top-level key,
+`LOREBAY_RENDERER__<SECTION>__<FIELD>` for the others. One refusal names every
+unknown key and wrong value. Startup logs the numbers set.
 
-| Config key               | Environment variable                        | Default                       | Meaning                               |
-| ------------------------ | ------------------------------------------- | ----------------------------- | ------------------------------------- |
-| `listen_address`         | `LOREBAY_RENDERER__LISTEN_ADDRESS`          | `0.0.0.0:8080`                | HTTP bind address                     |
-| `sandbox.runtime`        | `LOREBAY_RENDERER__SANDBOX__RUNTIME`        | `runsc`                       | Docker runtime, `runsc` or `runc`     |
-| `sandbox.compose_stack`  | `LOREBAY_RENDERER__SANDBOX__COMPOSE_STACK`  | `false`                       | Allows `runc` for a local stack or CI |
-| `sandbox.image`          | `LOREBAY_RENDERER__SANDBOX__IMAGE`          | `lorebay-renderer:latest`     | Image each sandbox runs               |
-| `sandbox.docker_host`    | `LOREBAY_RENDERER__SANDBOX__DOCKER_HOST`    | `unix:///var/run/docker.sock` | Docker Engine API address             |
-| `sandbox.max_concurrent` | `LOREBAY_RENDERER__SANDBOX__MAX_CONCURRENT` | `4`                           | Sandboxes per replica, at least one   |
+| Config key | Default | Allowed | Meaning |
+| --- | --- | --- | --- |
+| `listen_address` | `0.0.0.0:8080` | | HTTP bind address |
+| `sandbox.runtime` | `runsc` | `runsc`, `runc` | Docker runtime |
+| `sandbox.compose_stack` | `false` | | Allows `runc` for a local stack or CI |
+| `sandbox.image` | `lorebay-renderer:latest` | | Image each sandbox runs |
+| `sandbox.docker_host` | `unix:///var/run/docker.sock` | | Docker Engine API address |
+| `sandbox.max_concurrent` | `4` | 1 to 100 | Sandboxes per replica |
+| `sandbox.memory` | `4GiB` | `1GiB` to `64GiB` | Each sandbox's; the PDF and style caps grow with it |
+| `sandbox.scratch` | half of `memory` | `256MiB` to below `memory` | Scratch space, counted in `memory` |
+| `sandbox.cpus`, `processes` | `2`, `512` | 1 to 64, 64 to 4,096 | CPUs, also the converters' threads; processes |
+| `sandbox.docker_timeout` | `5s` | `1s` to `60s` | A check at start or a removal at shutdown |
+| `sandbox.docker_retry` | `1s` | `100ms` to `60s` | Wait after a failed removal |
+| `sandbox.sweep_every` | `30s` | `1s` to `1h` | Removes orphaned sandboxes |
+| `limits.page_time`, `probe_time` | `15s`, `10s` | `1s` to `35s` | A web page's screenshot; reading a video or audio |
+| `limits.source_connect`, `source_read` | `5s`, `10s` | `1s` to `60s` | Opening the source connection; each read |
+| `limits.busy_retry_after` | `1s` | `1s` to `60s`, whole | `render.busy`'s `Retry-After`; Lorebay's server waits its own time |
+| `limits.largest_source`, `largest_text_source` | `40MB`, `100MB` | `1MB` to `1GB` | Largest source; the second for an `extract` |
+| `limits.largest_output` | `100MB` | `10MB` to `100MB` | Lowers a larger request bound |
+| `limits.request_body` | `2MiB` | `64KiB` to `16MiB` | Request body |
+| `limits.hidden_runs` | `10000` | 1 to 10,000 | Hidden runs a request can give |
+| `limits.chunks_at_once` | `4` | 1 to 64 | Chunks held for a slow caller |
+| `limits.tool_poll` | `20ms` | `1ms` to `1s` | How often the sandbox checks its converter |
 
-When all slots are occupied or shutdown interrupts a render before its
-response starts, the sidecar returns 503 `render.busy` with `Retry-After: 1`.
-When it can't start a sandbox, it returns 503 `render.unavailable` with
-`Retry-After: 60`; a Docker failure after that, before streaming starts, returns
-500 `server.internal`.
-Startup logs an error naming `sandbox.docker_host` or `sandbox.image` when
-its check fails and continues serving.
+A source over its limit is refused with 422 `render.unrenderable`, reason
+`source_too_large`. When all slots are occupied or shutdown interrupts a render
+before its response starts, the sidecar returns 503 `render.busy` with
+`Retry-After`. When it can't start a sandbox, it returns 503
+`render.unavailable` with `Retry-After: 60`; a Docker failure after that, before
+streaming starts, returns 500 `server.internal`. Startup logs an error naming
+`sandbox.docker_host` or `sandbox.image` when its check fails and continues
+serving.
 
 ## Invariants
 

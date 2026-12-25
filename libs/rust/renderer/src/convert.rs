@@ -33,9 +33,7 @@ pub(crate) fn convert(
     started: Instant,
 ) -> Result<Converted, ConvertError> {
     let converted = match (job.file_kind, job.rendition_kind) {
-        (FileKind::Archive, RenditionKind::Listing) => {
-            archive::listing(source, job.extension.as_deref())
-        }
+        (FileKind::Archive, RenditionKind::Listing) => archive::listing(source, job),
         (FileKind::Audio | FileKind::Video, RenditionKind::Playable) => {
             media::playable(source, job)
         }
@@ -50,7 +48,7 @@ pub(crate) fn convert(
             office::text(source, job)
         }
         (FileKind::Page, RenditionKind::Scriptless) => page::scriptless(source),
-        (FileKind::Page, RenditionKind::Still) => page::still(source),
+        (FileKind::Page, RenditionKind::Still) => page::still(source, &job.limits),
         (FileKind::Pdf, RenditionKind::Still) => pdf::still(source),
         (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job.bound),
         (kind, rendition) => Err(ConvertError::Failed(format!(

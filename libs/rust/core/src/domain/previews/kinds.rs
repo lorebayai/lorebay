@@ -82,7 +82,7 @@ impl PreviewFileKind {
 impl Reason {
     /// A failed job's stored reason.
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Failed, Self::PasswordProtected]
+        [Self::Failed, Self::NoPreview, Self::PasswordProtected]
             .into_iter()
             .find(|reason| reason.code() == value)
     }

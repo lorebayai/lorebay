@@ -14,7 +14,7 @@ mod v1;
 pub(crate) fn router(state: ServiceState) -> Router {
     let app = Router::new()
         .route("/openapi.json", get(openapi::get_openapi))
-        .nest("/v1", v1::router())
+        .nest("/v1", v1::router(state.limits.request_body))
         .with_state(state);
     let catalogs = Catalogs::new(&[
         &lorebay_problem::MESSAGES,

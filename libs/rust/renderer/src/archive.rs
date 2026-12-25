@@ -10,22 +10,23 @@ use zip::ZipArchive;
 use crate::Facts;
 use crate::convert::{ConvertError, Converted, failed};
 use crate::cut::{Cut, CutUnit};
+use crate::job::{ConvertLimits, SandboxJob};
 use crate::listing::{ArchiveListing, EntryKind, LISTING_PART, ListedEntry};
 use crate::pack::{Pack, write_pack};
 use crate::tool::{SCRATCH, TOOL_LIMIT, Tool, write_source};
 use crate::wire::JSON;
 
 /// Lists an archive's entries without extracting it, each path as the archive gives it.
-pub(crate) fn listing(source: &[u8], extension: Option<&str>) -> Result<Converted, ConvertError> {
-    let archive = write_source(source, extension)?;
-    let rows = run_listing(&archive, &ROWS_MODE, ROWS_FILE)?;
+pub(crate) fn listing(source: &[u8], job: &SandboxJob) -> Result<Converted, ConvertError> {
+    let archive = write_source(source, job.extension.as_deref())?;
+    let rows = run_listing(&archive, &ROWS_MODE, ROWS_FILE, &job.limits)?;
     if zip_locked(source) {
         return Err(ConvertError::PasswordProtected);
     }
     let listing = match rows_listing(&mut open(&rows)?)? {
         Some(listing) => listing,
         None => {
-            let names = run_listing(&archive, &NAMES_MODE, NAMES_FILE)?;
+            let names = run_listing(&archive, &NAMES_MODE, NAMES_FILE, &job.limits)?;
             paired_listing(&mut open(&rows)?, &mut open(&names)?)?
         }
     };
@@ -124,14 +125,19 @@ const SIZE_FIELD: usize = 4;
 const SYMLINK_SEPARATOR: &str = " -> ";
 
 /// Runs one bsdtar listing of `archive` into a scratch file; listing never extracts an entry.
-fn run_listing(archive: &Path, mode: &[&str], file_name: &str) -> Result<PathBuf, ConvertError> {
+fn run_listing(
+    archive: &Path,
+    mode: &[&str],
+    file_name: &str,
+    limits: &ConvertLimits,
+) -> Result<PathBuf, ConvertError> {
     let listing = Path::new(SCRATCH).join(file_name);
     let exit = Tool::new(BSDTAR)
         .args(mode)
         .args([OsStr::new("-f"), archive.as_os_str()])
         .env("LC_ALL", "C.UTF-8")
         .stdout_to(&listing)?
-        .run(TOOL_LIMIT)?;
+        .run(TOOL_LIMIT, limits.tool_poll)?;
     if exit.success {
         return Ok(listing);
     }

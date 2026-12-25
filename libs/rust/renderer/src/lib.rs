@@ -22,7 +22,7 @@ pub use sidecar::serve_sidecar;
 #[cfg(feature = "sidecar")]
 pub use stdio::convert;
 pub use table::{TABLE_MAX_BYTES, TABLE_MAX_ROWS, TableSheet, TableText, table};
-pub use wire::RENDER_UNAVAILABLE_CODE;
+pub use wire::{REASON_SOURCE_TOO_LARGE, RENDER_UNAVAILABLE_CODE};
 
 #[cfg(feature = "sidecar")]
 mod api;

@@ -13,6 +13,7 @@ use typed_builder::TypedBuilder;
 use crate::convert::{ConvertError, failed};
 use crate::cut::count;
 use crate::hidden::{character_runs, push_merged};
+use crate::job::ConvertLimits;
 use crate::odf_shape::{Geometry, off_page};
 use crate::odf_style::{
     Family, MasterPage, PageLayout, PropertiesOf, Props, Rgb, SCRIPTS, Script, Styles, WHITE,
@@ -119,15 +120,16 @@ impl TextSink {
 }
 
 /// Reads a flat ODF file LibreOffice wrote: its body's text by `file_kind`, keeping the first `keep` bytes, with the
-/// runs its styles hide; fails on a document type declaration, an unknown entity, malformed XML, over 1,000,000
-/// styles, elements nested over 10,000 deep, or no body.
+/// runs its styles hide; fails on a document type declaration, an unknown entity, malformed XML, styles past
+/// `limits.styles`, elements nested over 10,000 deep, or no body.
 pub(crate) fn read_flat(
     path: &Path,
     file_kind: FileKind,
     keep: usize,
+    limits: &ConvertLimits,
 ) -> Result<OdfText, ConvertError> {
     let mut reader = Reader::from_reader(BufReader::new(File::open(path).map_err(failed)?));
-    let mut flat = Flat::new(file_kind, keep);
+    let mut flat = Flat::new(file_kind, keep, limits);
     let mut buffer = Vec::new();
     loop {
         match reader.read_event_into(&mut buffer).map_err(failed)? {
@@ -206,7 +208,6 @@ const MAX_DEPTH: usize = 10_000;
 // Empty repeated cells cost no text, so shown cells stop at as many as the shown text's bytes.
 const MAX_SHOWN_CELLS: u64 = 1_000_000;
 // Styles stay in memory for the whole read, and a 100,000,000-byte source can declare more than the sandbox holds.
-const MAX_STYLES: usize = 1_000_000;
 const NOTE_BODY: &str = "text:note-body";
 const NOTES: &str = "presentation:notes";
 const PAGE_LAYOUT: &str = "style:page-layout";
@@ -347,6 +348,7 @@ struct Flat {
     keep: usize,
     styles: Styles,
     styles_read: usize,
+    max_styles: usize,
     draft: Option<Draft>,
     stack: Vec<Frame>,
     skipping: usize,
@@ -454,12 +456,13 @@ impl Budget {
 }
 
 impl Flat {
-    fn new(file_kind: FileKind, keep: usize) -> Self {
+    fn new(file_kind: FileKind, keep: usize, limits: &ConvertLimits) -> Self {
         Self {
             file_kind,
             keep,
             styles: Styles::default(),
             styles_read: 0,
+            max_styles: limits.styles,
             draft: None,
             stack: Vec::new(),
             skipping: 0,
@@ -723,9 +726,10 @@ impl Flat {
 
     fn count_style(&mut self) -> Result<(), ConvertError> {
         self.styles_read = self.styles_read.saturating_add(1);
-        if self.styles_read > MAX_STYLES {
+        if self.styles_read > self.max_styles {
             return Err(failed(format!(
-                "the flat file has over {MAX_STYLES} styles"
+                "the flat file has over {} styles",
+                self.max_styles
             )));
         }
         Ok(())

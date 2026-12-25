@@ -451,7 +451,7 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     invalid.kind = PreviewKind::Archive;
     assert_eq!(
         refused_fields(base, &invalid, SEVERAL_FIELDS).await?,
-        ["size", "text_sha256", "extension", "rendition_kind"],
+        ["text_sha256", "extension", "rendition_kind"],
         "callers can correct every invalid field at once, a hash in lowercase hex among them"
     );
 
@@ -477,15 +477,13 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     extract.kind = PreviewKind::Office;
     extract.file_kind = FileKind::Document;
     extract.rendition_kind = RenditionKind::Extract;
-    extract.size = EXTRACT_SOURCE_LIMIT + 1;
     extract.hidden_runs = vec![HiddenRun::builder().start(0_u64).end(1_u64).build()];
     assert_eq!(
         refused_fields(base, &extract, SEVERAL_FIELDS).await?,
-        ["size", "hidden_runs"],
-        "an extract takes a larger source and no hidden runs, so it is not asked for their hash"
+        ["hidden_runs"],
+        "an extract takes no hidden runs, so it is not asked for their hash"
     );
 
-    extract.size = EXTRACT_SOURCE_LIMIT;
     extract.hidden_runs = vec![HiddenRun::builder().start(1_u64).end(1_u64).build()];
     extract.text_sha256 = Some(LOWERCASE_SHA256.to_owned());
     assert_eq!(
@@ -503,6 +501,11 @@ async fn assert_invalid_fields_refused(base: &Url, request: RenderRequest) -> Re
     );
 
     extract.text_sha256 = Some(LOWERCASE_SHA256.to_owned());
+    extract.size = EXTRACT_SOURCE_LIMIT + 1;
+    let response = post_render(&Client::new(), base, &extract).await?;
+    assert_unrenderable(response, "source_too_large").await?;
+
+    extract.size = EXTRACT_SOURCE_LIMIT;
     // The source serves the PDF's bytes, not 100,000,000 of them, so a request that passes validation stops there.
     let response = post_render(&Client::new(), base, &extract).await?;
     assert_source_failed(response).await

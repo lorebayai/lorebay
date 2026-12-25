@@ -1,11 +1,11 @@
 use std::fs::write;
 use std::path::Path;
-use std::time::Duration;
 
 use image::load_from_memory;
 
 use crate::Facts;
 use crate::convert::{ConvertError, Converted, failed};
+use crate::job::ConvertLimits;
 use crate::pack::{Pack, write_pack};
 use crate::raster::{STILL_WIDTH, add_still, encode_png, fit_width};
 use crate::scriptless::scriptless_html;
@@ -23,18 +23,19 @@ pub(crate) fn scriptless(source: &[u8]) -> Result<Converted, ConvertError> {
 
 /// The page's 1,280 × 800 window, as headless Chromium shows it once the page loads or after 5 seconds, in PNG at
 /// 240, 480 and 960 px wide. The facts give the largest's size. Fails when Chromium writes no screenshot within
-/// 15 seconds, as when a script never yields.
-pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
+/// `page_time`, as when a script never yields.
+pub(crate) fn still(source: &[u8], limits: &ConvertLimits) -> Result<Converted, ConvertError> {
     let page = Path::new(SCRATCH).join(PAGE_FILE);
     let screenshot = Path::new(SCRATCH).join(SCREENSHOT_FILE);
     write(&page, source).map_err(failed)?;
     Tool::new(CHROMIUM)
+        // `--timeout` never fires while a script holds the page, so the converter ends Chromium itself.
         .args(CHROMIUM_FLAGS)
         .args([
             format!("--screenshot={}", screenshot.display()),
             format!("file://{}", page.display()),
         ])
-        .run(CHROMIUM_LIMIT)?;
+        .run(limits.page_time, limits.tool_poll)?;
     // Chromium exits with an error when the page's load passes its 5-second timeout, yet still writes the screenshot;
     // it exits with success when the page's renderer runs out of memory, and writes none.
     if !screenshot.is_file() {
@@ -68,8 +69,6 @@ const CHROMIUM_FLAGS: [&str; 13] = [
     "--window-size=1280,800",
     "--timeout=5000",
 ];
-// `--timeout` never fires while a script holds the page, so the converter ends Chromium itself.
-const CHROMIUM_LIMIT: Duration = Duration::from_secs(15);
 const HTML: &str = "text/html; charset=utf-8";
 // Chromium reads the file as HTML by its name, whatever the request's extension.
 const PAGE_FILE: &str = "page.html";
