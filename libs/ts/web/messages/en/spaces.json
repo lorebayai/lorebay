@@ -2,7 +2,31 @@
   "archive": {
     "goalsAndTasks": "{goals, plural, one {# goal} other {# goals}} and {tasks, plural, one {# task} other {# tasks}}",
     "knowledgeEntries": "{count, plural, one {# Knowledge entry} other {# Knowledge entries}}",
-    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}"
+    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}",
+    "agentsDisconnected": "{count, plural, one {# agent disconnects} other {# agents disconnect}}",
+    "tasksCanceled": "{count, plural, one {# working task is canceled} other {# working tasks are canceled}}",
+    "plannedTasksReturned": "{count, plural, one {# planned task returns to Planned} other {# planned tasks return to Planned}}",
+    "requestsWithdrawn": "{count, plural, one {# open request is withdrawn} other {# open requests are withdrawn}}",
+    "goalsFrozen": "{count, plural, one {# active goal freezes as it stands.} other {# active goals freeze as they stand.}}",
+    "notified": "Members and the people who run its agents are told.",
+    "rowLabel": "Archive",
+    "rowValue": "Makes the space read-only and hides it from the switcher.",
+    "button": "Archive…",
+    "confirmTitle": "Archive {space}?",
+    "descriptionPersonal": "The space becomes read-only and leaves your space switcher.",
+    "descriptionOrg": "The space becomes read-only and leaves everyone’s space switcher.",
+    "confirmLabel": "Archive the space",
+    "cancelLabel": "Keep the space",
+    "confirmLoadingLabel": "Archiving…",
+    "archivedReceipt": "{space} was archived.",
+    "restoredReceipt": "{space} was restored."
+  },
+  "leave": {
+    "loadError": "Lorebay couldn’t load the leave details.",
+    "confirmError": "Lorebay couldn’t leave this space.",
+    "unavailable": "Lorebay couldn’t get the result of this change. Try again.",
+    "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
+    "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
   "role": {
     "owner": "Owner",

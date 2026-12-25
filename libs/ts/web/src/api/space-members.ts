@@ -162,6 +162,21 @@ export const changeMember = endpoint({
   caller: "web_session",
 });
 
+export const leaveSpace = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/leave",
+  input: scope.extend({
+    confirm: z.boolean(),
+    goals: z.record(z.string(), z.string()).optional(),
+    requests: z.string().optional(),
+  }),
+  answer: z.object({
+    outcome: writeOutcome,
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
 const count = z.number().int().nonnegative();
 
 const previewPerson = z.object({
@@ -233,7 +248,6 @@ export function parseSpaceMemberPreview(value: unknown): SpaceMemberPreview {
   }
   return { goals, agents, requests };
 }
-
 export const removeMember = endpoint({
   method: "DELETE",
   path: "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",

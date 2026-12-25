@@ -3214,6 +3214,7 @@ pub enum WriteOperation {
     JoinGoal,
     JoinSpace,
     JoinSpaceAsOwner,
+    LeaveSpace,
     LinkFile,
     MarkInboxRead,
     MarkRequestOpened,
