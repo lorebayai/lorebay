@@ -111,10 +111,43 @@ export const CreatingPhone: Story = {
 export const AddressTakenElsewhere: Story = {
   name: "Address taken by someone else",
   args: { state: "address-taken-elsewhere" },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const form = within(
+      await page.findByRole("dialog", { name: "Create a space" }),
+    );
+    await userEvent.click(
+      form.getByRole("button", { name: /Try field-planning-2/u }),
+    );
+    await expect(form.getByRole("textbox", { name: "Address" })).toHaveValue(
+      "field-planning-2",
+    );
+  },
 };
 
 export const AddressTakenElsewherePhone: Story = {
   name: "Address taken by someone else on a phone",
   args: { state: "address-taken-elsewhere", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const SuggestAddressFromName: Story = {
+  name: "Address suggested from any script",
+  args: { state: "create" },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const form = within(
+      await page.findByRole("dialog", { name: "Create a space" }),
+    );
+    const nameInput = form.getByRole("textbox", { name: "Name" });
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Großbäckerei");
+    await expect(form.getByText(/grossbackerei/u)).toBeVisible();
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "東京チーム");
+    await userEvent.click(form.getByRole("button", { name: "Edit address" }));
+    const addressInput = form.getByRole("textbox", { name: "Address" });
+    await expect(addressInput).toHaveValue("space");
+    await expect(addressInput).toBeEnabled();
+  },
 };
