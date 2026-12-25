@@ -114,7 +114,7 @@ async fn knowledge_edit_adds_version_shown_in_history() {
         if mode == "json" {
             let mut changed = done_body(&output);
             assert_eq!(
-                changed.as_object_mut().unwrap().remove("removed"),
+                changed.as_object_mut().unwrap().remove("removed_text"),
                 Some(json!(["1 secret removed from guide.md; rotate it."]))
             );
             assert_eq!(changed, latest);
