@@ -372,6 +372,7 @@ fn waiting_run(
         account_id: Set(source.account_id),
         tenant_id: Set(source.tenant_id),
         oauth_client_id: Set(source.oauth_client_id),
+        redirect_uri: Set(None),
         sponsor_person_id: Set(source.sponsor_person_id),
         kind: Set(SignInKind::UnattendedRun.to_value()),
         space_id: Set(Some(space)),

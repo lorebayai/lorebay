@@ -87,11 +87,6 @@ export type WidgetRequest = {
 
 export { requestAddress } from "./request-address";
 
-export function relativeAge(minutes: number) {
-  if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;
-  if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
-  return `${String(Math.max(1, minutes))} min`;
-}
 export function healthWords(t: Translate): Record<string, string> {
   return {
     off: t("ui.widgets.healthWords.offTrack"),

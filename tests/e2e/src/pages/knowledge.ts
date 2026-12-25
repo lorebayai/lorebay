@@ -136,6 +136,13 @@ export class KnowledgePage {
     ).toBeVisible();
   }
 
+  async openReviewRow(label: string): Promise<void> {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    await this.page
+      .getByRole("button", { name: new RegExp(`^${escaped}(?:\\s|$)`, "u") })
+      .click();
+  }
+
   async moveToNewFolder(entryName: string, folderName: string): Promise<void> {
     await this.openEntryAction(entryName, "Edit entry");
     await this.page.getByRole("combobox", { name: /^Folder\b/ }).click();

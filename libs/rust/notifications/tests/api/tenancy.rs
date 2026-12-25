@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HOME_SURFACE, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -236,6 +236,25 @@ fn other_news(deletion: &Event, directory: &mut Directory) -> Result<Event> {
     Ok(removal)
 }
 
+#[test]
+fn org_deletion_button_names_home_where_home_is_released() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let tenant = Uuid::now_v7();
+    let event = tenancy_moment("tenant.deleted", "DeleteTenant", tenant, None, json!({}))?;
+    let notice = registry
+        .types_for(&event.kind, 1)
+        .context("No type claims tenant.deleted [1]")?;
+    let fields = notice.handler.fields(&event).context("missing fields")?;
+    let mut context = render_context()?;
+    context.released = Arc::new(|surface| surface == HOME_SURFACE);
+
+    let rendered = registry.render(&notice.key, &fields, &context);
+
+    let button = rendered.and_then(|text| text.action?.link);
+    assert_eq!(button.map(|link| link.label), Some("Open Home".into()));
+    Ok(())
+}
+
 fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
     let digest = emails
         .iter()
@@ -374,7 +393,7 @@ fn tenancy_moment(
 fn text(words: &str) -> RenderedText {
     let home = Url::parse("https://lorebay.example.com/")
         .ok()
-        .map(|url| Link::builder().label("Open Home").url(url).build());
+        .map(|url| Link::builder().label("Open Inbox").url(url).build());
     RenderedText {
         subject: words.into(),
         preheader: None,

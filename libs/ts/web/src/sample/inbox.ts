@@ -15,9 +15,9 @@ import {
 } from "../views/catch-up/notifications/inbox/activity";
 import type { ActivityKind } from "@lorebay/ui/kind-mark";
 import { agent, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { knowledgeLinks } from "../views/spaces/knowledge/library/model";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Request,
@@ -591,7 +591,7 @@ export function stateRequests(
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
-          age: ageText(englishTranslator, minutes),
+          age: formats("en").age(minutes),
         };
       }),
     ];
@@ -1308,7 +1308,7 @@ export function activityTime(minutes: number) {
   return {
     day:
       day === 25 ? "Today" : day === 24 ? "Yesterday" : dayFormat.format(date),
-    label: ageText(englishTranslator, minutes),
+    label: formats("en").age(minutes),
     clock: timeFormat.format(date),
     dateTime: date.toISOString(),
   };

@@ -199,10 +199,13 @@ pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
         .await
         .unwrap();
     assert_eq!(joined.status(), StatusCode::CREATED);
-    let ren_id = joined.json::<Value>().await.unwrap()["person"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let body = joined.json::<Value>().await.unwrap();
+    assert_eq!(body["message_code"], "person.joined");
+    assert_eq!(
+        body["message_values"],
+        json!({"name": "Ren", "org": "Team"})
+    );
+    let ren_id = body["person"]["id"].as_str().unwrap().to_owned();
     (ren_session, ren_id)
 }
 

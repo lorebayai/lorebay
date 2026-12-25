@@ -1,18 +1,19 @@
-use lorebay_core::CallerError;
 use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_core::CallerError;
 use lorebay_http::IdempotencyKey;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Secret, Unsupported};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::DatabaseAccounts;
+use crate::problem::{email_unavailable_message, setup_links_not_offered_message};
+use crate::{DatabaseAccounts, messages};
 
 pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
     code: "setup_link.not_offered",
@@ -120,9 +121,9 @@ pub trait AccountStore: Send + Sync {
 pub enum AccountChangeError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{}", CallerError::AccountStopped)]
+    #[error("{}", self.message().english())]
     AccountStopped,
-    #[error("That address can't be used. Try another one.")]
+    #[error("{}", self.message().english())]
     EmailUnavailable,
     #[error("This request key expired. Start the change again.")]
     KeyExpired,
@@ -132,18 +133,37 @@ pub enum AccountChangeError {
     NotFound,
     #[error("{}", .sentence.english())]
     PasswordRule { sentence: Message },
-    #[error("Choose a password you don't use here already.")]
+    #[error("{}", self.message().english())]
     PasswordUnchanged,
     /// A definite store or platform failure.
     #[error("The account store could not make the change.")]
     PlatformFailure,
-    #[error("Sign in with your identity provider before changing this.")]
+    #[error("{}", self.message().english())]
     ProviderSignInRequired,
     /// The outcome is unknown; repeat the call with the same key.
     #[error("The change outcome is unknown; repeat it with the same key.")]
     Unsettled,
     #[error("This account store does not offer this change.")]
     Unsupported,
+}
+
+impl AccountChangeError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::AccountStopped => CallerError::AccountStopped.message(),
+            Self::EmailUnavailable => email_unavailable_message(),
+            Self::PasswordRule { sentence } => sentence.clone(),
+            Self::PasswordUnchanged => message!(messages, "password-unchanged"),
+            Self::ProviderSignInRequired => message!(messages, "session-provider-sign-in-required"),
+            Self::AccountDeleted
+            | Self::KeyExpired
+            | Self::KeyReused
+            | Self::NotFound
+            | Self::PlatformFailure
+            | Self::Unsettled
+            | Self::Unsupported => Message::default(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,8 +189,17 @@ pub enum AccountFlow {
 
 #[derive(Clone, Debug, Error)]
 pub enum AccountStoreError {
-    #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
+    #[error("{}", self.message().english())]
     SetupLinksNotOffered { org: String },
+}
+
+impl AccountStoreError {
+    /// The refusal's words for a person reading it.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::SetupLinksNotOffered { org } => setup_links_not_offered_message(org),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,9 +292,9 @@ pub struct WaysToSignIn {
 impl From<AccountStoreError> for Problem {
     fn from(error: AccountStoreError) -> Self {
         match error {
-            AccountStoreError::SetupLinksNotOffered { .. } => Self::builder()
+            error @ AccountStoreError::SetupLinksNotOffered { .. } => Self::builder()
                 .code(SETUP_LINK_NOT_OFFERED)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build(),
         }
     }

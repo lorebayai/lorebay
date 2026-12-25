@@ -25,6 +25,8 @@ type ConsentWords = {
     detailsFrom: (host: string) => string;
     signInReturnsTo: (domain: string) => string;
     signInReturnsHere: string;
+    signInWentTo: (domain: string) => string;
+    signInWentToProgram: string;
     alreadyOn: (tool: string) => string;
     alreadyHere: (agent: string) => string;
     asked: (when: string) => string;
@@ -48,8 +50,6 @@ type ConsentWords = {
     canWorkAndRelay: string;
     detail: string;
     actsFor: string;
-    returnsTo: string;
-    computer: string;
     worksIn: string;
     only: (namespace: string) => string;
     posts: string;
@@ -121,6 +121,8 @@ export const consentWords = {
     detailsFrom: (host) => `App details come from ${host}.`,
     signInReturnsTo: (domain) => `Sign-in returns to ${domain}.`,
     signInReturnsHere: "Sign-in returns to this computer.",
+    signInWentTo: (domain) => `Its sign-in went to ${domain}.`,
+    signInWentToProgram: "Its sign-in went to a program on a computer.",
     alreadyOn: (tool) => `Already on ${tool}`,
     alreadyHere: (agent) => `Already here: ${agent}`,
     asked: (when) => ` · Asked ${when}`,
@@ -148,11 +150,8 @@ export const consentWords = {
       "Can work in the spaces it joins and pass on your answers.",
     detail: "What exactly",
     actsFor: "Acts for",
-    returnsTo: "Returns to",
-    computer: "this computer",
     worksIn: "Works in",
-    only: (namespace) =>
-      `${namespace} only. Each namespace connects separately.`,
+    only: (namespace) => `${namespace} only. Each org connects separately.`,
     posts: "Posts",
     postsShared: "in a shared team channel",
     postsPrivate: "only to you",

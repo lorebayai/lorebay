@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture};
 use lorebay_http::ApiTime;
@@ -47,7 +47,7 @@ use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::{database_now, live_database_now};
 use crate::entity::{
-    export, space, space_agent_file as file, space_agent_file_version as version,
+    event, export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
 };
 use crate::operation::object_refs;
@@ -57,9 +57,10 @@ use crate::repository::{
     current_identity_query, grouped_space_counts, live_versions,
 };
 use crate::{
-    AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind, FileStreams, LibraryState,
-    OperationHandle, ResultDeliverable, Task, TaskResultVersion, TenantError, Write,
-    WriteOperation, display_name_or_derived, lock_tenant_for_write, require_live_tenant,
+    Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, Checkpoint, CommentRecordKind,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
+    ResultDeliverable, Task, TaskResultVersion, TenantError, Write, WriteOperation,
+    display_name_or_derived, lock_tenant_for_write, require_live_tenant,
 };
 
 const BUILD_EXPORTS_LEASE: LeaseKey = LeaseKey::new(17);
@@ -233,6 +234,8 @@ struct Source {
     namespace: String,
     spaces: Vec<(Uuid, String, String)>,
     total: i64,
+    /// Whom to mail once the export is ready.
+    recipient: Option<Uuid>,
 }
 
 async fn build_export(
@@ -247,6 +250,7 @@ async fn build_export(
     let Some(source) = source else { return Ok(()) };
     let attempt = BuildAttempt {
         row,
+        recipient: source.recipient,
         location: Location::new(
             &streams.root,
             &tenant_scope(row),
@@ -306,6 +310,7 @@ struct BuildAttempt<'a> {
     row: &'a export::Model,
     location: Location,
     chain: ScopeChain,
+    recipient: Option<Uuid>,
 }
 
 impl BuildAttempt<'_> {
@@ -490,6 +495,7 @@ async fn export_source(handle: OperationHandle<'_>, row: &export::Model) -> Resu
         namespace: tenant.slug,
         spaces,
         total: total.try_into()?,
+        recipient: ready_recipient(tx, row).await?,
     }))
 }
 
@@ -563,7 +569,7 @@ async fn finish_export(write: &mut Write<'_>, attempt: &BuildAttempt<'_>, size: 
             take_bytes(tx, &attempt.location).await?,
             "Export upload is no longer reserved"
         );
-        record(write, &row);
+        record_ready(write, &row, attempt.recipient, now + READY_LIFETIME);
     } else {
         revoke_blocked(write, &row, now.fixed_offset()).await?;
     }
@@ -604,6 +610,46 @@ fn record(write: &mut Write<'_>, row: &export::Model) {
         &row.tenant_id.to_string(),
         vec![object_refs("export", row.id, row.space_id)],
     );
+}
+
+fn record_ready(
+    write: &mut Write<'_>,
+    row: &export::Model,
+    recipient: Option<Uuid>,
+    expires_at: DateTime<Utc>,
+) {
+    write.record_kind_metadata(
+        WriteOperation::AddExportContents,
+        EXPORT_READY,
+        &row.tenant_id.to_string(),
+        (
+            vec![object_refs("export", row.id, row.space_id)],
+            BTreeMap::from([
+                ("expires_at".into(), json!(expires_at)),
+                ("recipients".into(), json!(recipient.as_slice())),
+            ]),
+        ),
+    );
+}
+
+/// The starter, unless the CLI started the export: only its `export.created` event says.
+async fn ready_recipient(tx: &DatabaseTransaction, row: &export::Model) -> Result<Option<Uuid>> {
+    let events = event::Entity::find()
+        .filter(event::Column::OccurredAt.eq(row.started_at))
+        .filter(event::Column::TenantId.eq(row.tenant_id))
+        .filter(event::Column::Kind.eq(EXPORT_CREATED.name))
+        .all(tx)
+        .await?;
+    for event in events {
+        let refs: Refs = serde_json::from_value(event.refs)?;
+        if refs.record.is_some_and(|record| record.id == row.id) {
+            let actor: Option<Actor> = event.actor.map(serde_json::from_value).transpose()?;
+            let from_cli = actor.is_some_and(|actor| actor.channel == ActorChannel::Cli);
+            return Ok((!from_cli).then_some(row.started_by));
+        }
+    }
+    tracing::warn!(export_id = %row.id, "no export.created event, so no email is sent");
+    Ok(None)
 }
 
 #[derive(Default, Clone)]

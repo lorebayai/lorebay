@@ -1403,6 +1403,10 @@ impl LibraryState {
     pub fn events(&self) -> &EventLog {
         &self.events
     }
+
+    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+        self.caller_policy.as_ref()
+    }
 }
 
 impl fmt::Debug for LibraryState {
@@ -2755,6 +2759,19 @@ impl<'a> Write<'a> {
         self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
             record.fact_names = fact_names;
+        }
+    }
+
+    /// Records the start at the export row's own `started_at`, by which its build finds it.
+    pub(crate) fn record_export_created(
+        &mut self,
+        tenant: &str,
+        started_at: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(WriteOperation::CreateExport, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at = Some(started_at);
         }
     }
 

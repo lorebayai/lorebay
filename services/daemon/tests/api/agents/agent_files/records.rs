@@ -163,6 +163,7 @@ pub(crate) async fn erase_version(server: &Server, id: &str) {
         file_purge_functions(
             Arc::new(AllowAll),
             lorebay_core::EventLog::new(vec![], lorebay_core::EventWake::default()),
+            &lorebay_core::Settings::default(),
         ),
         file_location_owners(),
     )

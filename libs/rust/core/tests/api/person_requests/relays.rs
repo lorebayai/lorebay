@@ -18,7 +18,7 @@ use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TestCallerResolver, wait_for_database_lock_waiters,
     wait_for_events, with_postgres, with_sqlite,
 };
-use super::questions;
+use super::{questions, writes};
 
 const WORDS: &str = "Please decline this change.";
 
@@ -686,6 +686,85 @@ async fn inaccessible_knowledge(fixture: &Fixture, state: &LibraryState) -> Deci
 async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
     with_sqlite(async |fixture, _| approval_events(fixture).await).await;
     with_postgres(approval_events).await;
+}
+
+#[tokio::test]
+async fn approve_person_request_tells_nobody_of_a_not_me_reversal() {
+    with_sqlite(async |fixture, _| approve_reversal(fixture).await).await;
+    with_postgres(approve_reversal).await;
+}
+
+async fn approve_reversal(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let bob = writes::person(fixture, "bob").await.unwrap();
+    writes::member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let carol = writes::person(fixture, "carol").await.unwrap();
+    writes::member(fixture, "carol", SpaceRole::Admin)
+        .await
+        .unwrap();
+    let new = writes::new_entry("Guide").unwrap();
+    let created = state
+        .run_write(async |write| {
+            lorebay_core::create_knowledge_entry(write, &fixture.person, SPACE, new).await
+        })
+        .await
+        .unwrap();
+    let entry = writes::direct_entry(created).unwrap().entry.id;
+    let summary = (1, Some("Bob's summary"), None);
+    let outcome = change_entry(&state, &bob, &entry, summary).await;
+    let proposed = match outcome {
+        lorebay_core::KnowledgeWriteOutcome::Proposed(proposed) => Some(proposed),
+        _ => None,
+    };
+    relay_approval(&state, &agent, &proposed.unwrap().person_request, 0).await;
+    let later = (2, None, Some("Later body"));
+    change_entry(&state, &fixture.person, &entry, later).await;
+    let reversal = take_back_approval(&state, &fixture.person, &entry, 2).await;
+    let request = &reversal.request.details;
+    let proposal = &request.proposals[0];
+
+    state
+        .run_write(async |write| {
+            let words = (proposal.hash.clone(), None);
+            lorebay_core::approve_person_request(write, &carol, SPACE, &proposal.id, words).await
+        })
+        .await
+        .unwrap();
+
+    let approved = |event: &Event| {
+        event.kind == "knowledge.approved" && event.metadata["request"] == request.id
+    };
+    let events = wait_for_events(&fixture.database, 1, approved)
+        .await
+        .unwrap();
+    let event = events.iter().find(|event| approved(event)).unwrap();
+    assert_eq!(event.recipients, Vec::<Uuid>::new());
+}
+
+async fn change_entry(
+    state: &LibraryState,
+    caller: &Caller,
+    entry: &str,
+    (version, summary, content): (i64, Option<&str>, Option<&str>),
+) -> lorebay_core::KnowledgeWriteOutcome<lorebay_core::KnowledgeEntryWrite> {
+    let target = KnowledgeTarget::from_reference(entry.to_owned()).unwrap();
+    let target = VersionedKnowledgeTarget::new(target, version).unwrap();
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        summary.map(str::to_owned),
+        content.map(str::to_owned),
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(write, caller, SPACE, target, changes).await
+        })
+        .await
+        .unwrap()
 }
 
 async fn approval_events(fixture: &Fixture) {

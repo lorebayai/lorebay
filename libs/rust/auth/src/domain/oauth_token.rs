@@ -410,6 +410,7 @@ fn agent_sign_in_model(
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
+        redirect_uri: Set(Some(code.redirect_uri.clone())),
         sponsor_person_id: Set(sponsor_person_id),
         kind: Set(SignInKind::Tool.to_value()),
         last_refused_name: Set(None),

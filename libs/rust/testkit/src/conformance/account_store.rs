@@ -2059,7 +2059,9 @@ macro_rules! __identity_account_support {
                     value,
                     json!({"outcome": "done", "person": {"id": person.id, "username": person.username,
             "name": person.name, "role": role, "removed_at": null, "left": null},
-            "message": format!("{} is in {OFFERED_ORG}.", person.name)})
+            "message": format!("{} is in {OFFERED_ORG}.", person.name),
+            "message_code": "person.joined",
+            "message_values": {"name": person.name, "org": OFFERED_ORG}})
                 );
                 assert_eq!(profile["id"], session.account.to_string());
                 let roster = response_json(

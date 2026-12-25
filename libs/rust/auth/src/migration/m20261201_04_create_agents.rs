@@ -145,6 +145,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::AccountId))
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
+        .col(text_null(AgentSignIn::RedirectUri))
         .col(uuid(AgentSignIn::SponsorPersonId))
         .col(text(AgentSignIn::Kind))
         .check((
@@ -251,7 +252,23 @@ fn add_agent_sign_in_foreign_keys(table: &mut TableCreateStatement) {
         );
 }
 
+/// Tool sign-ins keep the checked redirect address; unattended runs have none.
+fn agent_sign_in_redirect_uri() -> Cond {
+    Cond::any()
+        .add(
+            Expr::col(AgentSignIn::Kind)
+                .eq("tool")
+                .and(Expr::col(AgentSignIn::RedirectUri).is_not_null()),
+        )
+        .add(
+            Expr::col(AgentSignIn::Kind)
+                .eq("unattended_run")
+                .and(Expr::col(AgentSignIn::RedirectUri).is_null()),
+        )
+}
+
 /// A waiting unattended run holds its one-time code; every other row holds a refresh credential.
+/// Tool sign-ins keep the checked redirect address; unattended runs have none.
 fn agent_sign_in_credential() -> Cond {
     let holds = |column| Expr::col(column).is_not_null();
     let lacks = |column| Expr::col(column).is_null();
@@ -276,6 +293,7 @@ fn agent_sign_in_credential() -> Cond {
                 ),
         )
         .add(Cond::any().add(lacks(AgentSignIn::SpaceId)).add(run()))
+        .add(agent_sign_in_redirect_uri())
 }
 
 fn agent_sign_in_ending() -> Cond {
