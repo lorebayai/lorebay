@@ -32,8 +32,8 @@ use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
 use super::{
-    Listing, api_path, content, display_field, display_value, list_page, namespaces, next_page,
-    page_outcome, read_page,
+    Listing, api_path, content, display_field, display_time, display_value, list_page, namespaces,
+    next_page, page_outcome, read_page,
 };
 
 const RULE_APPROVAL_UNAVAILABLE: &str =
@@ -559,7 +559,14 @@ fn revision_fields(revision: &Value) -> Fields {
         ]
         .into_iter()
         .filter(|(_, field)| !revision[*field].is_null())
-        .map(|(label, field)| Field::SingleLine(label, display_field(revision, field))),
+        .map(|(label, field)| {
+            let value = if field == "at" {
+                display_time(&revision[field])
+            } else {
+                display_field(revision, field)
+            };
+            Field::SingleLine(label, value)
+        }),
     );
     if !revision["content"].is_null() {
         let content = display_field(revision, "content");
@@ -741,6 +748,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .as_array()
             .map(|decisions| decision_line(decisions))
             .unwrap_or_default(),
+        field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
 }
@@ -815,7 +823,7 @@ fn assignment_fields(request: &Value) -> Vec<Field> {
                 format!(
                     "{from} -> {to}: {} at {}",
                     display_value(&assignment["cause"]),
-                    display_value(&assignment["at"])
+                    display_time(&assignment["at"])
                 ),
             )
         })

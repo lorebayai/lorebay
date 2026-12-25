@@ -89,7 +89,7 @@ export type FaceTabAnswer = {
   /** Display time such as `"10:24 AM"`. */
   time: string;
   /** Machine-readable time for `<time dateTime>`, such as `"10:24"`. */
-  dateTime?: string;
+  dateTime: string;
 };
 
 export type FaceTabQuestion = Pick<

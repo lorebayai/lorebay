@@ -760,7 +760,7 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["from"]["name"].as_str().unwrap_or("Unassigned"),
             record["to"]["name"].as_str().unwrap_or("Unassigned"),
             record["cause"].as_str().unwrap(),
-            record["at"].as_str().unwrap()
+            human_time(&record["at"])
         ),
         ("rationale", Value::String(value)) => format!(
             "\"{value}\" — {}",

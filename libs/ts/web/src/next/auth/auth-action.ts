@@ -317,7 +317,12 @@ export async function resendConfirmationEmail(
     for (const cookie of answer.changes?.cookies ?? []) store.set(cookie);
     return answer.kind === "sent"
       ? { ok: true, value: { kind: "email_sent" } }
-      : { ok: false, code: answer.code, detail: answer.sentence };
+      : {
+          ok: false,
+          code: answer.code,
+          detail: answer.sentence,
+          retryAt: answer.retryAt,
+        };
   } catch (error) {
     return refused(error);
   }

@@ -383,6 +383,7 @@ export const ossAuth: WebAuth = {
         sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
         field: field?.field ?? (error.suggestion ? "username" : undefined),
         suggestion: error.suggestion,
+        retryAt: error.retryAt,
       };
     }
   },

@@ -572,9 +572,7 @@
 
       /** @param {number} when @param {string} [language] @param {string} [zone] */
       function formatDecision(when, language, zone) {
-        const effective =
-          language ??
-          (typeof navigator !== "undefined" ? navigator.language : undefined);
+        const effective = language ?? navigator.language;
         const timeLocale =
           effective && /^en(?:-|$)/i.test(effective) ? "en-US" : language;
         const time = new Intl.DateTimeFormat(timeLocale, {

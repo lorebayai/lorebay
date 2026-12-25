@@ -15,7 +15,8 @@ use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
+    Listing, content, display_field, display_time, display_value, knowledge_proposals,
+    knowledge_rules, list_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -447,7 +448,7 @@ fn version_field(body: &Value, field: &str) -> String {
                 None => approver,
             }
         }
-        "at" => display_value(&provenance["at"]),
+        "at" => display_time(&provenance["at"]),
         field => display_field(body, field),
     }
 }

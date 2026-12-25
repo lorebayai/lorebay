@@ -17,7 +17,7 @@ use crate::http::{Http, invalid_response, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::records::{self, RecordKind};
-use super::{Listing, display_field, display_value, page_outcome, read_page};
+use super::{Listing, display_field, display_time, display_value, page_outcome, read_page};
 
 pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
     match command {
@@ -324,11 +324,11 @@ fn file_output(body: Value) -> Outcome {
     ));
     values.push(Field::SingleLine(
         "Created at",
-        display_field(&body, "created_at"),
+        display_time(&body["created_at"]),
     ));
     values.push(Field::SingleLine(
         "Completed at",
-        display_field(&body, "completed_at"),
+        display_time(&body["completed_at"]),
     ));
     if body["scanned"] == Value::Bool(false) {
         values.push(Field::SingleLine("Scan", "Not scanned for secrets".into()));
@@ -389,8 +389,13 @@ fn link_output(body: Value) -> Outcome {
         ("Status", "status"),
         ("Status at", "status_at"),
     ] {
-        if let Some(value) = link[field].as_str() {
-            values.push(Field::SingleLine(label, value.to_owned()));
+        if let Some(raw) = link[field].as_str() {
+            let value = if field == "status_at" {
+                display_time(&link[field])
+            } else {
+                raw.to_owned()
+            };
+            values.push(Field::SingleLine(label, value));
         }
     }
     if link["audience"].is_object() {
@@ -413,11 +418,11 @@ fn link_output(body: Value) -> Outcome {
     ));
     values.push(Field::SingleLine(
         "Created at",
-        display_field(&body, "created_at"),
+        display_time(&body["created_at"]),
     ));
     values.push(Field::SingleLine(
         "Completed at",
-        display_field(&body, "completed_at"),
+        display_time(&body["completed_at"]),
     ));
     Outcome::new(body, Fields::builder().values(values).build())
 }

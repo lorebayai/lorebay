@@ -797,7 +797,7 @@ fn retry_clock(at: ApiTime) -> MessageValue {
     MessageValue::Time {
         at: ceil_minute(at.0),
         zone: None,
-        style: TimeStyle::Time,
+        style: TimeStyle::Clock,
     }
 }
 
