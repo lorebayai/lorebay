@@ -467,7 +467,7 @@ fn printed_codes(server: &mut Server) -> Vec<String> {
     printed.iter().map(|line| code_of(line)).collect()
 }
 
-async fn set_password(server: &Server, code: &str, password: &str) -> Response {
+pub(super) async fn set_password(server: &Server, code: &str, password: &str) -> Response {
     server
         .internal(Method::PATCH, "/v1/me/password", "127.0.0.1")
         .header("Lorebay-Device", DEVICE_A)

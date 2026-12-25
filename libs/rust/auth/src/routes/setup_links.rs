@@ -19,7 +19,7 @@ use lorebay_http::{
     feature_unsupported, malformed, method_not_allowed as method_problem, payload_too_large,
     validation_failed, with_request_limits,
 };
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,7 @@ use super::people::{
 use crate::caller::{SignedInAccount, verified_account};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_add::{
-    AmbiguousPersonChoice, PersonAddError, PersonAddInput, add_person_direct,
+    AmbiguousPersonChoice, PersonAddError, PersonAddInput, PersonSetupLink, add_person_direct,
 };
 use crate::domain::profile::validate_name;
 use crate::domain::session::retry_at;
@@ -65,7 +65,7 @@ pub(super) struct CodeQuery {
     post,
     path = "/v1/namespaces/{namespace}/people",
     operation_id = "add_person",
-    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
+    description = "Add a person to an org directly as an org admin (with a browser session on the Internal listener or a CLI sign-in on either listener), or accept a setup link with a browser session bearer token on the Internal listener. A CLI sign-in's add that makes an account, or brings back a person whose account was stopped, also answers a setup link, once. A matching idempotency key replays the recorded status after checking that the person is still active and the caller is still authorized.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same request in the same namespace as the same account"),
@@ -140,7 +140,7 @@ pub(super) async fn accept(
         .into_iter()
         .map(SetupLinkSpaceResponse::from)
         .collect();
-    accept_response(accepted.joined, accepted.org, accepted.role, spaces)
+    accept_response(accepted.joined, accepted.org, accepted.role, (spaces, None))
 }
 
 async fn handle_direct_add(
@@ -158,14 +158,15 @@ async fn handle_direct_add(
     let added = add_person_direct(state, caller, input)
         .await
         .map_err(direct_add_problem)?;
-    accept_response(added.joined, added.org, added.role, Vec::new())
+    let extras = (Vec::new(), added.setup_link);
+    accept_response(added.joined, added.org, added.role, extras)
 }
 
 fn accept_response(
     joined: Joined,
     org: String,
     role: Option<String>,
-    spaces: Vec<SetupLinkSpaceResponse>,
+    (spaces, setup_link): (Vec<SetupLinkSpaceResponse>, Option<PersonSetupLink>),
 ) -> Result<Response, Response> {
     let status = joined.status();
     let (person, description, message_code) = match joined {
@@ -177,6 +178,7 @@ fn accept_response(
         name: person.name.clone(),
         org,
     };
+    let (setup_link, notice) = setup_link_members(setup_link);
     let body = AcceptResponse::builder()
         .outcome(WriteOutcome::Done)
         .person(person_response(person, role).map_err(IntoResponse::into_response)?)
@@ -184,8 +186,40 @@ fn accept_response(
         .message_code(message_code)
         .message_values(message_values)
         .spaces(spaces)
+        .setup_link(setup_link)
+        .notice(notice)
         .build();
     Ok((status, no_store_headers(), Json(body)).into_response())
+}
+
+/// The answer's link, or the words said in its place on a repeat.
+fn setup_link_members(
+    link: Option<PersonSetupLink>,
+) -> (Option<PersonSetupLinkResponse>, Option<String>) {
+    match link {
+        Some(PersonSetupLink::Given {
+            username,
+            address,
+            expires_at,
+            ..
+        }) => {
+            let response = PersonSetupLinkResponse::builder()
+                .username(username)
+                .url(address.expose().clone())
+                .expires_at(ApiTime(expires_at))
+                .build();
+            (Some(response), None)
+        }
+        Some(PersonSetupLink::GivenBefore { username }) => {
+            let notice = message!(
+                messages,
+                "setup-link-not-shown-again",
+                username = MessageValue::Text(username)
+            );
+            (None, Some(notice.english()))
+        }
+        None => (None, None),
+    }
 }
 
 #[utoipa::path(
@@ -455,6 +489,25 @@ struct AcceptResponse {
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
+    /// The link that sets this person's password, shown once to a CLI sign-in.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<PersonSetupLinkResponse>, nullable = false)]
+    setup_link: Option<PersonSetupLinkResponse>,
+    /// Said on a repeat whose first answer gave a setup link.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    notice: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[schema(as = PersonSetupLink)]
+struct PersonSetupLinkResponse {
+    username: String,
+    url: String,
+    expires_at: ApiTime,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
