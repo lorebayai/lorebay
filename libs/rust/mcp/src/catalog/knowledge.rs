@@ -17,7 +17,7 @@ pub(super) fn ask_question() -> (ToolName, Tool) {
             "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "question":{"type":"string"},
             "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
             "why":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}, "meanwhile":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},
-            "if_no_answer":{"type":"object","properties":{"text":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},"by":{"type":"string"}},"required":["text","by"],"additionalProperties":false},
+            "if_no_answer":{"type":"object","properties":{"text":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS},"by":{"type":"string","description":"`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z."}},"required":["text","by"],"additionalProperties":false},
             "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
         }),
         &["question"],
