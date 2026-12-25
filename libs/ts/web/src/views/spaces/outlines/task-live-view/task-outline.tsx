@@ -35,6 +35,7 @@ import { ChapterBody, recordSelection } from "./chapter-body";
 import { fileAtVersion, resolveFileLinks } from "./files-panel";
 import {
   checkpointTally,
+  childStatusLabel,
   isStopped,
   type TaskLiveChapter,
   type TaskLiveChild,
@@ -234,7 +235,9 @@ export function TaskOutline({
       <OutlineActionMenu
         label={t("web.outlines.menu.actionsFor", { title: child.title })}
         title={child.title}
-        context={[child.actor, child.status].filter(Boolean).join(" · ")}
+        context={[child.actor, childStatusLabel(t, child.status)]
+          .filter(Boolean)
+          .join(" · ")}
       >
         {(getOrigin) => (
           <>
@@ -353,7 +356,7 @@ export function TaskOutline({
       <OutlineActionMenu
         label={t("web.outlines.menu.actionsFor", { title: chapter.title })}
         title={chapter.title}
-        context={[chapter.time, checkpointTally(chapter)]
+        context={[chapter.time, checkpointTally(t, chapter)]
           .filter(Boolean)
           .join(" · ")}
         skipFocusReturn={() => {
@@ -568,7 +571,7 @@ export function TaskOutline({
                     });
                   }}
                 >
-                  Suggest…
+                  {t("web.outlines.task.suggestEllipsis")}
                 </Button>
               )}
             </>
@@ -579,7 +582,10 @@ export function TaskOutline({
           },
           tally: (chapter) => {
             const record = byId.get(chapter.id);
-            return record ? checkpointTally(record) || "No records yet" : "";
+            return record
+              ? checkpointTally(t, record) ||
+                  t("web.outlines.task.noRecordsYet")
+              : "";
           },
           shelf: (
             <TaskShelf

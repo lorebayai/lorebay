@@ -1,12 +1,14 @@
 "use client";
 
-import { count, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
+import { useTranslations } from "#translator";
+import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { useMemo } from "react";
 import { ChapterBody } from "./chapter-body";
 import { fileAtVersion, FilePanel, FilesPanel } from "./files-panel";
 import { HistoryPanel } from "./history-panel";
 import {
   checkpointTally,
+  childStatusLabel,
   type TaskLiveChapter,
   type TaskLiveScene,
 } from "./model";
@@ -28,11 +30,12 @@ function CheckpointPanel({
   view: TaskPanelContext;
   chapter: TaskLiveChapter;
 }) {
+  const t = useTranslations();
   return (
     <PanelFrame
       view={view}
       title={chapter.title}
-      context={[chapter.time, checkpointTally(chapter)]
+      context={[chapter.time, checkpointTally(t, chapter)]
         .filter(Boolean)
         .join(" · ")}
     >
@@ -84,6 +87,7 @@ export function useTaskLiveLookup(scene: TaskLiveScene) {
 }
 
 export function TaskPanel(props: PanelProps) {
+  const t = useTranslations();
   const { scene, target } = props;
   const lookup = useTaskLiveLookup(scene);
   const view = { ...props, ...lookup };
@@ -91,7 +95,11 @@ export function TaskPanel(props: PanelProps) {
     case "request": {
       if (props.requestCard)
         return (
-          <PanelFrame view={view} title="Request" context={scene.title}>
+          <PanelFrame
+            view={view}
+            title={t("web.outlines.panel.request")}
+            context={scene.title}
+          >
             {props.requestCard.card(target.id)}
           </PanelFrame>
         );
@@ -149,7 +157,7 @@ export function TaskPanel(props: PanelProps) {
       ) : (
         <PanelFrame
           view={view}
-          title={count(chapter.notes.length, "note")}
+          title={t("web.outlines.menu.notes", { count: chapter.notes.length })}
           context={chapter.title}
         >
           <RecordList>
@@ -185,7 +193,7 @@ export function TaskPanel(props: PanelProps) {
               actor={view.actor(child.actor, child.harness)}
             >
               {" "}
-              · {child.status}
+              · {childStatusLabel(t, child.status)}
             </PersonLine>
           }
         >
@@ -196,12 +204,12 @@ export function TaskPanel(props: PanelProps) {
               actor={view.actor(child.waitingOn)}
             >
               {" "}
-              answers
+              {t("web.outlines.panel.answers")}
             </PersonLine>
           )}
           {child.href && (
             <PageLink href={child.href} navigate={view.onNavigate}>
-              Open live view
+              {t("web.outlines.menu.openLiveView")}
             </PageLink>
           )}
         </PanelFrame>
@@ -212,7 +220,11 @@ export function TaskPanel(props: PanelProps) {
         ({ id }) => view.answers[id]?.status !== "recorded",
       );
       return (
-        <PanelFrame view={view} title="Open questions" context={scene.title}>
+        <PanelFrame
+          view={view}
+          title={t("web.outlines.panel.openQuestions")}
+          context={scene.title}
+        >
           {waiting.length > 0 ? (
             <RecordList>
               {waiting.map((ask) => (
@@ -235,7 +247,7 @@ export function TaskPanel(props: PanelProps) {
               ))}
             </RecordList>
           ) : (
-            <p>No unanswered questions.</p>
+            <p>{t("web.outlines.panel.noUnanswered")}</p>
           )}
         </PanelFrame>
       );

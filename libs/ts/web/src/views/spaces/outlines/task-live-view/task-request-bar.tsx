@@ -1,8 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { WaitingRequestBar, type RoadActor } from "@lorebay/ui/goal-live-road";
 import { useState } from "react";
-import { verdictPermissions, type TaskLiveViewProps } from "./model";
+import {
+  isolateText,
+  verdictPermissions,
+  type TaskLiveViewProps,
+} from "./model";
 import type { OpenTaskRecord } from "./task-now";
 
 export function TaskRequestBar({
@@ -30,6 +35,7 @@ export function TaskRequestBar({
   outlined: boolean;
   open: OpenTaskRecord;
 }) {
+  const t = useTranslations();
   const [offset, setOffset] = useState(0);
   const available = scene.requests.filter(
     ({ id }) => answers[id]?.status !== "recorded",
@@ -73,24 +79,24 @@ export function TaskRequestBar({
   const title =
     theirs?.answerer ??
     (held
-      ? `Answered ${held.text}`
+      ? t("web.outlines.task.answered", { text: isolateText(held.text) })
       : (result?.title ?? selectedQuestion?.short));
   return (
     <WaitingRequestBar
       actor={actor(theirs?.answerer ?? selectedQuestion?.asker ?? scene.agent)}
       title={title ?? ""}
       amount={question?.amount}
-      action={
+      action={t(
         theirs && !theirs.reviewHref
-          ? "View question"
+          ? "web.outlines.bar.viewQuestion"
           : held
-            ? "Undo"
+            ? "web.outlines.task.undo"
             : result
-              ? "Review"
+              ? "web.outlines.bar.review"
               : selectedQuestion?.reviewHref
-                ? "Review on the task"
-                : "Open question"
-      }
+                ? "web.outlines.bar.reviewOnTask"
+                : "web.outlines.bar.openQuestion",
+      )}
       position={position + 1}
       total={total}
       phone={phone}
@@ -100,15 +106,19 @@ export function TaskRequestBar({
         theirs
           ? {
               state: "other",
-              detail: mine
-                ? "Answering is on hold"
-                : theirs.reviewHref
-                  ? "reviews it on the task"
-                  : `answers here${theirs.chat ? " or in their own chat" : ""}`,
+              detail: t(
+                mine
+                  ? "web.outlines.task.answeringOnHold"
+                  : theirs.reviewHref
+                    ? "web.outlines.task.reviewsOnTask"
+                    : theirs.chat
+                      ? "web.outlines.task.answersHereOrChat"
+                      : "web.outlines.task.answersHere",
+              ),
             }
           : held
             ? { state: "held" }
-            : { state: "waiting", detail: "Waiting on you" }
+            : { state: "waiting", detail: t("web.outlines.task.waitingOnYou") }
       }
       onPrevious={() => {
         setOffset((position + total - 1) % Math.max(1, total));

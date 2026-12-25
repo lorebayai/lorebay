@@ -171,6 +171,7 @@ export interface Tested {
   who?: string;
   harness?: string;
   when?: string;
+  whenKind?: "claimed_pass";
   words?: string;
   evidence?: string;
   outcomes?: readonly TestedOutcome[];

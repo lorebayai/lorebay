@@ -1,8 +1,9 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
-import { laneFor, type TaskLiveRecord } from "./model";
+import { isolateText, laneFor, laneLabel, type TaskLiveRecord } from "./model";
 import type { TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
@@ -17,6 +18,7 @@ export function SelectedRecordPanel({
   record: TaskLiveRecord;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const { scene } = view;
   const request = scene.requests.find(({ id }) => id === record.id);
   const test = scene.tested.find(({ id }) => id === record.id);
@@ -32,7 +34,10 @@ export function SelectedRecordPanel({
         ]
       : [];
   });
-  const line = [laneFor(record.kind), record.mark].filter(Boolean).join(" · ");
+  const lane = laneFor(record.kind);
+  const line = [lane && laneLabel(t, lane), record.mark]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <PanelFrame
       view={view}
@@ -61,7 +66,9 @@ export function SelectedRecordPanel({
               });
             }}
           >
-            Suggest to {scene.agent}
+            {t("web.outlines.menu.suggestTo", {
+              agent: isolateText(scene.agent),
+            })}
           </Button>
         )
       }
@@ -70,7 +77,7 @@ export function SelectedRecordPanel({
       {record.detail && <p>{test?.words ?? record.detail}</p>}
       {record.deadEnd && (
         <section className={css.group}>
-          <h3>Dead end</h3>
+          <h3>{t("web.outlines.record.deadEnd")}</h3>
           <p>{record.deadEnd}</p>
         </section>
       )}
@@ -91,11 +98,14 @@ export function SelectedRecordPanel({
       )}
       {related && (
         <section className={css.group}>
-          <h3>Related record</h3>
+          <h3>{t("web.outlines.record.relatedRecord")}</h3>
           <RecordList>
             <RecordRow
               title={related.record.title}
-              line={`Chapter ${related.chapter.id} · ${related.chapter.title}`}
+              line={t("web.outlines.record.chapterLine", {
+                id: related.chapter.id,
+                title: isolateText(related.chapter.title),
+              })}
               onClick={() => {
                 view.open({
                   kind: "record",
@@ -118,7 +128,10 @@ export function SelectedRecordPanel({
         </RecordList>
       )}
       <p className={css.muted}>
-        {record.id} · Revision&nbsp;{record.revision}
+        {t("web.outlines.task.revision", {
+          id: record.id,
+          revision: format.number(record.revision),
+        })}
       </p>
     </PanelFrame>
   );
