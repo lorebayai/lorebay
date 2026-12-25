@@ -5,14 +5,15 @@ use lorebay_core::{
     NewKnowledgeEntry, NewSpace, NewTask, OpenNoteInput, PageArgument, PersonRequestContent,
     PersonRequestSource, PersonRequestTarget, REQUEST_CREATED, REQUEST_WITHDRAWN, RecordRef, Refs,
     RequestAnswer, ReturnTaskInput, ReviewTaskInput, ReviewerRef, TASK_ACCEPTED, TASK_CHANGED,
-    TASK_CHECKPOINT_ADDED, TASK_FINISHED, TASK_PLANNED, TASK_RETURNED, TASK_REVIEW_ASKED,
-    TaskChanges, TaskEnding, TaskError, TaskFinishInput, TaskOutlineChapterState, TaskOutlineText,
-    TaskOutlineTextInput, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskTarget,
-    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, accept_task, add_checkpoint,
-    agent_join_code, answer_request, approve_person_request, ask_question, change_task, claim_task,
-    create_space_as_owner, decode_task_id, finish_task, plan_task,
-    read_person_request_by_proposal_id, read_task_outline_text, rename_agent_memberships,
-    resolve_space, return_task, review_task, submit_person_request, withdraw_person_request,
+    TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_FINISHED, TASK_PLANNED, TASK_RETURNED,
+    TASK_REVIEW_ASKED, TaskChanges, TaskEnding, TaskError, TaskFinishInput,
+    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
+    accept_task, add_checkpoint, agent_join_code, answer_request, approve_person_request,
+    ask_question, change_task, claim_task, create_space_as_owner, decode_task_id, finish_task,
+    plan_task, read_person_request_by_proposal_id, read_task_outline_text,
+    rename_agent_memberships, resolve_space, return_task, review_task, submit_person_request,
+    withdraw_person_request,
 };
 use std::time::Duration;
 use tokio::time::timeout;
@@ -679,6 +680,7 @@ async fn assert_unrelated_and_planned_child(fixture: &Fixture) {
     plan_child_task(fixture, &task, "Child planned after rev").await;
     wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
     wait_kind(fixture, 1, TASK_PLANNED.name).await;
+    wait_kind(fixture, 1, TASK_CLAIMED.name).await;
 
     let at_rev = read_text(
         fixture,
@@ -1567,6 +1569,7 @@ async fn assert_cross_space_agent_rename_under_open_tx(
         .await
         .unwrap();
     blocker.rollback().await.unwrap();
+    wait_kind(fixture, 2, AGENT_RENAMED.name).await;
     let stale_during = read_text(
         fixture,
         &fixture.agent,
