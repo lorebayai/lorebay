@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -230,6 +230,14 @@ impl ServerConfig {
                 "server_admins",
                 "each Server admin with a name and username without surrounding spaces",
             );
+        }
+        let mut usernames = HashSet::new();
+        if !self
+            .server_admins
+            .iter()
+            .all(|admin| usernames.insert(&admin.username))
+        {
+            group.refuse("server_admins", "each username once");
         }
         if self
             .resets

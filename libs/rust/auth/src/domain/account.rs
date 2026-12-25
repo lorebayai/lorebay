@@ -118,10 +118,7 @@ impl UsersFileAccounts {
                 .with_context(|| format!("could not provision account for username {username}"))?,
         };
         let named = self.admins.contains_key(username);
-        let active = snapshot
-            .linked
-            .get(&account)
-            .filter(|link| snapshot.people.contains_key(&link.person_id.to_string()));
+        let active = snapshot.active(account);
         if active.is_none() {
             let role = if named {
                 OrgRole::Admin
@@ -328,13 +325,27 @@ pub(crate) async fn add_linked_person(
     Ok(person)
 }
 
-struct SyncSnapshot {
+pub(super) struct SyncSnapshot {
     people: BTreeMap<String, Person>,
     linked: BTreeMap<Uuid, account_person::Model>,
     mapped: BTreeMap<String, Uuid>,
 }
 
-async fn read_sync_state(
+impl SyncSnapshot {
+    /// The account's link, if its person is in the org now.
+    fn active(&self, account: Uuid) -> Option<&account_person::Model> {
+        self.linked
+            .get(&account)
+            .filter(|link| self.people.contains_key(&link.person_id.to_string()))
+    }
+
+    pub(super) fn is_active_admin(&self, account: Uuid) -> bool {
+        self.active(account)
+            .is_some_and(|link| link.role.as_deref() == Some(OrgRole::Admin.as_str()))
+    }
+}
+
+pub(super) async fn read_sync_state(
     database: &Database,
     org_tenant_id: &str,
     map: &dyn UsersFileAccountMap,

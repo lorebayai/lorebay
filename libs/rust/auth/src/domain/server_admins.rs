@@ -9,7 +9,7 @@ use lorebay_types::{Secret, unix_millis};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-use super::account::{join_org, promote_configured_admin, provision_account};
+use super::account::{join_org, promote_configured_admin, provision_account, read_sync_state};
 use super::account_deletion::refuse_inactive_account;
 use super::password_setup::end_every_sign_in;
 use super::stored::{require_stored_id, stored_time};
@@ -31,6 +31,7 @@ pub async fn join_server_admins(
     map: &dyn UsersFileAccountMap,
 ) -> Result<BTreeMap<String, Uuid>> {
     let found = find_server_admins(state, org_tenant_id, admins, map).await?;
+    let snapshot = read_sync_state(&state.database, org_tenant_id, map).await?;
     let mut accounts = BTreeMap::new();
     // Each person change and its product effects require their own handed transaction.
     for (username, name) in admins {
@@ -41,6 +42,10 @@ pub async fn join_server_admins(
                 .await
                 .with_context(context)?,
         };
+        accounts.insert(username.clone(), account);
+        if snapshot.is_active_admin(account) {
+            continue;
+        }
         // A start that stopped after making the account finishes here at the next.
         join_org(
             &state.library,
@@ -54,7 +59,6 @@ pub async fn join_server_admins(
         promote_configured_admin(&state.library, &state.database, org_tenant_id, account)
             .await
             .with_context(context)?;
-        accounts.insert(username.clone(), account);
     }
     Ok(accounts)
 }
