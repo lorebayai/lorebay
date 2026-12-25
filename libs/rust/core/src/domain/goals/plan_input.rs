@@ -14,10 +14,9 @@ use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::domain::task_links::{check_brief, check_link_counts, tasks_by_reference};
 use crate::entity::{space_goal, space_goal_check, space_task};
 use crate::repository::{MemberRepository, PersonRepository, unique_uuids};
-use crate::{Caller, LibraryState, TITLE_MAX_CHARACTERS, TaskTitle, TextSanitizer, messages};
-
-pub(super) const MAX_PLAN_ITEMS: usize = 200;
-pub(super) const MAX_PLAN_MILESTONES: usize = 50;
+use crate::{
+    Caller, LibraryState, TITLE_MAX_CHARACTERS, TaskSettings, TaskTitle, TextSanitizer, messages,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum BlockerRef {
@@ -63,29 +62,11 @@ pub(super) async fn clean_plan_input(
             message!(messages, "core-validation-failed-goal-plan-round-cap"),
         ));
     }
-    if input.milestones.len() > MAX_PLAN_MILESTONES {
-        return Err(invalid(
-            "milestones",
-            message!(
-                messages,
-                "core-validation-failed-goal-plan-too-many-milestones",
-                max = Value::Count(MAX_PLAN_MILESTONES as i64)
-            ),
-        ));
-    }
-    if input.items.len() > MAX_PLAN_ITEMS {
-        return Err(invalid(
-            "items",
-            message!(
-                messages,
-                "core-validation-failed-goal-plan-too-many-items",
-                max = Value::Count(MAX_PLAN_ITEMS as i64)
-            ),
-        ));
-    }
+    let limits = &reader.1.settings().core.tasks;
+    check_plan_counts(limits, &input.milestones, &input.items)?;
     let milestones = clean_milestones((row, draft, identities), used_milestones, input.milestones)?;
     let (tasks, people) = resolve_references(reader, row, &input.items).await?;
-    let links_per_task = reader.1.settings().core.tasks.links_per_task;
+    let links_per_task = limits.links_per_task;
     let (items, lock_task_ids) = clean_items(
         (row, draft, identities),
         (&milestones, &tasks, &people, links_per_task),
@@ -98,6 +79,36 @@ pub(super) async fn clean_plan_input(
         items,
         lock_task_ids,
     })
+}
+
+fn check_plan_counts(
+    limits: &TaskSettings,
+    milestones: &[NewPlanMilestone],
+    items: &[NewPlanItem],
+) -> Result<(), GoalError> {
+    let max = limits.goal_plan_milestones;
+    if milestones.len() > max {
+        return Err(invalid(
+            "milestones",
+            message!(
+                messages,
+                "core-validation-failed-goal-plan-too-many-milestones",
+                max = Value::Count(max as i64)
+            ),
+        ));
+    }
+    let max = limits.goal_plan_items;
+    if items.len() > max {
+        return Err(invalid(
+            "items",
+            message!(
+                messages,
+                "core-validation-failed-goal-plan-too-many-items",
+                max = Value::Count(max as i64)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn clean_reason(mut reason: String) -> Result<String, GoalError> {

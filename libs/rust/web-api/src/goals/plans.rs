@@ -35,11 +35,11 @@ pub(crate) struct PlanRevisionRequest {
     #[serde(default)]
     #[builder(default = None)]
     round_cap: Option<i64>,
-    /// Ordered milestones, at most 50.
+    /// Ordered milestones, up to 50 unless the server sets a lower number.
     #[serde(default)]
     #[builder(default = Vec::new())]
     milestones: Vec<PlanMilestoneRequest>,
-    /// Ordered plan items, at most 200.
+    /// Ordered plan items, up to 200 unless the server sets a lower number.
     #[serde(default)]
     #[builder(default = Vec::new())]
     items: Vec<PlanItemRequest>,

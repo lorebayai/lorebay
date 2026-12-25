@@ -43,8 +43,16 @@ core-validation-failed-goal-plan-task-in-goal = Name a task filed under this goa
 core-validation-failed-goal-plan-task-in-space = Name a task in this space.
 core-validation-failed-goal-plan-task-twice = Name each task at most once in a plan.
 core-validation-failed-goal-plan-title-required = Give a task title.
-core-validation-failed-goal-plan-too-many-items = Give at most { $max } items.
-core-validation-failed-goal-plan-too-many-milestones = Give at most { $max } milestones.
+core-validation-failed-goal-plan-too-many-items =
+    { $max ->
+        [one] Give at most { $max } item.
+       *[other] Give at most { $max } items.
+    }
+core-validation-failed-goal-plan-too-many-milestones =
+    { $max ->
+        [one] Give at most { $max } milestone.
+       *[other] Give at most { $max } milestones.
+    }
 core-validation-failed-goal-pursuer-ambiguous = Several agents match { $pursuer }: { $list }. Use the agent's ID.
 core-validation-failed-goal-reading-finite = Give a finite number.
 core-validation-failed-goal-reading-required = Not recorded: a reading on { $check } needs a value in { $expected }.

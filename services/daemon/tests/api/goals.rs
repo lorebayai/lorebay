@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    create_space, join_agent_in_space, list_page, login, request,
+    NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
 };
 use crate::idempotency::send;
 use crate::tasks::helpers::{setup, setup_on, space_member};
@@ -943,6 +943,56 @@ async fn revise_plan_takes_full_plan_in_chinese() {
 
     let response = request(&server, &agent, Method::POST, &path, body).await;
 
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn plan_limits_follow_the_server_settings() {
+    let configured = Server::configured(|config| {
+        config["tasks"]["advanced"] = json!({"goal_plan_items": 2, "goal_plan_milestones": 1});
+    })
+    .await;
+    let (server, person, agent) = setup_on(configured).await;
+    request(&server, &person, Method::POST, GOALS, input()).await;
+    let pursue = format!("{GOALS}/G-1/pursue");
+    request(&server, &agent, Method::POST, &pursue, json!(null)).await;
+    let item = json!({"title": "Draft", "brief": "Draft copy."});
+    let milestone = json!({"name": "Launch"});
+    let path = format!("{GOALS}/G-1/plan/revisions");
+
+    let token = agent["access_token"].as_str().unwrap();
+    let listed: Value = mcp_call(&server, "tools/list", NEWEST_VERSION, token)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let revise = tools.iter().find(|t| t["name"] == "revise_plan").unwrap();
+    let description = revise["description"].as_str().unwrap();
+    assert!(
+        description.contains("At most 1 milestones, 2 items"),
+        "{description}"
+    );
+    for (body, field, detail) in [
+        (
+            json!({"base": 0, "reason": "R", "items": vec![item.clone(); 3]}),
+            "items",
+            "Give at most 2 items.",
+        ),
+        (
+            json!({"base": 0, "reason": "R", "milestones": vec![milestone.clone(); 2]}),
+            "milestones",
+            "Give at most 1 milestone.",
+        ),
+    ] {
+        let response = request(&server, &agent, Method::POST, &path, body).await;
+        let problem = assert_problem(response, StatusCode::BAD_REQUEST, "validation.failed").await;
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(problem["errors"][0]["detail"], detail);
+    }
+    let body = json!({"base": 0, "reason": "R", "milestones": [milestone], "items": vec![item; 2]});
+    let response = request(&server, &agent, Method::POST, &path, body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     server.stop().await;
 }

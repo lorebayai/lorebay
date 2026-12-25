@@ -1,10 +1,10 @@
-use lorebay_core::TASK_REASON_MAX_CHARACTERS;
+use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
 use rmcp::model::Tool;
 use serde_json::json;
 
 use super::{ToolName, paged, tool};
 
-pub(super) fn tools() -> Vec<(ToolName, Tool)> {
+pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
     vec![
         get_goal(),
         list_goals(),
@@ -13,7 +13,7 @@ pub(super) fn tools() -> Vec<(ToolName, Tool)> {
         release_goal(),
         add_finding(),
         add_round(),
-        revise_plan(),
+        revise_plan(limits),
         confirm_goal(),
         not_yet_goal(),
     ]
@@ -112,7 +112,7 @@ pub(super) fn add_round() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn revise_plan() -> (ToolName, Tool) {
+pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
     let ids = json!({"type":"array","items":{"type":"string"}});
     let milestone = json!({
         "type":"object",
@@ -135,9 +135,12 @@ pub(super) fn revise_plan() -> (ToolName, Tool) {
         },
         "additionalProperties":false
     });
+    let (milestones_max, items_max) = (limits.goal_plan_milestones, limits.goal_plan_items);
     tool(
         ToolName::RevisePlan,
-        "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most 50 milestones, 200 items and 4,000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say.",
+        format!(
+            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and 4,000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
+        ),
         json!({
             "goal_id":{"type":"string"},
             "base":{"type":"integer","minimum":0},

@@ -363,7 +363,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         get_agent_file_url(),
         knowledge::list_knowledge(),
     ];
-    tools.extend(goals::tools());
+    tools.extend(goals::tools(&settings.core.tasks));
     tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(),

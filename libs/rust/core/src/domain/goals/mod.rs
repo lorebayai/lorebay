@@ -404,11 +404,11 @@ pub struct NewPlanRevision {
     #[builder(default = None)]
     #[serde(default)]
     pub round_cap: Option<i64>,
-    /// Ordered milestones, at most 50.
+    /// Ordered milestones, up to 50 unless the server sets a lower number.
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub milestones: Vec<NewPlanMilestone>,
-    /// Ordered plan items, at most 200.
+    /// Ordered plan items, up to 200 unless the server sets a lower number.
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub items: Vec<NewPlanItem>,
