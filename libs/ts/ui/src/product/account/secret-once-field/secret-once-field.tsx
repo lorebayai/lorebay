@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, Download, KeyRound, Lock } from "lucide-react";
 import {
   useId,
@@ -68,10 +69,7 @@ export type SecretOnceFieldProps = SharedProps &
   );
 
 const downloadName = "lorebay-backup-codes.txt";
-const backupDescription =
-  "Each code signs you in once if you lose your phone. They show only now; New codes replaces them.";
-const setupDescription =
-  "Step 2 of 2 · Each code signs you in once if you lose this phone. You’ll only see these codes now.";
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 export function maskOnceToken(value: string) {
   return value.length > 7 ? `${value.slice(0, 4)}…${value.slice(-3)}` : "•••";
@@ -115,6 +113,7 @@ type TokenCopy = {
 };
 
 export function SecretOnceField(props: SecretOnceFieldProps) {
+  const t = useTranslations();
   const { secret, returnFocus, onDismiss } = props;
   const setup = props.stage === "authenticator-setup";
   const id = secret?.id;
@@ -239,23 +238,29 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   if (props.variant === "token") {
     const token = props.secret;
     const tokenSheet = props.presentation === "sheet";
-    const description = token && (
-      <>
-        <span>{token.name}</span> · acts in {token.organization} · {token.scope}{" "}
-        · expires {token.expires}
-      </>
-    );
+    const description =
+      token &&
+      t.rich("ui.account.secretOnceField.tokenDescription", {
+        name: () => (
+          <span>
+            <bdi>{token.name}</bdi>
+          </span>
+        ),
+        organization: () => <bdi>{token.organization}</bdi>,
+        scope: token.scope,
+        expires: token.expires,
+      });
     const status = (
       <p className={styles.line} role="status">
         {interaction.copied ? (
           <>
             <Icon icon={Check} className={styles.check} />
-            <span>Copied. It won't be shown again.</span>
+            <span>{t("ui.account.secretOnceField.copied")}</span>
           </>
         ) : (
           <>
             <Icon icon={KeyRound} />
-            <span>Copy this token now. It won't be shown again.</span>
+            <span>{t("ui.account.secretOnceField.copyNow")}</span>
           </>
         )}
       </p>
@@ -271,7 +276,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
       <>
         {interaction.ask && (
           <p className={styles.question}>
-            You haven't copied it. Close anyway?
+            {t("ui.account.secretOnceField.closeQuestion")}
           </p>
         )}
         <ClipboardCompletion value={finishClipboardCopy}>
@@ -281,7 +286,11 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
             variant="primary"
             size="page-action"
             text={token.value}
-            label={interaction.ask ? "Copy and close" : "Copy"}
+            label={
+              interaction.ask
+                ? t("ui.account.secretOnceField.copyAndClose")
+                : t("ui.account.secretOnceField.copy")
+            }
             selectionRef={selection}
             persistFailure
             onClick={(event) => {
@@ -302,7 +311,9 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
             else requestTokenClose();
           }}
         >
-          {interaction.ask ? "Close anyway" : "Done"}
+          {interaction.ask
+            ? t("ui.account.secretOnceField.closeAnyway")
+            : t("ui.account.secretOnceField.done")}
         </Button>
       </>
     );
@@ -316,7 +327,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
           }}
         >
           <PhoneSheetContent
-            title="Token created"
+            title={t("ui.account.secretOnceField.tokenTitle")}
             context={
               description ? (
                 <span id={descriptionId}>{description}</span>
@@ -355,7 +366,9 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
           aria-describedby={descriptionId}
         >
           <header className={styles.header}>
-            <DialogTitle className={styles.title}>Token created</DialogTitle>
+            <DialogTitle className={styles.title}>
+              {t("ui.account.secretOnceField.tokenTitle")}
+            </DialogTitle>
           </header>
           <DialogBody className={styles.tokenBody}>
             {description && (
@@ -373,6 +386,8 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
   }
 
   const sheet = props.presentation === "sheet";
+  const backupDescription = t("ui.account.secretOnceField.backupDescription");
+  const backupTitle = t("ui.account.secretOnceField.backupTitle");
   const contents = (
     <BackupCodes
       key={id}
@@ -408,7 +423,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         <DialogBackdrop />
         <DialogContent layout="form" initialFocus="content" finalFocus={focus}>
           <DialogHeader>
-            <DialogTitle>Save your backup codes</DialogTitle>
+            <DialogTitle>{backupTitle}</DialogTitle>
           </DialogHeader>
           {contents}
         </DialogContent>
@@ -420,7 +435,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
     return (
       <PhoneSheet open={open} dismissible={false}>
         <PhoneSheetContent
-          title="Save your backup codes"
+          title={backupTitle}
           context={backupDescription}
           finalFocus={focus}
         >
@@ -439,9 +454,7 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
         aria-describedby={descriptionId}
       >
         <header className={styles.header}>
-          <DialogTitle className={styles.title}>
-            Save your backup codes
-          </DialogTitle>
+          <DialogTitle className={styles.title}>{backupTitle}</DialogTitle>
           <p className={styles.description} id={descriptionId}>
             {backupDescription}
           </p>
@@ -488,6 +501,7 @@ function CodeList({
   confirmDownload: boolean;
   onSave?: () => void;
 }) {
+  const t = useTranslations();
   const [download, setDownload] = useState<"idle" | "success" | "failed">(
     "idle",
   );
@@ -531,7 +545,7 @@ function CodeList({
     <>
       <ol
         className={styles.codes}
-        aria-label={`${String(count)} backup codes`}
+        aria-label={t("ui.account.secretOnceField.backupListLabel", { count })}
         role="list"
         {...overflowAttrs}
         ref={(element) => {
@@ -560,21 +574,27 @@ function CodeList({
             size={size}
             leadingIcon={Download}
             successful={confirmDownload && download === "success"}
-            successLabel={confirmDownload ? "Downloaded" : undefined}
+            successLabel={
+              confirmDownload
+                ? t("ui.account.secretOnceField.downloaded")
+                : undefined
+            }
             onClick={downloadCodes}
           >
-            Download
+            {t("ui.account.secretOnceField.download")}
           </Button>
         </div>
       )}
       <VisuallyHidden role="status">
-        {download === "success" && `Downloaded ${downloadName}`}
-        {download === "failed" &&
-          "Couldn't download the backup codes. Try again."}
+        {download === "success" &&
+          t("ui.account.secretOnceField.downloadedFile", {
+            name: isolate(downloadName),
+          })}
+        {download === "failed" && t("ui.account.secretOnceField.downloadError")}
       </VisuallyHidden>
       {download === "failed" && (
         <p className={styles.description}>
-          Couldn't download the backup codes. Try again.
+          {t("ui.account.secretOnceField.downloadError")}
         </p>
       )}
     </>
@@ -598,6 +618,7 @@ function BackupCodes({
   onSave: () => void;
   onAcknowledge: () => void;
 }) {
+  const t = useTranslations();
   const lockId = useId();
   const contents = (
     <CodeList
@@ -615,7 +636,7 @@ function BackupCodes({
       {!setup && !saved && (
         <p className={styles.reason} id={lockId}>
           <Icon icon={Lock} />
-          <span>Copy or download them first</span>
+          <span>{t("ui.account.secretOnceField.saveFirst")}</span>
         </p>
       )}
       <Button
@@ -626,7 +647,7 @@ function BackupCodes({
         aria-describedby={setup || saved ? undefined : lockId}
         onClick={onAcknowledge}
       >
-        I saved them
+        {t("ui.account.secretOnceField.saved")}
       </Button>
     </>
   );
@@ -635,7 +656,9 @@ function BackupCodes({
     return (
       <>
         <DialogBody>
-          <DialogDescription>{setupDescription}</DialogDescription>
+          <DialogDescription>
+            {t("ui.account.secretOnceField.setupDescription")}
+          </DialogDescription>
           <div
             className={styles.setupCodes}
             data-variant={sheet ? "sheet" : "dialog"}

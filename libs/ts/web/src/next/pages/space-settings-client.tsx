@@ -16,7 +16,14 @@ import { Notice } from "@lorebay/ui/notice";
 import { Download } from "lucide-react";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { ExportRecord } from "../../api/exports";
 
@@ -63,6 +70,10 @@ import css from "./space-settings-client.module.css";
 import { ActionDialog } from "../../shell/dialog-parts";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { settingsCompactViewport } from "../../shell/settings-frame";
+import {
+  slugFromSpaceHref,
+  validateSpaceSlug,
+} from "../../views/spaces/space-address";
 import {
   SpaceAddress,
   SpaceExportProgress,
@@ -505,7 +516,13 @@ export function SpaceSettingsClient({
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
         const detail = result.detail ?? unavailableMessage;
-        if (rowId === "visibility") {
+        if (result.code === "space.name_changed") {
+          setEdit(undefined);
+          setEditError(undefined);
+          setSaved(undefined);
+          setRefusal(result.detail ?? t("web.spaces.settings.nameChanged"));
+          router.refresh();
+        } else if (rowId === "visibility") {
           setConfirmation((current) =>
             current?.kind === "visibility"
               ? { ...current, error: detail }
@@ -1156,6 +1173,17 @@ export function SpaceSettingsClient({
   const mayShowMessage =
     !space.held && Boolean(navigation.permissions?.has("write_content"));
 
+  const takenSlugs = useMemo(
+    () =>
+      new Set(
+        (navigation.spaces ?? []).flatMap((entry) => {
+          const slug = slugFromSpaceHref(entry.href);
+          return slug ? [slug] : [];
+        }),
+      ),
+    [navigation.spaces],
+  );
+
   const generalRows: readonly SpaceSetting[] = [
     {
       id: "name",
@@ -1173,7 +1201,10 @@ export function SpaceSettingsClient({
         error: edit === "name" ? editError : undefined,
         pending: pending?.kind === "edit" && pending.id === "name",
         onSave: (value) => {
-          void savePatch("edit:name", "name", "edit", { name: value });
+          void savePatch("edit:name", "name", "edit", {
+            name: value,
+            expected_name: space.name,
+          });
           return undefined;
         },
       },
@@ -1195,6 +1226,25 @@ export function SpaceSettingsClient({
           label: "Address",
           initial: space.slug,
           hint: "Old links work until another space takes the name.",
+          validate: (value) =>
+            value === ""
+              ? undefined
+              : validateSpaceSlug(
+                  value,
+                  takenSlugs,
+                  {
+                    reserved: t("web.spaces.address.reserved", {
+                      organization: namespace.name,
+                    }),
+                    invalid: t("web.spaces.address.invalid"),
+                    taken: (suggestion) =>
+                      t("web.spaces.address.taken", {
+                        organization: namespace.name,
+                        suggestion,
+                      }),
+                  },
+                  space.slug,
+                ),
         },
         error: edit === "slug" ? editError : undefined,
         pending: pending?.kind === "edit" && pending.id === "slug",

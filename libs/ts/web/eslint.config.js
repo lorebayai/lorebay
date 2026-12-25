@@ -30,7 +30,7 @@ const unconverted = [
   "src/next/pages/{namespace,space}*",
   //
   //
-  "src/views/account/**",
+  "src/views/account/accounts/{sign-in,sign-up,setup-link}/**",
   //
   "src/next/pages/{auth-confirm,cli-code,consent,settings}*",
   //

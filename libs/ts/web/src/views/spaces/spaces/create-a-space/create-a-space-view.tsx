@@ -33,6 +33,11 @@ import {
   type SubmitEvent,
   type RefObject,
 } from "react";
+import {
+  isValidSpaceSlug,
+  spaceSlugMaxLength,
+  validateSpaceSlug,
+} from "../../space-address";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
 import css from "./create-a-space-view.module.css";
 
@@ -53,7 +58,7 @@ export interface CreateASpaceViewProps {
   showVisibility?: boolean;
   pending?: boolean;
   refusal?: { draft: SpaceDraft; field?: "name" | "slug"; message: string };
-  addressUnavailable: (slug: string) => "reserved" | "taken" | undefined;
+  takenSlugs: ReadonlySet<string>;
   initialName?: string;
   initialAddress?: string;
   privateLimit?: { line: string };
@@ -74,7 +79,7 @@ export function CreateASpaceView({
   showVisibility = true,
   pending = false,
   refusal,
-  addressUnavailable,
+  takenSlugs,
   initialName = "",
   initialAddress,
   privateLimit,
@@ -101,27 +106,17 @@ export function CreateASpaceView({
       .replace(/\p{Mark}/gu, "")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "")
-      .slice(0, 63)
+      .slice(0, spaceSlugMaxLength)
       .replace(/-+$/u, "");
-  const validSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(slug);
-  const availability = validSlug ? addressUnavailable(slug) : undefined;
+  const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
-    availability === "reserved"
-      ? t.rich("web.spaces.createSpace.addressReserved", {
-          organization,
-          org: (chunks) => <bdi>{chunks}</bdi>,
-        })
-      : availability === "taken"
-        ? t.rich("web.spaces.createSpace.addressTaken", {
-            organization,
-            suggestion: `${slug}-2`,
-            org: (chunks) => <bdi>{chunks}</bdi>,
-            slug: (chunks) => <span className={css.slugToken}>{chunks}</span>,
-          })
-        : validSlug
-          ? ""
-          : t("web.spaces.createSpace.addressInvalid");
+    validateSpaceSlug(slug, takenSlugs, {
+      reserved: t("web.spaces.address.reserved", { organization }),
+      invalid: t("web.spaces.address.invalid"),
+      taken: (suggestion) =>
+        t("web.spaces.address.taken", { organization, suggestion }),
+    }) ?? "";
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&
@@ -129,12 +124,16 @@ export function CreateASpaceView({
     visibility === refusal.draft.visibility
       ? refusal
       : undefined;
+  const isUnavailable =
+    slug === "settings" || (validSlug && takenSlugs.has(slug));
+  const showAddressError =
+    attempted || (edited !== undefined && edited !== "") || isUnavailable;
   const nameMessage =
     (attempted && nameError) ||
     (shownRefusal?.field === "name" ? shownRefusal.message : "");
   const addressMessage =
-    (attempted && addressError) ||
-    (shownRefusal?.field === "slug" ? shownRefusal.message : undefined);
+    (showAddressError && addressError) ||
+    (shownRefusal?.field === "slug" ? shownRefusal.message : "");
   const size = phone ? "touch" : "lg";
   const canCreate =
     allowedRouteHref(
@@ -249,19 +248,17 @@ export function CreateASpaceView({
             <Input value={slug} onValueChange={setEdited} />
             {addressMessage && (
               <FieldError>
-                {typeof addressMessage === "string"
-                  ? addressMessage
-                      .split(/([a-z0-9]+(?:-[a-z0-9]+)+\.?)/gu)
-                      .map((part, index) =>
-                        index % 2 === 1 ? (
-                          <span className={css.slugToken} key={index}>
-                            {part}
-                          </span>
-                        ) : (
-                          part
-                        ),
-                      )
-                  : addressMessage}
+                {addressMessage
+                  .split(/([a-z0-9]+(?:-[a-z0-9]+)+\.?)/gu)
+                  .map((part, index) =>
+                    index % 2 === 1 ? (
+                      <span className={css.slugToken} key={index}>
+                        {part}
+                      </span>
+                    ) : (
+                      part
+                    ),
+                  )}
               </FieldError>
             )}
           </Field>
@@ -279,7 +276,10 @@ export function CreateASpaceView({
                   setVisibility(value);
               }}
             >
-              <SelectTrigger aria-labelledby={form + "-visibility"}>
+              <SelectTrigger
+                className={css.visibilityTrigger}
+                aria-labelledby={form + "-visibility"}
+              >
                 <SelectValue>
                   {visibility === "Private"
                     ? t("web.spaces.createSpace.visibilityPrivate")
@@ -287,6 +287,7 @@ export function CreateASpaceView({
                 </SelectValue>
               </SelectTrigger>
               <SelectContent
+                size="lg"
                 sheetTitle={t("web.spaces.createSpace.visibilityLabel")}
               >
                 <SelectList>
