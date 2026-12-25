@@ -1,10 +1,10 @@
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, GoalTextPart, LibraryState,
-    MAX_PAGE_SIZE, PageOptions, PersonRequestError, PersonRequestListItem, PersonRequestStatus,
-    RequestAsker, RequestWords, WaitingRequestFilters, list_waiting_requests, namespace_name,
-    namespace_slugs_in, notification_names_in, space_address,
+    ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, MAX_PAGE_SIZE, PageOptions,
+    PersonRequestError, PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords,
+    WaitingRequestFilters, list_waiting_requests, namespace_name, namespace_slugs_in,
+    notification_names_in, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -185,7 +185,7 @@ fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
     }
     match &item.words {
         Some(RequestWords::Achievement(words)) => {
-            ("asks to confirm".into(), Some(wordings(&words.checks)))
+            ("asks to confirm".into(), Some(words.wordings()))
         }
         Some(RequestWords::Approval(words)) => {
             ("asks to approve".into(), Some(words.action.clone()))
@@ -209,15 +209,4 @@ fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
         ),
         None => ("asks".into(), None),
     }
-}
-
-fn wordings(checks: &[AchievementCheck]) -> String {
-    let worded = |check: &AchievementCheck| {
-        let parts = check.wording.parts.iter().map(|part| match part {
-            GoalTextPart::Inferred { inferred } => inferred.as_str(),
-            GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
-        });
-        parts.collect::<String>()
-    };
-    checks.iter().map(worded).collect::<Vec<_>>().join("; ")
 }

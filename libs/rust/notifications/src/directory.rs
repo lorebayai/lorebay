@@ -318,6 +318,7 @@ pub struct RequestFacts {
     pub target_key: Option<String>,
     /// None for a request with no target, which is named by its space alone.
     pub target_title: Option<String>,
+    /// The asker's own words; for an Achievement request, the wordings of the goal's checks.
     pub words: String,
     pub options: Vec<String>,
     /// When it started blocking; set only for a Blocking request.
