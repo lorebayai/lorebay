@@ -1596,7 +1596,7 @@ async fn relay_race_write(
                     caller,
                     PersonRequestTarget::Id(request),
                     NotMeRequestInput {
-                        decision: decision.to_string(),
+                        decision: Some(decision.to_string()),
                         quote: Some("That wasn't my decision.".into()),
                         hold: None,
                         undo: None,
@@ -1713,7 +1713,7 @@ async fn race_not_me(
                 &caller,
                 PersonRequestTarget::Id(&request),
                 NotMeRequestInput {
-                    decision: decision.to_string(),
+                    decision: Some(decision.to_string()),
                     quote: None,
                     hold: None,
                     undo: None,

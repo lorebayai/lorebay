@@ -295,7 +295,7 @@ export function ReviewChangeActions({
   return (
     <div className={css.actions}>
       {!(ownParty && mine) && change.unapprovable && <UnapprovableRule />}
-      {!ownParty && !change.unapprovable && (
+      {!ownParty && !change.unapprovable && !change.noApproveDecision && (
         <Button
           size={actionSize}
           variant={single || phone ? "primary" : "secondary"}

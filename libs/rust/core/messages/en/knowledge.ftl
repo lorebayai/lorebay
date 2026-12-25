@@ -7,6 +7,7 @@ core-validation-failed-knowledge-no-changes = Provide path, name, summary, conte
 core-validation-failed-knowledge-not-accepted = This field is not accepted.
 core-validation-failed-knowledge-path = Expected nonempty path levels without dot levels, control characters or surrounding whitespace.
 core-validation-failed-knowledge-path-change = Move an entry to change its path.
+core-validation-failed-knowledge-reserved-name = Choose a path whose first level isn't health, proposals, propose or rules.
 core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
 core-validation-failed-knowledge-target = Provide exactly one of path and key.
 core-validation-failed-knowledge-too-many-chars =

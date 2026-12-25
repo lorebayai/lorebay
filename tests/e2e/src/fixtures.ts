@@ -145,6 +145,9 @@ function lazyCli(target: Target, home: () => Promise<string>): Cli {
     async runPlain(...args) {
       return cliFor(cliSetup(target, await home())).runPlain(...args);
     },
+    async spawnWithBrowser(...args) {
+      return cliFor(cliSetup(target, await home())).spawnWithBrowser(...args);
+    },
     async accessToken() {
       return cliFor(cliSetup(target, await home())).accessToken();
     },

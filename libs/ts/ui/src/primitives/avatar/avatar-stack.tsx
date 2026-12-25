@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { Icon } from "../../icon";
@@ -69,6 +70,7 @@ function AvatarStackContent({
   presentation = "auto",
   defaultOpen = false,
 }: AvatarStackProps) {
+  const t = useTranslations();
   const [open, setOpen] = useState(defaultOpen);
   const opensAsSheet = useOpensAsSheet(presentation);
   const [instant, setInstant] = useState(true);
@@ -78,7 +80,9 @@ function AvatarStackContent({
   const visibleFaces = people.length <= 5 ? people : people.slice(0, 4);
   const remaining = people.length - visibleFaces.length;
   const triggerLabel =
-    summary && !label.includes(summary) ? `${summary}, ${label}` : label;
+    summary && !label.includes(summary)
+      ? t("ui.primitives.avatarStack.summaryLabel", { summary, label })
+      : label;
 
   return (
     <Popover
@@ -142,7 +146,11 @@ function AvatarStackContent({
         {({ presentation: layout }) => (
           <>
             <PopoverTitle className={styles.stackTitle}>{label}</PopoverTitle>
-            <ul className={styles.stackPeople} tabIndex={0} aria-label="People">
+            <ul
+              className={styles.stackPeople}
+              tabIndex={0}
+              aria-label={t("ui.primitives.avatarStack.people")}
+            >
               {people.map((person) => (
                 <li key={person.id}>
                   <Face

@@ -120,6 +120,7 @@ export const createSession = {
       password: z.string(),
       bot_check: z.string().optional(),
       fresh_challenge: z.string().optional(),
+      request_link: z.string().optional(),
     }),
     z.object({
       method: z.literal("oidc"),

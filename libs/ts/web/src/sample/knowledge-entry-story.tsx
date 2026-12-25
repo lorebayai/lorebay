@@ -1808,7 +1808,7 @@ function KnowledgeRecordStory({
     if (dialog === "publish") {
       if (pathTaken(draft, creating ? undefined : active.id)) {
         setReceipt(
-          "This entry’s path is taken. Choose a new name in its folder.",
+          "This folder already has an entry with this title. Choose another title.",
         );
         setDialog(undefined);
         return;
@@ -1846,7 +1846,7 @@ function KnowledgeRecordStory({
           pathTaken(value, active.id) ||
           (state === "restore-taken" && !path)
         ) {
-          setReceipt("This path is taken. Choose a new name.");
+          setReceipt("This title is taken. Choose a new title.");
           return;
         }
         if (contributor) propose(value, true);

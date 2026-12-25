@@ -22,7 +22,9 @@ export const Preview = {
 } satisfies Story;
 
 export const Empty = {
-  render: () => <EntryEditorStory initial="" title="New entry in Refunds" />,
+  render: () => (
+    <EntryEditorStory initial="" title="New entry in Refunds" required />
+  ),
 } satisfies Story;
 
 export const EmptyPreview = {

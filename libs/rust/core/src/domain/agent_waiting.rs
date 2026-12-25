@@ -350,10 +350,13 @@ pub(super) fn worded_request(
         let blocking = if item.blocking { " · blocking" } else { "" };
         match (&item.space, &item.key) {
             (Some(space), Some(key)) => format!(
-                "{} · {} · asked by {asker}{blocking} · {address} · {key}",
-                space.name, item.verb
+                "{} · {} · asked by {asker}{blocking} · request_id: {} · {address} · {key}",
+                space.name, item.verb, item.id
             ),
-            _ => format!("{} · asked by {asker}{blocking} · {address}", item.verb),
+            _ => format!(
+                "{} · asked by {asker}{blocking} · request_id: {} · {address}",
+                item.verb, item.id
+            ),
         }
     };
     // An agent gets only the web address for what waits on its person.

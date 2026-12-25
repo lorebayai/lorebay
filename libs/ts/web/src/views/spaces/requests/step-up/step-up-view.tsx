@@ -141,7 +141,7 @@ export function useDecisionCapture() {
 
 export type DecisionCapture = ReturnType<typeof useDecisionCapture>;
 
-function Frame({
+export function Frame({
   title,
   heading,
   status,
@@ -173,7 +173,7 @@ function Frame({
   );
 }
 
-function InboxLink({
+export function InboxLink({
   href,
   phone,
   onNavigate,
@@ -219,14 +219,16 @@ function Loading() {
   );
 }
 
-function Receipt({
+export function Receipt({
   receipt,
   focusWhenOpened,
   live,
+  tone = "success",
 }: {
   receipt: StepUpReceipt;
   focusWhenOpened?: RefObject<boolean>;
   live?: boolean;
+  tone?: "success" | "info";
 }) {
   const notice = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -236,12 +238,17 @@ function Receipt({
     <div
       className={css.receipt}
       role={live ? "status" : undefined}
-      tabIndex={focusWhenOpened ? -1 : undefined}
+      tabIndex={focusWhenOpened || live ? -1 : undefined}
       ref={notice}
     >
-      <Notice tone="success" title={receipt.title}>
+      <Notice tone={tone} title={receipt.title}>
         <p>
-          by {receipt.actor.name} {receipt.channel} ·{" "}
+          {receipt.actor && (
+            <>
+              by {receipt.actor.name}
+              {receipt.channel ? ` ${receipt.channel}` : ""} ·{" "}
+            </>
+          )}
           <time dateTime={receipt.dateTime}>{receipt.time}</time>
         </p>
       </Notice>
