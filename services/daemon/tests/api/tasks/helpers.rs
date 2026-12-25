@@ -536,6 +536,8 @@ fn assert_passage_422_routes(document: &Value) {
         "task.passage_not_text",
         "task.passage_version_mismatch",
         "task.passage_out_of_range",
+        "task.passage_quote_missing",
+        "task.passage_ambiguous",
     ] {
         assert!(checkpoint_422.contains(code), "missing {code}");
     }

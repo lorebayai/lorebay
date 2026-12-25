@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import { getNamespace } from "../../api/namespaces";
@@ -51,6 +51,7 @@ export function GET(request: Request) {
           released,
           timeZone,
           t,
+          locale: await getLocale(),
           allGoals: goals === "all",
         });
         return await readHomeSource(source, context);

@@ -7,30 +7,34 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountEmailLookup as AuthEmailLookup, AccountEmailRead as AuthEmailRead,
-    AccountEmailState as AuthEmailState, account_email_states_in, account_languages_in,
-    account_time_zones_in, agent_names_in, deleting_accounts_in, notification_accounts_in,
-    notification_tenant_links_in, person_identities_in, personal_namespaces_in,
-    personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
+    AccountEmailState as AuthEmailState, LiveAccountStatus, account_email_states_in,
+    account_languages_in, account_time_zones_in, agent_names_in, deleting_accounts_in,
+    notification_accounts_in, notification_tenant_links_in, person_identities_in,
+    personal_namespaces_in, personal_tenants_in, previous_account_addresses_in,
+    read_notification_account_in, sign_in_names_in,
 };
 use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
     moment_facts, namespace_name, namespace_slugs_in, notification_names_in, qualified_agent_name,
-    read_comment_notifications_in, read_notifications_in, request_notifications_in, space_paths_in,
+    read_comment_notifications_in, read_notifications_in, request_notifications_in,
+    savable_exports_in, space_paths_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification, EmailLookup,
-    IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
-    NotificationReader, NotificationSource, RecipientDirectory, RelayDecision, RenderedText,
-    RequestFacts,
+    AccountEmailRead, AccountEmailState, CommentNoticeFacts, CurrentNotification,
+    EXPORT_READY_TYPE_KEY, EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts,
+    NotificationReadKind, NotificationReader, NotificationSource, RecipientDirectory,
+    RelayDecision, RenderedText, RequestFacts,
 };
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use url::Url;
 use uuid::Uuid;
+
+const COMMENT_TYPE_KEY: &str = "comments.mentioned";
 
 /// Core and Auth backed `RecipientDirectory` over the server's database.
 #[derive(Clone)]
@@ -73,17 +77,21 @@ impl ServerNotificationDirectory {
         r: &NotificationReader,
         candidates: &[NotificationCandidate],
     ) -> Result<HashMap<Uuid, CurrentNotification>> {
-        let (comments, other): (Vec<_>, Vec<_>) = candidates
+        let (exports, other): (Vec<_>, Vec<_>) = candidates
             .iter()
             .cloned()
-            .partition(|c| c.type_key == "comments.mentioned");
+            .partition(|c| c.type_key == EXPORT_READY_TYPE_KEY);
+        let (comments, other): (Vec<_>, Vec<_>) = other
+            .into_iter()
+            .partition(|c| c.type_key == COMMENT_TYPE_KEY);
         let mut out = read_notifications_on(tx, &self.web_base, r, &other).await?;
+        out.extend(self.export_reads(tx, r, &exports).await?);
         if comments.is_empty() {
             return Ok(out);
         }
         let mut reads = HashMap::new();
         if account_is_readable(tx, r).await?
-            && let Some(caller) = self.comment_caller(tx, r).await?
+            && let Some(caller) = self.reader_caller(tx, r).await?
         {
             let candidates: Vec<_> = comments.iter().map(core_candidate).collect();
             reads = read_comment_notifications_in(
@@ -118,7 +126,44 @@ impl ServerNotificationDirectory {
         Ok(out)
     }
 
-    async fn comment_caller(
+    /// An export's mail goes only while its starter could save it.
+    async fn export_reads(
+        &self,
+        tx: &DatabaseTransaction,
+        r: &NotificationReader,
+        candidates: &[NotificationCandidate],
+    ) -> Result<HashMap<Uuid, CurrentNotification>> {
+        if candidates.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let export = |c: &NotificationCandidate| c.refs.record.as_ref().map(|record| record.id);
+        let mut names = HashMap::new();
+        // A stopped account can't sign in to download, though its email state reads as active.
+        let status = read_notification_account_in(tx, r.account_id).await?;
+        if matches!(status, LiveAccountStatus::Active { .. })
+            && account_is_readable(tx, r).await?
+            && let Some(caller) = self.reader_caller(tx, r).await?
+        {
+            let ids: Vec<_> = candidates.iter().filter_map(export).collect();
+            names = savable_exports_in(tx, self.policy.as_ref(), &caller, &ids).await?;
+        }
+        Ok(candidates
+            .iter()
+            .map(|candidate| {
+                let found = export(candidate).and_then(|id| Some((id, names.get(&id)?.clone())));
+                let current = found.map_or(CurrentNotification::Denied, |named| {
+                    CurrentNotification::Ready(
+                        NotificationFacts::builder()
+                            .names(BTreeMap::from([named]))
+                            .build(),
+                    )
+                });
+                (candidate.id, current)
+            })
+            .collect())
+    }
+
+    async fn reader_caller(
         &self,
         tx: &DatabaseTransaction,
         r: &NotificationReader,
@@ -236,7 +281,11 @@ impl RecipientDirectory for ServerNotificationDirectory {
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
         Box::pin(async move {
-            if !cands.iter().any(|c| c.type_key == "comments.mentioned") {
+            let by_caller = [COMMENT_TYPE_KEY, EXPORT_READY_TYPE_KEY];
+            if !cands
+                .iter()
+                .any(|c| by_caller.contains(&c.type_key.as_str()))
+            {
                 return read_notifications_on(self.db(), &self.web_base, r, cands).await;
             }
             let tx = begin_read(self.db()).await?;
@@ -532,6 +581,9 @@ fn map_request_current(
     }
     let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
     let provenance = request_provenance(&facts, &names, reader_person_id)?;
+    if let Some(agent_id) = facts.asker_agent_id {
+        names.insert(agent_id, provenance.clone());
+    }
     let link = Url::parse(&facts.link).ok()?;
     let request = RequestFacts {
         asker_id,

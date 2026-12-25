@@ -490,6 +490,10 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert_eq!(person_request["proposals"][0]["decisions"], json!([]));
     person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve_knowledge", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline_knowledge", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
     person_request["decisions"] = person_request["proposals"][0]["decisions"].clone();
+    person_request["asker"]["name"] = json!(format!("{SECOND_USERNAME}'s Writer"));
+    person_request["requester_agent_name"] = json!(format!("{SECOND_USERNAME}'s Writer"));
+    person_request["proposals"][0]["requester_agent_name"] =
+        json!(format!("{SECOND_USERNAME}'s Writer"));
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
         person_request
@@ -515,15 +519,27 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         show_person_request(&server, &space, &request_key(1)).await,
         approved
     );
-    let read = server
+    assert_approved_entry_readback(&server, &space, &agent, &person_request).await;
+    assert_rule_proposal_waiting_and_decline(&server, &space).await;
+}
+
+async fn assert_approved_entry_readback(
+    server: &Server,
+    space: &str,
+    agent: &Value,
+    person_request: &Value,
+) {
+    let mut read = server
         .json(
             Method::GET,
-            &format!("{}/knowledge/{}", space_path(&space), knowledge_key(1)),
+            &format!("{}/knowledge/{}", space_path(space), knowledge_key(1)),
             Value::Null,
             agent["access_token"].as_str(),
         )
         .await;
-    assert_eq!(read, show_entry(&server, &space, &knowledge_key(1)).await);
+    read["provenance"]["written_by"]["agent"]["name"] =
+        json!(format!("{SECOND_USERNAME}'s Writer"));
+    assert_eq!(read, show_entry(server, space, &knowledge_key(1)).await);
     assert_eq!(read["path"], person_request["proposals"][0]["new_path"]);
     assert_eq!(
         read["summary"],
@@ -534,7 +550,6 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         person_request["proposals"][0]["new_content"]
     );
     assert_eq!(read["version"], 1);
-    assert_rule_proposal_waiting_and_decline(&server, &space).await;
 }
 
 async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) {

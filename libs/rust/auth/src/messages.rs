@@ -6,6 +6,7 @@ pub const FILES: &[File] = &[
         "language",
         include_str!("../messages/en/language.ftl"),
     ),
+    File::new("en", "people", include_str!("../messages/en/people.ftl")),
     File::new(
         "en",
         "refusals",
@@ -16,6 +17,7 @@ pub const FILES: &[File] = &[
         "language",
         include_str!("../messages/qaa/language.ftl"),
     ),
+    File::new("qaa", "people", include_str!("../messages/qaa/people.ftl")),
     File::new(
         "qaa",
         "refusals",

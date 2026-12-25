@@ -59,7 +59,8 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
                     "code": null,
                     "name": "Example client",
                     "strength": "self_described"
-                }
+                },
+                "redirect_uri": input["redirect_uri"]
             },
             "person": {"id": person["id"], "name": TEST_USERNAME},
             "tenant": {"id": tenant["id"], "slug": "team", "name": "Team", "kind": "org"},
@@ -554,7 +555,7 @@ fn metadata_registration(
 async fn assert_sign_in_request_case(
     server: &Server,
     session: &Value,
-    (reg, redirect, expected_tool, (posts, posts_set_by)): (
+    (reg, redirect, mut expected_tool, (posts, posts_set_by)): (
         Value,
         &str,
         Value,
@@ -566,6 +567,7 @@ async fn assert_sign_in_request_case(
     let response = read_request(server, query, Some(session)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
+    expected_tool["redirect_uri"] = json!(redirect);
     assert_eq!(body["tool"], expected_tool);
     assert_eq!(body["posts"], posts);
     assert_eq!(body["posts_set_by"], json!(posts_set_by));

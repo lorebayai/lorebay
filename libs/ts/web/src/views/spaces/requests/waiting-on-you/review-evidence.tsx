@@ -22,6 +22,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useFormats } from "@lorebay/ui/format";
 import {
   useContext,
   useRef,
@@ -578,10 +579,11 @@ function LargeText({
   size: number;
   budget: number;
 }) {
+  const { number } = useFormats();
   return (
     <p className={css.muted}>
-      {what} is {size.toLocaleString()} characters. The read can show up to{" "}
-      {budget.toLocaleString()}.
+      {what} is {number(size)} characters. The read can show up to{" "}
+      {number(budget)}.
     </p>
   );
 }
@@ -749,7 +751,9 @@ export function KnowledgeProposal({
         ? redoLine(proposal.mine, proposer.name, !!declines, !!takeBack)
         : proposal.leftToAdmin
           ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
-          : undefined;
+          : proposal.unlisted === "rule"
+            ? t("web.requests.whoDecides.rule")
+            : proposal.unlisted && t("web.requests.whoDecides.viewer");
   const Title = headingTags[headingLevel];
   // Without a title of its own, the evidence's headings sit where the title would.
   const sub = around?.named ? headingLevel : headingLevel === 2 ? 3 : 4;
@@ -833,7 +837,7 @@ export function KnowledgeProposal({
               </ReviewLink>
               {keepTogether(" · ")}
               <LtrValue>{proposal.entry.path}</LtrValue>
-              {keepTogether(` · ${proposal.placement}`)}
+              {proposal.placement && keepTogether(` · ${proposal.placement}`)}
             </p>
             {proposal.written_for !== null && !proposal.out_of_date && (
               <p className={css.muted} dir="auto">

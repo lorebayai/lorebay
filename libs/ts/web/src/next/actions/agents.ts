@@ -189,6 +189,7 @@ async function runGatedAgentAction<T>(
     ok: false,
     code: result.code,
     ...(result.detail ? { detail: result.detail } : {}),
+    ...(result.messageKey ? { messageKey: result.messageKey } : {}),
   };
 }
 

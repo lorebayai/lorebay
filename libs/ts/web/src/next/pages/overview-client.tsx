@@ -24,7 +24,10 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import { countPeopleRequestVerbs } from "../../views/spaces/requests/waiting-on-people/waiting-on-people-view";
+import {
+  countPeopleRequestVerbs,
+  peopleRequestHref,
+} from "../../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import {
   SpaceOverviewView,
   type OverviewWidget,
@@ -253,7 +256,6 @@ export function OverviewClient(props: OverviewClientProps) {
   const { namespace } = props.navigation;
   const getStarted = useSetupCard(props, navigation, phone);
   const params = { namespace, space: space.slug };
-  const lead = space.role === "owner" || space.role === "admin";
   const editor = useLayoutEditor({
     layout: props.layout,
     namespace: props.namespaceId,
@@ -267,6 +269,8 @@ export function OverviewClient(props: OverviewClientProps) {
   const read = editor.editing
     ? Object.keys(overviewWidgets)
     : editor.saved.widgets.map(({ kind }) => kind);
+  // The card's waiting line and its panel need requests, whatever the layout holds.
+  if (getStarted.setup || panel === "waiting") read.push("waiting_on_people");
   const readAt = new URL(
     "web/overview-data",
     new URL(webBase.replace(/\/?$/u, "/")),
@@ -307,6 +311,20 @@ export function OverviewClient(props: OverviewClientProps) {
   }
 
   const waiting = answers.waiting ?? [];
+  const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
+  const only = own.length === 1 ? own[0] : undefined;
+  const onlyHref =
+    only && peopleRequestHref(webBase, navigation, only.request, only.href);
+  const waitingLine: SpaceOverviewViewProps["waitingLine"] = own.length
+    ? onlyHref
+      ? { count: 1, href: onlyHref }
+      : {
+          count: own.length,
+          onOpen: () => {
+            setPanel("waiting");
+          },
+        }
+    : undefined;
   const deadlines = deadlinesBody(waiting, props);
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
@@ -467,8 +485,8 @@ export function OverviewClient(props: OverviewClientProps) {
           : undefined,
     });
 
+  // Drawn only in Edit layout, and kept for someone who loses the role there, to say why.
   const unpinList =
-    lead &&
     navigation.released.has("pins") &&
     (answers.pins ? (
       <UnpinList
@@ -476,6 +494,8 @@ export function OverviewClient(props: OverviewClientProps) {
         space={space}
         pins={answers.pins}
         phone={phone}
+        say={getStarted.say}
+        reread={getStarted.reread}
       />
     ) : (
       unanswered.pins === "failed" && (
@@ -488,6 +508,7 @@ export function OverviewClient(props: OverviewClientProps) {
       <SpaceOverviewView
         navigation={navigation}
         setup={getStarted.setup}
+        onDismissSetup={getStarted.dismiss}
         webBase={webBase}
         namespace={namespace}
         spaceId={space.id}
@@ -517,6 +538,7 @@ export function OverviewClient(props: OverviewClientProps) {
         headline={props.headline}
         spaceBanner={props.spaceBanner}
         setupCardLine={props.setupCardLine}
+        waitingLine={waitingLine}
         layout={editor.layout(unpinList)}
         controls={overviewControls}
         widgets={widgets}

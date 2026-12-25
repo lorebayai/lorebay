@@ -43,6 +43,7 @@ import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Tile } from "@lorebay/ui/tile";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import { agent, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { Check, Circle, CircleAlert, TriangleAlert, X } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
 import { GoalSystemState } from "../views/spaces/goals/goal-page/goal-system-state";
@@ -53,7 +54,6 @@ import {
 import { goalGateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
-  dateLabel,
   elapsedDays,
   goalDate,
   money,
@@ -256,7 +256,9 @@ function recordedTerms(
             },
           ]
         : []),
-      ...(due ? [{ label: "Due", value: dateLabel("en", due) }] : []),
+      ...(due
+        ? [{ label: "Due", value: formats("en", "UTC").monthDay(due) }]
+        : []),
       ...(cadence ? [{ label: "Check-in", value: cadence }] : []),
       ...(outcome ? [{ label: "Outcome", value: outcome }] : []),
       ...(constraints ? [{ label: "Constraints", value: constraints }] : []),
@@ -286,7 +288,7 @@ function recordedTerms(
       ? [
           {
             label: "Due",
-            value: dateLabel("en", due.date),
+            value: formats("en", "UTC").monthDay(due.date),
             inferred: due.inferred,
           },
         ]
@@ -587,7 +589,7 @@ function GoalRecordStory({
     updatedFailure && !record && !visible.closed
       ? {
           word: "Off track",
-          reason: `A check failed ${dateLabel("en", new Date(goalNow).toISOString())}`,
+          reason: `A check failed ${formats("en", "UTC").monthDay(new Date(goalNow).toISOString())}`,
           tone: "off" as const,
         }
       : record
@@ -1348,7 +1350,9 @@ function GoalRecordStory({
           setTab("checks");
           return;
         }
-        const observedOn = dateLabel("en", new Date(goalNow).toISOString());
+        const observedOn = formats("en", "UTC").monthDay(
+          new Date(goalNow).toISOString(),
+        );
         setFindings((old) => ({
           ...old,
           ...Object.fromEntries(
@@ -1643,12 +1647,16 @@ function GoalRecordStory({
                     : currentState === "dropped"
                       ? {
                           label: "Due",
-                          value: dateLabel("en", visible.due.date),
+                          value: formats("en", "UTC").monthDay(
+                            visible.due.date,
+                          ),
                         }
                       : !visible.hasAgent && (!record || record.due)
                         ? {
                             label: "Due",
-                            value: dateLabel("en", visible.due.date),
+                            value: formats("en", "UTC").monthDay(
+                              visible.due.date,
+                            ),
                             detail: `${String(elapsedDays(goalNow, visible.due.date))} days left`,
                             figure: <FactMeter share={0} />,
                           }

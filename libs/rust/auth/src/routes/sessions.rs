@@ -9,6 +9,7 @@ use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use lorebay_core::{CallerError, STEP_UP_SURFACE, valid_link_token};
 use lorebay_http::{ApiTime, ClientIp, check_idempotency_headers, feature_unsupported, malformed};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, Surface};
 use serde::{Deserialize, Serialize};
@@ -30,8 +31,11 @@ use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 use crate::hosted::{DeviceHeaders, HostedSessionError, HostedSessionInput, start_hosted_session};
 use crate::oauth::no_store_headers;
 use crate::oidc_verifier::valid_method;
-use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
-use crate::{AuthState, SignInKind};
+use crate::problem::{
+    AuthProblem, field_not_accepted_message, field_problem, internal_problem, read_json,
+    require_non_empty,
+};
+use crate::{AuthState, SignInKind, messages};
 
 const CLIENT_AGENT_HEADER: &str = "Lorebay-Client-Agent";
 const DEVICE_HEADER: &str = "Lorebay-Device";
@@ -174,7 +178,7 @@ impl From<HostedSessionError> for AuthProblem {
     fn from(error: HostedSessionError) -> Self {
         match error {
             error @ HostedSessionError::RecoveryExpiry => {
-                field_problem("recovery_expires_at", "invalid", error.to_string()).into()
+                field_problem("recovery_expires_at", "invalid", error.message()).into()
             }
             HostedSessionError::Inbound(error) => Self::from(error),
             HostedSessionError::Internal(error) => {
@@ -259,9 +263,8 @@ pub(crate) async fn create(
             let password = password_field(request.password.as_ref().map(Secret::expose))?;
             let request_link = parse_request_link(request.request_link.as_ref())?;
             if method != PASSWORD_METHOD {
-                return Err(
-                    field_problem("method", "invalid", "Unsupported sign-in method.").into(),
-                );
+                let detail = message!(messages, "auth-validation-failed-sign-in-method");
+                return Err(field_problem("method", "invalid", detail).into());
             }
             if let Some(field) = unaccepted_password_member(&request) {
                 return Err(unaccepted_field(field));
@@ -430,7 +433,7 @@ fn parse_recovery_expiry(value: &Value) -> Result<DateTime<Utc>, AuthProblem> {
         field_problem(
             "recovery_expires_at",
             "invalid",
-            "Send a time such as 2026-01-01T00:00:00.000Z.",
+            message!(messages, "auth-validation-failed-time-example"),
         )
         .into()
     })
@@ -457,7 +460,12 @@ fn parse_fresh_challenge(request: &SessionFields) -> Result<Option<Secret<&str>>
             field_problem(
                 "fresh_challenge",
                 "invalid",
-                "Send a fresh sign-in challenge of 1 to 2048 bytes.",
+                message!(
+                    messages,
+                    "auth-validation-failed-fresh-challenge",
+                    max =
+                        MessageValue::Count(i64::try_from(MAX_CHALLENGE_BYTES).unwrap_or(i64::MAX))
+                ),
             )
             .into()
         })
@@ -493,7 +501,7 @@ fn parse_request_link(value: Option<&Value>) -> Result<Option<&str>, AuthProblem
             field_problem(
                 "request_link",
                 "invalid",
-                "Send an eight-character request link token.",
+                message!(messages, "auth-validation-failed-request-link"),
             )
             .into()
         })
@@ -519,12 +527,17 @@ fn listed_provider<'a>(
         .filter(|id| valid_method(id) && listed(id))
         .map(Some)
         .ok_or_else(|| {
-            field_problem("provider", "invalid", "Send a listed sign-in provider.").into()
+            field_problem(
+                "provider",
+                "invalid",
+                message!(messages, "auth-validation-failed-provider"),
+            )
+            .into()
         })
 }
 
 fn unaccepted_field(field: &str) -> AuthProblem {
-    field_problem(field, "invalid", format!("`{field}` is not accepted.")).into()
+    field_problem(field, "invalid", field_not_accepted_message(field)).into()
 }
 
 pub(super) fn device_headers(headers: &HeaderMap) -> Result<DeviceHeaders<'_>, AuthProblem> {
@@ -544,14 +557,17 @@ fn device_header(headers: &HeaderMap) -> Result<&str, AuthProblem> {
         return Err(field_problem(
             DEVICE_HEADER,
             "required",
-            "Lorebay-Device header is required.",
+            message!(messages, "auth-validation-failed-device-required"),
         )
         .into());
     };
     if values.next().is_some() {
-        return Err(
-            field_problem(DEVICE_HEADER, "invalid", "Lorebay-Device must appear once.").into(),
-        );
+        return Err(field_problem(
+            DEVICE_HEADER,
+            "invalid",
+            message!(messages, "auth-validation-failed-device-once"),
+        )
+        .into());
     }
     first
         .to_str()
@@ -561,7 +577,7 @@ fn device_header(headers: &HeaderMap) -> Result<&str, AuthProblem> {
             field_problem(
                 DEVICE_HEADER,
                 "invalid",
-                "Lorebay-Device must be a 256-bit base64url identifier.",
+                message!(messages, "auth-validation-failed-device-shape"),
             )
             .into()
         })

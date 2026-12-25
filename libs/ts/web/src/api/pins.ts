@@ -48,3 +48,36 @@ export const removeSpacePin = endpoint({
   surface: "pins",
   caller: "web_session",
 });
+
+/** Pins at the end of the space's pins, and leaves a pin already there where it is. */
+export const addSpacePin = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/pins",
+  input: z.object({
+    namespace: z.string(),
+    space: z.string(),
+    /** The target's ID. */
+    target: z.string(),
+    /** A file's version; the newest when absent. */
+    version: z.number().int().positive().optional(),
+  }),
+  answer: removeSpacePin.answer,
+  surface: "pins",
+  caller: "web_session",
+});
+
+export const moveSpacePin = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move",
+  input: z.object({
+    namespace: z.string(),
+    space: z.string(),
+    /** The pinned target's ID. */
+    record: z.string(),
+    /** Counts from 1 among the pins the caller can see. */
+    place: z.number().int().positive(),
+  }),
+  answer: removeSpacePin.answer,
+  surface: "pins",
+  caller: "web_session",
+});

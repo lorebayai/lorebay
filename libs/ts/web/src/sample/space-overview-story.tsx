@@ -11,7 +11,7 @@ import { projectStoryPinRecords } from "./story-pin-projection";
 import { widget as homeWidget } from "../views/home/home-page/catalog";
 import { startLayout } from "./home";
 import { Link } from "@lorebay/ui/link";
-import { PinnedList } from "@lorebay/ui/pin-button";
+import { PinnedList, type PinnedItem } from "@lorebay/ui/pin-button";
 import {
   pinMutation,
   storyPinReader,
@@ -500,6 +500,16 @@ function OverviewStory({
   const countsFocus = useRef<HTMLSpanElement | null>(null);
   const joinArrival = useRef<number | undefined>(undefined);
   const editPinTray = useRef<HTMLDivElement>(null);
+  const [unpinnedPins, setUnpinnedPins] = useState<
+    Record<
+      string,
+      {
+        index: number;
+        item: PinnedItem;
+        mutate: ReturnType<typeof pinMutation>;
+      }
+    >
+  >({});
   const setupSpaceId = spaceId;
   const setupReaderKey = `${setupSpaceId}:${profile.name}`;
   const setupHidden = Boolean(linkSession.setupHidden[setupReaderKey]);
@@ -1024,6 +1034,14 @@ function OverviewStory({
         ]
       : [];
   });
+  const forgetUnpinned = (id: string) => {
+    setUnpinnedPins((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)),
+    );
+  };
+  const trayPins: PinnedItem[] = editPins.filter(({ id }) => !unpinnedPins[id]);
+  for (const { index, item } of Object.values(unpinnedPins))
+    trayPins.splice(index, 0, item);
   const widgetAddress: Partial<Record<WidgetKey, string>> = worldSpace
     ? {
         goals: href + "/goals",
@@ -1106,25 +1124,40 @@ function OverviewStory({
               <div ref={editPinTray}>
                 <PinnedList
                   phone={phone}
-                  items={editPins}
-                  onPinnedChange={(id, next, intent) => {
+                  items={trayPins}
+                  onPinnedChange={(id, next) => {
+                    if (next) {
+                      const entry = unpinnedPins[id];
+                      if (!entry) return false;
+                      forgetUnpinned(id);
+                      return entry.mutate(true, "undo");
+                    }
                     const pin = savedPins.find(
                       (candidate) => pinKey(candidate) === id,
                     );
-                    const name = editPins.find((item) => item.id === id)?.name;
-                    if (!pin || !name) return false;
-                    return pinMutation(
+                    const index = trayPins.findIndex((item) => item.id === id);
+                    const item = trayPins[index];
+                    if (!pin || !item) return false;
+                    const mutate = pinMutation(
                       linkSession.pins,
                       pinDestination,
-                      { ...pin, title: name },
+                      { ...pin, title: item.name },
                       pinReader,
-                      {
-                        focus: () =>
-                          editPinTray.current?.querySelector<HTMLButtonElement>(
-                            `[data-pin-id="${CSS.escape(id)}"]`,
-                          ),
+                    );
+                    setUnpinnedPins((current) => ({
+                      ...current,
+                      [id]: {
+                        index,
+                        mutate,
+                        item: {
+                          ...item,
+                          pinned: false,
+                          undoUntil: Date.now() + 10_000,
+                        },
                       },
-                    )(next, intent);
+                    }));
+                    setTimeout(forgetUnpinned, 10_000, id);
+                    return mutate(false);
                   }}
                 />
               </div>
@@ -1579,7 +1612,7 @@ function OverviewStory({
               ...current,
               [setupSpaceId]: true,
             }));
-            setReceipt("Get started dismissed for everyone.");
+            setReceipt(`Get started is gone for everyone in ${title}.`);
           }
         : undefined,
     setup: setupVisible
@@ -1632,17 +1665,15 @@ function OverviewStory({
           checks: ["passed", "unchecked", "unchecked"],
         }
       : undefined,
-    footer:
-      state === "setup-personal-line" && setupVisible && !answer ? (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            setDecision(true);
-          }}
-        >
-          1 waiting on you · Open
-        </Button>
-      ) : undefined,
+    waitingLine:
+      requestStates.includes(state) && !answer
+        ? {
+            count: 1,
+            onOpen: () => {
+              openRecord("waiting");
+            },
+          }
+        : undefined,
     suggestion: suggestion && (
       <Notice>
         2 goals due in 4 weeks.{" "}

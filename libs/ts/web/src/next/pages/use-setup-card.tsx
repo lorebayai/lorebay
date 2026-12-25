@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useTranslations } from "#translator";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey } from "../../shell/action-result";
@@ -15,6 +16,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import { OverlayPresence } from "../../shell/overlay-presence";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { JoinFlow } from "../../views/agents/join-prompt/join-view";
+import { dismissFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceOverviewViewProps } from "../../views/spaces/spaces/space-overview/space-overview-view";
 import { hideSetupCardAction } from "../actions/space-layout";
 import { joinToolLabel } from "./join-tools";
@@ -40,7 +42,17 @@ export function useSetupCard(
   navigation: RouteNavigation,
   phone: boolean,
 ) {
+  const t = useTranslations();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  // A write can answer after the reader has left, when its message and reread would hit the next page.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      toaster.dismiss();
+    };
+  }, [toaster]);
   // The last write's answer stands only until the page reads a newer layout.
   const [written, setWritten] = useState<{
     over: SpaceLayoutAnswer;
@@ -59,19 +71,26 @@ export function useSetupCard(
 
   const say = useCallback(
     (message: ReactNode, undo?: () => void) => {
+      if (left.current) return;
       toaster.dismiss();
       toaster(message, undo && { action: { label: "Undo", onAction: undo } });
     },
     [toaster],
   );
 
-  async function write(hidden: boolean) {
+  function reread() {
+    if (!left.current) refresh();
+  }
+
+  async function write(forEveryone: boolean, hidden: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
-    const undo = () => void write(false);
-    const unanswered = hidden
-      ? "Couldn't hide Get started. Try again."
-      : "Couldn't show Get started. Try again.";
+    const undo = () => void write(forEveryone, false);
+    const unanswered = !hidden
+      ? "Couldn't show Get started. Try again."
+      : forEveryone
+        ? dismissFailed(t)
+        : "Couldn't hide Get started. Try again.";
     setWriting(true);
     let result;
     try {
@@ -79,7 +98,7 @@ export function useSetupCard(
         hideSetupCardAction({
           namespace: namespaceId,
           space: space.id,
-          for_everyone: false,
+          for_everyone: forEveryone,
           hidden,
           idempotencyKey: newIdempotencyKey(),
         }),
@@ -91,6 +110,7 @@ export function useSetupCard(
       inFlight.current = false;
       setWriting(false);
     }
+    if (left.current) return;
     if (!result.ok) {
       say(result.detail ?? unanswered, hidden ? undefined : undo);
       return;
@@ -98,10 +118,21 @@ export function useSetupCard(
     // A read may have landed during the write, so the answer stands over the newest one.
     setWritten({ over: latest.current, card: result.value });
     refresh();
-    // A Viewer's write answers no card, and news of a joined agent outranks this.
+    // A Viewer's write answers no card.
+    if (!hidden || !result.value) return;
+    if (forEveryone) {
+      if (result.value.dismissed)
+        say(
+          <>
+            Get started is gone for everyone in <bdi>{space.name}</bdi>.
+          </>,
+          undo,
+        );
+      return;
+    }
+    // News of a joined agent outranks this.
     if (
-      hidden &&
-      result.value?.hidden &&
+      result.value.hidden &&
       !result.value.dismissed &&
       !latest.current.setup_card?.agent?.here
     )
@@ -177,7 +208,7 @@ export function useSetupCard(
       open("connect");
       setStepsOpen(true);
     },
-    onHide: () => void write(true),
+    onHide: () => void write(false, true),
     hiding: writing,
   };
 
@@ -215,5 +246,5 @@ export function useSetupCard(
     </>
   );
 
-  return { setup, aside };
+  return { setup, dismiss: () => void write(true, true), say, reread, aside };
 }

@@ -10,10 +10,18 @@
     "contributor": "Contributor",
     "viewer": "Viewer"
   },
+  "getStarted": {
+    "dismissFailed": "Couldn't dismiss Get started. Try again."
+  },
   "overview": {
     "seeAllInFeed": "See all in Feed"
   },
   "joinSpace": {
     "offer": "You can join this space."
+  },
+  "unpin": {
+    "stillPinned": "{name} is still pinned. {reason}",
+    "notRestored": "{name} wasn’t pinned again. {reason}",
+    "undoFailed": "Couldn’t pin it again. Try again."
   }
 }

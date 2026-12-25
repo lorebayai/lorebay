@@ -51,11 +51,13 @@ Story: A new space's Overview.
 
 A new space opens with the setup card, here for a reader in an
 org who sponsors no agent, as [Get started](../get-started/wireframes.md#get-started-1) draws its states.
-It stays until the reader's agent joins this space or the reader hides it.
-It sits below any widget holding a request in this space that waits on the
-reader; when no widget holds one, the line "1 waiting on you · Open" sits
-directly above it. The Inbox count of 3 comes from other spaces, so no
-line shows here. Goals reads "No goals · New goal ›", and "No goals" for
+It stays until the reader's agent joins this space, the reader hides it or a
+lead dismisses it for everyone, and it stands across the page above the
+widgets. While requests in this space wait on the reader, the line "1 waiting
+on you · Open" or "3 waiting on you · Open" sits directly above the card,
+whether or not a widget holds them. One request opens on its own; several
+open Waiting on people beside the Overview. The Inbox count of 3 comes from
+other spaces, so no line shows here. Goals reads "No goals · New goal ›", and "No goals" for
 Viewers; each other empty widget shows its own one-line empty copy. Each
 shows its records as soon as the first exists. The setup card and the
 marked sample leave all six Balanced widgets in their saved order.
@@ -64,13 +66,20 @@ marked sample leave all six Balanced widgets in their saved order.
 
 Story: A new space's Overview on a phone.
 
-The same space on a phone: the setup card first, then the empty
-widgets in the layout's order, each in its compact form.
+The same space on a phone: the setup card first, under the waiting line
+where there is one, then the empty widgets in the layout's order, each in
+its compact form.
 
 ## Edit layout
 
 Story: Edit layout.
 Where `layout_versions` is released, Versions › sits beside Reset to template.
+
+A lead takes a pin off the Pinned list with Unpin, without Save. Once the
+server answers, the row stays in its place, reads “Unpinned” and the pin's
+name, and offers Undo for ten seconds. A refusal stands in the row, which
+keeps Undo where trying again can help. Closing Edit layout ends the offer,
+and a refusal that lands after that shows in a toast.
 
 - Manage pins in Edit layout
 

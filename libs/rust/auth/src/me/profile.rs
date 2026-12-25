@@ -9,6 +9,7 @@ use lorebay_core::{
 use lorebay_http::{
     ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
 };
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -26,10 +27,12 @@ use crate::domain::profile::{
     ProfileChange, ProfileError, ProfileSnapshot, change_profile_keyed, read_profile,
     validate_name, validate_time_zone,
 };
+use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, TENANT_SLUG_LIMIT, field_problem, idempotency_problem,
-    internal_problem, not_found_problem, read_json,
+    internal_problem, name_length_message, not_found_problem, read_json, string_field_message,
+    time_zone_message,
 };
 use crate::sign_up_policy::address::normalized_address;
 
@@ -239,18 +242,21 @@ async fn change_email(
 
 fn parse_email_address(body: &Map<String, Value>) -> Result<String, AuthProblem> {
     if body.len() > 1 {
-        return Err(
-            field_problem("email", "invalid", "Change the email in a call of its own.").into(),
-        );
+        return Err(field_problem(
+            "email",
+            "invalid",
+            message!(messages, "auth-validation-failed-email-alone"),
+        )
+        .into());
     }
     let Some(raw) = body.get("email").and_then(Value::as_str) else {
-        return Err(field_problem("email", "invalid", "Send a string.").into());
+        return Err(field_problem("email", "invalid", string_field_message()).into());
     };
     normalized_address(raw).ok_or_else(|| {
         field_problem(
             "email",
             "invalid",
-            "Enter an email address such as maya@example.com.",
+            message!(messages, "auth-validation-failed-email-example"),
         )
         .into()
     })
@@ -290,10 +296,15 @@ fn account_call(caller: &PersonAccount) -> AccountCall {
 fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, AuthProblem> {
     for (field, value) in body {
         if !matches!(field.as_str(), "name" | "username" | "time_zone") {
-            return Err(field_problem(field, "unknown", "Unknown profile field.").into());
+            return Err(field_problem(
+                field,
+                "unknown",
+                message!(messages, "auth-validation-failed-profile-field"),
+            )
+            .into());
         }
         if !value.is_string() {
-            return Err(field_problem(field, "invalid", "Send a string.").into());
+            return Err(field_problem(field, "invalid", string_field_message()).into());
         }
     }
     let request: ChangeProfileRequest = serde_json::from_value(Value::Object(body.clone()))
@@ -320,17 +331,19 @@ fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, AuthProblem>
 }
 
 fn invalid_name() -> AuthProblem {
-    field_problem("name", "invalid", "A name has 1 to 100 characters.").into()
+    field_problem("name", "invalid", name_length_message()).into()
 }
 
 fn invalid_time_zone() -> AuthProblem {
-    field_problem("time_zone", "invalid", "Give an IANA time zone.").into()
+    field_problem("time_zone", "invalid", time_zone_message()).into()
 }
 
 pub(crate) fn username_input_problem(error: TenantInputError) -> AuthProblem {
     let detail = match error {
-        TenantInputError::ReservedSlug => "That username is reserved.".to_owned(),
-        error => error.to_string(),
+        TenantInputError::ReservedSlug => {
+            message!(messages, "auth-validation-failed-username-reserved")
+        }
+        error => error.message(),
     };
     field_problem("username", "invalid", detail).into()
 }
@@ -351,21 +364,29 @@ pub(crate) fn profile_problem(
         ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => {
             let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
             AuthProblem::slug_taken(
-                format!("{host}/{username} is taken. Try {host}/{suggestion}."),
+                message!(
+                    messages,
+                    "auth-tenant-slug-taken-username",
+                    host = MessageValue::Text(host.to_owned()),
+                    username = MessageValue::Text(username.to_owned()),
+                    suggestion = MessageValue::Text(suggestion.clone())
+                ),
                 suggestion,
             )
         }
         ProfileError::Tenant(TenantError::SlugLimit { max, .. }) => Problem::builder()
             .code(TENANT_SLUG_LIMIT)
-            .detail(format!(
-                "You've changed your username {max} times. Choose one you had before."
+            .detail(message!(
+                messages,
+                "auth-tenant-slug-limit-username",
+                max = MessageValue::Count(i64::from(max.get()))
             ))
             .build()
             .into(),
         ProfileError::Tenant(TenantError::Input(error)) => username_input_problem(error),
         ProfileError::UsernameFixed => Problem::builder()
             .code(PROFILE_USERNAME_FIXED)
-            .detail(error.to_string())
+            .detail(error.message())
             .build()
             .into(),
         error => internal_problem(&error, "profile change").into(),

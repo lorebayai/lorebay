@@ -271,7 +271,7 @@ impl Arguments {
         Ok((
             self.string("task_id")?,
             ReviewTaskInput::builder()
-                .reviewer(ReviewerRef::Id(self.string("reviewer")?))
+                .reviewer(self.optional_string("reviewer").map(ReviewerRef::Id))
                 .build(),
         ))
     }
@@ -1231,20 +1231,23 @@ fn parse_passage(value: &Value) -> Result<NotePassageInput, ToolError> {
         .to_owned();
     let version = object
         .get("version")
-        .and_then(Value::as_i64)
-        .ok_or_else(ToolError::internal)?;
-    let lines = object
-        .get("lines")
-        .and_then(Value::as_object)
-        .ok_or_else(ToolError::internal)?;
-    let start = lines
-        .get("start")
-        .and_then(Value::as_i64)
-        .ok_or_else(ToolError::internal)?;
-    let end = lines
-        .get("end")
-        .and_then(Value::as_i64)
-        .ok_or_else(ToolError::internal)?;
+        .map(|value| value.as_i64().ok_or_else(ToolError::internal))
+        .transpose()?;
+    let (start, end) = match object.get("lines") {
+        Some(value) => {
+            let lines = value.as_object().ok_or_else(ToolError::internal)?;
+            let start = lines
+                .get("start")
+                .and_then(Value::as_i64)
+                .ok_or_else(ToolError::internal)?;
+            let end = lines
+                .get("end")
+                .and_then(Value::as_i64)
+                .ok_or_else(ToolError::internal)?;
+            (Some(start), Some(end))
+        }
+        None => (None, None),
+    };
     let quote = object
         .get("quote")
         .and_then(Value::as_str)

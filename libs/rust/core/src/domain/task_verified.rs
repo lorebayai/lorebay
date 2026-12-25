@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
 use anyhow::Context;
+use lorebay_messages::message;
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
@@ -32,6 +33,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
+    messages,
 };
 
 pub const TASK_ITEM_VERIFIED: EventKind = EventKind {
@@ -374,7 +376,7 @@ fn validate_verify_input(
         return Err(TaskError::Validation {
             field: "version",
             code: "invalid",
-            detail: "Provide a positive version.".into(),
+            detail: message!(messages, "core-validation-failed-positive-version"),
         });
     }
     let evidence = input.evidence.map(parse_link_address).transpose()?;
@@ -382,7 +384,7 @@ fn validate_verify_input(
         return Err(TaskError::Validation {
             field: "evidence",
             code: "required",
-            detail: "Provide an evidence link or a note.".into(),
+            detail: message!(messages, "core-validation-failed-evidence-or-note"),
         });
     }
     Ok(ValidatedVerifyInput {
@@ -405,7 +407,7 @@ fn parse_link_address(value: String) -> Result<LinkAddress, TaskError> {
         TaskError::Validation {
             field: "evidence",
             code,
-            detail: error.to_string(),
+            detail: error.to_string().into(),
         }
     })
 }

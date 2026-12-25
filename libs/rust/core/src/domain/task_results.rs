@@ -14,6 +14,7 @@ use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::task_marks::{add_agent_marks, result_slots};
+use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
     ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
     load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
@@ -88,7 +89,7 @@ pub(super) async fn upsert_draft_result(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
-    (prepared, passage_file_ids): (PreparedResultSections, Vec<Option<Uuid>>),
+    (prepared, resolved_passages): (PreparedResultSections, Vec<Option<ResolvedPassage>>),
     now: i64,
 ) -> Result<(), TaskError> {
     let result_repo = TaskResultRepository::builder()
@@ -128,8 +129,8 @@ pub(super) async fn upsert_draft_result(
         .open
         .into_iter()
         .zip(open_cps)
-        .zip(passage_file_ids)
-        .map(|((item, checkpoint_id), file_id)| (item, checkpoint_id, file_id))
+        .zip(resolved_passages)
+        .map(|((item, checkpoint_id), resolved)| (item, checkpoint_id, resolved))
         .collect();
     insert_decisions(
         transaction,

@@ -20,6 +20,7 @@ import { readSpace } from "../../server/space";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
+import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
 const size = 50;
@@ -483,13 +484,16 @@ export async function readInboxReview(
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
-  if (isKnowledgeProposal(row))
-    return readKnowledgeBatch(
+  if (isKnowledgeProposal(row)) {
+    const standing = await readSpace(namespace, space.slug);
+    return withUnlisted(
       namespace,
-      await readSpace(namespace, space.slug),
+      standing,
       row,
       viewerPersonId,
+      await readKnowledgeBatch(namespace, standing, row, viewerPersonId),
     );
+  }
   if (!target) return;
   const scope = { namespace, space: space.slug };
   if (

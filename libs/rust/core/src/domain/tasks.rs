@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value, message};
 use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Reference, Secret, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
@@ -77,25 +78,22 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation,
+    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TaskError {
     #[error(transparent)]
     Access(#[from] TaskAccessError),
-    #[error("{0}")]
-    AlreadyDecided(String),
+    AlreadyDecided(Message),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("{0}")]
-    CancelPreview(String),
-    #[error("Checkpoint not found")]
+    CancelPreview(Message),
     CheckpointNotFound,
-    #[error("{key}'s checkpoint is {} characters; the limit is {}. Store the rest as a file.", super::format_count(*actual), super::format_count(*limit))]
     CheckpointTooLong {
         key: String,
         actual: usize,
@@ -105,58 +103,45 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
-    #[error("{0}")]
-    GoalNotInForce(String),
+    GoalNotInForce(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
-    #[error("{0}")]
-    NotAbandoned(String),
-    #[error("Task not found")]
+    NotAbandoned(Message),
     NotFound,
-    #[error("{0}")]
-    OtherSponsor(String),
-    #[error("{0}")]
-    OwnPartyAccept(String),
+    OtherSponsor(Message),
+    OwnPartyAccept(Message),
     #[error(transparent)]
     Passage(#[from] TaskPassageError),
-    #[error("{0}")]
-    RelayNotAllowed(String),
-    #[error("Nothing was recorded. {key}'s result is at v{latest}; the answer was for v{given}.")]
+    RelayNotAllowed(Message),
     ResultChanged {
         key: String,
         latest: i64,
         given: i64,
     },
-    #[error("{key}'s {} section is {} characters; the limit is {}. Store the rest as a file.", section.label(), super::format_count(*actual), super::format_count(*limit))]
     ResultSectionTooLong {
         key: String,
         section: ResultSection,
         actual: usize,
         limit: usize,
     },
-    #[error("{0}")]
-    ReviewOpen(String),
+    ReviewOpen(Message),
     #[error("{error}")]
     Text {
         field: &'static str,
         error: TaskTextError,
     },
-    #[error("{detail}")]
     Validation {
         field: &'static str,
         code: &'static str,
-        detail: String,
+        detail: Message,
     },
-    #[error("Verified item not found")]
     VerifiedItemNotFound,
-    #[error("{0}")]
-    VersionChanged(String),
+    VersionChanged(Message),
 }
 
 /// Input for starting a standalone task or planning a child task.
@@ -502,7 +487,7 @@ impl TaskChanges {
             return Err(TaskError::Validation {
                 field: "state",
                 code: "invalid",
-                detail: "Use finish_task for done or failed, and cancel_task for canceled.".into(),
+                detail: message!(messages, "core-validation-failed-finish-state"),
             });
         }
         Ok(())
@@ -736,6 +721,83 @@ impl TaskError {
             Self::VersionChanged(_) => "request.version_changed",
         }
     }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        let number = |value: usize| Value::Number(i64::try_from(value).unwrap_or(i64::MAX));
+        match self {
+            Self::Access(error) => error.message(),
+            Self::AlreadyDecided(detail)
+            | Self::CancelPreview(detail)
+            | Self::GoalNotInForce(detail)
+            | Self::NotAbandoned(detail)
+            | Self::OtherSponsor(detail)
+            | Self::OwnPartyAccept(detail)
+            | Self::RelayNotAllowed(detail)
+            | Self::ReviewOpen(detail)
+            | Self::Validation { detail, .. }
+            | Self::VersionChanged(detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::CheckpointNotFound => message!(messages, "checkpoint-not-found"),
+            Self::CheckpointTooLong { key, actual, limit } => message!(
+                messages,
+                "core-validation-failed-checkpoint-too-long",
+                task = Value::Text(key.clone()),
+                actual = number(*actual),
+                limit = number(*limit)
+            ),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Filter(error) => error.to_string().into(),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::NoChanges(error) => error.to_string().into(),
+            Self::NotFound => message!(messages, "task-not-found"),
+            Self::Passage(error) => error.to_string().into(),
+            Self::ResultChanged { key, latest, given } => message!(
+                messages,
+                "task-result-changed",
+                task = Value::Text(key.clone()),
+                latest = Value::Count(*latest),
+                given = Value::Count(*given)
+            ),
+            Self::ResultSectionTooLong {
+                key,
+                section,
+                actual,
+                limit,
+            } => message!(
+                messages,
+                "core-validation-failed-result-section-too-long",
+                task = Value::Text(key.clone()),
+                section = Value::Text(section_key(*section).to_owned()),
+                actual = number(*actual),
+                limit = number(*limit)
+            ),
+            Self::Text { error, .. } => error.to_string().into(),
+            Self::VerifiedItemNotFound => message!(messages, "verified-item-not-found"),
+        }
+    }
+}
+
+fn section_key(section: ResultSection) -> &'static str {
+    match section {
+        ResultSection::Headline => "headline",
+        ResultSection::Deliverables => "deliverables",
+        ResultSection::Decisions => "decisions",
+        ResultSection::Verified => "verified",
+        ResultSection::Open => "open",
+        ResultSection::Next => "next",
+        ResultSection::Confidence => "confidence",
+    }
+}
+
+fn section_name(section: ResultSection) -> String {
+    message!(
+        messages,
+        "task-result-section",
+        section = Value::Text(section_key(section).to_owned())
+    )
+    .english()
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -912,7 +974,7 @@ pub async fn plan_task(
         return Err(TaskError::Validation {
             field: "goal",
             code: "invalid",
-            detail: "A planned task takes its parent's goal.".into(),
+            detail: message!(messages, "core-validation-failed-parent-goal"),
         });
     }
     check_link_counts(&task.blocked_by, &task.knowledge)?;
@@ -1576,7 +1638,12 @@ async fn resolve_start_goal(
         return Err(TaskError::Validation {
             field: "goal",
             code: "invalid",
-            detail: format!("{} has no {reference}.", space.name),
+            detail: message!(
+                messages,
+                "core-validation-failed-goal-missing",
+                space = Value::Text(space.name.clone()),
+                reference = Value::Text(reference.to_owned())
+            ),
         });
     };
     check_active_goal(transaction, tenant, &goal, false).await?;
@@ -1592,38 +1659,93 @@ async fn check_active_goal(
     if goal.state == "active" {
         return Ok(());
     }
-    let key = format_key(KeyKind::Goal, goal.number);
-    let action = if planned { "planned" } else { "started" };
+    let key = Value::Text(format_key(KeyKind::Goal, goal.number));
+    let action = Value::Text(if planned { "planned" } else { "started" }.to_owned());
     let sentence = if goal.state == "dropped" {
         let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
         let reason = goal
             .drop_reason
             .as_deref()
             .filter(|reason| !reason.is_empty())
-            .map(|reason| format!(": '{reason}'"))
-            .unwrap_or_default();
-        format!(
-            "No task was {action}. {key} was dropped by {dropper}{reason}. Start it unfiled, or ask {dropper} to reopen {key}."
-        )
+            .map(|reason| Value::Text(reason.to_owned()));
+        goal_dropped_message(action, key, dropper, reason)
     } else {
-        format!("No task was {action}. {key} is not active. Start it unfiled.")
+        message!(
+            messages,
+            "task-goal-not-in-force",
+            action = action,
+            goal = key
+        )
     };
     Err(TaskError::GoalNotInForce(sentence))
+}
+
+enum GoalDropper {
+    FormerMember,
+    Named(String),
+    Unknown,
+}
+
+fn goal_dropped_message(
+    action: Value,
+    goal: Value,
+    dropper: GoalDropper,
+    reason: Option<Value>,
+) -> Message {
+    match (dropper, reason) {
+        (GoalDropper::Named(name), Some(reason)) => message!(
+            messages,
+            "task-goal-not-in-force-dropped-reason",
+            action = action,
+            goal = goal,
+            dropper = Value::Text(name),
+            reason = reason
+        ),
+        (GoalDropper::Named(name), None) => message!(
+            messages,
+            "task-goal-not-in-force-dropped",
+            action = action,
+            goal = goal,
+            dropper = Value::Text(name)
+        ),
+        (who, Some(reason)) => message!(
+            messages,
+            "task-goal-not-in-force-dropped-unknown-reason",
+            action = action,
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned()),
+            reason = reason
+        ),
+        (who, None) => message!(
+            messages,
+            "task-goal-not-in-force-dropped-unknown",
+            action = action,
+            goal = goal,
+            who = Value::Text(unknown_dropper(who).to_owned())
+        ),
+    }
+}
+
+fn unknown_dropper(dropper: GoalDropper) -> &'static str {
+    match dropper {
+        GoalDropper::FormerMember => "former",
+        GoalDropper::Unknown | GoalDropper::Named(_) => "person",
+    }
 }
 
 async fn goal_actor_name(
     tx: &DatabaseTransaction,
     tenant: &str,
     person_id: Option<Uuid>,
-) -> Result<String, DbErr> {
+) -> Result<GoalDropper, DbErr> {
     let Some(person_id) = person_id else {
-        return Ok("Someone".into());
+        return Ok(GoalDropper::Unknown);
     };
     let names = people_names(tx, tenant, &[person_id.to_string()]).await?;
     Ok(names
         .get(&person_id.to_string())
         .cloned()
-        .unwrap_or_else(|| "Someone".into()))
+        .map_or(GoalDropper::FormerMember, GoalDropper::Named))
 }
 
 fn check_started_task(task: &NewTask) -> Result<(), TaskError> {
@@ -1636,7 +1758,7 @@ fn check_started_task(task: &NewTask) -> Result<(), TaskError> {
         Some((field, _)) => Err(TaskError::Validation {
             field,
             code: "invalid",
-            detail: "Only a planned task takes a brief, blockers or Knowledge.".into(),
+            detail: message!(messages, "core-validation-failed-planned-only"),
         }),
         None => Ok(()),
     }
@@ -2488,7 +2610,7 @@ async fn checkpoint_lacks(
         .filter(|section| !(has_files && *section == ResultSection::Deliverables))
         .map(|section| CheckpointLack {
             section,
-            name: section.label().to_owned(),
+            name: section_name(section),
         })
         .collect())
 }
@@ -2499,7 +2621,7 @@ fn lacks_from_result(result: &TaskResult) -> Vec<CheckpointLack> {
         .iter()
         .map(|section| CheckpointLack {
             section: *section,
-            name: section.label().to_owned(),
+            name: section_name(*section),
         })
         .collect();
     for item in &result.verified {

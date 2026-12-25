@@ -12,7 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for_reader};
+use super::agent_names::{agent_name, agent_names_for_reader, qualifies_for_caller};
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -771,7 +771,7 @@ async fn bare_request_agents(
         &HashMap<Uuid, String>,
     ),
 ) -> Result<HashMap<Uuid, String>, PersonRequestError> {
-    if reader.is_some_and(Caller::is_agent) && !relays.is_empty() {
+    if reader.is_some_and(qualifies_for_caller) && !relays.is_empty() {
         request_agents(handle, tenant, None, rows).await
     } else {
         Ok(agents.clone())
@@ -1149,6 +1149,19 @@ impl RequestProjection<'_> {
                     title: target.title,
                     version: Some(1),
                 });
+        }
+        // A control Approval's target is the record its change is on.
+        if row.operation.is_some() {
+            return row.space_id.and_then(|id| {
+                self.spaces.get(&id).map(|space| PersonRequestEntry {
+                    kind: "space".into(),
+                    id: id.to_string(),
+                    key: None,
+                    path: String::new(),
+                    title: space.name.clone(),
+                    version: Some(1),
+                })
+            });
         }
         if row.kind == "agent_join" {
             return row.requester_agent_id.map(|id| PersonRequestEntry {

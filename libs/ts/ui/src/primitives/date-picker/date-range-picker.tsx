@@ -12,6 +12,7 @@ import {
 import { Calendar } from "@ui-sdk/react/calendar";
 import { Calendar as CalendarIcon, ChevronDown } from "lucide-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import { Button } from "../button";
@@ -31,7 +32,6 @@ import {
   stopAtCalendarBoundary,
 } from "./calendar";
 import {
-  dateLocale,
   fullDate,
   parseDateText,
   rangeLabel,
@@ -110,6 +110,10 @@ export function DateRangePicker({
 
   const pending = draft.to === null;
   const t = useTranslations();
+  const { locale, firstWeekday } = useFormats();
+  // A phone's field can't hold a date spelled out in Chinese; typing reads the ISO one.
+  const isoFields = narrowLayout && !locale.startsWith("en");
+  const fieldDate = (day: ISODate) => (isoFields ? day : fullDate(locale, day));
   const presetOptions = rangePresets(t, today);
   const firstMonth = narrowLayout
     ? month
@@ -172,7 +176,7 @@ export function DateRangePicker({
         message:
           result.status === "future"
             ? "Exports end today."
-            : `Not a date. Try ${shortDate(addDays(today, -29), today)}.`,
+            : `Not a date. Try ${isoFields ? addDays(today, -29) : shortDate(locale, addDays(today, -29), today)}.`,
       });
     }
     return next;
@@ -204,7 +208,7 @@ export function DateRangePicker({
           ref={endpoint === "from" ? fromInput : undefined}
           size="sm"
           className={styles.rangeInput}
-          value={text[endpoint] ?? (day ? fullDate(day) : "")}
+          value={text[endpoint] ?? (day ? fieldDate(day) : "")}
           placeholder={endpoint === "from" ? "First day" : undefined}
           autoComplete="off"
           spellCheck={false}
@@ -242,7 +246,7 @@ export function DateRangePicker({
         aria-labelledby={labelId ? `${labelId} ${valueId}` : valueId}
       >
         <Icon icon={CalendarIcon} />
-        <span id={valueId}>{rangeLabel(t, applied, today)}</span>
+        <span id={valueId}>{rangeLabel(t, locale, applied, today)}</span>
         <Icon icon={ChevronDown} className={styles.smallIcon} />
       </PopoverTrigger>
       <PopoverContent
@@ -262,7 +266,9 @@ export function DateRangePicker({
             event.stopPropagation();
             setOpen(false);
           } else {
-            stopAtCalendarBoundary(event, { max: endOfMonth(today) });
+            stopAtCalendarBoundary(event, firstWeekday, {
+              max: endOfMonth(today),
+            });
           }
         }}
       >
@@ -305,8 +311,8 @@ export function DateRangePicker({
             month={firstMonth}
             months={narrowLayout ? 1 : 2}
             pageBy="month"
-            locale={dateLocale}
-            weekStartsOn={0}
+            locale={locale}
+            weekStartsOn={firstWeekday}
             weekdayFormat="narrow"
             fixedWeeks={false}
             showOutsideDays={false}

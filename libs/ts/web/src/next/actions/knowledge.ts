@@ -3,6 +3,7 @@
 import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
+import { formats } from "@lorebay/ui/format";
 import {
   approveKnowledge,
   declineKnowledge,
@@ -26,7 +27,6 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
-import { noticeDate } from "../../tables/notice-change";
 import { answerAction } from "./answer-action";
 
 const positive = z.number().int().positive();
@@ -194,6 +194,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     ok: false,
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
+    messageKey: result.messageKey,
   };
 }
 
@@ -219,7 +220,7 @@ async function readConflict(
       rule: latest.rule,
       who: writer?.agent?.name ?? writer?.person.name,
       date: latest.provenance
-        ? noticeDate(locale, latest.provenance.at, timeZone)
+        ? formats(locale, timeZone).date(latest.provenance.at, Date.now())
         : "",
     },
   };
