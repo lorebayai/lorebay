@@ -2,7 +2,11 @@
   "archive": {
     "goalsAndTasks": "{goals, plural, one {# goal} other {# goals}} and {tasks, plural, one {# task} other {# tasks}}",
     "knowledgeEntries": "{count, plural, one {# Knowledge entry} other {# Knowledge entries}}",
-    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}"
+    "files": "{count, plural, one {# file and all its versions} other {# files and all their versions}}",
+    "agentsDisconnected": "{count, plural, one {# agent disconnects} other {# agents disconnect}}",
+    "tasksCanceled": "{count, plural, one {# working task is canceled} other {# working tasks are canceled}}",
+    "plannedTasksReturned": "{count, plural, one {# planned task returns to Planned} other {# planned tasks return to Planned}}",
+    "requestsWithdrawn": "{count, plural, one {# open request is withdrawn} other {# open requests are withdrawn}}"
   },
   "role": {
     "owner": "Owner",
