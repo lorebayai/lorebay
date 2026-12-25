@@ -954,7 +954,6 @@ async fn assert_version_history(store: &StoreFixture, state: &LibraryState, file
     assert_eq!(versions[1]["tombstone_code"], "file_gone.deleted");
     let values = versions[1]["tombstone_values"].as_object().unwrap();
     assert!(values.keys().all(|key| key == "at"));
-    assert_eq!(values.len(), usize::from(values.contains_key("at")));
     assert!(matches!(read(Some(3)).await, Err(AgentFileError::NotFound)));
 }
 
@@ -1713,7 +1712,8 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             assert_eq!(stub["number"], 1);
             assert!(stub["tombstone"].is_string());
             assert!(stub["tombstone_code"].is_string());
-            assert_eq!(stub["tombstone_values"], serde_json::json!({}));
+            assert!(stub["tombstone_values"]["at"].is_string());
+            assert_eq!(stub["tombstone_values"].as_object().unwrap().len(), 1);
             assert_eq!(stub.as_object().unwrap().len(), 4);
             let refusal = download(store, &file, None).await.unwrap_err();
             assert_eq!(refusal.code(), "file.version_deleted");
@@ -1721,12 +1721,7 @@ async fn version_purge_scrubs_payload_and_releases_quota_once() {
             assert!(fixture.read(&task).await.files.is_empty());
             assert_supporting_tombstone(fixture, &task, &file, &stub).await;
             purge_file_scope(store, &entitlements, &scope, cause).await;
-            let purged = erased_detail(store, &file).await;
-            assert_eq!(purged["number"], stub["number"]);
-            assert_eq!(purged["tombstone"], stub["tombstone"]);
-            assert_eq!(purged["tombstone_code"], stub["tombstone_code"]);
-            assert!(purged["tombstone_values"]["at"].is_string());
-            assert_eq!(purged["tombstone_values"].as_object().unwrap().len(), 1);
+            assert_eq!(erased_detail(store, &file).await, stub);
             assert_supporting_tombstone(fixture, &task, &file, &stub).await;
             let parent = Scope {
                 kind: ScopeKind::File,

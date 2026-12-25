@@ -948,27 +948,34 @@ pub(super) async fn erased_version(
         return Ok(None);
     };
     let number = row.version_number.ok_or(StorageError::Corrupt)? as u64;
-    Ok(version_erasure(tx, row).await?.map(|tombstone_code| {
-        let tombstone_values = erased_values(row.erased_at);
-        ErasedFileVersion {
-            number,
-            tombstone: gone_line(&tombstone_code, &Map::new()).english(),
-            tombstone_code,
-            tombstone_values,
-        }
-    }))
+    Ok(version_erasure(tx, row)
+        .await?
+        .map(|(tombstone_code, erased_at)| {
+            let tombstone_values = erased_values(erased_at);
+            ErasedFileVersion {
+                number,
+                tombstone: gone_line(&tombstone_code, &Map::new()).english(),
+                tombstone_code,
+                tombstone_values,
+            }
+        }))
 }
 
 async fn version_erasure(
     db: &impl ConnectionTrait,
     row: &version::Model,
-) -> Result<Option<String>, StorageError> {
+) -> Result<Option<(String, Option<DateTime<FixedOffset>>)>, StorageError> {
     Ok(match &row.tombstone_code {
-        Some(code) => Some(code.clone()),
+        Some(code) => Some((code.clone(), row.erased_at)),
         None => covering_tombstones(db, &version_scopes(row))
             .await?
             .first()
-            .map(|tombstone| gone_code(tombstone.cause).to_owned()),
+            .map(|tombstone| {
+                (
+                    gone_code(tombstone.cause).to_owned(),
+                    Some(tombstone.created_at),
+                )
+            }),
     })
 }
 
@@ -1428,8 +1435,12 @@ async fn purge_versions(
             .await
             .map_err(storage_db)?;
     } else {
+        let erased_at = covering_tombstones(tx, &version_scopes(&row))
+            .await?
+            .first()
+            .map_or(now, |tombstone| tombstone.created_at);
         versions
-            .scrub_erased(row, now, gone_code(rule.cause).to_owned())
+            .scrub_erased(row, erased_at, gone_code(rule.cause).to_owned())
             .await
             .map_err(storage_db)?;
     }
@@ -1742,7 +1753,7 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some(code) = version_erasure(db, row).await? {
+    if let Some((code, _)) = version_erasure(db, row).await? {
         return Err(AgentFileError::VersionDeleted {
             tombstone: gone_line(&code, &Map::new()),
         });

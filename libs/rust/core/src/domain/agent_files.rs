@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
+use lorebay_http::ApiTime;
 use lorebay_messages::{Message, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
@@ -363,7 +364,11 @@ impl AgentFileError {
         match self {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
-            Self::Database(_) | Self::Internal(_) | Self::Storage(_) => Message::default(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Storage(StorageError::KeysUnavailable { .. }) => {
+                message!(messages, "storage-keys-unavailable")
+            }
+            Self::Storage(_) => Message::default(),
             Self::FileTooLarge => message!(messages, "file-too-large"),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidFilter(field) => match *field {
@@ -534,7 +539,7 @@ async fn tombstone_deleted_deliverable(
 ) -> Result<(), AgentFileError> {
     let person_id = person_id.to_string();
     let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
-    let at = stored_time(at_millis)?.to_utc().to_rfc3339();
+    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
     let mut values = serde_json::Map::new();
     values.insert("at".to_owned(), serde_json::Value::String(at));
     if let Some(person) = names.get(&person_id) {

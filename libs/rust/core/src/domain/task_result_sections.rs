@@ -1,3 +1,4 @@
+use chrono::{DateTime, FixedOffset};
 use lorebay_messages::message;
 use lorebay_storage::{Scope, ScopeKind};
 use std::collections::{BTreeSet, HashMap};
@@ -992,7 +993,7 @@ async fn snapshot_tombstones<'a>(
     connection: &impl ConnectionTrait,
     files: &[space_agent_file::Model],
     versions: impl Iterator<Item = &'a space_agent_file_version::Model>,
-) -> Result<HashMap<Scope, &'static str>, DbErr> {
+) -> Result<HashMap<Scope, (&'static str, DateTime<FixedOffset>)>, DbErr> {
     let scopes = files
         .iter()
         .flat_map(|file| file_scopes(file.tenant_id, file))

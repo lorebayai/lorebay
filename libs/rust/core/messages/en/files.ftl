@@ -58,3 +58,5 @@ file-too-large = The file exceeds the store size limit
     .title = File refused
 file-version-deleted = The file version was deleted.
     .title = File refused
+storage-keys-unavailable = Couldn't open this file. Try again in a moment.
+    .title = Keys unavailable

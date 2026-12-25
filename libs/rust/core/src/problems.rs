@@ -46,20 +46,12 @@ impl crate::ExportError {
             )) => lorebay_http::NOT_FOUND_GENERIC,
             _ => return None,
         };
-        let detail = if matches!(
-            self,
-            Self::Storage(_) | Self::File(crate::AgentFileError::Storage(_))
-        ) {
-            self.to_string().into()
-        } else {
-            self.message()
-        };
         Some(refusal(
             code.code,
             code.status,
             code.title,
             code.exit_code,
-            detail,
+            self.message(),
         ))
     }
 }
@@ -799,7 +791,7 @@ fn proposal_changed_problem(proposal: &KnowledgeProposal) -> Option<Problem> {
         409,
         "Proposal changed",
         1,
-        "Proposal changed since you opened it.",
+        message!(messages, "knowledge-proposal-changed"),
     );
     problem.proposal = Some(value);
     Some(problem)

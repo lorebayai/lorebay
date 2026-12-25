@@ -1,4 +1,5 @@
 use chrono::{DateTime, FixedOffset, Utc};
+use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message, stored_unknown};
 use lorebay_storage::ErasureCause;
 use serde_json::{Map, Value as JsonValue};
@@ -20,7 +21,10 @@ pub(super) fn gone_code(cause: ErasureCause) -> &'static str {
 pub(super) fn erased_values(erased_at: Option<DateTime<FixedOffset>>) -> Map<String, JsonValue> {
     let mut values = Map::new();
     if let Some(at) = erased_at {
-        values.insert("at".to_owned(), JsonValue::String(at.to_utc().to_rfc3339()));
+        values.insert(
+            "at".to_owned(),
+            JsonValue::String(ApiTime(at.to_utc()).wire_value()),
+        );
     }
     values
 }

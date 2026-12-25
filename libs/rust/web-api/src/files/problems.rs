@@ -48,7 +48,7 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
             (409, 1, error.message())
         }
         AgentFileError::Storage(StorageError::KeysUnavailable { retry_after, .. }) => {
-            return keys_unavailable(*retry_after);
+            return keys_unavailable(error.message(), *retry_after);
         }
         AgentFileError::PartTooLarge => {
             return payload_too_large(lorebay_core::PART_SIZE_LIMIT as usize).into();
@@ -95,7 +95,7 @@ fn sent_below_received(received: u64) -> Message {
     )
 }
 
-fn keys_unavailable(retry_after: Duration) -> ApiProblem {
+fn keys_unavailable(detail: Message, retry_after: Duration) -> ApiProblem {
     Problem::builder()
         .code(ErrorCode {
             code: "storage.keys_unavailable",
@@ -103,7 +103,7 @@ fn keys_unavailable(retry_after: Duration) -> ApiProblem {
             title: "Keys unavailable",
             exit_code: 8,
         })
-        .detail(message!(messages, "storage-keys-unavailable"))
+        .detail(detail)
         .retry_after(Some(retry_after))
         .build()
         .into()
