@@ -5,6 +5,7 @@ import {
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
 import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
@@ -114,6 +115,7 @@ export function deriveFolderName(segment: string): string {
 export function folderPathLabel(
   root: Folder | undefined,
   segments: readonly string[],
+  rootName: string,
 ): string {
   const names: string[] = [];
   let current: Folder | undefined = root;
@@ -125,7 +127,7 @@ export function folderPathLabel(
     names.push(match?.name ?? deriveFolderName(segment));
     current = match;
   }
-  return names.join(" / ") || "Knowledge";
+  return names.join(" / ") || rootName;
 }
 
 export function entryAddress(
@@ -194,7 +196,10 @@ export interface KnowledgeFolderOption {
   label: string;
 }
 
-export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
+export function knowledgeFolderOptions(
+  root: Folder,
+  compare: (a: string, b: string) => number,
+): KnowledgeFolderOption[] {
   function options(
     folder: Folder,
     path: readonly string[],
@@ -202,7 +207,7 @@ export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
   ): KnowledgeFolderOption[] {
     return folder.folders
       .filter(({ id }) => path.length > 0 || id !== syntheticRulesFolderId)
-      .toSorted(compareNames)
+      .toSorted((a, b) => compareNames(a, b, compare))
       .flatMap((child) => {
         const nextPath = [...path, child.id];
         const names = [...ancestors, child.name];
@@ -212,7 +217,7 @@ export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
         ];
       });
   }
-  return [{ path: [], label: "Knowledge" }, ...options(root, [], [])];
+  return [{ path: [], label: root.name }, ...options(root, [], [])];
 }
 
 export function entryCount(folder: Folder) {
@@ -266,8 +271,12 @@ export function countsFor(
   return counts;
 }
 
-export function compareNames(a: { name: string }, b: { name: string }) {
-  return a.name.localeCompare(b.name, "en-US");
+export function compareNames(
+  a: { name: string },
+  b: { name: string },
+  compare: (a: string, b: string) => number,
+) {
+  return compare(a.name, b.name);
 }
 
 export function folderNumbers(folder: Folder) {
@@ -283,17 +292,22 @@ export function folderNumbers(folder: Folder) {
   };
 }
 
-export function mostRead(entries: readonly Entry[]) {
+export function mostRead(
+  entries: readonly Entry[],
+  compare: (a: string, b: string) => number,
+) {
   return entries
     .filter(({ removed, proposed }) => !removed && !proposed)
     .map((entry) => ({ entry, count: totalReads(entry) }))
     .filter(({ count }) => count > 0)
-    .sort((a, b) => b.count - a.count || compareNames(a.entry, b.entry))
+    .sort(
+      (a, b) => b.count - a.count || compareNames(a.entry, b.entry, compare),
+    )
     .slice(0, 5);
 }
 
 function matchingSnippet(text: string, term: string) {
-  const start = text.toLocaleLowerCase().indexOf(term);
+  const start = text.toLowerCase().indexOf(term);
   if (start < 0) return undefined;
   const left = Math.max(0, start - 45);
   const right = Math.min(text.length, start + Math.max(100, term.length));
@@ -305,8 +319,9 @@ export function searchKnowledge(
   levels: readonly Folder[],
   query: string,
   canSeeProposed: boolean,
+  compare: (a: string, b: string) => number,
 ) {
-  const term = query.trim().toLocaleLowerCase();
+  const term = query.trim().toLowerCase();
   const path = levels.slice(1).map(({ name }) => name);
   function search(
     at: Folder,
@@ -316,7 +331,7 @@ export function searchKnowledge(
     const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
       if (entry.canonicalPath && folder !== at) return [];
       const pathMatch = `${place} ${entry.name} ${entry.slug ?? entry.id}`
-        .toLocaleLowerCase()
+        .toLowerCase()
         .includes(term);
       const summary = matchingSnippet(entry.summary, term);
       const body = matchingSnippet(entry.body, term);
@@ -336,7 +351,7 @@ export function searchKnowledge(
     ];
   }
   return search(folder, path).sort(
-    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry),
+    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry, compare),
   );
 }
 
@@ -346,11 +361,11 @@ export function displayDate(locale: string, date: string) {
     : date;
 }
 
-export function provenanceFor(locale: string, entry: Entry) {
+export function provenanceFor(t: Translate, locale: string, entry: Entry) {
   const entries = [
-    ["Written by", entry.writtenBy],
-    ["Approved by", entry.approver],
-    ["Marked up to date by", entry.markedUpToDateBy],
+    [t("web.library.provenance.writtenBy"), entry.writtenBy],
+    [t("web.library.provenance.approvedBy"), entry.approver],
+    [t("web.library.provenance.markedUpToDateBy"), entry.markedUpToDateBy],
   ] as const;
   return entries.flatMap(([label, fact]) =>
     fact

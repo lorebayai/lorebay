@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { isReleased } from "../../../../capabilities";
 import { copyText } from "../../../../shell/copy-text";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -122,14 +124,14 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onFix: (entry: Entry) => void;
 }
 
-function ownSentence({ waiting, redo }: { waiting: number; redo: number }) {
-  if (redo)
-    return redo === 1
-      ? "1 change from you or your agents needs redoing."
-      : `${String(redo)} changes from you or your agents need redoing.`;
-  return waiting === 1
-    ? "1 change from you or your agents is waiting for approval."
-    : `${String(waiting)} changes from you or your agents are waiting for approval.`;
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function ownSentence(
+  t: Translate,
+  { waiting, redo }: { waiting: number; redo: number },
+) {
+  if (redo) return t("web.library.view.ownRedo", { count: redo });
+  return t("web.library.view.ownWaiting", { count: waiting });
 }
 
 function retryKnowledge() {
@@ -196,6 +198,7 @@ function KnowledgeLibrary(
   props: KnowledgeViewProps & { baseHref: string; webBase: string },
 ) {
   const t = useTranslations();
+  const format = useFormats();
   const {
     root,
     location,
@@ -257,7 +260,7 @@ function KnowledgeLibrary(
   const searching = Boolean(shownQuery.trim());
   const reviewHref = `${baseHref}?view=review`;
   const results = searching
-    ? searchKnowledge(at, levels, shownQuery, canSeeProposed)
+    ? searchKnowledge(at, levels, shownQuery, canSeeProposed, format.compare)
     : undefined;
   const personalContext =
     isReleased("space_pages", navigation.released) &&
@@ -324,11 +327,11 @@ function KnowledgeLibrary(
     void copyText(href).then(
       () => {
         setManualCopy(undefined);
-        setCopyStatus("Link copied");
+        setCopyStatus(t("web.library.view.linkCopied"));
       },
       () => {
         setManualCopy(href);
-        setCopyStatus("Copy the link manually");
+        setCopyStatus(t("web.library.view.copyLinkManually"));
       },
     );
   }
@@ -415,13 +418,14 @@ function KnowledgeLibrary(
         countsFor(folder, canReview, activity, asOf, availableEntries).fix > 0,
     )
     .map(({ name }) => name);
-  const placeWords = new Intl.ListFormat("en-US", {
-    style: "long",
-    type: "conjunction",
-  }).format(
+  const placeWords = format.list(
     places.length > 3
-      ? [...places.slice(0, 2), `${String(places.length - 2)} more`]
-      : places,
+      ? [
+          ...places.slice(0, 2).map(isolate),
+          t("web.library.view.morePlaces", { count: places.length - 2 }),
+        ]
+      : places.map(isolate),
+    "and",
   );
 
   function onEntry(id: string) {
@@ -467,7 +471,7 @@ function KnowledgeLibrary(
       count={entryCount(at)}
       percent={props.ruleUse}
       attempt={props.ruleLimitAttempt}
-      setBy={props.rulesLimitSetBy ?? "Lorebay"}
+      setBy={props.rulesLimitSetBy ?? t("brand")}
       phone={phone}
       end={props.limitLineEnd}
     />
@@ -640,14 +644,21 @@ function KnowledgeLibrary(
       : Array.from({ length: folded }, (_, index) => index);
   const numbers = (folder: Folder, isPhone = false) => {
     const { entries, fresh, daily } = folderNumbers(folder);
-    const facts: Fact[] = [{ label: "Entries", value: entries }];
-    if (fresh > 0) facts.push({ label: "New", value: fresh });
+    const facts: Fact[] = [
+      {
+        label: t("web.library.view.factEntries"),
+        value: format.number(entries),
+      },
+    ];
+    if (fresh > 0)
+      facts.push({
+        label: t("web.library.view.factNew"),
+        value: format.number(fresh),
+      });
     if (activity) {
       facts.push({
-        label: "Agent reads, 14 days",
-        value: daily
-          .reduce((total, count) => total + count, 0)
-          .toLocaleString("en-US"),
+        label: t("web.library.view.factAgentReads"),
+        value: format.number(daily.reduce((total, count) => total + count, 0)),
         figure: (
           <DailyBars counts={daily} variant={isPhone ? "phone" : "cover"} />
         ),
@@ -726,7 +737,7 @@ function KnowledgeLibrary(
       <AddressStateView
         state="unknown"
         phone={phoneRequested}
-        backLabel="Back to Spaces"
+        backLabel={t("web.library.view.backToSpaces")}
         onBack={
           props.onBackToSpaces ??
           (() => {
@@ -827,7 +838,10 @@ function KnowledgeLibrary(
         currentAddress &&
         copiedAddress.pathname === currentAddress.pathname &&
         copiedAddress.search === currentAddress.search && (
-          <ManualCopy value={manualCopy} label="Knowledge link" />
+          <ManualCopy
+            value={manualCopy}
+            label={t("web.library.view.linkLabel")}
+          />
         )}
       {banner ? (
         <div className={styles.headerWithBanner}>
@@ -840,12 +854,12 @@ function KnowledgeLibrary(
       {!loadError && !busy && props.spaceBanner}
       {edge === "readonly" && !props.readOnlyNotice && (
         <p className={styles.notice} role="status">
-          This space is read-only.
+          {t("web.library.view.readOnly")}
         </p>
       )}
       {edge === "offline" ? (
         <OfflineNotice onRetry={onRetry}>
-          You’re offline. You can read the entries already loaded.
+          {t("web.library.view.offline")}
         </OfflineNotice>
       ) : (
         // A phone's editor covers the page and draws the notice itself.
@@ -877,16 +891,16 @@ function KnowledgeLibrary(
                 });
               }}
             >
-              {ownSentence(own)}
+              {ownSentence(t, own)}
             </Link>
           </p>
         )}
       {loadError ? (
         <PageListState
-          title="Knowledge couldn’t load"
-          line="Try again to see the entries in this library."
+          title={t("web.library.view.loadErrorTitle")}
+          line={t("web.library.view.loadErrorLine")}
           pose="error"
-          action={{ label: "Try again", onClick: onRetry }}
+          action={{ label: t("web.library.view.tryAgain"), onClick: onRetry }}
         />
       ) : busy ? (
         <SpacePageLoading
@@ -896,14 +910,19 @@ function KnowledgeLibrary(
           showTitle={false}
         />
       ) : results ? (
-        <section className={styles.results} aria-label="Search results">
+        <section
+          className={styles.results}
+          aria-label={t("web.library.view.searchResults")}
+        >
           {results.length ? (
             <div className={styles.resultHead}>
-              <p role="status">{String(results.length)} found</p>
+              <p role="status">
+                {t("web.library.view.foundCount", { count: results.length })}
+              </p>
             </div>
           ) : (
             <NoListMatches
-              message="No match"
+              message={t("web.library.view.noMatch")}
               onClear={() => {
                 onQuery("");
               }}
@@ -915,7 +934,7 @@ function KnowledgeLibrary(
                 <TrailRow
                   item={trailEntry(item, columnOptions)}
                   phone={phone}
-                  note={`${place || "Everything"}${snippet ? ` · ${snippet}` : ""}`}
+                  note={`${place || t("web.library.view.everything")}${snippet ? ` · ${snippet}` : ""}`}
                   onOpen={(keyboard) => {
                     focus.current = keyboard ? { id: item.id } : undefined;
                     onEntry(item.id);
@@ -927,8 +946,8 @@ function KnowledgeLibrary(
         </section>
       ) : props.empty ? (
         <PageListState
-          title={t("web.knowledge.emptyTitle")}
-          line={t("web.knowledge.emptyLine")}
+          title={t("web.library.view.emptyTitle")}
+          line={t("web.library.view.emptyLine")}
           actionContent={
             canEdit && canWrite ? (
               <Button
@@ -942,8 +961,8 @@ function KnowledgeLibrary(
                 }
               >
                 {props.onConnectTool
-                  ? t("web.knowledge.connectTool")
-                  : t("web.knowledge.newEntry")}
+                  ? t("web.library.view.connectTool")
+                  : t("web.library.view.newEntry")}
               </Button>
             ) : undefined
           }
@@ -971,7 +990,7 @@ function KnowledgeLibrary(
           )}
           <div className={styles.editorPane}>
             <VisuallyHidden render={<h2 />}>
-              {entry?.name ?? "New entry"}
+              {entry?.name ?? t("web.library.view.newEntry")}
             </VisuallyHidden>
             {props.entryEditor}
           </div>
@@ -989,7 +1008,9 @@ function KnowledgeLibrary(
                   />
                 )}
                 {props.entryHistory ? (
-                  <VisuallyHidden render={<h2 />}>Removed entry</VisuallyHidden>
+                  <VisuallyHidden render={<h2 />}>
+                    {t("web.library.view.removedEntry")}
+                  </VisuallyHidden>
                 ) : (
                   <Cover title={entry.name} hue={at.hue} variant="entry" />
                 )}
@@ -1050,8 +1071,8 @@ function KnowledgeLibrary(
                       title={
                         props.entryHistory
                           ? entry.removed
-                            ? "Removed entry"
-                            : "History"
+                            ? t("web.library.view.removedEntry")
+                            : t("web.library.view.history")
                           : entry.name
                       }
                       note={
@@ -1074,7 +1095,7 @@ function KnowledgeLibrary(
                                 handleEntryAction("/edit");
                               }}
                             >
-                              {t("web.knowledge.edit")}
+                              {t("web.library.view.edit")}
                             </Button>
                           )}
                           <EntryMenu
@@ -1096,7 +1117,9 @@ function KnowledgeLibrary(
                 ) : (
                   <>
                     <Cover
-                      title={path.length ? at.name : "Everything"}
+                      title={
+                        path.length ? at.name : t("web.library.view.everything")
+                      }
                       hue={at.hue}
                     >
                       {numbers(at)}
@@ -1109,12 +1132,14 @@ function KnowledgeLibrary(
                       />
                     )}
                     {!entryCount(at) && !at.folders.length ? (
-                      <p className={styles.note}>This folder is empty.</p>
+                      <p className={styles.note}>
+                        {t("web.library.view.emptyFolder")}
+                      </p>
                     ) : !activity ? (
                       <p className={styles.note}>
                         {at.folders.length > 0
-                          ? t("web.knowledge.pickFolder")
-                          : t("web.knowledge.pickEntry")}
+                          ? t("web.library.view.pickFolder")
+                          : t("web.library.view.pickEntry")}
                       </p>
                     ) : null}
                   </>
@@ -1140,7 +1165,7 @@ function KnowledgeLibrary(
                   onAction("/edit");
                 }}
               >
-                Edit
+                {t("web.library.view.edit")}
               </Button>
             </Dock>
           </PhoneWorkspaceFooter>
