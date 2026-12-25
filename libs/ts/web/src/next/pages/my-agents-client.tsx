@@ -340,7 +340,7 @@ function MyAgentsClientInNamespace({
     joinFlow,
     open: openJoin,
   } = useJoinControl({
-    namespace: { slug: namespace.slug, name: namespace.name },
+    namespace: { id: namespace.id, slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
     initialView:

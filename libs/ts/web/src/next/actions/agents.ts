@@ -96,7 +96,7 @@ async function resolvePreviewDetails<
     }
   }
 
-  const spacesById = new Map<string, { slug: string; name: string }>();
+  const spacesById = new Map<string, { name: string }>();
   try {
     let cursor: string | undefined;
     let pages = 0;
@@ -104,7 +104,7 @@ async function resolvePreviewDetails<
       const page = await call(listSpaces, { namespace, limit: 100, cursor });
       for (const space of page.items.filter(isMemberSpace)) {
         if (neededSpaces.has(space.id)) {
-          spacesById.set(space.id, { slug: space.slug, name: space.name });
+          spacesById.set(space.id, { name: space.name });
         }
       }
       cursor =

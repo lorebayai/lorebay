@@ -120,7 +120,6 @@ export function useRecordSearch(
       const failure = [{ ...asked, failed: true, groups: [] }];
       const url = new URL(base + "/web/search");
       url.searchParams.set("namespace", namespaceId);
-      url.searchParams.set("namespace_id", namespaceId);
       if (spaceId) url.searchParams.set("space", spaceId);
       url.searchParams.set("q", q);
       try {

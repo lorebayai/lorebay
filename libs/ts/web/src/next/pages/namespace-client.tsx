@@ -49,6 +49,7 @@ export function NamespaceLoading() {
 export function NamespaceClient({
   organization,
   namespace,
+  namespaceId,
   navigation,
   webBase,
   spaces,
@@ -59,6 +60,7 @@ export function NamespaceClient({
 }: {
   organization: string;
   namespace: string;
+  namespaceId: string;
   navigation: RouteNavigation;
   webBase: string;
   spaces: readonly DirectorySpace[];
@@ -125,6 +127,7 @@ export function NamespaceClient({
   );
   const createSpace = useCreateSpace({
     namespace,
+    namespaceId,
     organization,
     webBase,
     personal,
@@ -151,7 +154,11 @@ export function NamespaceClient({
     setReceipt(undefined);
     try {
       const result = await networkResult(() =>
-        joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
+        joinSpaceAction({
+          namespace: namespaceId,
+          space: id,
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         joinKeys.current.delete(id);

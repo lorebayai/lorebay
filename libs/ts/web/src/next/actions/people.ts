@@ -191,12 +191,7 @@ export async function removePersonAction(
   } catch (error) {
     endSessionOnRefusal(error, address);
   }
-  if (
-    namespaces &&
-    !namespaces.some(
-      ({ id, slug }) => id === body.namespace || slug === body.namespace,
-    )
-  ) {
+  if (namespaces && !namespaces.some(({ id }) => id === body.namespace)) {
     const personal = namespaces.find(({ kind }) => kind === "personal");
     if (personal) {
       const start = webAddress(host.bases, routePath("start"));

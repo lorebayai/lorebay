@@ -323,7 +323,7 @@ export async function readFocusedRequest(
 ) {
   const { id: request, space } = subject;
   const row = space
-    ? await call(getInboxRequest, { namespace, space: space.slug, request })
+    ? await call(getInboxRequest, { namespace, space: space.id, request })
     : await call(getInboxNamespaceRequest, { namespace, request });
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
@@ -334,7 +334,7 @@ export async function readAuthorizedSpace(
   namespace: string,
   space: NonNullable<InboxRequestAddress["space"]>,
 ) {
-  const record = await readSpace(namespace, space.slug);
+  const record = await readSpace(namespace, space.id);
   if (space.id !== record.id) invalidProjection();
   return record;
 }
@@ -350,7 +350,7 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     return { kind: "task" as const, key: row.task.key, title: row.task.key };
   if (!row.target) return;
   const { target } = row;
-  const scope = { namespace, space: row.space.slug };
+  const scope = { namespace, space: row.space.id };
   if (target.kind === "task" || target.kind === "result") {
     const record = await call(getTask, { ...scope, task: target.id });
     if (record.task_id !== target.id || record.space.id !== row.space.id)
@@ -478,24 +478,24 @@ function servedResultReview(
 }
 
 export async function readInboxReview(
-  namespace: string,
+  namespace: { id: string; slug: string },
   row: InboxRequest,
   viewerPersonId?: string,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
   if (isKnowledgeProposal(row)) {
-    const standing = await readSpace(namespace, space.slug);
+    const standing = await readSpace(namespace.id, space.id);
     return withUnlisted(
-      namespace,
+      namespace.slug,
       standing,
       row,
       viewerPersonId,
-      await readKnowledgeBatch(namespace, standing, row, viewerPersonId),
+      await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
     );
   }
   if (!target) return;
-  const scope = { namespace, space: space.slug };
+  const scope = { namespace: namespace.id, space: space.id };
   if (
     words &&
     "headline" in words &&
@@ -519,7 +519,7 @@ export async function readInboxReview(
         "problem",
         "This task result changed. Open the request again.",
       );
-    return servedResultReview(task, namespace);
+    return servedResultReview(task, namespace.slug);
   }
 
   if (target.kind === "goal") {

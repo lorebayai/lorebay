@@ -593,7 +593,7 @@ export function SpaceSettingsClient({
     try {
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         code,
       );
@@ -647,7 +647,7 @@ export function SpaceSettingsClient({
     try {
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         tool,
       );
@@ -686,7 +686,7 @@ export function SpaceSettingsClient({
     try {
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         confirmation.tool,
       );

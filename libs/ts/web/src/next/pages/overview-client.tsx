@@ -61,6 +61,7 @@ export type OverviewClientProps = {
   setupCardLine?: ReactNode;
   navigation: {
     namespace: string;
+    namespaceId?: string;
     released: readonly string[];
     permissions: readonly string[];
     restrictedTo?: readonly string[] | null;

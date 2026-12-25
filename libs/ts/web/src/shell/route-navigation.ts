@@ -21,6 +21,7 @@ export type RouteNavigation = {
   restrictedTo?: readonly string[] | null;
   pageRoutes?: PageRoutes;
   namespace?: string;
+  namespaceId?: string;
   permissions?: ReadonlySet<string>;
   /** Spaces the reader can open. Discoverable spaces alone grant no access. */
   spaces?: readonly NavigationSpace[];
@@ -261,15 +262,18 @@ function isAllowedDestination(
   )
     return false;
 
+  const matchesNamespace = (value: string) =>
+    value === navigation.namespace ||
+    (navigation.namespaceId !== undefined && value === navigation.namespaceId);
   const namespace = target.params.namespace;
   const selections = target.query.getAll("namespace");
   if (
-    (namespace !== undefined && namespace !== navigation.namespace) ||
+    (namespace !== undefined && !matchesNamespace(namespace)) ||
     (!namespace &&
       (selections.length > 1 ||
         (navigation.namespace !== undefined &&
           selections.length === 1 &&
-          selections[0] !== navigation.namespace)))
+          !matchesNamespace(selections[0] ?? ""))))
   )
     return false;
 

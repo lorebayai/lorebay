@@ -204,14 +204,9 @@ function sessionAddress(base: string, reader: string) {
   return url;
 }
 
-function countsAddress(
-  base: string,
-  namespace: { slug: string; id: string },
-  reader: string,
-) {
+function countsAddress(base: string, namespaceId: string, reader: string) {
   const url = new URL(base + "/web/counts");
-  url.searchParams.set("namespace", namespace.id);
-  url.searchParams.set("namespace_id", namespace.id);
+  url.searchParams.set("namespace", namespaceId);
   url.searchParams.set("reader", reader);
   return url;
 }
@@ -395,7 +390,6 @@ export default function FrameRoute({
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
   const signInHref = base + routePath("sign_in");
-  const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload") => {
       if (signingOut.current) return;
@@ -445,12 +439,12 @@ export default function FrameRoute({
   }, [router]);
   const refresh = useCallback(() => {
     const change = noteChange();
-    void askServer(
-      countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
-    ).then((response) => {
-      if (response) refreshPage(reread, change);
-    });
-  }, [askServer, base, namespaceId, namespaceSlug, reader, reread]);
+    void askServer(countsAddress(base, namespaceId, reader)).then(
+      (response) => {
+        if (response) refreshPage(reread, change);
+      },
+    );
+  }, [askServer, base, namespaceId, reader, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -603,7 +597,7 @@ export default function FrameRoute({
         if (
           signingOut.current ||
           (offline &&
-            !(await askServer(countsAddress(base, namespace, reader))))
+            !(await askServer(countsAddress(base, namespaceId, reader))))
         ) {
           letGo();
           return;
@@ -640,6 +634,7 @@ export default function FrameRoute({
       baseOrigin,
       basePath,
       namespace,
+      namespaceId,
       openSpace,
       router,
       pages,
@@ -713,7 +708,7 @@ export default function FrameRoute({
       if (status === 404) leaveLostNamespace();
       else window.location.reload();
     };
-    void askServer(countsAddress(base, namespace, reader), signal).then(
+    void askServer(countsAddress(base, namespaceId, reader), signal).then(
       (response) => {
         if (response) finish(response.status);
       },
@@ -728,7 +723,7 @@ export default function FrameRoute({
 
   const liveScope = {
     namespace: live ? namespaceId : "",
-    space: currentSpace ? openSpace : undefined,
+    space: currentSpace ? spaceId : undefined,
     liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
     switcher,
   };
@@ -815,7 +810,7 @@ export default function FrameRoute({
         if (!shellHints.has(kind)) return;
       }
 
-      const url = countsAddress(base, namespace, reader);
+      const url = countsAddress(base, namespaceId, reader);
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
@@ -920,6 +915,7 @@ export default function FrameRoute({
     restrictedTo: frame.restrictedTo,
     permissions: namespace.permissions,
     namespace: namespace.slug,
+    namespaceId,
     spaces: frame.spaces,
     pageRoutes: pages,
   };
@@ -936,6 +932,7 @@ export default function FrameRoute({
     (!personal || isReleased("personal_spaces", frame.released));
   const createSpace = useCreateSpace({
     namespace: namespace.slug,
+    namespaceId,
     organization: frame.namespace.name,
     webBase: base,
     personal,

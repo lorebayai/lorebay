@@ -211,8 +211,8 @@ export function FilesClient({
   const phone = usePhone();
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
   url.search = new URLSearchParams({
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: scene.navigation.namespaceId ?? scene.namespace,
+    space: scene.spaceId,
     space_id: scene.spaceId,
     ...(query.task && { task: query.task }),
     ...(query.name && { name: query.name }),

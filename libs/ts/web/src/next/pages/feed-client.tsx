@@ -628,7 +628,7 @@ export function FeedClient({
     : (view.earlier ?? data.earlier);
   const marks = useFeedMarks(
     webBase,
-    scope.namespace,
+    navigation.namespaceId ?? scope.namespace,
     viewerId,
     Boolean(data.asOf),
     () => {

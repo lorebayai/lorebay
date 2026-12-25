@@ -106,6 +106,7 @@ async function Spaces({
       key={viewStateKey(namespace.id)}
       organization={namespace.name}
       namespace={namespace.slug}
+      namespaceId={namespace.id}
       navigation={navigation}
       webBase={host.bases.web}
       spaces={spaces}

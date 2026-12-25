@@ -545,6 +545,7 @@ export function HomeClient({
       namespaceId={namespace.id}
       navigation={{
         namespace: namespace.slug,
+        namespaceId: namespace.id,
         permissions: new Set(namespace.permissions),
         spaces: frame.spaces,
         released: frame.released,

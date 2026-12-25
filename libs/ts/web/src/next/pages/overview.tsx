@@ -45,6 +45,7 @@ export async function readOverview(
     setupCardLine: host.slots.setupCardLine?.(context),
     navigation: {
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       released: [...navigation.released],
       permissions: [...namespace.permissions],
       restrictedTo: navigation.restrictedTo,

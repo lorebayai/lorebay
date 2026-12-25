@@ -228,7 +228,7 @@ export async function refreshInbox(scope: InboxScope, filters: InboxFilters) {
   return actionResult(async () => {
     await authorize(scope);
     return readInbox(
-      scope.namespace,
+      scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
     );
@@ -245,7 +245,7 @@ export async function olderInbox(
   return actionResult(async () => {
     await authorize(scope);
     return readOlderInbox(
-      scope.namespace,
+      scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
       inboxCursor.parse(cursor),
@@ -286,6 +286,7 @@ async function targetNavigation(
     released,
     permissions,
     namespace: namespace.slug,
+    namespaceId: namespace.id,
     restrictedTo,
     spaces: readable
       ? [
@@ -414,7 +415,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),
           readInboxReview(
-            scope.namespaceId,
+            { id: scope.namespaceId, slug: scope.namespace },
             row,
             access.namespace.person_id,
           ).then(
@@ -494,7 +495,7 @@ async function prepareGoal(
   intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
 ): Promise<PreparedWrite | { kind: "goal-changed" }> {
   const { request, revision, goal } = intent;
-  const row = await readFocusedRequest(scope.namespace, request);
+  const row = await readFocusedRequest(scope.namespaceId, request);
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -547,7 +548,7 @@ async function prepareDecision(
 ): Promise<PreparedWrite> {
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
-  const row = await readFocusedRequest(scope.namespace, request);
+  const row = await readFocusedRequest(scope.namespaceId, request);
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||
@@ -591,7 +592,10 @@ async function prepareDecision(
   const open = row.state === "open";
   const review =
     open && (taskDecision || goalProposal)
-      ? await readInboxReview(scope.namespace, row)
+      ? await readInboxReview(
+          { id: scope.namespaceId, slug: scope.namespace },
+          row,
+        )
       : undefined;
   if (open) {
     if (
@@ -607,7 +611,7 @@ async function prepareDecision(
     )
       changed();
     if (!review && operation !== "answer_request" && request.space)
-      await readInboxTarget(scope.namespace, row);
+      await readInboxTarget(scope.namespaceId, row);
   }
 
   const taskDecline =
@@ -721,7 +725,7 @@ async function prepareDecision(
       const reference = fields.ofKey ?? fields.of;
       if (taskDecline?.data === "duplicate" && reference) {
         const duplicate = await call(getTask, {
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           task: reference,
         }).catch((error: unknown) => {
@@ -752,7 +756,7 @@ async function prepareDecision(
       return prepareWrite(
         targetWrites.dismiss_knowledge,
         targetWrites.dismiss_knowledge.input.parse({
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           proposal: bound.proposal,
         }),
@@ -762,7 +766,7 @@ async function prepareDecision(
       let duplicate_of = fields.duplicate_of;
       if (fields.duplicateKey) {
         const duplicate = await call(getKnowledge, {
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           entry: fields.duplicateKey,
         });
@@ -851,7 +855,7 @@ async function prepareDecision(
       return prepareWrite(
         targetWrites[operation],
         targetWrites[operation].input.parse({
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           agent: bound.agent,
           space: bound.space,
         }),
@@ -1149,7 +1153,7 @@ export async function prepareInboxSubmission(
       switch (write.kind) {
         case "mark":
           prepared = prepareWrite(markInboxRead, {
-            namespace: scope.namespace,
+            namespace: scope.namespaceId,
             ...write.body,
           });
           break;

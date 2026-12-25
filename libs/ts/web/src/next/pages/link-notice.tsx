@@ -360,8 +360,7 @@ async function shortNotice(
       );
     } else {
       target = webAddress(host.bases, routePath("inbox"));
-      // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
-      target.searchParams.set("namespace", link.namespace.slug);
+      target.searchParams.set("namespace", link.namespace.id);
       target.searchParams.set("request", link.id);
     }
     redirectWithPageQuery(
