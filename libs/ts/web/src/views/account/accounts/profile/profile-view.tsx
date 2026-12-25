@@ -35,6 +35,7 @@ import {
   profileFields,
   profileInitial,
   type DeleteAccount,
+  type DownloadRefusal,
   type EmailChange,
   type ProfileAccount,
   type ProfileField,
@@ -47,6 +48,25 @@ import { ProfilePhotoEditor } from "./profile-photo-editor";
 import styles from "./profile-view.module.css";
 
 export type { ProfileViewProps } from "./model";
+
+const downloadRefusals: Record<
+  DownloadRefusal,
+  { title: string; detail: string }
+> = {
+  expired: {
+    title: "That export has expired",
+    detail: "Start a new export where you started this one.",
+  },
+  refused: {
+    title: "That download was refused",
+    detail: "The export doesn’t exist, or it isn’t yours.",
+  },
+  voided: {
+    title: "That export can no longer be downloaded",
+    detail:
+      "Content was removed since it was made. Start a new export where you started this one.",
+  },
+};
 
 const detailFields = ["username", "email", "zone"] as const;
 const offlinePhotoSave = {
@@ -381,15 +401,15 @@ function ProfileContent({
         className={styles.profile}
         data-compact={compact || undefined}
       >
-        {props.downloadRefused && (
+        {props.downloadRefusal && (
           <Notice
             variant="tinted"
             tone="danger"
-            title="That download was refused"
+            title={downloadRefusals[props.downloadRefusal].title}
             role="alert"
             className={styles.refusedDownload}
           >
-            The export doesn’t exist, or it isn’t yours.
+            {downloadRefusals[props.downloadRefusal].detail}
           </Notice>
         )}
         <SettingsTray

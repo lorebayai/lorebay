@@ -9,6 +9,7 @@ import type { NavEntry } from "../slots";
 import { ProfileView } from "../views/account/accounts/profile/profile-view";
 import type {
   DeleteAccount,
+  DownloadRefusal,
   EmailChange,
   ProfileField,
   ProfilePanel,
@@ -240,13 +241,13 @@ export function ProfileStory({
   released,
   settingsNavItems,
   pluginCommandsHref,
-  downloadRefused,
+  downloadRefusal,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   pluginCommandsHref?: string;
-  downloadRefused?: boolean;
+  downloadRefusal?: DownloadRefusal;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -619,7 +620,7 @@ export function ProfileStory({
             onSaveField={commitField}
             onSavePhoto={savePhoto}
             exportHref={profileExportHref()}
-            downloadRefused={downloadRefused}
+            downloadRefusal={downloadRefusal}
             deletionRefusal={
               scenario === "only-owner"
                 ? "The server’s rule holds back account deletion."
