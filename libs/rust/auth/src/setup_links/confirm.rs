@@ -283,6 +283,7 @@ async fn record_confirm(
     let id = primary_key();
     let now = DateTime::<Utc>::from(state.clock.now());
     let code = derive_confirm_code(&state.identity.hash_key, id);
+    let expires_at = now + CONFIRM_LINK_LIFETIME;
     SetupLinkConfirmRepository { connection: tx }
         .insert(setup_link_confirm::ActiveModel {
             id: Set(id),
@@ -290,7 +291,7 @@ async fn record_confirm(
             setup_link_id: Set(link.id),
             account_id: Set(account_id),
             code_hash: Set(sha256_hex(code.expose())),
-            expires_at: Set((now + CONFIRM_LINK_LIFETIME).fixed_offset()),
+            expires_at: Set(expires_at.fixed_offset()),
             used_at: Set(None),
             created_at: Set(now.fixed_offset()),
             updated_at: Set(now.fixed_offset()),
@@ -316,6 +317,7 @@ async fn record_confirm(
         .tenant_id(Some(link.tenant_id))
         .refs(refs.clone())
         .metadata(Map::from_iter([
+            ("expires_at".into(), json!(expires_at)),
             ("setup_link_id".into(), json!(link.id)),
             ("tenant_id".into(), json!(link.tenant_id)),
         ]))

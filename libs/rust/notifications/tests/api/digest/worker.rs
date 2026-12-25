@@ -14,9 +14,10 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery,
     DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest,
-    DigestSections, DigestSetting, DigestSpace, EmailClass, Fields, Link, NotificationClass,
-    NotificationFacts, NotificationType, QuietDays, RenderContext, RenderedEmail, RenderedText,
-    TypeHandler, TypeRegistry, core_types, list_inbox, set_digest_setting,
+    DigestSections, DigestSetting, DigestSpace, EmailClass, EmailSettings, Fields, Link,
+    NotificationClass, NotificationFacts, NotificationType, QuietDays, RenderContext,
+    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, core_types, list_inbox,
+    set_digest_setting,
 };
 use uuid::Uuid;
 
@@ -1082,7 +1083,7 @@ async fn seed_daily_digest(db: &TestDatabase, clock: &TestClock) -> Result<()> {
         quiet_days: QuietDays::Send,
         zone: TimeZone::get("Europe/Berlin")?,
     };
-    set_digest_setting(&db.database, &setting, clock, DEFAULT_DIGEST_TIMER).await?;
+    set_digest_setting(&db.database, &setting, clock, &EmailSettings::default()).await?;
     Ok(())
 }
 

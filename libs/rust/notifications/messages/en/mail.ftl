@@ -59,7 +59,7 @@ notifications-account-forgot-password = Forgot password
 # The confirm link sent to the address a setup link names.
 notifications-confirm-link-subject = Confirm joining { $org } on Lorebay
 notifications-confirm-link-asked = Someone signed in to Lorebay with another address asked to join { $org } using this address.
-notifications-confirm-link-once = This link works once within 24 hours for the account that asked for it.
+notifications-confirm-link-once = This link works once, until { $until }, for the account that asked for it.
 notifications-confirm-link-sign-in = Sign in to Lorebay first.
 notifications-confirm-link-join = Join { $org }
 

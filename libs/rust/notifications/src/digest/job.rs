@@ -22,7 +22,7 @@ use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::{DeliveryRows, DigestSlotRead};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
-use crate::{DIGEST_TYPE_KEY, EXPIRY, EmailClass, NotifierCapabilities, RecipientDirectory};
+use crate::{DIGEST_TYPE_KEY, EmailClass, EmailSettings, NotifierCapabilities, RecipientDirectory};
 
 /// The interval between digest scheduling ticks.
 pub const DIGEST_EVERY: Duration = Duration::from_secs(60);
@@ -38,7 +38,7 @@ pub const DIGEST_PAGE: u64 = 500;
 pub struct DigestJob {
     directory: Arc<dyn RecipientDirectory>,
     clock: Arc<dyn Clock>,
-    timer: Duration,
+    emails: EmailSettings,
     notifier: NotifierCapabilities,
 }
 
@@ -46,13 +46,13 @@ impl DigestJob {
     pub fn new(
         directory: Arc<dyn RecipientDirectory>,
         clock: Arc<dyn Clock>,
-        timer: Duration,
+        emails: EmailSettings,
         notifier: NotifierCapabilities,
     ) -> Self {
         Self {
             directory,
             clock,
-            timer,
+            emails,
             notifier,
         }
     }
@@ -127,7 +127,7 @@ impl DigestJob {
     ) -> Result<Vec<DigestAccount>> {
         let page: Vec<_> = page
             .into_iter()
-            .map(|setting| DigestAccount::from_setting(setting, now))
+            .map(|setting| DigestAccount::from_setting(setting, now, self.emails))
             .collect::<Result<_, _>>()?;
         let accounts: Vec<_> = page.iter().map(|work| work.setting.account_id).collect();
         let enable_zones: Vec<_> = page
@@ -150,7 +150,7 @@ impl DigestJob {
                     unavailable += 1;
                     continue;
                 };
-                work.prepare_schedule(zone, self.timer)?;
+                work.prepare_schedule(zone)?;
             }
             if work.window.is_some() {
                 work.tenants = memberships
@@ -324,7 +324,7 @@ impl DigestJob {
             let schedule = schedule_for(
                 current,
                 account.zone.as_ref().ok_or_else(missing_zone)?,
-                self.timer,
+                &self.emails,
             )?;
             let next = schedule
                 .next_unissued(tx, current.account_id, account.now, &progress)
@@ -360,7 +360,8 @@ impl Job for DigestJob {
         let tick_context = context.clone();
         let job = self.clone();
         // Poll twice per configured timer so scaled test cadences never miss a slot while production keeps DIGEST_EVERY.
-        let every_tick = (self.timer / 2).clamp(Duration::from_millis(250), DIGEST_EVERY);
+        let every_tick =
+            (self.emails.digest_every / 2).clamp(Duration::from_millis(250), DIGEST_EVERY);
         Box::pin(every(context, every_tick, async move || {
             let tick_context = tick_context.clone();
             let job = job.clone();
@@ -377,10 +378,15 @@ struct DigestAccount {
     original_slot: DateTime<FixedOffset>,
     window: Option<DigestWindow>,
     tenants: BTreeMap<Uuid, Uuid>,
+    emails: EmailSettings,
 }
 
 impl DigestAccount {
-    fn from_setting(setting: Model, now: DateTime<Utc>) -> Result<Self, DbErr> {
+    fn from_setting(
+        setting: Model,
+        now: DateTime<Utc>,
+        emails: EmailSettings,
+    ) -> Result<Self, DbErr> {
         let active = setting.fanout.as_ref().map(read_bookmark).transpose()?;
         let progress = DigestProgress::read(&setting, now)?;
         let original_slot = active
@@ -394,8 +400,11 @@ impl DigestAccount {
             zone: None,
             now,
             original_slot,
-            window: active.filter(|window| now.signed_duration_since(window.at) <= EXPIRY),
+            window: active.filter(|window| {
+                now.signed_duration_since(window.at) <= emails.slot_give_up_after()
+            }),
             tenants: BTreeMap::new(),
+            emails,
         })
     }
 
@@ -403,9 +412,9 @@ impl DigestAccount {
         self.setting.next_slot_at == Some(self.original_slot)
     }
 
-    fn prepare_schedule(&mut self, zone: TimeZone, timer: Duration) -> Result<(), DbErr> {
+    fn prepare_schedule(&mut self, zone: TimeZone) -> Result<(), DbErr> {
         if self.setting.fanout.is_none() {
-            self.window = schedule_for(&self.setting, &zone, timer)?
+            self.window = schedule_for(&self.setting, &zone, &self.emails)?
                 .due_window(&self.setting, &self.progress, self.now)?
                 .filter(|window| {
                     !self
@@ -449,7 +458,7 @@ impl DigestAccount {
                 let source = format!("digest:{account}:{tenant}{}", window.period_key);
                 ActiveModel {
                     digest_period_started_at: Set(Some(window.cap_floor.fixed_offset())),
-                    ..intent.for_slot(source, window.at, self.now)
+                    ..intent.for_slot(source, window.at, &self.emails, self.now)
                 }
             })
         })

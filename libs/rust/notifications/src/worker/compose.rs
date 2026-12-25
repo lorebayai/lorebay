@@ -188,6 +188,7 @@ impl DeliveryWorker {
             comment: facts.comment,
             task_names: TaskNames::Keys,
             agent_person: None,
+            quote: self.settings.emails.quote,
         }
     }
 
@@ -325,7 +326,14 @@ impl DeliveryWorker {
         let now = self.now();
         if now >= row.expires_at {
             Some(Resolution::failed(Reason::Expired))
-        } else if now >= row.next_attempt_at {
+        } else if !row
+            .next_attempt_at
+            .to_utc()
+            .signed_duration_since(now)
+            .to_std()
+            .is_ok_and(|left| left > self.settings.emails.provider_timeout)
+        {
+            // A send that can outlive its claim could go out again under the next one.
             Some(Resolution::Discarded)
         } else {
             None

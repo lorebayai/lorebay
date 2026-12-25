@@ -12,7 +12,7 @@ use lorebay_auth::{
 use lorebay_core::{ActorChannel, ChangeConsumer, Event, TenantDetails};
 use lorebay_database::Database;
 use lorebay_notifications::{
-    DEFAULT_DIGEST_TIMER, DigestFrequency, DigestSetting, QuietDays, backfill_digest_settings,
+    DigestFrequency, DigestSetting, EmailSettings, QuietDays, backfill_digest_settings,
     digest_defaults_consumer, set_digest_setting,
 };
 use sea_orm::prelude::DateTimeUtc;
@@ -42,7 +42,7 @@ async fn backfill_digest_settings_fills_pages_and_respects_live_writes() -> Resu
         let clock = Arc::new(TestClock::new("2026-12-04T05:00:00Z".parse()?));
         let ctl = Arc::new(FailControl::default());
         let consumers: Vec<Arc<dyn ChangeConsumer>> = vec![
-            digest_defaults_consumer(clock.clone(), DEFAULT_DIGEST_TIMER),
+            digest_defaults_consumer(clock.clone(), EmailSettings::default()),
             Arc::new(PostFailConsumer(ctl.clone())),
         ];
         let dir = tempfile::tempdir()?;
@@ -53,7 +53,8 @@ async fn backfill_digest_settings_fills_pages_and_respects_live_writes() -> Resu
         let (accts, custom_before) = seed_multipage(db, &clock, &no_c).await?;
         clock.set("2026-12-04T05:10:00Z".parse()?);
         let added =
-            backfill_digest_settings(&db.database, clock.as_ref(), DEFAULT_DIGEST_TIMER).await?;
+            backfill_digest_settings(&db.database, clock.as_ref(), &EmailSettings::default())
+                .await?;
         assert_eq!(added, (MULTI_PAGE_FILLER + 3) as u64);
         assert_backfill_results(&db.database, &clock, accts, &custom_before).await
     })
@@ -134,7 +135,7 @@ async fn seed_multipage(
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::get("America/New_York")?)
         .build();
-    set_digest_setting(&db.database, &weekly, clock, DEFAULT_DIGEST_TIMER).await?;
+    set_digest_setting(&db.database, &weekly, clock, &EmailSettings::default()).await?;
     let (slot, floor): (DateTime<Utc>, DateTime<Utc>) = (
         "2026-12-04T08:00:00Z".parse()?,
         "2026-12-03T08:00:00Z".parse()?,
@@ -185,7 +186,7 @@ async fn assert_backfill_results(
     );
     assert!(read_setting(database, deleting).await?.is_none());
     assert_eq!(
-        backfill_digest_settings(database, clock, DEFAULT_DIGEST_TIMER).await?,
+        backfill_digest_settings(database, clock, &EmailSettings::default()).await?,
         0
     );
     Ok(())

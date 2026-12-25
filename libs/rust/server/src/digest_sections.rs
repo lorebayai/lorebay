@@ -22,14 +22,21 @@ pub(crate) struct ServerDigestSections {
     database: Database,
     library: LibraryState,
     web_base: Url,
+    quote_limit: usize,
 }
 
 impl ServerDigestSections {
-    pub(crate) fn new(database: Database, library: LibraryState, web_base: Url) -> Self {
+    pub(crate) fn new(
+        database: Database,
+        library: LibraryState,
+        web_base: Url,
+        quote_limit: usize,
+    ) -> Self {
         Self {
             database,
             library,
             web_base,
+            quote_limit,
         }
     }
 
@@ -56,7 +63,7 @@ impl ServerDigestSections {
             .into_iter()
             .map(|item| {
                 let link = request_link(&item, self.web_base.as_str(), ask.tenant_id);
-                row(item, (ask.person_id, &namespace), link)
+                row(item, (ask.person_id, &namespace), (link, self.quote_limit))
             })
             .collect())
     }
@@ -119,7 +126,7 @@ fn request_link(item: &PersonRequestListItem, web_base: &str, namespace_id: Uuid
 fn row(
     item: PersonRequestListItem,
     (person, namespace): (Uuid, &str),
-    link: Option<Url>,
+    (link, quote_limit): (Option<Url>, usize),
 ) -> DigestRequest {
     let asker = match &item.asker {
         RequestAsker::Agent { name, sponsor, .. } if sponsor.id != person.to_string() => {
@@ -141,7 +148,7 @@ fn row(
             .to_owned(),
     };
     let (verb, words) = asked(&item);
-    let words = words.and_then(|words| email_quote(&words));
+    let words = words.and_then(|words| email_quote(&words, quote_limit));
     let line = match &words {
         Some(words) => format!("{asker} {verb}: \"{words}\""),
         None => format!("{asker} {verb}"),

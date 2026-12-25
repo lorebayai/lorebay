@@ -10,6 +10,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::EmailSettings;
 use crate::codes::{CODE_ALPHABET, CODE_PREFIX};
 use crate::entity::{notification_code as code, notification_code_length as counter};
 
@@ -77,6 +78,7 @@ pub(crate) async fn lock_counted_accounts(
 pub(crate) async fn assign_codes(
     transaction: &DatabaseTransaction,
     requests: &[CodeRequest],
+    emails: &EmailSettings,
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, String>, DbErr> {
     let mut assigned = reserved_codes(transaction, requests.iter()).await?;
@@ -94,7 +96,7 @@ pub(crate) async fn assign_codes(
 
     let mut accounts = load_accounts(transaction, pending).await?;
     for batch in accounts.chunks_mut(QUERY_BATCH) {
-        assign_pending(transaction, batch, &mut assigned).await?;
+        assign_pending(transaction, batch, emails, &mut assigned).await?;
         save_counters(transaction, batch, now).await?;
     }
     Ok(assigned)
@@ -142,10 +144,9 @@ pub(crate) async fn reserved_codes<'a>(
     Ok(assigned)
 }
 
+// Stored format: the column's CHECK and every code already sent fix both lengths.
 const MIN_LENGTH: i16 = 4;
 const MAX_LENGTH: i16 = 8;
-const DRAWS_PER_LENGTH: u8 = 8;
-const CROWDING_DIVISOR: i64 = 1024;
 const INITIAL_HOLD: Days = Days::new(180);
 // With four binds per inserted row, batches stay below 999 SQL parameters.
 const QUERY_BATCH: usize = 200;
@@ -172,12 +173,12 @@ struct PendingCode<'a> {
 }
 
 impl AccountCodes<'_> {
-    fn slots(&self) -> Result<usize, DbErr> {
+    fn slots(&self, crowding: i64) -> Result<usize, DbErr> {
         let capacity = u32::try_from(self.counter.length)
             .ok()
             .and_then(|length| (CODE_ALPHABET.len() as i64).checked_pow(length))
             .ok_or_else(|| DbErr::Custom("invalid update code length".into()))?;
-        let remaining = (capacity / CROWDING_DIVISOR - i64::from(self.counter.held)).max(0);
+        let remaining = (capacity / crowding - i64::from(self.counter.held)).max(0);
         usize::try_from(remaining).map_err(|error| DbErr::Custom(error.to_string()))
     }
 
@@ -197,6 +198,7 @@ impl AccountCodes<'_> {
         &mut self,
         inserted: &HashSet<Uuid>,
         assigned: &HashMap<Uuid, String>,
+        tries: u8,
     ) -> Result<(), DbErr> {
         self.pending.retain(|pending| {
             let id = pending.request.notification_id;
@@ -206,11 +208,7 @@ impl AccountCodes<'_> {
             }
             !assigned.contains_key(&id)
         });
-        if self
-            .pending
-            .iter()
-            .any(|pending| pending.draws == DRAWS_PER_LENGTH)
-        {
+        if self.pending.iter().any(|pending| pending.draws >= tries) {
             self.grow()?;
         }
         Ok(())
@@ -250,14 +248,15 @@ async fn load_accounts<'a>(
 async fn assign_pending(
     transaction: &DatabaseTransaction,
     accounts: &mut [AccountCodes<'_>],
+    emails: &EmailSettings,
     assigned: &mut HashMap<Uuid, String>,
 ) -> Result<(), DbErr> {
     let mut active: Vec<_> = accounts.iter_mut().collect();
     while !active.is_empty() {
-        recount_crowded(transaction, &mut active).await?;
+        recount_crowded(transaction, &mut active, emails.code_crowding).await?;
         let mut draws = Vec::new();
         for account in &mut active {
-            let slots = account.slots()?;
+            let slots = account.slots(emails.code_crowding)?;
             // Even if all draws succeed, the next length starts at the same crowding boundary.
             for pending in account.pending.iter_mut().take(slots) {
                 draws.push((pending.request, draw_code(account.counter.length)?));
@@ -282,7 +281,7 @@ async fn assign_pending(
             }
         }
         for account in &mut active {
-            account.settle(&inserted, assigned)?;
+            account.settle(&inserted, assigned, emails.code_tries)?;
         }
         active.retain(|account| !account.pending.is_empty());
     }
@@ -292,10 +291,11 @@ async fn assign_pending(
 async fn recount_crowded(
     transaction: &DatabaseTransaction,
     accounts: &mut [&mut AccountCodes<'_>],
+    crowding: i64,
 ) -> Result<(), DbErr> {
     let mut crowded = Vec::new();
     for account in accounts.iter() {
-        if !account.recounted && account.slots()? == 0 {
+        if !account.recounted && account.slots(crowding)? == 0 {
             crowded.push(account.counter.account_id);
         }
     }
@@ -323,7 +323,7 @@ async fn recount_crowded(
         }
     }
     for account in accounts {
-        while account.slots()? == 0 {
+        while account.slots(crowding)? == 0 {
             account.grow()?;
         }
     }
