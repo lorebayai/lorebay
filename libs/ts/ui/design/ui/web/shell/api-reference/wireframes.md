@@ -23,19 +23,21 @@ grouped route sections. Each route is a sheet with a colored method chip (`GET`,
 `POST`, `PATCH`, `PUT`, `DELETE`), the monospace path, its summary and a
 disclosure that opens:
 
-- Authentication note ("No sign-in required" or "Bearer token").
+- Authentication note ("No sign-in required", "Optional bearer token" or "Bearer token").
 - Description and operation ID.
 - Arguments table (name, location, required, type and description).
-- Request body (content type and schema fields).
-- Answers (status, description, content type and schema fields).
+- Request body (content type, description and schema fields or alternatives).
+- Answers (status, description, content type and schema fields or alternatives).
 - Problem codes (HTTP status, monospace code and description for `4xx`/`5xx`
   answers).
+- Referenced schemas are listed in a Types section at the bottom and linked
+  from field and payload type names.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ Lorebay                                                       Back       │
 │ API reference                                          v1.0.0            │
-│ Base URL: https://api.example.com                               [Copy]   │
+│ Base URL: https://api.lorebay.example.com                       [Copy]   │
 ├─────────────────────────┬────────────────────────────────────────────────┤
 │ [Search routes…      ]  │ An unsupported method returns 405…             │
 │                         │                                                │
@@ -82,7 +84,7 @@ overflow; wide code or paths scroll inside their own containers.
 ┌───────────────────────────────┐
 │ Lorebay                  Back │
 │ API reference          v1.0.0 │
-│ https://api.example.com [Copy]│
+│ https://api.lorebay.example.com [Copy]│
 ├───────────────────────────────┤
 │ [Search routes…             ] │
 ├───────────────────────────────┤
