@@ -21,6 +21,7 @@ import {
   useTransition,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { z } from "zod";
 
 import { isReleased } from "../../capabilities";
@@ -44,6 +45,7 @@ import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import { latestNavigation } from "../../live/navigation-start";
+import { firstRetryMs, nextRetryMs } from "../../live/page-reads";
 import { liveStreamAddress } from "../../live/scope";
 import {
   useLiveOutline,
@@ -63,6 +65,7 @@ import {
 } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
+  isDroppedConnection,
   isUnansweredStatus,
   type ActionResult,
 } from "../../shell/action-result";
@@ -177,6 +180,25 @@ function sameRouteMatch(
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key) => left.params[key] === right.params[key])
   );
+}
+
+function signOutChannel(basePath: string): BroadcastChannel | undefined {
+  if (typeof BroadcastChannel === "undefined") return undefined;
+  try {
+    return new BroadcastChannel(`lorebay:sign-out:${basePath}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function announceSignOut(basePath: string) {
+  const channel = signOutChannel(basePath);
+  if (!channel) return;
+  try {
+    channel.postMessage("signed_out");
+  } finally {
+    channel.close();
+  }
 }
 
 function countsAddress(base: string, namespace: { slug: string; id: string }) {
@@ -339,17 +361,50 @@ export default function FrameRoute({
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );
+  const [registeredView, setRegisteredView] = useState<LiveOutlinePage>();
+  const [endingSession, setEndingSession] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const signingOut = useRef(false);
+  const ownSignOut = useRef<"none" | "pending" | "failed">("none");
+  const signInHref = base + routePath("sign_in");
+  const namespaceSlug = namespace.slug;
+  const leaveSignedOut = useCallback(
+    (destination: "sign_in" | "reload") => {
+      if (signingOut.current) return;
+      signingOut.current = true;
+      flushSync(() => {
+        setRegisteredView(undefined);
+        setEndingSession(true);
+      });
+      window.location.replace(
+        destination === "sign_in" ? signInHref : window.location.href,
+      );
+    },
+    [signInHref],
+  );
   const [offline, setOffline] = useState<false | "offline" | "away">(false);
+  const offlineRef = useRef(offline);
+  useLayoutEffect(() => {
+    offlineRef.current = offline;
+  }, [offline]);
   // Leaving for a page the server can't send ends on the browser's error page, so ask first.
-  const askServer = useCallback(async (url: URL, signal?: AbortSignal) => {
-    const response = await fetch(url, { signal }).catch(() => undefined);
-    const answer =
-      response && !isUnansweredStatus(response.status) ? response : undefined;
-    // Only an answer made for the server shows it's away; none at all may be the network.
-    if (!signal?.aborted)
+  const askServer = useCallback(
+    async (url: URL, signal?: AbortSignal) => {
+      const response = await fetch(url, { signal }).catch(() => undefined);
+      if (signal?.aborted) return undefined;
+      if (response?.status === 401) {
+        leaveSignedOut("reload");
+        return undefined;
+      }
+      const answer =
+        response && !isUnansweredStatus(response.status) ? response : undefined;
+      // Only an answer made for the server shows it's away; none at all may be the network.
       setOffline(answer ? false : response ? "away" : "offline");
-    return answer;
-  }, []);
+      if (answer) setRestoring(false);
+      return answer;
+    },
+    [leaveSignedOut],
+  );
   // A refresh also drops the pages Next keeps for Back and Forward, so only a later hint ages one.
   const hinted = useRef(false);
   const reread = useCallback(() => {
@@ -358,10 +413,12 @@ export default function FrameRoute({
   }, [router]);
   const refresh = useCallback(() => {
     const change = noteChange();
-    void askServer(countsAddress(base, namespace)).then((response) => {
+    void askServer(
+      countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
+    ).then((response) => {
       if (response) refreshPage(reread, change);
     });
-  }, [askServer, base, namespace, reread]);
+  }, [askServer, base, namespaceId, namespaceSlug, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -374,6 +431,158 @@ export default function FrameRoute({
       window.removeEventListener("online", refresh);
     };
   }, [refresh]);
+  // Retry at growing intervals while offline or away, and at once when the tab is looked at.
+  const isOffline = offline !== false;
+  useEffect(() => {
+    if (!isOffline) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active: AbortController | undefined;
+    let delay = firstRetryMs;
+    let disposed = false;
+
+    const stopped = () => disposed || signingOut.current;
+
+    function cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+      active?.abort();
+      active = undefined;
+    }
+
+    function schedule() {
+      if (
+        stopped() ||
+        document.visibilityState === "hidden" ||
+        timer !== undefined ||
+        active !== undefined
+      )
+        return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void probe();
+      }, delay);
+    }
+
+    async function probe() {
+      if (
+        stopped() ||
+        document.visibilityState === "hidden" ||
+        active !== undefined
+      )
+        return;
+      clearTimeout(timer);
+      timer = undefined;
+      const controller = new AbortController();
+      active = controller;
+      const change = noteChange();
+      const answer = await askServer(
+        countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
+        controller.signal,
+      );
+      if (active === controller) active = undefined;
+      if (controller.signal.aborted || stopped()) return;
+      if (answer) {
+        refreshPage(reread, change);
+        return;
+      }
+      delay = nextRetryMs(delay);
+      schedule();
+    }
+
+    function look() {
+      if (document.visibilityState === "visible") {
+        delay = firstRetryMs;
+        void probe();
+      } else {
+        cancel();
+      }
+    }
+
+    schedule();
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      disposed = true;
+      cancel();
+      window.removeEventListener("focus", look);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [askServer, base, isOffline, namespaceId, namespaceSlug, reread]);
+  // Drop private content at once on sign-out in this browser, and recheck on return or Back.
+  useEffect(() => {
+    const channel = signOutChannel(basePath);
+    const onMessage = (event: MessageEvent<unknown>) => {
+      if (event.data === "signed_out") leaveSignedOut("sign_in");
+    };
+    channel?.addEventListener("message", onMessage);
+
+    let active: AbortController | undefined;
+    const stop = () => {
+      active?.abort();
+      active = undefined;
+    };
+    const checkSession = (force = false) => {
+      if (
+        signingOut.current ||
+        document.visibilityState === "hidden" ||
+        active !== undefined ||
+        (!force && offlineRef.current)
+      )
+        return;
+      const request = new AbortController();
+      active = request;
+      void askServer(
+        countsAddress(base, { id: namespaceId, slug: namespaceSlug }),
+        request.signal,
+      ).finally(() => {
+        if (active === request) active = undefined;
+      });
+    };
+    const onLook = () => {
+      checkSession();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkSession();
+      else stop();
+    };
+    const onPageHide = (event: PageTransitionEvent) => {
+      stop();
+      if (event.persisted) {
+        flushSync(() => {
+          setRestoring(true);
+        });
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      flushSync(() => {
+        setRestoring(true);
+      });
+      checkSession(true);
+    };
+
+    window.addEventListener("focus", onLook);
+    window.addEventListener("popstate", onLook);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      channel?.removeEventListener("message", onMessage);
+      channel?.close();
+      window.removeEventListener("focus", onLook);
+      window.removeEventListener("popstate", onLook);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [askServer, base, basePath, leaveSignedOut, namespaceId, namespaceSlug]);
+  useEffect(
+    () => () => {
+      if (ownSignOut.current === "pending") window.location.replace(signInHref);
+    },
+    [signInHref],
+  );
   const [pageNotices, setPageNotices] = useState(0);
   const countNotice = useCallback(() => {
     setPageNotices((count) => count + 1);
@@ -424,7 +633,6 @@ export default function FrameRoute({
       pendingNavigation.current = undefined;
     };
   }, [pathname]);
-  const signingOut = useRef(false);
   const currentTenantAddress = base + "/web/current-tenant";
   const draw = useCallback(
     (id: string) => {
@@ -554,8 +762,6 @@ export default function FrameRoute({
     };
   }, [countsKey, seenState]);
 
-  const [registeredView, setRegisteredView] = useState<LiveOutlinePage>();
-  const [endingSession, setEndingSession] = useState(false);
   const drawLiveView = useCallback((page: LiveOutlinePage) => {
     setRegisteredView(page);
     return () => {
@@ -976,12 +1182,19 @@ export default function FrameRoute({
     onSignOut: () => {
       if (signingOut.current) return;
       signingOut.current = true;
+      ownSignOut.current = "pending";
       liveOutline.session?.stop();
       setRegisteredView(undefined);
       setEndingSession(true);
+      announceSignOut(basePath);
       startTransition(async () => {
         await pendingPost.current;
-        await signOut();
+        try {
+          await signOut();
+        } catch (error) {
+          if (isDroppedConnection(error)) ownSignOut.current = "failed";
+          throw error;
+        }
       });
     },
   };
@@ -1056,6 +1269,13 @@ export default function FrameRoute({
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>
   );
+  if (endingSession) return null;
+  if (restoring)
+    return offline ? (
+      <ServerAway value={offline === "away"}>
+        <OfflineNotice onRetry={refresh} />
+      </ServerAway>
+    ) : null;
   return (
     <PageRoutesContext.Provider value={pages}>
       <AppNavigateScope.Provider value={navigate}>
