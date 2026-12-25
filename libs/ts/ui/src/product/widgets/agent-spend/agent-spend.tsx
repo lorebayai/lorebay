@@ -3,6 +3,8 @@
 import { useTranslations } from "#translator";
 import { ChevronRight, Coins } from "lucide-react";
 import { useState } from "react";
+import type { Translate } from "../../../../messages";
+import { useFormats, type Formats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   BarSeries,
@@ -114,29 +116,15 @@ export type AgentSpendProps = Omit<
   onHowToStopAgent?: (agentId: string) => void;
 };
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-
-const budgetMoney = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 0,
-});
-
-const intervalMoney = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  trailingZeroDisplay: "stripIfInteger",
-});
-
-const orderOptions = [
-  { value: "latest-report", label: "Latest report" },
-  { value: "largest-figure", label: "Largest figure" },
-] as const;
+const orderValues = ["latest-report", "largest-figure"] as const;
 
 const reportRank = { reported: 0, subscription: 1, stopped: 2 } as const;
+
+const isolate = (text: string) => `\u2068${text}\u2069`;
+const wholeMoney = (format: Formats, amount: number) =>
+  format.money(amount, { maximumFractionDigits: 0 });
+const intervalMoney = (format: Formats, amount: number) =>
+  format.money(amount, { trailingZeroDisplay: "stripIfInteger" });
 
 export function compareReports(
   a: AgentSpendRecord | undefined,
@@ -196,11 +184,12 @@ export function SpendHistory({
   intervals,
 }: Omit<ReturnType<typeof spendHistory>, "todayTotal">) {
   const t = useTranslations();
+  const format = useFormats();
   const first = points[0];
   const latest = points.at(-1);
   if (!first || !latest) return null;
 
-  const name = `Agent spend, last ${String(points.length)} days`;
+  const name = t("ui.widgets.agentSpend.historyName", { count: points.length });
   const crossesWindow = intervals.some(
     ({ interval: { from, to } }) =>
       from.dayId < first.id || (to !== undefined && to.dayId > latest.id),
@@ -214,17 +203,28 @@ export function SpendHistory({
   const averageWords =
     average === undefined
       ? undefined
-      : `Average reported spend ${money.format(average)} per day.`;
-  const relation =
-    reference === undefined || latest.unallocated
-      ? undefined
-      : latest.value > reference
-        ? "Above"
-        : latest.value < reference
-          ? "Below"
-          : "At";
-  const stoppedNames = chartStops.map(({ agent }) => agent.name);
-  const stoppedLabel = new Intl.ListFormat("en-US").format(stoppedNames);
+      : t("ui.widgets.agentSpend.averagePerDay", {
+          amount: format.money(average),
+        });
+  const takeaway =
+    reference === undefined
+      ? averageWords
+      : latest.unallocated
+        ? undefined
+        : t(
+            latest.value > reference
+              ? "ui.widgets.agentSpend.aboveAverage"
+              : latest.value < reference
+                ? "ui.widgets.agentSpend.belowAverage"
+                : "ui.widgets.agentSpend.atAverage",
+            { amount: format.money(reference) },
+          );
+  const stoppedList = chartStops.length
+    ? format.list(
+        chartStops.map(({ id, agent }) => <bdi key={id}>{agent.name}</bdi>),
+        "and",
+      )
+    : undefined;
 
   return (
     <Figure
@@ -233,29 +233,25 @@ export function SpendHistory({
       aria-description={
         latest.unallocated && reference !== undefined ? averageWords : undefined
       }
-      takeaway={
-        relation && reference !== undefined
-          ? `${relation} the ${money.format(reference)} average, so far.`
-          : reference === undefined
-            ? averageWords
-            : undefined
-      }
+      takeaway={takeaway}
       takeawayPosition="footnote"
       table={barSeriesTable(t, points, {
         caption: name,
-        valueColumn: "Reported",
+        valueColumn: t("ui.widgets.agentSpend.reportedColumn"),
       })}
     >
       <BarSeries
-        name="Agent spend per day"
+        name={t("ui.widgets.agentSpend.historyChartName")}
         points={points}
         average={reference}
       />
       <SpendIntervalNotes intervals={intervals} />
-      {stoppedLabel && (
+      {stoppedList && (
         <p className={styles.legend}>
           <span aria-hidden="true" />
-          Incomplete: {stoppedLabel} stopped reporting
+          {t.rich("ui.widgets.agentSpend.incompleteStopped", {
+            names: () => stoppedList,
+          })}
         </p>
       )}
     </Figure>
@@ -267,7 +263,9 @@ export function GoalBudgets({
 }: {
   budgets: readonly AgentSpendBudget[];
 }) {
-  const name = "Goal budgets against today's pace";
+  const t = useTranslations();
+  const format = useFormats();
+  const name = t("ui.widgets.agentSpend.budgetsName");
   const furthestOverPace = budgets.reduce<AgentSpendBudget | undefined>(
     (largest, budget) =>
       budget.used - budget.pace > (largest ? largest.used - largest.pace : 0)
@@ -279,18 +277,30 @@ export function GoalBudgets({
   const table: FigureTableData = {
     caption: name,
     columns: [
-      { id: "name", label: "Goal" },
-      { id: "used", label: "Spent", numeric: true },
-      { id: "limit", label: "Budget", numeric: true },
-      { id: "pace", label: "Today's pace", numeric: true },
+      { id: "name", label: t("ui.widgets.agentSpend.goalColumn") },
+      {
+        id: "used",
+        label: t("ui.widgets.agentSpend.spentColumn"),
+        numeric: true,
+      },
+      {
+        id: "limit",
+        label: t("ui.widgets.agentSpend.budgetColumn"),
+        numeric: true,
+      },
+      {
+        id: "pace",
+        label: t("ui.widgets.agentSpend.paceColumn"),
+        numeric: true,
+      },
     ],
     rows: budgets.map(({ id, name, used, limit, pace }) => ({
       id,
       cells: {
         name,
-        used: budgetMoney.format(used),
-        limit: budgetMoney.format(limit),
-        pace: budgetMoney.format(pace),
+        used: wholeMoney(format, used),
+        limit: wholeMoney(format, limit),
+        pace: wholeMoney(format, pace),
       },
     })),
   };
@@ -300,14 +310,16 @@ export function GoalBudgets({
       className={styles.figure}
       name={name}
       takeaway={
-        furthestOverPace ? (
-          <>
-            <bdi>{furthestOverPace.name}</bdi> is over pace by{" "}
-            {budgetMoney.format(furthestOverPace.used - furthestOverPace.pace)}.
-          </>
-        ) : (
-          "Every budget is within today's pace."
-        )
+        furthestOverPace
+          ? t.rich("ui.widgets.agentSpend.overPaceTakeaway", {
+              name: furthestOverPace.name,
+              amount: wholeMoney(
+                format,
+                furthestOverPace.used - furthestOverPace.pace,
+              ),
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("ui.widgets.agentSpend.withinPaceTakeaway")
       }
       table={table}
     >
@@ -318,17 +330,32 @@ export function GoalBudgets({
             <div key={id}>
               <p className={styles.budgetName}>{name}</p>
               <MeterGauge
-                name={`${name} budget`}
+                name={t("ui.widgets.agentSpend.budgetMeterName", {
+                  name: isolate(name),
+                })}
                 max={limit}
                 value={used}
-                formatValue={(amount) => budgetMoney.format(amount)}
-                ticks={[{ value: pace, label: "today" }]}
+                formatValue={(amount) => wholeMoney(format, amount)}
+                ticks={[
+                  { value: pace, label: t("ui.widgets.agentSpend.todayTick") },
+                ]}
                 context={
                   overPace > 0
-                    ? `Over pace by ${budgetMoney.format(overPace)}`
+                    ? t("ui.widgets.agentSpend.overPaceBy", {
+                        amount: wholeMoney(format, overPace),
+                      })
                     : undefined
                 }
-                valueText={`${budgetMoney.format(used)} of ${budgetMoney.format(limit)}, ${overPace > 0 ? "over" : "within"} today's pace of ${budgetMoney.format(pace)}`}
+                valueText={t(
+                  overPace > 0
+                    ? "ui.widgets.agentSpend.budgetValueOver"
+                    : "ui.widgets.agentSpend.budgetValueWithin",
+                  {
+                    used: wholeMoney(format, used),
+                    limit: wholeMoney(format, limit),
+                    pace: wholeMoney(format, pace),
+                  },
+                )}
               />
             </div>
           );
@@ -348,6 +375,8 @@ function coversDay(
 export function spendHistory(
   days: readonly AgentSpendDay[],
   records: readonly AgentSpendRecord[],
+  t: Translate,
+  format: Formats,
 ) {
   const todayTotal = records.reduce(
     (sum, record) =>
@@ -371,11 +400,16 @@ export function spendHistory(
         interval,
         agent,
         key: `${String(recordId.length)}:${recordId}${interval.id}`,
-        label: `${intervalMoney.format(interval.amount)} reported ${
-          interval.to
-            ? `${interval.from.label} to ${interval.to.label}`
-            : `since ${interval.from.label}`
-        }`,
+        label: interval.to
+          ? t("ui.widgets.agentSpend.intervalRange", {
+              amount: intervalMoney(format, interval.amount),
+              from: interval.from.label,
+              to: interval.to.label,
+            })
+          : t("ui.widgets.agentSpend.intervalSince", {
+              amount: intervalMoney(format, interval.amount),
+              from: interval.from.label,
+            }),
       })),
   );
   const stopped = records.filter(({ report }) => report.kind === "stopped");
@@ -429,9 +463,21 @@ export function AgentSpend({
   onHowToStopAgent,
   ...frameProps
 }: AgentSpendProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const [selectedOrder, setSelectedOrder] =
     useState<AgentSpendOrder>("latest-report");
   const activeOrder = order ?? selectedOrder;
+  const orderOptions = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.agentSpend.orderLatestReport"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.widgets.agentSpend.orderLargestFigure"),
+    },
+  ] as const;
   const inScope = ({ spaceId }: { spaceId: string }) =>
     !scopeIds?.length || scopeIds.includes(spaceId);
   const visibleRecords = records.filter(inScope);
@@ -442,33 +488,42 @@ export function AgentSpend({
   const subscriptions = visibleRecords.filter(
     ({ report }) => report.kind === "subscription",
   );
-  const history = spendHistory(days, visibleRecords);
+  const history = spendHistory(days, visibleRecords, t, format);
   const { points, intervals, todayTotal } = history;
   const subscriptionText = subscriptions.length
-    ? `${String(subscriptions.length)} on a subscription`
+    ? t("ui.widgets.agentSpend.onSubscription", {
+        count: subscriptions.length,
+      })
     : "";
   const stoppedText = stopped.length
-    ? `${String(stopped.length)} not reporting`
+    ? t("ui.widgets.agentSpend.notReporting", { count: stopped.length })
     : "";
-  const comparison = [subscriptionText, stoppedText]
-    .filter(Boolean)
-    .join(" · ");
-  const amount = money.format(todayTotal);
+  const comparison =
+    subscriptionText && stoppedText
+      ? t("ui.widgets.agentSpend.summaryBothWide", {
+          subscriptions: subscriptionText,
+          stopped: stoppedText,
+        })
+      : subscriptionText || stoppedText;
+  const amount = format.money(todayTotal);
   const phone = size === "phone";
   const small = size === "S";
   const compact = phone || small;
+  const emptyMessage = t("ui.widgets.agentSpend.empty");
   const frameState =
     state?.kind === "empty"
-      ? { message: "Nothing reported yet", ...state }
+      ? { message: emptyMessage, ...state }
       : !visibleRecords.length && (!state || state.kind === "ready")
-        ? { kind: "empty" as const, message: "Nothing reported yet" }
+        ? { kind: "empty" as const, message: emptyMessage }
         : state?.kind === "loading"
           ? { ...state, shape: state.shape ?? ("bars" as const) }
           : state;
   const wordBars = (
     <BarSeries
       className={styles.wordBars}
-      name={`Agent spend per day, last ${String(days.length)} days`}
+      name={t("ui.widgets.agentSpend.historyChartDaysName", {
+        count: days.length,
+      })}
       points={points}
       size="word"
     />
@@ -476,7 +531,7 @@ export function AgentSpend({
   const content = phone ? (
     <div className={styles.phone}>
       <p>
-        {amount} today
+        {t("ui.widgets.agentSpend.amountToday", { amount })}
         {stoppedText && (
           <span>
             <span className={styles.phoneSeparator} aria-hidden="true">
@@ -497,9 +552,9 @@ export function AgentSpend({
       <div className={small ? styles.compact : undefined}>
         <StatFigure
           className={styles.stat}
-          name="Agent spend today"
+          name={t("ui.widgets.agentSpend.statName")}
           value={amount}
-          label="today"
+          label={t("ui.widgets.agentSpend.todayLabel")}
           comparison={compact ? undefined : comparison}
         />
         {small && wordBars}
@@ -545,7 +600,7 @@ export function AgentSpend({
   return (
     <WidgetFrame
       {...frameProps}
-      title="Agent spend"
+      title={t("ui.widgets.agentSpend.title")}
       icon={Coins}
       size={size}
       state={frameState}
@@ -565,11 +620,11 @@ export function AgentSpend({
         },
       }}
       loadingPlaceholder={content}
-      seeAll={seeAll && { ...seeAll, label: "See spend by goal" }}
+      seeAll={seeAll && { ...seeAll, label: t("ui.widgets.agentSpend.seeAll") }}
       footer={
         !phone && (
           <p className={styles.footer}>
-            Reported by agents
+            {t("ui.widgets.agentSpend.reportedByAgents")}
             {onHowToStop && (
               <>
                 <span aria-hidden="true"> · </span>
@@ -579,7 +634,7 @@ export function AgentSpend({
                   size="sm"
                   onClick={onHowToStop}
                 >
-                  How to stop an agent
+                  {t("ui.widgets.agentSpend.howToStop")}
                   <Icon className={styles.chevron} icon={ChevronRight} />
                 </Button>
               </>

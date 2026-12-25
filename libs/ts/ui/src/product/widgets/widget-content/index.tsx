@@ -1,10 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { Figure } from "@lorebay/ui/figure";
+import { formats, useFormats } from "@lorebay/ui/format";
 import type { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import records from "./records.module.css";
@@ -136,20 +138,11 @@ export type Row = {
 export const minute = 60_000;
 export const day = 86_400_000;
 export function date(locale: string) {
-  return new Intl.DateTimeFormat([locale, "en"], {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  const formatter = formats(locale, "UTC");
+  return {
+    format: (value: string | number | Date) => formatter.monthDay(value),
+  };
 }
-export const weekday = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  timeZone: "UTC",
-});
-export const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
 export const dueWords: Record<WidgetRequest["kind"], string> = {
   Question: "Answer",
   Approval: "Approval",
@@ -177,6 +170,8 @@ export function Pages<T>({
   limit?: number;
   children: (records: readonly T[]) => ReactNode;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const [selected, setSelected] = useState(0);
   const max = Math.max(0, Math.ceil(records.length / limit) - 1);
   const page = Math.min(selected, max);
@@ -184,7 +179,10 @@ export function Pages<T>({
     <>
       {children(records.slice(page * limit, (page + 1) * limit))}
       {max > 0 && (
-        <nav className={css.pagination} aria-label="List pages">
+        <nav
+          className={css.pagination}
+          aria-label={t("ui.widgets.pages.label")}
+        >
           <Button
             variant="ghost"
             size="sm"
@@ -193,10 +191,13 @@ export function Pages<T>({
               setSelected(page - 1);
             }}
           >
-            Previous
+            {t("ui.widgets.pages.previous")}
           </Button>
           <span>
-            {page + 1} of {max + 1}
+            {t("ui.widgets.pages.position", {
+              current: format.number(page + 1),
+              total: format.number(max + 1),
+            })}
           </span>
           <Button
             variant="ghost"
@@ -206,7 +207,7 @@ export function Pages<T>({
               setSelected(page + 1);
             }}
           >
-            Next
+            {t("ui.widgets.pages.next")}
           </Button>
         </nav>
       )}
@@ -246,13 +247,15 @@ export function RequestCounts({
 }: {
   counts: readonly { label: string; count: number }[];
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const visible = counts.filter(({ count }) => count > 0);
   const highest = Math.max(1, ...visible.map(({ count }) => count));
   return (
     <div
       className={records.requestCounts}
       role="group"
-      aria-label="Open requests by action"
+      aria-label={t("ui.widgets.requestCounts.label")}
     >
       {visible.map(({ label, count }) => (
         <span className={records.requestCount} key={label}>
@@ -262,7 +265,7 @@ export function RequestCounts({
             style={{ inlineSize: `${String((4 * count) / highest)}em` }}
           />
           <span>
-            <strong>{count}</strong> {label}
+            <strong>{format.number(count)}</strong> {label}
           </span>
         </span>
       ))}

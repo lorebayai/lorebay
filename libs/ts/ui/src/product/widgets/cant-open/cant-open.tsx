@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { Unlink } from "lucide-react";
 import { useState } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import {
   BarList,
@@ -26,23 +27,13 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import styles from "./cant-open.module.css";
 
-const orders = [
-  { value: "backing-a-check-first", label: "Backing a check first" },
-  { value: "by-source", label: "By source" },
-] as const;
+const orderValues = ["backing-a-check-first", "by-source"] as const;
 
 const rowLimit = { S: 3, M: 5, L: 8, phone: 1 };
-const heading = "Can't open";
-const sourceFigureName = "Links someone can't open, by source";
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
-const numberFormat = new Intl.NumberFormat("en-US");
-const sourceOrder = new Intl.Collator("en-US");
 
-export type CantOpenOrder = (typeof orders)[number]["value"];
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
+export type CantOpenOrder = (typeof orderValues)[number];
 
 export interface CantOpenPerson {
   name: string;
@@ -138,21 +129,24 @@ function LinkRow({
   detailed: boolean;
   grouped: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const date = new Date(link.date);
   const label = Number.isNaN(date.getTime())
     ? link.date
-    : dateFormat.format(date);
+    : format.monthDay(link.date);
+  const { reporter, contact } =
+    link.access === "reported"
+      ? link
+      : { reporter: undefined, contact: undefined };
   const report =
-    link.access === "unknown" ? (
-      "Access unknown"
-    ) : link.reporter ? (
-      <>
-        <PersonName person={link.reporter} detailed={detailed} /> can't open
-        this
-      </>
-    ) : (
-      "Someone can't open this"
-    );
+    link.access === "unknown"
+      ? t("ui.widgets.cantOpen.accessUnknownSentence")
+      : reporter
+        ? t.rich("ui.widgets.cantOpen.personCantOpen", {
+            person: () => <PersonName person={reporter} detailed={detailed} />,
+          })
+        : t("ui.widgets.cantOpen.someoneCantOpen");
 
   return (
     <li className={styles.row}>
@@ -167,17 +161,23 @@ function LinkRow({
           {!grouped && <span>{link.source}</span>}
           <span>{report}</span>
           <time dateTime={link.date}>{label}</time>
-          {link.access === "reported" && link.contact && (
+          {contact && (
             <span>
-              ask <PersonName person={link.contact} detailed={detailed} />
+              {t.rich("ui.widgets.cantOpen.askPerson", {
+                person: () => (
+                  <PersonName person={contact} detailed={detailed} />
+                ),
+              })}
             </span>
           )}
         </p>
       </div>
       {detailed && link.backingCheck && (
-        <Tag
-          className={styles.checkTag}
-        >{`Backs ${link.backingCheck.key}`}</Tag>
+        <Tag className={styles.checkTag}>
+          {t("ui.widgets.cantOpen.backsCheck", {
+            key: link.backingCheck.key,
+          })}
+        </Tag>
       )}
     </li>
   );
@@ -192,11 +192,12 @@ function LinkList({
   detailed: boolean;
   source?: string;
 }) {
+  const t = useTranslations();
   return (
     <ul
       className={styles.rows}
       role="list"
-      aria-label={source ?? "Links with access issues"}
+      aria-label={source ?? t("ui.widgets.cantOpen.linksWithAccessIssues")}
     >
       {links.map((link) => (
         <LinkRow
@@ -217,26 +218,32 @@ function AccessSummary({
   links: readonly CantOpenLink[];
   phone: boolean;
 }) {
+  const t = useTranslations();
   const reported = links.filter(({ access }) => access === "reported").length;
   const backing = links.filter(
     ({ backingCheck }) => backingCheck !== undefined,
   ).length;
   return (
     <CountStrip
-      name="Links someone can't open"
+      name={t("ui.widgets.cantOpen.summaryName")}
       variant={phone ? "words" : "thin"}
       by="state"
       items={[
-        { id: "reported", label: "reported", count: reported, tone: "danger" },
+        {
+          id: "reported",
+          label: t("ui.widgets.cantOpen.reported"),
+          count: reported,
+          tone: "danger",
+        },
         {
           id: "unknown",
-          label: "access unknown",
+          label: t("ui.widgets.cantOpen.accessUnknown"),
           count: links.length - reported,
           tone: "neutral",
         },
         {
           id: "backing",
-          label: backing === 1 ? "backs a check" : "back a check",
+          label: t("ui.widgets.cantOpen.backingCheck", { count: backing }),
           count: backing,
           loud: true,
           segment: false,
@@ -248,6 +255,8 @@ function AccessSummary({
 
 function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
   const t = useTranslations();
+  const format = useFormats();
+  const sourceFigureName = t("ui.widgets.cantOpen.sourceFigureName");
   const rows: BarListRow[] = groupBySource(links)
     .map(([source, entries]) => {
       const reported = entries.filter(
@@ -258,10 +267,14 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
         label: source,
         value: entries.length,
         segments: [
-          { id: "reported", label: "reported", value: reported },
+          {
+            id: "reported",
+            label: t("ui.widgets.cantOpen.reported"),
+            value: reported,
+          },
           {
             id: "unknown",
-            label: "access unknown",
+            label: t("ui.widgets.cantOpen.accessUnknown"),
             value: entries.length - reported,
           },
         ],
@@ -274,14 +287,17 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
   return (
     <Figure
       name={sourceFigureName}
-      takeaway={`${largest.label} has the most, ${numberFormat.format(largest.value ?? 0)}.`}
+      takeaway={t("ui.widgets.cantOpen.sourceTakeaway", {
+        source: isolate(largest.label),
+        count: format.number(largest.value ?? 0),
+      })}
       table={barListTable(t, rows, {
         caption: sourceFigureName,
-        rowColumn: "Source",
-        valueColumn: "Links",
+        rowColumn: t("ui.widgets.cantOpen.sourceColumn"),
+        valueColumn: t("ui.widgets.cantOpen.linksColumn"),
       })}
     >
-      <BarList name="By source" rows={rows} />
+      <BarList name={t("ui.widgets.cantOpen.orderBySource")} rows={rows} />
     </Figure>
   );
 }
@@ -301,6 +317,16 @@ export function CantOpen({
   cardClassName,
   ...frameProps
 }: CantOpenProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const heading = t("ui.widgets.cantOpen.title");
+  const orders = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.cantOpen.orderBackingCheckFirst"),
+    },
+    { value: orderValues[1], label: t("ui.widgets.cantOpen.orderBySource") },
+  ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -313,17 +339,16 @@ export function CantOpen({
     .sort(
       (a, b) =>
         (activeOrder === "by-source"
-          ? sourceOrder.compare(a.source, b.source)
+          ? format.compare(a.source, b.source)
           : 0) ||
         Number(b.backingCheck !== undefined) -
           Number(a.backingCheck !== undefined) ||
         compareRecency(a, b),
     );
 
+  const defaultEmpty = t("ui.widgets.cantOpen.empty");
   const emptyMessage =
-    state?.kind === "empty"
-      ? (state.message ?? "No links reported")
-      : "No links reported";
+    state?.kind === "empty" ? (state.message ?? defaultEmpty) : defaultEmpty;
   const emptyContent = (
     <div className={styles.empty}>
       <span className={cx(styles.mark, styles.draft)} aria-hidden="true" />
@@ -357,7 +382,9 @@ export function CantOpen({
         showRows && seeAll
           ? {
               ...seeAll,
-              label: `See all ${numberFormat.format(scopedLinks.length)} in Files`,
+              label: t("ui.widgets.cantOpen.seeAll", {
+                count: format.number(scopedLinks.length),
+              }),
             }
           : undefined
       }

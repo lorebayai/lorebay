@@ -1,14 +1,16 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
+import { useFormats } from "../../../format";
 import { BarSeries } from "../../../patterns/bar-series";
 import { Figure } from "../../../patterns/figure";
 import { StackedBar } from "../../../patterns/stacked-bar";
 import styles from "./at-work-now.module.css";
 
 const outcomes = [
-  { id: "done", label: "Done", tone: "success" },
-  { id: "failed", label: "Failed", tone: "danger" },
-  { id: "canceled", label: "Canceled", tone: "neutral" },
+  { id: "done", tone: "success" },
+  { id: "failed", tone: "danger" },
+  { id: "canceled", tone: "neutral" },
 ] as const;
-const figureName = "Tasks ended, last 14 days";
 
 export interface AtWorkNowDay {
   spaceId: string;
@@ -25,8 +27,33 @@ type Counts = Record<Outcome, number>;
 const total = ({ done, failed, canceled }: Counts) => done + failed + canceled;
 const emptyCounts = (): Counts => ({ done: 0, failed: 0, canceled: 0 });
 
+function outcomeLabel(t: Translate, id: Outcome) {
+  switch (id) {
+    case "done":
+      return t("ui.widgets.atWorkNow.outcomeDone");
+    case "failed":
+      return t("ui.widgets.atWorkNow.outcomeFailed");
+    case "canceled":
+      return t("ui.widgets.atWorkNow.outcomeCanceled");
+  }
+}
+
+function outcomeCount(t: Translate, id: Outcome, count: number) {
+  switch (id) {
+    case "done":
+      return t("ui.widgets.atWorkNow.countDone", { count });
+    case "failed":
+      return t("ui.widgets.atWorkNow.countFailed", { count });
+    case "canceled":
+      return t("ui.widgets.atWorkNow.countCanceled", { count });
+  }
+}
+
 export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
+  const t = useTranslations();
+  const format = useFormats();
   if (!days.length) return null;
+  const figureName = t("ui.widgets.atWorkNow.tasksEndedName");
   const byDate = new Map<string, Omit<AtWorkNowDay, "spaceId">>();
   const totals = emptyCounts();
   for (const { date, label, ...counts } of days) {
@@ -38,7 +65,7 @@ export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
     byDate.set(date, day);
   }
   const daily = [...byDate.values()].sort((a, b) =>
-    a.date.localeCompare(b.date),
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
   );
   const ended = total(totals);
 
@@ -46,13 +73,20 @@ export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
     <Figure
       className={styles.history}
       name={figureName}
-      takeaway={`${String(ended)} ${ended === 1 ? "task" : "tasks"} ended.`}
-      continuation={`${String(totals.failed)} failed, ${String(totals.canceled)} canceled.`}
+      takeaway={t("ui.widgets.atWorkNow.tasksEndedTakeaway", { count: ended })}
+      continuation={t("ui.widgets.atWorkNow.tasksEndedContinuation", {
+        failed: format.number(totals.failed),
+        canceled: format.number(totals.canceled),
+      })}
       table={{
         caption: figureName,
         columns: [
-          { id: "day", label: "Day" },
-          ...outcomes.map(({ id, label }) => ({ id, label, numeric: true })),
+          { id: "day", label: t("ui.widgets.atWorkNow.dayColumn") },
+          ...outcomes.map(({ id }) => ({
+            id,
+            label: outcomeLabel(t, id),
+            numeric: true,
+          })),
         ],
         rows: daily.map(({ date, label, done, failed, canceled }) => ({
           id: date,
@@ -62,16 +96,20 @@ export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
     >
       <div className={styles.plots}>
         <BarSeries
-          name="Tasks ended per day"
+          name={t("ui.widgets.atWorkNow.tasksEndedPerDay")}
           points={daily.map((day) => {
-            const breakdown = outcomes
+            const parts = outcomes
               .filter(({ id }) => day[id] > 0)
-              .map(({ id }) => `${String(day[id])} ${id}`)
-              .join(", ");
+              .map(({ id }) => outcomeCount(t, id, day[id]));
             return {
               id: day.date,
               tick: day.label,
-              label: `${day.label} · ${breakdown || "none"}`,
+              label: t("ui.widgets.atWorkNow.dayBreakdown", {
+                day: day.label,
+                breakdown: parts.length
+                  ? format.list(parts, "comma")
+                  : t("ui.widgets.atWorkNow.none"),
+              }),
               value: total(day),
             };
           })}
@@ -79,11 +117,11 @@ export function TasksEnded({ days }: { days: readonly AtWorkNowDay[] }) {
           values="peak"
         />
         <StackedBar
-          name="Tasks ended, by how they ended"
+          name={t("ui.widgets.atWorkNow.tasksEndedByOutcome")}
           variant="state"
-          parts={outcomes.map(({ id, label, tone }) => ({
+          parts={outcomes.map(({ id, tone }) => ({
             id,
-            label,
+            label: outcomeLabel(t, id),
             tone,
             count: totals[id],
           }))}

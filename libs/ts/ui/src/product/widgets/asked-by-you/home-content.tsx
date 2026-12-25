@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import { useFormats } from "../../../format";
 import {
   Empty,
@@ -34,6 +36,36 @@ type Props = Pick<
 
 const requestKinds = Object.keys(dueWords) as WidgetRequest["kind"][];
 
+function homeKindLabel(t: Translate, kind: WidgetRequest["kind"]) {
+  switch (kind) {
+    case "Question":
+      return t("ui.widgets.askedByYou.kindQuestion");
+    case "Approval":
+      return t("ui.widgets.askedByYou.kindApproval");
+    case "Review":
+      return t("ui.widgets.askedByYou.kindReview");
+    case "Goal decision":
+      return t("ui.widgets.askedByYou.kindGoalDecision");
+  }
+}
+
+function homeKindCount(
+  t: Translate,
+  kind: WidgetRequest["kind"],
+  count: number,
+) {
+  switch (kind) {
+    case "Question":
+      return t("ui.widgets.askedByYou.countQuestions", { count });
+    case "Approval":
+      return t("ui.widgets.askedByYou.countApprovals", { count });
+    case "Review":
+      return t("ui.widgets.askedByYou.countReviews", { count });
+    case "Goal decision":
+      return t("ui.widgets.askedByYou.countGoalDecisions", { count });
+  }
+}
+
 export function HomeAskedByYou({
   records,
   size,
@@ -43,25 +75,29 @@ export function HomeAskedByYou({
   contributors,
   onOpen,
 }: Props) {
+  const t = useTranslations();
   const format = useFormats();
   if (!records.length)
     return (
       <Empty
-        name="Asked by you"
-        message="Requests you and your agents send will appear here while they wait for an answer."
+        name={t("ui.widgets.askedByYou.title")}
+        message={t("ui.widgets.askedByYou.homeEmpty")}
       />
     );
 
   const recipients = [
     ...new Set(records.map(({ recipient }) => recipient)),
-  ].sort((a, b) => a.localeCompare(b));
+  ].sort((a, b) => format.compare(a, b));
   const oldestFirst = [...records].sort((a, b) => b.ageMinutes - a.ageMinutes);
   const rows = (items: readonly HomeAskedByYouRecord[]) =>
     items.map(({ id, title, recipient, kind, age, detail, href }) => ({
       id,
       title,
       note: <Person name={recipient} contributors={contributors} />,
-      mark: `${kind} · ${age}`,
+      mark: t("ui.widgets.askedByYou.kindAge", {
+        kind: homeKindLabel(t, kind),
+        age,
+      }),
       open: () => {
         onOpen(title, detail, href);
       },
@@ -107,16 +143,17 @@ export function HomeAskedByYou({
           </div>
           <figcaption>
             {kinds
-              .map(
-                ({ kind, count }) =>
-                  `${String(count)} ${kind.toLowerCase()}${count === 1 ? "" : "s"}`,
-              )
+              .map(({ kind, count }) => homeKindCount(t, kind, count))
               .join(" · ")}
           </figcaption>
         </figure>
       )}
       <p className={css.caption}>
-        <strong>{records.length} waiting</strong> · oldest {oldest}
+        {t.rich("ui.widgets.askedByYou.waitingOldest", {
+          count: format.number(records.length),
+          oldest,
+          b: (chunks) => <strong>{chunks}</strong>,
+        })}
       </p>
       {!phone &&
         (size === "S" && !preview ? (

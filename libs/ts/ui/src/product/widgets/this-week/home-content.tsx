@@ -9,13 +9,17 @@ import {
   minute,
   requestAddress,
   spacePath,
-  weekday,
   type HomeGoal,
   type WidgetContentProps,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
 import { useFormats } from "../../../format";
 import css from "../widget-content/widget-content.module.css";
+
+const weekday = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  timeZone: "UTC",
+});
 type Deadline = {
   id: string;
   kind: "goal" | "request";
