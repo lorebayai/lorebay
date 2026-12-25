@@ -192,6 +192,7 @@ export function CheckRow({
               {t.rich("ui.goals.checkRow.proof", {
                 proof,
                 strong: (chunks) => <strong>{chunks}</strong>,
+                v: (chunks) => <bdi>{chunks}</bdi>,
               })}
             </p>
             {finding?.kind === "agent" ? (

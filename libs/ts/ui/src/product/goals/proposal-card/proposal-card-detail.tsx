@@ -90,18 +90,13 @@ export function ProposalFieldTable({ change }: { change: ProposalChange }) {
           {t("ui.goals.proposalCard.deadline")}
         </span>
         <span className={styles.fieldValue} role="cell">
-          <del>
-            <VisuallyHidden>
-              {t("ui.goals.proposalCard.fromPrefix")}
-            </VisuallyHidden>
-            {change.deadline.before}
-          </del>{" "}
-          <ins>
-            <VisuallyHidden>
-              {t("ui.goals.proposalCard.toPrefix")}
-            </VisuallyHidden>
-            {change.deadline.after}
-          </ins>
+          {t.rich("ui.goals.proposalCard.deadlineChange", {
+            before: change.deadline.before,
+            after: change.deadline.after,
+            del: (chunks) => <del>{chunks}</del>,
+            ins: (chunks) => <ins>{chunks}</ins>,
+            sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
+          })}
         </span>
         <FieldImpact impact={change.deadline.impact} />
       </div>
@@ -137,13 +132,19 @@ export function checkEffect(
   formats: Formats,
   key: string,
   current: ProposalCheckCount,
+  sentence = false,
 ) {
-  return t("ui.goals.proposalCard.checkEffect", {
-    key,
-    passed: formats.number(current.passed),
-    total: formats.number(current.total),
-    nextTotal: formats.number(current.total + 1),
-  });
+  return t(
+    sentence
+      ? "ui.goals.proposalCard.checkEffectSentence"
+      : "ui.goals.proposalCard.checkEffect",
+    {
+      key,
+      passed: formats.number(current.passed),
+      total: formats.number(current.total),
+      nextTotal: formats.number(current.total + 1),
+    },
+  );
 }
 
 function CheckLine({
@@ -165,7 +166,11 @@ function CheckLine({
       value={count.passed}
       max={Math.max(1, count.total)}
       getValueLabel={() =>
-        t("ui.goals.proposalCard.checksPassedLabel", { passed, total })
+        t("ui.goals.proposalCard.checksPassedLabel", {
+          passed,
+          total,
+          totalNumber: count.total,
+        })
       }
       data-enter={animate || undefined}
     >

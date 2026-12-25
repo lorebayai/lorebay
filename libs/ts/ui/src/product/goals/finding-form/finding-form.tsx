@@ -331,16 +331,18 @@ function FindingFormForCheck({
   const missingResultReason = !target
     ? t("ui.goals.findingForm.missingResult")
     : typedReading.otherUnit
-      ? t("ui.goals.findingForm.otherUnit", {
+      ? t.rich("ui.goals.findingForm.otherUnit", {
           checkKey: check.checkKey,
           unit: target.unit,
           otherUnit: typedReading.otherUnit,
+          v: (chunks) => <bdi>{chunks}</bdi>,
         })
       : valueEmpty && !triedWithoutValue
         ? t("ui.goals.findingForm.addValue", { unit: target.unit })
-        : t("ui.goals.findingForm.needsValue", {
+        : t.rich("ui.goals.findingForm.needsValue", {
             checkKey: check.checkKey,
             unit: target.unit,
+            v: (chunks) => <bdi>{chunks}</bdi>,
           });
   const missingEvidence = !evidence;
   const editing = phase === "edit";
@@ -585,6 +587,7 @@ function FindingFormForCheck({
           {t.rich("ui.goals.findingForm.proof", {
             proof: check.proof,
             strong: (chunks) => <strong>{chunks}</strong>,
+            v: (chunks) => <bdi>{chunks}</bdi>,
           })}
         </p>
         {latest && (
@@ -627,6 +630,7 @@ function FindingFormForCheck({
               current: check.wording,
               s: (chunks) => <s>{chunks}</s>,
               strong: (chunks) => <strong>{chunks}</strong>,
+              v: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </span>
           <p>

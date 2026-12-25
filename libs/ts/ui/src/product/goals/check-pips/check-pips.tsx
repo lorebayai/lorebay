@@ -155,7 +155,20 @@ export function CheckPips({
 }: CheckPipsProps) {
   const t = useTranslations();
   const formats = useFormats();
-  const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
+  const [announcement, setAnnouncement] = useState<{
+    key: string;
+    count: number;
+  } | null>(null);
+  const announcedCheck = announcement
+    ? checks.find((check) => check.key === announcement.key)
+    : undefined;
+  const announcedText = announcedCheck
+    ? t("ui.goals.checkPips.segmentLabel", {
+        key: announcedCheck.key,
+        text: announcedCheck.text,
+        status: checkPipWords(t, announcedCheck),
+      })
+    : "";
   const passed = checks.filter((check) => check.state === "passed").length;
   const claims = checks.filter((check) => check.state === "says");
   const failures = checks.filter((check) => check.state === "failed");
@@ -191,9 +204,9 @@ export function CheckPips({
                   type="button"
                   aria-label={accessibleName}
                   onClick={() => {
-                    setAnnouncement(({ count }) => ({
-                      text: accessibleName,
-                      count: count + 1,
+                    setAnnouncement((current) => ({
+                      key: check.key,
+                      count: (current?.count ?? 0) + 1,
                     }));
                   }}
                 />
@@ -242,7 +255,7 @@ export function CheckPips({
         )}
       </p>
       <VisuallyHidden role="status">
-        <span key={announcement.count}>{announcement.text}</span>
+        <span key={announcement?.count ?? 0}>{announcedText}</span>
       </VisuallyHidden>
     </>
   );

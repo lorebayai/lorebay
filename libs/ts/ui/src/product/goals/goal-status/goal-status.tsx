@@ -63,26 +63,44 @@ function checksName(
   t: Translate,
   formats: Formats,
   { passed, says = 0, failed, total, kind }: GoalStatusChecks,
+  sentence = false,
 ) {
   if (kind === "proposed")
-    return t("ui.goals.goalStatus.checksProposed", {
-      number: total,
-      count: formats.number(total),
-    });
+    return t(
+      sentence
+        ? "ui.goals.goalStatus.checksProposedBand"
+        : "ui.goals.goalStatus.checksProposed",
+      {
+        number: total,
+        count: formats.number(total),
+      },
+    );
   if (kind === "recurring")
-    return t("ui.goals.goalStatus.checksRecurring", {
-      number: total,
+    return t(
+      sentence
+        ? "ui.goals.goalStatus.checksRecurringBand"
+        : "ui.goals.goalStatus.checksRecurring",
+      {
+        number: total,
+        passed: formats.number(passed),
+        total: formats.number(total),
+      },
+    );
+  return t(
+    sentence
+      ? "ui.goals.goalStatus.checksProgressBand"
+      : "ui.goals.goalStatus.checksProgress",
+    {
       passed: formats.number(passed),
       total: formats.number(total),
-    });
-  return t("ui.goals.goalStatus.checksProgress", {
-    passed: formats.number(passed),
-    total: formats.number(total),
-    hasSays: says > 0 ? "yes" : "no",
-    says: formats.number(says),
-    hasFailed: failed > 0 ? "yes" : "no",
-    failed: formats.number(failed),
-  });
+      hasSays: says > 0 ? "yes" : "no",
+      saysNumber: says,
+      says: formats.number(says),
+      hasFailed: failed > 0 ? "yes" : "no",
+      failedNumber: failed,
+      failed: formats.number(failed),
+    },
+  );
 }
 
 function checkStates(
@@ -415,6 +433,7 @@ export function GoalStatusBand({
   const checksValue =
     checks.kind === "proposed"
       ? t("ui.goals.goalStatus.proposedShort", {
+          number: checks.total,
           count: formats.number(checks.total),
         })
       : t("ui.goals.goalStatus.tally", {
@@ -450,7 +469,7 @@ export function GoalStatusBand({
         )}
         <div className={styles.metrics}>
           <Metric
-            name={checksName(t, formats, checks)}
+            name={checksName(t, formats, checks, true)}
             label={t("ui.goals.goalStatus.checksLabel")}
             value={checksValue}
             scale={1}
@@ -508,7 +527,12 @@ function PlainDetail({ goal }: { goal: GoalStatusData }) {
   if (checks.kind === "recurring")
     return (
       <>
-        {t.rich("ui.goals.goalStatus.plainRecurring", { passed, total, count })}
+        {t.rich("ui.goals.goalStatus.plainRecurring", {
+          passed,
+          total,
+          totalNumber: checks.total,
+          count,
+        })}
       </>
     );
   if (goal.state === "dropped")
@@ -573,17 +597,32 @@ const rollupStates = [
 
 type RollupState = (typeof rollupStates)[number]["id"];
 
-function rollupWords(t: Translate, id: RollupState, number: string) {
-  const count = (chunks: ReactNode) => (
-    <b className={styles.wordCount}>{chunks}</b>
-  );
+function rollupWords(
+  t: Translate,
+  id: RollupState,
+  number: number,
+  countText: string,
+) {
+  const b = (chunks: ReactNode) => <b className={styles.wordCount}>{chunks}</b>;
   switch (id) {
     case "off":
-      return t.rich("ui.goals.goalStatus.rollupOff", { number, count });
+      return t.rich("ui.goals.goalStatus.rollupOff", {
+        number,
+        count: countText,
+        b,
+      });
     case "risk":
-      return t.rich("ui.goals.goalStatus.rollupRisk", { number, count });
+      return t.rich("ui.goals.goalStatus.rollupRisk", {
+        number,
+        count: countText,
+        b,
+      });
     case "on":
-      return t.rich("ui.goals.goalStatus.rollupOn", { number, count });
+      return t.rich("ui.goals.goalStatus.rollupOn", {
+        number,
+        count: countText,
+        b,
+      });
   }
 }
 
@@ -606,15 +645,9 @@ export function GoalStatusRollup({
   const t = useTranslations();
   const formats = useFormats();
   const labels: Record<RollupState, string> = {
-    off: (
-      resolveStatusLabel(t, { object: "goal", state: "off" })?.label ?? ""
-    ).toLowerCase(),
-    risk: (
-      resolveStatusLabel(t, { object: "goal", state: "risk" })?.label ?? ""
-    ).toLowerCase(),
-    on: (
-      resolveStatusLabel(t, { object: "goal", state: "on" })?.label ?? ""
-    ).toLowerCase(),
+    off: t("ui.goals.goalStatus.rollupOffLabel"),
+    risk: t("ui.goals.goalStatus.rollupRiskLabel"),
+    on: t("ui.goals.goalStatus.rollupOnLabel"),
   };
   const own = {
     className: partClassName(styles.rollup, className),
@@ -652,7 +685,7 @@ export function GoalStatusRollup({
               ? parts.map(({ id, count }, index) => (
                   <Fragment key={id}>
                     {index > 0 && " · "}
-                    {rollupWords(t, id, formats.number(count))}
+                    {rollupWords(t, id, count, formats.number(count))}
                   </Fragment>
                 ))
               : t("ui.goals.goalStatus.rollupEmpty")}

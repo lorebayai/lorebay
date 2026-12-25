@@ -163,7 +163,6 @@ function ProposalHeader({
   state?: StatusState<"request">;
 }) {
   const t = useTranslations();
-  const formats = useFormats();
   const redline = "words" in proposal;
   const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return (
@@ -192,11 +191,11 @@ function ProposalHeader({
       <p className={styles.meta}>
         {redline
           ? t("ui.goals.proposalCard.metaRedline", {
-              version: formats.number(proposal.baseVersion),
+              version: String(proposal.baseVersion),
               impact: proposal.impact,
             })
           : t.rich("ui.goals.proposalCard.metaProposal", {
-              version: formats.number(proposal.baseVersion),
+              version: String(proposal.baseVersion),
               space: proposal.space,
               age: proposal.age,
               v: bdi,
@@ -225,12 +224,19 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
           checkText: proposal.change.check.text,
           b: (chunks) => <b>{chunks}</b>,
           mono: (chunks) => <span className={styles.mono}>{chunks}</span>,
+          v: (chunks) => <bdi>{chunks}</bdi>,
         })}
       </p>
       <ProposalQuote proposal={proposal} />
       <p className={styles.sentence}>
         <b>
-          {checkEffect(t, formats, proposal.change.check.key, proposal.checks)}.
+          {checkEffect(
+            t,
+            formats,
+            proposal.change.check.key,
+            proposal.checks,
+            true,
+          )}
         </b>
       </p>
       <div className={styles.actions}>
@@ -246,7 +252,7 @@ function Sentence({ proposal, variant, actions }: SentenceProps) {
             }
           >
             {t("ui.goals.proposalCard.approveVersion", {
-              version: formats.number(approval.version),
+              version: String(approval.version),
             })}
           </Button>
         </span>
@@ -416,6 +422,10 @@ type Draft =
   | { kind: "approved"; decision: ProposalApproval }
   | { kind: "declined" };
 
+type ProposalAnnouncement =
+  | { kind: "held"; version: number }
+  | { kind: "recorded" | "undone" | "declined" };
+
 function FieldTable({
   proposal,
   activeRevision,
@@ -429,7 +439,6 @@ function FieldTable({
   onDecision,
 }: FieldTableProps) {
   const t = useTranslations();
-  const formats = useFormats();
   const [draft, setDraft] = useState<Draft>({ kind: initialView ?? "waiting" });
   const [gate, setGate] = useState({
     revision: proposal.revision,
@@ -438,7 +447,9 @@ function FieldTable({
     activeGoalVersion,
     outcome,
   });
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<ProposalAnnouncement | null>(
+    null,
+  );
   const root = useRef<HTMLDivElement>(null);
   const focusTarget = useRef<string>(undefined);
   const hadFocus = useRef(false);
@@ -452,7 +463,7 @@ function FieldTable({
     draft.decision.revision === proposal.revision &&
     draft.decision.baseVersion === proposal.baseVersion &&
     (outcome === undefined || outcome === "approved");
-  const nextVersion = formats.number(initial.version);
+  const nextVersion = String(initial.version);
 
   if (
     gate.revision !== proposal.revision ||
@@ -471,7 +482,7 @@ function FieldTable({
     // The active goal version may advance before the host acknowledges approval.
     if (!approvalKept) {
       setDraft({ kind: "waiting" });
-      setAnnouncement("");
+      setAnnouncement(null);
     }
   }
 
@@ -479,10 +490,14 @@ function FieldTable({
     root.current?.querySelector<HTMLElement>(selector)?.focus();
   }
 
-  function transition(next: Draft, target?: string, message = "") {
+  function transition(
+    next: Draft,
+    target?: string,
+    nextAnnouncement: ProposalAnnouncement | null = null,
+  ) {
     focusTarget.current = target;
     setDraft(next);
-    setAnnouncement(message);
+    setAnnouncement(nextAnnouncement);
   }
 
   function approve(edits?: ProposalApproval["edits"]) {
@@ -492,9 +507,7 @@ function FieldTable({
     transition(
       { kind: "held", decision, deadline: Date.now() + holdMilliseconds },
       "undo",
-      t("ui.goals.proposalCard.heldAnnouncement", {
-        version: formats.number(decision.version),
-      }),
+      { kind: "held", version: decision.version },
     );
   }
 
@@ -507,7 +520,9 @@ function FieldTable({
     transition(
       { kind: "approved", decision },
       undoFocused ? "result" : undefined,
-      t("ui.goals.proposalCard.recordedAnnouncement"),
+      {
+        kind: "recorded",
+      },
     );
     onDecision(decision);
   });
@@ -585,7 +600,7 @@ function FieldTable({
         <div className={styles.effect}>
           <p>
             {t("ui.goals.proposalCard.noChange", {
-              version: formats.number(proposal.baseVersion),
+              version: String(proposal.baseVersion),
             })}
           </p>
         </div>
@@ -603,14 +618,14 @@ function FieldTable({
         <p className={styles.result}>
           {t.rich("ui.goals.proposalCard.stale", {
             goal: proposal.goal,
-            version: formats.number(activeGoalVersion),
+            version: String(activeGoalVersion),
             v: bdi,
           })}
         </p>
       </>
     );
   } else if (state === "approved" || state === "declined") {
-    const approvedVersion = formats.number(approved.version);
+    const approvedVersion = String(approved.version);
     content = (
       <>
         <ProposalFieldTable change={renderedChange} />
@@ -644,7 +659,7 @@ function FieldTable({
                     transition(
                       { kind: "waiting" },
                       draft.decision.edits ? "edit" : "approve",
-                      t("ui.goals.proposalCard.undoneAnnouncement"),
+                      { kind: "undone" },
                     );
                   }}
                 />
@@ -734,11 +749,7 @@ function FieldTable({
             placeholder={declinePlaceholder}
             onSubmit={(reason) => {
               if (!ready) return;
-              transition(
-                { kind: "declined" },
-                "result",
-                t("ui.goals.proposalCard.declinedAnnouncement"),
-              );
+              transition({ kind: "declined" }, "result", { kind: "declined" });
               onDecision({
                 kind: "declined",
                 id: proposal.id,
@@ -788,6 +799,18 @@ function FieldTable({
     );
   }
 
+  const announcementText = !announcement
+    ? ""
+    : announcement.kind === "held"
+      ? t("ui.goals.proposalCard.heldAnnouncement", {
+          version: String(announcement.version),
+        })
+      : announcement.kind === "recorded"
+        ? t("ui.goals.proposalCard.recordedAnnouncement")
+        : announcement.kind === "undone"
+          ? t("ui.goals.proposalCard.undoneAnnouncement")
+          : t("ui.goals.proposalCard.declinedAnnouncement");
+
   return (
     <Card
       className={styles.card}
@@ -806,7 +829,7 @@ function FieldTable({
     >
       <ProposalHeader proposal={proposal} state={state} />
       {content}
-      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+      <VisuallyHidden role="status">{announcementText}</VisuallyHidden>
     </Card>
   );
 }
