@@ -65,8 +65,31 @@ export type AuthForm<Value = undefined, Draft = undefined> = (
 
 export type AuthFlow =
   | { kind: "document"; href: string }
+  | { kind: "download"; href: string; continueHref: string }
   | { kind: "email_sent" }
   | { kind: "password_saved"; continueHref: string };
+
+export function isDownloadAddress(target: URL): boolean {
+  const exportsPath = webAddress(host.bases, "/web/exports/").pathname;
+  const downloadsPath = webAddress(host.bases, "/web/downloads/").pathname;
+  return (
+    target.pathname.startsWith(exportsPath) ||
+    target.pathname.startsWith(downloadsPath)
+  );
+}
+
+export function finishSignedIn(target: URL): AuthState<AuthFlow> {
+  if (isDownloadAddress(target))
+    return {
+      ok: true,
+      value: {
+        kind: "download",
+        href: target.href,
+        continueHref: returnAddress(routePath("start")).href,
+      },
+    };
+  redirect(target.href, RedirectType.replace);
+}
 
 export function formText(form: FormData, name: string) {
   const values = form.getAll(name);
@@ -396,9 +419,8 @@ export async function localAuthAction(
   }
 
   if (answer.kind === "signed_in")
-    redirect(
-      (await signedInAddress(options.signedInNext ?? answer.next)).href,
-      RedirectType.replace,
+    return finishSignedIn(
+      await signedInAddress(options.signedInNext ?? answer.next),
     );
   if (answer.kind === "password_saved") {
     const next = await signedInAddress(routePath("start"));

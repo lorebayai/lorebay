@@ -1,9 +1,12 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { Seal } from "@lorebay/ui/seal";
+import { useTranslations } from "#translator";
 import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
+  AccountFocused,
   AccountLink,
   AccountPasswordField,
   useRefusablePassword,
@@ -313,5 +316,44 @@ export function SignInView({
       )}
       {challengeField}
     </AccountAuthPanel>
+  );
+}
+
+export type DownloadStartedViewProps = {
+  downloadHref: string;
+  continueHref: string;
+};
+
+export function DownloadStartedView({
+  downloadHref,
+  continueHref,
+}: DownloadStartedViewProps) {
+  const t = useTranslations();
+  return (
+    <AccountFocused
+      appearance="outcome"
+      title={t("web.account.downloadStarted.title")}
+      trust={<Seal pose="approved" size="moment" />}
+      actionLayout="stack"
+      description={t("web.account.downloadStarted.description")}
+      primaryAction={
+        <Button
+          size="page-action"
+          variant="primary"
+          render={<a href={continueHref} />}
+        >
+          {t("web.account.downloadStarted.continue")}
+        </Button>
+      }
+      secondaryAction={
+        <Button
+          size="page-action"
+          variant="ghost"
+          render={<a href={downloadHref} />}
+        >
+          {t("web.account.downloadStarted.again")}
+        </Button>
+      }
+    />
   );
 }

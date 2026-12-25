@@ -16,6 +16,7 @@ import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-co
 import type { SignInResult } from "../actions/sign-in";
 import {
   DocumentContinuation,
+  DownloadStarted,
   HiddenFields,
   openAuthEntry,
   refusalNotice,
@@ -104,6 +105,11 @@ export function SignInClient({
       result?.draft?.resendFrom);
   const receipt =
     value?.kind === "email_sent" || result?.draft?.resendFrom === "receipt";
+
+  if (value?.kind === "download")
+    return (
+      <DownloadStarted href={value.href} continueHref={value.continueHref} />
+    );
 
   return (
     <>

@@ -12,6 +12,7 @@ import {
 import type { ConfirmResult } from "../actions/auth-confirm";
 import {
   DocumentContinuation,
+  DownloadStarted,
   refusalNotice,
   refusedPassword,
 } from "../auth/auth-forms";
@@ -89,6 +90,10 @@ export function AuthConfirmClient({
       />
     );
   }
+  if (value?.kind === "download")
+    return (
+      <DownloadStarted href={value.href} continueHref={value.continueHref} />
+    );
   return (
     <>
       <DocumentContinuation

@@ -11,6 +11,7 @@ import { requireViewer } from "../../server/session";
 import { entryAddress } from "../auth/account-entry";
 import {
   authAccess,
+  finishSignedIn,
   formFields,
   formText,
   localAuthAction,
@@ -120,6 +121,6 @@ export async function secondStepAction(
           value: { kind: "backup_codes", codes: answer.backupCodes },
         };
       }
-      redirect((await signedInAddress(next)).href, RedirectType.replace);
+      return finishSignedIn(await signedInAddress(next));
   }
 }
