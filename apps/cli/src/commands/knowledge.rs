@@ -418,10 +418,10 @@ fn entry_outcome(body: Value) -> Outcome {
     })
     .collect();
     if removed {
-        let by = display_value(&body["removed"]["by"]["name"]);
-        if !by.is_empty() {
-            values.push(Field::SingleLine("Removed by", by));
-        }
+        values.push(Field::SingleLine(
+            "Removed by",
+            display_value(&body["removed"]["by"]["name"]),
+        ));
         values.push(Field::SingleLine(
             "Removed at",
             display_value(&body["removed"]["at"]),
