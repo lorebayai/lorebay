@@ -253,7 +253,7 @@ export function TaskClient({
         )
       : 0;
   const requestPager =
-    readerHolds.length > 1
+    !completed && readerHolds.length > 1
       ? {
           position: activeHoldIndex + 1,
           total: readerHolds.length,
@@ -399,11 +399,10 @@ export function TaskClient({
     setSyncedAskKey(activeAskKey);
     if (decisionOpen) setDecisionOpen(false);
   }
-  const heldRequest = readerHolds.some(
-    ({ id }) => id === activeWaitingRequest?.id,
-  )
-    ? activeWaitingRequest?.id
-    : undefined;
+  const heldRequest =
+    !completed && readerHolds.some(({ id }) => id === activeWaitingRequest?.id)
+      ? activeWaitingRequest?.id
+      : undefined;
   // A result review waits on its reader without holding the Done task.
   const resultReview =
     task.state === "done" && !selectedRow ? task.review_request : undefined;
@@ -429,7 +428,9 @@ export function TaskClient({
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
-              (chapter === undefined ? activeWaitingRequest?.id : undefined)
+              (!completed && chapter === undefined
+                ? activeWaitingRequest?.id
+                : undefined)
             }
           />
           {inlineRequest && (
