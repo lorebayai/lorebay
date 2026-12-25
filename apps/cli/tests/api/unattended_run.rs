@@ -352,4 +352,7 @@ async fn add_run_asks_for_space_and_prints_code_once() {
     assert_eq!(run["space"]["name"], "Dev");
     let listed = server.run(&["agent", "sign-ins", RUN_AGENT]).await;
     assert!(String::from_utf8_lossy(&listed.stdout).contains("\tunattended run\t"));
+    let shown = server.run(&["agent", "show", RUN_AGENT]).await;
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("Tool: unattended run"), "{shown}");
 }

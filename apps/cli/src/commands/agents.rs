@@ -14,7 +14,7 @@ use crate::http::{Http, required_text};
 use crate::output::{self, Field, Fields, Outcome};
 
 use super::spaces::space_name;
-use super::{Listing, api_path, display_field, display_value, list_page, list_page_with_total};
+use super::{Listing, api_path, display_field, list_page, list_page_with_total};
 
 pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
@@ -133,10 +133,17 @@ async fn sign_ins(
 
 fn sign_in_field(item: &Value, field: &str) -> String {
     match field {
-        "tool" if item["kind"] == "unattended_run" => "unattended run".to_owned(),
-        "tool" => display_value(&item["tool"]["name"]),
+        "tool" => tool_label(item).to_owned(),
         _ => display_field(item, field),
     }
+}
+
+// A run's sign-in carries the tool it was added from, and is listed as what it is.
+fn tool_label(sign_in: &Value) -> &str {
+    if sign_in["kind"] == "unattended_run" {
+        return "unattended run";
+    }
+    sign_in["tool"]["name"].as_str().unwrap_or_default()
 }
 
 pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>) -> Result<Value> {
@@ -476,10 +483,7 @@ fn connection_lines(value: &Value) -> String {
         .map(|connection| {
             let fields = [
                 ("ID", connection["id"].as_str().unwrap_or_default()),
-                (
-                    "Tool",
-                    connection["tool"]["name"].as_str().unwrap_or_default(),
-                ),
+                ("Tool", tool_label(connection)),
                 (
                     "Version",
                     connection["tool"]["version"].as_str().unwrap_or_default(),
