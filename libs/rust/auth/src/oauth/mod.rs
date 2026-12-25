@@ -69,7 +69,6 @@ const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
-const OAUTH_BODY_LIMIT: usize = 64_000;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -99,7 +98,6 @@ fn post_route<S: Clone + Send + Sync + 'static>(
     apply_limits(
         Router::new().route(path, route.fallback(method_not_allowed)),
         RouteLimits::builder()
-            .body_limit(OAUTH_BODY_LIMIT)
             .timeout(timeout)
             .media_types(vec![media_type])
             .build(),
