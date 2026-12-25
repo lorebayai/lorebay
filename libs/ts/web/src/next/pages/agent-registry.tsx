@@ -3,8 +3,6 @@ import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("agent_registry");
-
 import { listAgents } from "../../api/agents";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -29,6 +27,8 @@ import { countDisconnectedAgents } from "./agents-enrichment";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("agent_registry");
 
 async function loadRegistry(address: string, search: Search) {
   return guardedRead(address, async () => {

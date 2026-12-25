@@ -3,8 +3,6 @@ import { Notice } from "@lorebay/ui/notice";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("feed");
-
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
@@ -28,6 +26,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("feed");
 
 type Params = { namespace?: string; space?: string };
 

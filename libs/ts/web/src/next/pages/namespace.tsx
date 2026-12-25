@@ -4,8 +4,6 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("spaces");
-
 import { getNamespacePersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -51,6 +49,8 @@ import {
   type FocusedRequestModel,
 } from "./request-projection";
 import { SpacePageFailure } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("spaces");
 
 async function Spaces({
   slug,

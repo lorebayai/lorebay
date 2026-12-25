@@ -1,8 +1,6 @@
 import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("files");
-
 import { requestAddress } from "../../server/address";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -18,6 +16,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("files");
 
 type Params = { namespace: string; space: string };
 

@@ -2,8 +2,6 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("tasks");
-
 import { listInbox } from "../../api/notifications";
 import { listPeople } from "../../api/people";
 import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
@@ -32,6 +30,8 @@ import {
   type TasksQuery,
   type TasksSearch,
 } from "./tasks-data";
+
+export const generateMetadata = pageTitleMetadata("tasks");
 
 type Params = { namespace: string; space: string };
 

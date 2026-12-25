@@ -3,8 +3,6 @@ import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("space_settings");
-
 import { getExportByScope, type ExportRecord } from "../../api/exports";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -25,6 +23,8 @@ import {
   SpacePageFailure,
 } from "./space-page";
 import { SpaceSettingsClient } from "./space-settings-client";
+
+export const generateMetadata = pageTitleMetadata("space_settings");
 
 async function readInitialSpaceExport(
   address: string,

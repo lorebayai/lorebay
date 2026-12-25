@@ -3,8 +3,6 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("space_overview");
-
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -40,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("space_overview");
 
 type Params = { namespace: string; space: string };
 

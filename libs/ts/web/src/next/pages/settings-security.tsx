@@ -5,8 +5,6 @@ import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("settings_security");
-
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
@@ -27,6 +25,8 @@ import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { SettingsSecurityClient } from "./settings-security-client";
+
+export const generateMetadata = pageTitleMetadata("settings_security");
 
 const mobileSystemPattern = /ios|android|ipados|mobile/iu;
 

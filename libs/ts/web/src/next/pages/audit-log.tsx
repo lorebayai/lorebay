@@ -2,8 +2,6 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("audit_log");
-
 import {
   listAuditEvents,
   type AuditHiddenCounts,
@@ -26,6 +24,8 @@ import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("audit_log");
 
 const auditPageSize = 50;
 const maxAuditPage = 100;

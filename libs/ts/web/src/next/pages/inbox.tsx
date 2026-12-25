@@ -2,7 +2,6 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("inbox");
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
@@ -41,6 +40,8 @@ import { attempt, readLostAccessNotice } from "./home-data";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
 import { noticeWayBack } from "./notice-namespace";
+
+export const generateMetadata = pageTitleMetadata("inbox");
 
 type Search = Record<string, string | string[] | undefined>;
 

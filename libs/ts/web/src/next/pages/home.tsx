@@ -2,8 +2,6 @@ import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("home");
-
 import { createHomeLayout, getHomeLayout } from "../../api/home";
 import { listPeople } from "../../api/people";
 import { isMemberSpace } from "../../api/spaces";
@@ -36,6 +34,8 @@ import {
 } from "./home-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+
+export const generateMetadata = pageTitleMetadata("home");
 
 async function readLayout(namespace: string) {
   const home = await call(getHomeLayout, { namespace });

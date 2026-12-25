@@ -3,8 +3,6 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("task");
-
 import { readTaskOutline } from "../../api/outlines";
 import { readTask } from "../../api/tasks";
 import { routePath } from "../../routes";
@@ -26,6 +24,8 @@ import {
 import type { TaskParams } from "./task";
 import { TaskLiveClient } from "./task-live-client";
 import { CHAPTER } from "./task-live-projection";
+
+export const generateMetadata = pageTitleMetadata("task");
 
 /** A whole chapter, or null when the task has none by that number. */
 async function readChapter(

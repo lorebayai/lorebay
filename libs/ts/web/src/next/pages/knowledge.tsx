@@ -3,8 +3,6 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("knowledge");
-
 import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";
 import { getKnowledgeRequest } from "../../api/knowledge";
@@ -40,6 +38,8 @@ import {
   redirectToCurrentSpace,
   SpacePageFailure,
 } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("knowledge");
 
 type Params = { namespace: string; space: string; path?: string[] };
 type Search = {

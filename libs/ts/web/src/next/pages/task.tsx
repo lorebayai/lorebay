@@ -3,8 +3,6 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("task");
-
 import {
   getNamespacePersonRequest,
   getPersonRequest,
@@ -37,6 +35,8 @@ import {
 import { TaskClient } from "./task-client";
 import { TaskPanelFailure } from "./task-panel-error";
 import { readTaskWaitingRequests } from "./task-request";
+
+export const generateMetadata = pageTitleMetadata("task");
 
 export type TaskParams = { namespace: string; space: string; key: string };
 

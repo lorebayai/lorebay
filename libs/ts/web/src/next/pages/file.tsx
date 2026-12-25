@@ -2,8 +2,6 @@ import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
-export const generateMetadata = pageTitleMetadata("file");
-
 import { fileVersionParam } from "../../api/files";
 import { routePath } from "../../routes";
 import { decodePath } from "../../routes/web-address";
@@ -20,6 +18,8 @@ import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
 import { readSpacePage, noteMovedSpace, SpacePageFailure } from "./space-page";
+
+export const generateMetadata = pageTitleMetadata("file");
 
 export type FileRouteParams = {
   namespace: string;
