@@ -8,6 +8,7 @@ pub use agent_file_input::*;
 pub use agent_file_links::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+mod file_gone;
 pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_prompts::*;
@@ -162,7 +163,7 @@ pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, TimeStyle, Value, message};
+use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
     SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
@@ -296,9 +297,9 @@ impl CallerError {
                 agent = Value::Text(agent.clone()),
                 limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
                 retry_at = Value::Time {
-                    at: retry_at.0,
+                    at: ceil_minute(retry_at.0),
                     zone: None,
-                    style: TimeStyle::Stamp,
+                    style: TimeStyle::Time,
                 }
             ),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
@@ -417,6 +418,7 @@ mod task_leases;
 mod task_links;
 mod task_list;
 mod task_marks;
+pub use task_marks::AgentMark;
 mod task_outline;
 mod task_passages;
 mod task_result_sections;

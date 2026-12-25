@@ -57,15 +57,15 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     .await;
     assert_eq!(first["items"].as_array().unwrap().len(), 1);
     let item = &first["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(item["kind"], "answer");
     assert_eq!(item["key"], pending["key"]);
     assert_eq!(
         item["words"],
         format!(
-            "{} declined by alice at {hhmm}",
+            "{} declined by alice at {clock}",
             pending["key"].as_str().unwrap()
         )
     );
@@ -79,14 +79,14 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     .await;
     assert_eq!(second["items"].as_array().unwrap().len(), 1);
     let next = &second["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_ne!(next["id"], item["id"]);
     assert_eq!(
         next["words"],
         format!(
-            "{} declined by alice at {hhmm}: 'Superseded'",
+            "{} declined by alice at {clock}: 'Superseded'",
             pending["key"].as_str().unwrap()
         )
     );
@@ -848,13 +848,13 @@ async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
     assert_eq!(resolution["not_me"]["mode"], "hold");
     let arrived = call(&server, &harbor, "list_arrivals", session).await;
     let item = &arrived["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(
         item["words"],
         format!(
-            "{} answered by alice in chat, relayed by Juno (Claude) at {hhmm}: 'Coast'",
+            "{} answered by alice in chat, relayed by Juno (Claude) at {clock}: 'Coast'",
             question["key"].as_str().unwrap()
         )
     );

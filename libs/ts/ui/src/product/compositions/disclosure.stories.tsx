@@ -37,7 +37,13 @@ export const AgentPermissions: Story = {
       name={name}
       space={ops}
       mark={<AgentMark name={name} tone="tint-3" aria-hidden="true" />}
-      harness={<HarnessLogo harness={harbor?.harness} presentation="icon" />}
+      harness={
+        <HarnessLogo
+          harness={harbor?.harness}
+          namedBy={name}
+          presentation="icon"
+        />
+      }
     />
   ),
 };

@@ -14,6 +14,7 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
 use lorebay_http::{AUTH_UNAUTHORIZED, malformed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_storage::StorageError;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use super::start::FileAnswer;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
+use crate::messages;
 use crate::problems::ApiProblem;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -229,7 +231,7 @@ async fn key_caller<S: WebApiState>(
 fn dead_address() -> ApiProblem {
     ApiProblem::new(
         AUTH_UNAUTHORIZED,
-        "This upload address no longer works. Start the upload again.",
+        message!(messages, "web-api-file-upload-dead-address"),
     )
 }
 

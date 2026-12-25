@@ -13,11 +13,11 @@ three rounds in full and each decision on one line, then a count of what
 is left out with the chapter to ask for.
 
 ```text
-# G-1 Launch plan · read by Quill (Codex) · Nov 19 06:58
+# G-1 Launch plan · read by Quill (Codex) · Nov 19 6:58 AM
 Terms v2 · owner Sam · done when 3 checks pass · budget "keep it under $400" (Sam) · due Dec 5
 Checks  C-1 passed, Dana, Nov 15 · C-2 you say it passes · C-3 not checked
 Plan  rev 4, yours, Nov 18 · 14 items · 8 done · unclaimed: T-56 (1 d), T-71 (1 d)
-Requests  R-32 on T-52 waits on Ana since 05:20: "Use the EU disclaimer in every region?" · options: Everywhere · EU only · no suggestions waiting
+Requests  R-32 on T-52 waits on Ana since 5:20 AM: "Use the EU disclaimer in every region?" · options: Everywhere · EU only · no suggestions waiting
 Dead ends
   D-12 · one email · VAT wording
   D-7 · send before Legal's review · C-3 needs sign-off
@@ -29,5 +29,5 @@ Chapter 3, live · "Drafting launch email v2 with Legal's notes" · since Nov 18
 Chapter 2 · Nov 11–17 · "Pricing page live; email with Legal" · 4 ended · C-1 passed
   Rounds  7 "Pricing page live in every region" · 6 "Legal reviewing email v1" · 5 "EU copy drafted"
 12 older objects omitted · ask for chapter 1
-Next update due Nov 24 · spend reported $310 at Nov 19 06:40
+Next update due Nov 24 · spend reported $310 at Nov 19 6:40 AM
 ```

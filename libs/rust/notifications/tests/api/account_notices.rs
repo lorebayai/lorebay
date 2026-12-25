@@ -19,7 +19,7 @@ use super::helpers::{
 };
 use super::pipeline::{Directory, consumer, run};
 
-const TIME_AND_DEVICE: &str = "10:02 Berlin time on December 4, 2026 from Firefox on Windows.";
+const TIME_AND_DEVICE: &str = "10:02 AM Berlin time on December 4, 2026 from Firefox on Windows.";
 const REVIEW_SETTINGS: &str = "If this wasn't you, review your sign-in and security settings now.";
 const RESET_PASSWORD: &str = "If this wasn't you, reset your password from Forgot password; that signs out every other browser.";
 const ASK_ADMIN: &str = "If this wasn't you, ask a Server admin for a new setup link.";
@@ -82,7 +82,7 @@ async fn render_account_notice_gives_zoned_time_and_one_action() -> Result<()> {
         for row in reread {
             let rendered = registry.render(&row.type_key, &row.fields, &context)
                 .context("missing notice renderer")?;
-            assert!(rendered.lines.iter().any(|line| line.contains("04:02 New York time")),
+            assert!(rendered.lines.iter().any(|line| line.contains("4:02 AM New York time")),
                 "the saved event uses the reader's current profile zone");
         }
         Ok(())
@@ -434,7 +434,7 @@ fn password_notice_explains_effects_of_recovery() -> Result<()> {
             context.released = Arc::new(move |surface| webhooks && surface == Surface("webhooks"));
             let mut expected = vec![
                 "Your Lorebay password changed",
-                "10:02 Berlin time on December 4, 2026.",
+                "10:02 AM Berlin time on December 4, 2026.",
             ];
             expected.extend(recovered.then_some(explanation));
             assert_eq!(
@@ -488,7 +488,7 @@ fn sign_in_link_notice_omits_unrecognized_details() -> Result<()> {
                 preheader: None,
                 lines: vec![
                     "A way to sign in was linked to your Lorebay account".into(),
-                    "10:02 Berlin time on December 4, 2026.".into(),
+                    "10:02 AM Berlin time on December 4, 2026.".into(),
                 ],
                 action: Some(expected_action(ASK_ADMIN, None)?),
             }),

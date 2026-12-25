@@ -35,7 +35,6 @@ import styles from "./connect-ai.module.css";
 export type ConnectTool = {
   id: string;
   label: string;
-  kind: "chat" | "message" | "other";
 };
 
 /** The first card of a person whose AI isn't connected yet. */
@@ -135,12 +134,17 @@ export function ConnectedNextStep({
   const [refused, setRefused] = useState(false);
   const size = phone ? "touch" : "lg";
   const words =
-    tool === "claude-code" || tool === "codex"
-      ? messageWords[tool].connected
-      : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
+    tool === "antigravity"
+      ? "Antigravity is connected. Go back to it and say what you want to work on."
+      : tool === "claude-code" || tool === "codex"
+        ? messageWords[tool].connected
+        : `${tool === "other" ? "Your tool" : label} is connected. Paste this into it.`;
   const text =
-    tool === "codex" ? message : tool === "claude-code" ? undefined : prompt;
-  // Claude Code's line has nothing under it, so its message stays one click away.
+    tool === "codex"
+      ? message
+      : tool === "claude-code" || tool === "antigravity"
+        ? undefined
+        : prompt;
   const again = tool === "claude-code" ? message : undefined;
   return (
     <div className={styles.next}>

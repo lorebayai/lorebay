@@ -354,7 +354,7 @@ async fn session_start_tells_others_work_again_at_each_start() -> Result<()> {
         let first = pair.start().await?.context("first start's news")?;
         let second = pair.start().await?.context("second start's news")?;
 
-        let at = DateTime::<Utc>::from(pair.minute(10)).format("%b %-d %H:%M UTC");
+        let at = DateTime::<Utc>::from(pair.minute(10)).format("%b %-d %-I:%M %p UTC");
         let line = format!(
             "- \"Writer\" · {} \"{OTHERS_TITLE}\" · {at} · \"Van booked for 14:00\"",
             created.key

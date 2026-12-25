@@ -150,7 +150,7 @@ export const focusedLongApproval: Request = {
       { name: "Paper stock", value: "Matte recycled 170 gsm" },
       { name: "Proof check", value: "Signed off by Dana Brooks" },
       { name: "Courier", value: "Harbor Freight Express" },
-      { name: "Drop window", value: "Thursday 14:00–17:00" },
+      { name: "Drop window", value: "Thursday 2:00–5:00 PM" },
       { name: "Destination", value: "Portland fulfillment hub" },
       { name: "Budget remaining", value: "$1,820 after approval" },
     ],
@@ -202,10 +202,10 @@ export const focusedSpacelessQuestion: Request = {
     section: "tasks",
     title: "",
   },
-  question: "Keep Friday morning launch digests at 09:00 UTC?",
+  question: "Keep Friday morning launch digests at 9:00 AM UTC?",
   options: [
-    { id: "opt-friday", label: "Keep Friday 09:00 UTC", recommended: true },
-    { id: "opt-monday", label: "Move to Monday 09:00 UTC" },
+    { id: "opt-friday", label: "Keep Friday 9:00 AM UTC", recommended: true },
+    { id: "opt-monday", label: "Move to Monday 9:00 AM UTC" },
   ],
   why: "Digest delivery summarizes workspace activity every Friday.",
 };
@@ -218,10 +218,10 @@ export const focusedResolvedOutcome: Outcome = {
 export const focusedResolvedReceipt: Receipt = {
   words: "You answered “Dec 10”",
   detail: "on the web",
-  when: "09:14",
+  when: "9:14 AM",
   trail: {
-    answered: "09:14",
-    pickedUp: "09:15",
+    answered: "9:14 AM",
+    pickedUp: "9:15 AM",
     addressed: "Answered",
     href: routePath("task", {
       namespace: world.org.slug,
@@ -234,13 +234,13 @@ export const focusedResolvedReceipt: Receipt = {
 export const focusedWithdrawnNotice: Receipt = {
   words: "Request withdrawn",
   detail: "Harbor withdrew this request.",
-  when: "09:20",
+  when: "9:20 AM",
 };
 
 export const focusedStaleNotice: Receipt = {
   words: "Decision recorded earlier",
   detail: "Dana Brooks answered Dec 12 before your change reached the server.",
-  when: "09:16",
+  when: "9:16 AM",
 };
 
 export const focusedStaleOutcome: Outcome = {
@@ -261,7 +261,7 @@ export const focusedRecoverySample = {
   receipt: {
     words: "You answered “Send Starter on Dec 10 and Fleet on Dec 12.”",
     detail: "on the web",
-    when: "09:22",
+    when: "9:22 AM",
   } satisfies Receipt,
 };
 

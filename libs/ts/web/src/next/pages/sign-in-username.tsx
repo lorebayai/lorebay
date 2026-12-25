@@ -43,6 +43,8 @@ const Page = withAuthPageRetry(async function SignInUsernamePage() {
     <SignInUsernameClient
       suggestion={unnamed ? "" : profile.username}
       webBase={host.bases.web}
+      reader={access.viewer?.userId}
+      returnPath={path}
       action={acceptUsernameAction.bind(null, next)}
     />
   );

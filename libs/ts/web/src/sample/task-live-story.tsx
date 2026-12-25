@@ -365,7 +365,7 @@ function StoryView({
         kind: "proposal",
         revision: 1,
         actor: initial.proposal.approver,
-        when: "11:02",
+        when: "11:02 AM",
         mark: proposal.outcome === "approved" ? "Approved" : "Declined",
         detail: initial.proposal.effect,
       });
@@ -389,7 +389,7 @@ function StoryView({
         kind: "event",
         actor: initial.agent,
         revision: 1,
-        when: suggestion.receipts.at(-1)?.when ?? "10:41",
+        when: suggestion.receipts.at(-1)?.when ?? "10:41 AM",
         mark: suggestion.status,
       });
     const outstanding = initial.requests.some(

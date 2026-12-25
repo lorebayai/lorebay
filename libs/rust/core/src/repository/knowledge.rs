@@ -6,19 +6,19 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
     TryIntoModel,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SearchNameRepository;
-use crate::KnowledgeTarget;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space;
 use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_knowledge_version::{Column as VersionColumn, Entity as VersionEntity};
+use crate::{KnowledgeTarget, fold_letters, folded_words};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -377,6 +377,16 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    /// Sets the folded summary and body of the version in force; `None` for a deletion.
+    pub async fn set_text_folded(&self, id: Uuid, text: Option<String>) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::TextFolded, Expr::value(text))
+            .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<u64, DbErr> {
         let row = model.clone().try_into_model()?;
         let inserted = Entity::insert(model)
@@ -395,7 +405,13 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         Ok(inserted)
     }
 
-    pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
+    pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        if (model.path.is_set() || model.display_name.is_set())
+            && let Some(path) = model.path.try_as_ref()
+        {
+            let display_name = model.display_name.try_as_ref().and_then(Option::as_deref);
+            model.name_folded = Set(folded_entry_name(path, display_name));
+        }
         let row = model.update(self.connection).await?;
         SearchNameRepository(self.connection)
             .set_or_remove(&row)
@@ -510,6 +526,53 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     }
 }
 
+/// The stored form a keyword matches an entry's path and title in.
+pub(crate) fn folded_entry_name(path: &str, display_name: Option<&str>) -> String {
+    fold_letters(&format!("{path}\n{}", display_name.unwrap_or_default()))
+}
+
+/// Matches columns that store folded text; text of which folding leaves nothing matches nothing.
+pub(crate) fn folded_condition(
+    backend: DbBackend,
+    text: &str,
+    columns: impl IntoIterator<Item = ColumnRef>,
+) -> Condition {
+    let folded = fold_letters(text);
+    if folded.is_empty() {
+        return Condition::all().add(Expr::val(false));
+    }
+    let pattern = contains_pattern(&folded);
+    columns
+        .into_iter()
+        .fold(Condition::any(), |condition, column| {
+            condition.add(collated(backend, Expr::col(column)).like(pattern.clone()))
+        })
+}
+
+/// Matches a folded column that holds every word of `text`, in any order; no words match nothing.
+pub(crate) fn folded_words_condition(
+    backend: DbBackend,
+    text: &str,
+    column: impl IntoColumnRef,
+) -> Condition {
+    let column = column.into_column_ref();
+    let words = folded_words(text);
+    if words.is_empty() {
+        return Condition::all().add(Expr::val(false));
+    }
+    words.iter().fold(Condition::all(), |condition, word| {
+        condition.add(folded_condition(backend, word, [column.clone()]))
+    })
+}
+
+fn contains_pattern(text: &str) -> LikeExpr {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    LikeExpr::new(format!("%{escaped}%")).escape('\\')
+}
+
 fn folder_match(backend: DbBackend, folder: &str) -> Condition {
     if folder.is_empty() {
         return Condition::all()
@@ -539,11 +602,7 @@ pub(crate) fn keyword_condition(
     } else {
         keyword.to_owned()
     };
-    let escaped = keyword
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
+    let pattern = contains_pattern(&keyword);
     columns
         .into_iter()
         .fold(Condition::any(), |condition, column| {
@@ -667,14 +726,12 @@ fn level_position(backend: DbBackend, prefix: Option<&str>) -> Expr {
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
-    keyword_condition(
+    folded_condition(
         backend,
         keyword,
         [
-            (Entity, Column::Path).into_column_ref(),
-            (Entity, Column::DisplayName).into_column_ref(),
-            (VersionEntity, VersionColumn::Summary).into_column_ref(),
-            (VersionEntity, VersionColumn::Content).into_column_ref(),
+            (Entity, Column::NameFolded).into_column_ref(),
+            (Entity, Column::TextFolded).into_column_ref(),
         ],
     )
 }

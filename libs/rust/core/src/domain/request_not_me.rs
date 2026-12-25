@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::english_clock;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -757,7 +758,7 @@ async fn taken_back_receipt(
         person.name,
         request_label(row),
         decision_noun(Some(&relay.operation)),
-        hold.deadline_at.to_utc().format("%H:%M")
+        english_clock(hold.deadline_at.to_utc())
     )))
 }
 

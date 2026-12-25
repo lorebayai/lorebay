@@ -35,6 +35,7 @@ const codingTools = [
   "cursor",
   "copilot-cli",
   "gemini-cli",
+  "antigravity",
 ] as const;
 const otherTools = ["other"] as const;
 
@@ -48,6 +49,7 @@ const tools = {
   cursor: { name: "Cursor", preview: "editor" },
   "copilot-cli": { name: "Copilot CLI", preview: "terminal" },
   "gemini-cli": { name: "Gemini CLI", preview: "terminal" },
+  antigravity: { name: "Antigravity", preview: "terminal" },
   other: { name: "Other compatible tool", preview: "other" },
 } as const;
 
@@ -146,7 +148,7 @@ function nextStep(id: ToolId | null) {
   if (preview === "chat") return `Next: two pictures of ${name}'s settings.`;
   if (preview === "other")
     return "Next: Lorebay's address for agents, and how it signs in.";
-  if (id === "claude-code" || id === "codex")
+  if (id === "claude-code" || id === "codex" || id === "antigravity")
     return `Next: one message for ${name}.`;
   return "Next: Lorebay's address for agents, and how it signs in.";
 }

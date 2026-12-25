@@ -38,7 +38,7 @@ const refundWaiting = {
   who: world.me.name,
   viewer: world.me.name,
 } satisfies ChapterSpineEvent;
-const refundAnswered = action("elena", "answered", "10:24");
+const refundAnswered = action("elena", "answered", "10:24 AM");
 
 export const refundChapters: readonly ChapterSpineChapter[] = [
   {
@@ -70,7 +70,11 @@ export const completedRefundChapters: readonly ChapterSpineChapter[] = [
     return chapter;
   }),
   { number: 4, when: "Today", headline: refundCheckpointHeadline },
-  { when: "Today · 10:26", headline: `Ended · ${refundDone}`, state: "ended" },
+  {
+    when: "Today · 10:26 AM",
+    headline: `Ended · ${refundDone}`,
+    state: "ended",
+  },
 ];
 
 export const welcomeTask = task("T-47");

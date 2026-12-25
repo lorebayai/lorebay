@@ -6,13 +6,14 @@ use lorebay_core::{
     HeldJoin, HostReason, HostRequestKind, HostRequestWords, KindDecision, KindDecisionAsk,
     KindOperation, LibraryState, NewSpace, PageOptions, PersonRequest, PersonRequestError,
     PersonRequestStatus, PersonRequestTarget, Refusal, RefusalKind, RequestApproval,
-    RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceChanges, SpaceRole, TaskState,
-    TenantError, TenantKind, WaitingRequestFilters, Write, admit_named_agent, agent_join_code,
-    approve_host_request, approve_request_in_namespace, ask_approval, ask_question, ask_request,
-    change_space, create_space, create_space_as_owner, decide_agent_join_in,
-    decline_request_in_namespace, delete_tenant, list_arrivals, list_waiting_requests,
-    read_agent_admissions, read_agent_session_start_spaces, read_person_request_by_id, read_space,
-    record_request_opening_if_needed, remove_agent, withdraw_host_request, withdraw_person_request,
+    RequestDecline, RequestForm, RequestKinds, RequestNotificationRead, RouteAsk, SpaceChanges,
+    SpaceRole, TaskState, TenantError, TenantKind, WaitingRequestFilters, Write, admit_named_agent,
+    agent_join_code, approve_host_request, approve_request_in_namespace, ask_approval,
+    ask_question, ask_request, change_space, create_space, create_space_as_owner,
+    decide_agent_join_in, decline_request_in_namespace, delete_tenant, list_arrivals,
+    list_waiting_requests, read_agent_admissions, read_agent_session_start_spaces,
+    read_person_request_by_id, read_space, record_request_opening_if_needed, remove_agent,
+    request_notifications_in, withdraw_host_request, withdraw_person_request,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{ErasureRegistry, Root};
@@ -1579,7 +1580,7 @@ async fn server_admits(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(resolution.by.is_none());
     assert_eq!(resolution.outcome, SERVER_WORDS);
     assert_eq!(read_space(&rig.state, &agent, SPACE).await?.slug, SPACE);
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let arrivals = list_arrivals(&rig.state, &agent, None).await?;
     let words: Vec<_> = arrivals
         .items
@@ -1894,7 +1895,7 @@ async fn person_and_server_in_turn(fixture: &Fixture, server_first: bool) -> any
         .await
         .unwrap_err();
     assert_eq!(late.code(), "request.already_decided");
-    let at = resolution.resolved_at.0.format("%H:%M");
+    let at = resolution.resolved_at.0.format("%-I:%M %p");
     let told = format!(
         "Nothing new was recorded. \u{201c}Allow Echo to join\u{201d} was already approved at \
          {at}: '{SERVER_WORDS}'."
@@ -1990,5 +1991,41 @@ async fn latest_ending(fixture: &Fixture) -> anyhow::Result<()> {
         .await?;
     let told = "Echo's join to Team was declined.";
     assert_refused(&rig, &agent, SPACE, "agent.declined", told).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn join_notification_names_agent_person_for_lead() {
+    with_postgres(async |fixture| lead_told_of_join(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lead_told_of_join(fixture).await.unwrap()).await;
+}
+
+async fn lead_told_of_join(fixture: &Fixture) -> anyhow::Result<()> {
+    let (state, lead) = (&fixture.state, &fixture.person);
+    let space = NewSpace::new("Ops".into(), None)?.agent_joining(true, SpaceRole::Viewer)?;
+    let space = create_space_as_owner(state, lead, space).await?;
+    let bob = person(fixture, "bob").await?;
+    lorebay_core::add_space_member(state, lead, &space.id, "bob", SpaceRole::Contributor).await?;
+    let agent_id = Uuid::now_v7().to_string();
+    let harbor = Caller {
+        agent: Some(AgentIdentity {
+            id: agent_id.clone(),
+            name: "Harbor".into(),
+        }),
+        ..bob.clone()
+    };
+    fixture.join_agent(&harbor, &space.id).await;
+    let admission = read_agent_admissions(state, &bob, &agent_id)
+        .await?
+        .remove(0);
+    let id = Uuid::parse_str(&admission.request.context("join request")?)?;
+    let tenant = Uuid::parse_str(&lead.tenant_id)?;
+    let reader = Uuid::parse_str(&lead.person_id)?;
+    let base = "https://lorebay.example";
+    let read = request_notifications_in(&fixture.database, base, tenant, reader, &[id]).await?;
+    let Some(RequestNotificationRead::Open(facts)) = read.get(&id) else {
+        anyhow::bail!("{read:?}");
+    };
+    assert_eq!(facts.words, "bob's Harbor's request to work in Ops");
     Ok(())
 }

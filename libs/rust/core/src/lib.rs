@@ -17,7 +17,7 @@ pub use org_role::*;
 pub use rate_limit::*;
 pub use request_kinds::*;
 pub use retention::*;
-pub use search_text::fold as fold_search_text;
+pub use search_text::{fold as fold_search_text, fold_letters, folded_words, slug_from_name};
 pub use server_words::*;
 pub use storage::*;
 pub use text_safety::*;

@@ -1,7 +1,7 @@
 use lorebay_core::{
     ActorChannel, Caller, CallerError, NewSpace, NewTenant, Person, PersonDetails, PersonError,
-    Space, SpaceError, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteOperation,
-    add_person, create_space, create_tenant,
+    Space, SpaceError, SpaceInputError, Tenant, TenantDetails, TenantError, TenantKind, Write,
+    WriteOperation, add_person, create_space, create_tenant,
 };
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, NOT_FOUND_GENERIC, SERVER_INTERNAL,
@@ -78,11 +78,15 @@ impl CreateOrgError {
         }
     }
 
-    /// Returns Core's suggested slug when the requested tenant or space slug is taken.
+    /// Returns Core's suggested slug when the requested tenant or space slug is taken, or the
+    /// first space needs one.
     pub fn suggestion(&self) -> Option<&str> {
         match self {
             Self::Tenant(TenantError::SlugTaken { suggestion })
-            | Self::Space(SpaceError::SlugTaken { suggestion, .. }) => Some(suggestion),
+            | Self::Space(
+                SpaceError::SlugTaken { suggestion, .. }
+                | SpaceError::Input(SpaceInputError::SlugRequired { suggestion }),
+            ) => Some(suggestion),
             _ => None,
         }
     }

@@ -343,7 +343,9 @@ function AgentFace({
       />
       <span>
         <bdi>{name}</bdi>{" "}
-        {harness && <HarnessLogo harness={harness} presentation="nested" />}
+        {harness && (
+          <HarnessLogo harness={harness} namedBy={name} presentation="nested" />
+        )}
         {asks && " asks"}
       </span>
     </span>

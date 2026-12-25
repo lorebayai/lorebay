@@ -21,7 +21,7 @@ use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, OrgRole, PersonAddOffer,
-    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, messages,
+    PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -161,9 +161,10 @@ impl PersonDetails {
     }
 }
 
-/// Normalizes a display name or `find` query with default full Unicode case folding.
-pub fn person_name_search_key(name: &str) -> String {
-    CaseMapper::new().fold_string(name).into_owned()
+/// Whether two display names name one person: only case is ignored, so accents still differ.
+pub fn same_person_name(first: &str, second: &str) -> bool {
+    let caseless = CaseMapper::new();
+    caseless.fold_string(first) == caseless.fold_string(second)
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -743,7 +744,7 @@ fn people_cursor_binding(
     .map_err(anyhow::Error::from)?;
     Ok(cursor_binding(
         format!("people:{}", sha256_hex(&scope)),
-        2,
+        3,
         caller,
     ))
 }
@@ -760,12 +761,10 @@ fn decode_people_after(
         return Err(PersonError::InvalidCursor);
     };
     match sort {
-        PeopleSort::Name if !text.is_empty() && !text.contains('\0') => {
-            Ok(Some(PeopleAfter::Name {
-                name: text,
-                id: position.id,
-            }))
-        }
+        PeopleSort::Name if !text.contains('\0') => Ok(Some(PeopleAfter::Name {
+            name: text,
+            id: position.id,
+        })),
         PeopleSort::Role => {
             let Some((rank, name)) = text.split_once(':') else {
                 return Err(PersonError::InvalidCursor);
@@ -776,7 +775,7 @@ fn decode_people_after(
                 "2" => 2,
                 _ => return Err(PersonError::InvalidCursor),
             };
-            if name.is_empty() || name.contains('\0') {
+            if name.contains('\0') {
                 return Err(PersonError::InvalidCursor);
             }
             Ok(Some(PeopleAfter::Role {
@@ -791,14 +790,14 @@ fn decode_people_after(
 
 fn encode_people_after(binding: &CursorBinding, sort: PeopleSort, row: &PersonListRow) -> String {
     let key = match sort {
-        PeopleSort::Name => row.name.clone(),
+        PeopleSort::Name => row.name_folded.clone(),
         PeopleSort::Role => {
             let rank = match row.role.as_deref() {
                 Some("admin") => 0,
                 Some("member") => 1,
                 _ => 2,
             };
-            format!("{rank}:{}", row.name)
+            format!("{rank}:{}", row.name_folded)
         }
     };
     encode_keyset(binding, SortKey::Text(key), row.id)
@@ -916,7 +915,7 @@ async fn add_person_in_tenant(
         id: require_stored_id(id)?,
         tenant_id: require_stored_id(tenant)?,
         username: input.username,
-        name_folded: person_name_search_key(&input.name),
+        name_folded: fold_letters(&input.name),
         name: input.name,
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
@@ -1025,7 +1024,7 @@ async fn change_person_in_tenant(
     } else {
         let mut model = person.into_active_model();
         model.username = Set(change.details.username);
-        model.name_folded = Set(person_name_search_key(&change.details.name));
+        model.name_folded = Set(fold_letters(&change.details.name));
         model.name = Set(change.details.name);
         repository
             .update(model)

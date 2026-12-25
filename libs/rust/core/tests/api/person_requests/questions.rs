@@ -1510,7 +1510,7 @@ async fn assert_expired_answers(
             .as_ref()
             .unwrap()
             .name,
-        deadline.format("%H:%M")
+        deadline.format("%-I:%M %p")
     );
     for input in [json!({"undo":true}), json!({"text":"Late answer"})] {
         let error = answer(fixture, holder, id, input).await.unwrap_err();

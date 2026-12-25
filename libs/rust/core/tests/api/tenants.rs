@@ -4369,3 +4369,213 @@ impl lorebay_core::Entitlements for SpaceAllowance {
         lorebay_core::AllowAll.free_bytes(tx, freed, origin)
     }
 }
+
+#[tokio::test]
+async fn list_people_finds_and_orders_names_by_folded_letters() {
+    with_postgres(async |fixture| assert_folded_people(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_folded_people(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_space_members_finds_and_orders_names_by_folded_letters() {
+    with_postgres(async |fixture| assert_folded_members(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_folded_members(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn list_spaces_finds_and_orders_names_by_folded_letters() {
+    with_postgres(async |fixture| assert_folded_spaces(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_folded_spaces(fixture).await.unwrap()).await;
+}
+
+async fn add_named_person(fixture: &Fixture, username: &str, name: &str) -> anyhow::Result<Caller> {
+    let id = Uuid::now_v7().to_string();
+    let details = PersonDetails::new(username.to_owned(), name.to_owned())?;
+    fixture
+        .state
+        .run_write(async |write| add_person(write, TENANT_ID, TenantKind::Org, &id, details).await)
+        .await?;
+    Ok(Caller {
+        person_id: id,
+        ..fixture.person.clone()
+    })
+}
+
+async fn assert_folded_people(fixture: &Fixture) -> anyhow::Result<()> {
+    for (username, name) in [
+        ("zoe", "Zoe"),
+        ("wang", "\u{738B}\u{5C0F}\u{660E}"),
+        ("emile", "Émile"),
+        ("lukasz", "Łukasz"),
+        ("jose", "José"),
+        ("bob", "bob"),
+    ] {
+        add_named_person(fixture, username, name).await?;
+    }
+    for sort in [PeopleSort::Name, PeopleSort::Role] {
+        assert_eq!(
+            people_found(fixture, sort, None).await?,
+            [
+                "alice",
+                "bob",
+                "Émile",
+                "José",
+                "Łukasz",
+                "Zoe",
+                "\u{738B}\u{5C0F}\u{660E}"
+            ]
+        );
+    }
+    for (find, name) in [
+        ("jose", "José"),
+        ("\u{738B}", "\u{738B}\u{5C0F}\u{660E}"),
+        ("\u{5C0F}\u{660E}", "\u{738B}\u{5C0F}\u{660E}"),
+    ] {
+        assert_eq!(
+            people_found(fixture, PeopleSort::Name, Some(find)).await?,
+            [name],
+            "{find}"
+        );
+    }
+    let invisible = people_found(fixture, PeopleSort::Name, Some("\u{200B}")).await?;
+    assert!(invisible.is_empty());
+    Ok(())
+}
+
+async fn people_found(
+    fixture: &Fixture,
+    sort: PeopleSort,
+    find: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    let mut names = Vec::new();
+    let mut cursor = None;
+    loop {
+        let options = PeopleListOptions::builder()
+            .sort(sort)
+            .find(find.map(str::to_owned))
+            .page(PageOptions::new(Some(2), cursor)?)
+            .build();
+        let listed = list_directory_people(&fixture.state, &fixture.person, options).await?;
+        names.extend(listed.items.into_iter().map(|item| item.person.name));
+        cursor = listed.next_cursor;
+        if cursor.is_none() {
+            return Ok(names);
+        }
+    }
+}
+
+async fn assert_folded_members(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    for (username, name) in [("zoe", "Zoe"), ("emile", "Émile")] {
+        add_named_person(fixture, username, name).await?;
+        let role = SpaceRole::Contributor;
+        add_space_member(&fixture.state, &fixture.person, SPACE, username, role).await?;
+    }
+    for name in ["Zeta", "Émile bot"] {
+        let agent = fixture.agent_named(&fixture.person, name).await;
+        fixture.join_agent(&agent, SPACE).await;
+    }
+    for (q, expected) in [
+        (
+            None,
+            &["alice", "Émile bot", "research", "Zeta", "Émile", "Zoe"][..],
+        ),
+        (Some("emile"), &["alice", "Émile bot", "Émile"]),
+        (Some("bot emile"), &["alice", "Émile bot"]),
+        (Some("\u{200B}"), &[]),
+    ] {
+        assert_eq!(members_found(fixture, q).await?, expected, "{q:?}");
+    }
+    Ok(())
+}
+
+/// Each person, then their agents, following pages of one person.
+async fn members_found(fixture: &Fixture, q: Option<&str>) -> anyhow::Result<Vec<String>> {
+    let filters = lorebay_core::SpaceMemberFilters {
+        q: q.map(|q| q.to_owned().try_into()).transpose()?,
+        ..Default::default()
+    };
+    let mut names = Vec::new();
+    let mut cursor = None;
+    loop {
+        let options = PageOptions::new(Some(1), cursor)?;
+        let listed = lorebay_core::list_space_members(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            options,
+            filters.clone(),
+        )
+        .await?;
+        for group in listed.items {
+            names.push(group.person.name);
+            names.extend(group.agents.into_iter().map(|agent| agent.agent.name));
+        }
+        cursor = listed.next_cursor;
+        if cursor.is_none() {
+            return Ok(names);
+        }
+    }
+}
+
+async fn assert_folded_spaces(fixture: &Fixture) -> anyhow::Result<()> {
+    let reader = add_named_person(fixture, "reader", "Reader").await?;
+    // Folds to 120 letters, over the limit of a real name, and ends the first page.
+    let long = "ß".repeat(60);
+    let (state, owner) = (&fixture.state, &fixture.person);
+    for (slug, name, joined) in [
+        ("zoe", "Zoe", true),
+        ("long", long.as_str(), true),
+        ("bob", "bob", true),
+        ("lukasz", "Łukasz", false),
+        ("alpha", "alpha", false),
+        ("emile", "Émile board", false),
+    ] {
+        let input = NewSpace::new(name.to_owned(), Some(slug.to_owned()))?
+            .with_visibility(SpaceVisibility::Open);
+        create_space_as_owner(state, owner, input).await?;
+        if joined {
+            add_space_member(state, owner, slug, "reader", SpaceRole::Viewer).await?;
+        }
+    }
+    assert_eq!(
+        spaces_found(fixture, &reader, None).await?,
+        ["bob", &long, "Zoe", "alpha", "Émile board", "Łukasz"]
+    );
+    for (q, expected) in [
+        ("board emile", vec!["Émile board"]),
+        ("lukasz", vec!["Łukasz"]),
+        ("zoë", vec!["Zoe"]),
+        ("\u{200B}", vec![]),
+    ] {
+        assert_eq!(
+            spaces_found(fixture, &reader, Some(q)).await?,
+            expected,
+            "{q}"
+        );
+    }
+    Ok(())
+}
+
+async fn spaces_found(
+    fixture: &Fixture,
+    caller: &Caller,
+    q: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    let q = q.map(|q| q.to_owned().try_into()).transpose()?;
+    let mut names = Vec::new();
+    let mut cursor = None;
+    loop {
+        let options = PageOptions::new(Some(2), cursor)?;
+        let listed = list_spaces(&fixture.state, caller, options, q.as_ref()).await?;
+        names.extend(listed.items.into_iter().map(|item| match item {
+            lorebay_core::ListedSpace::Found(space) => space.name,
+            lorebay_core::ListedSpace::Member(space) => space.name,
+            lorebay_core::ListedSpace::Open(space) => space.identity.name,
+        }));
+        cursor = listed.next_cursor;
+        if cursor.is_none() {
+            return Ok(names);
+        }
+    }
+}

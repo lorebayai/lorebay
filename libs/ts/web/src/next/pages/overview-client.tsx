@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
@@ -147,6 +148,7 @@ function waitingBody(
 function deadlinesBody(
   waiting: OverviewAnswers["waiting"],
   { viewer, space, today }: OverviewClientProps,
+  format: Formats,
 ): Extract<OverviewWidget["content"], { type: "deadlines" }> {
   const until = new Date(Date.parse(today) + deadlineDays * 86_400_000)
     .toISOString()
@@ -196,7 +198,7 @@ function deadlinesBody(
     rows: due.map((row) => ({
       id: row.request.id,
       title: row.request.question,
-      note: `Due ${day.format(new Date(row.due.day))}, ${row.due.time} · for ${
+      note: `Due ${day.format(new Date(row.due.day))}, ${format.clockTime(row.due.time)} · for ${
         row.waitsOnId === viewer.id ? "you" : row.request.assignedTo || nobody
       }`,
       credit: credit(row),
@@ -325,7 +327,8 @@ export function OverviewClient(props: OverviewClientProps) {
           },
         }
     : undefined;
-  const deadlines = deadlinesBody(waiting, props);
+  const format = useFormats();
+  const deadlines = deadlinesBody(waiting, props, format);
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
   const feed = answers.feed ?? [];

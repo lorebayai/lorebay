@@ -1,4 +1,4 @@
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Figure } from "@lorebay/ui/figure";
 import {
   calendarDay,
@@ -47,6 +47,7 @@ export function GoalsTimeline({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const dated: TimelineChartItem[] = [];
   const standing: TimelineChartItem[] = [];
   const currentDay = calendarDay(today);
@@ -141,7 +142,7 @@ export function GoalsTimeline({
     <>
       <Figure
         name="Goals by deadline"
-        table={timelineChartTable(t, items, { today })}
+        table={timelineChartTable(t, items, { today, locale })}
         state={
           items.length
             ? undefined
