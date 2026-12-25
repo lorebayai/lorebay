@@ -139,7 +139,7 @@
   background: var(--color-accent);
 }
 
-.countChip:is([data-mark="Quiet"], [data-mark="quiet"])::before {
+.countChip:is([data-mark="Failed or quiet"], [data-mark="quiet"])::before {
   background: var(--color-dot-warning);
 }
 
