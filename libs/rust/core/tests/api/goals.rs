@@ -13,8 +13,8 @@ mod verifying;
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, NewGoal,
     NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget, PageOptions, RemovalConfirmation,
-    SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
-    change_space_role_cap, get_goal, list_goals, list_namespace_goals, remove_person,
+    SpaceChanges, SpaceRole, SpaceRoleCapInput, TenantKind, add_space_member, archive_space,
+    change_space, change_space_role_cap, get_goal, list_goals, list_namespace_goals, remove_person,
     remove_space_member, restore_space, set_goal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -119,6 +119,7 @@ async fn set_goal_makes_active_goal_at_terms_v1_owned_by_caller() {
         );
         let value = serde_json::to_value(read).unwrap();
         assert_record(&value);
+        assert_prompt_survives_display_rename(f).await;
         let page = list_goals(&f.state, &f.agent, SPACE, GoalQuery::default(), page())
             .await
             .unwrap();
@@ -136,6 +137,35 @@ async fn set_goal_makes_active_goal_at_terms_v1_owned_by_caller() {
         );
     })
     .await;
+}
+
+async fn assert_prompt_survives_display_rename(f: &Fixture) {
+    f.state
+        .run_write(async |write| {
+            change_space(
+                write,
+                &f.person,
+                SPACE,
+                SpaceChanges::new(
+                    Some("Renamed Display — Team".to_owned()),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let renamed = get_goal(&f.state, &f.person, SPACE, "G-1", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        renamed.no_agent.unwrap().prompt.unwrap().words,
+        "Work on G-1 in team:"
+    );
 }
 
 fn assert_record(value: &Value) {
@@ -182,7 +212,7 @@ fn assert_record(value: &Value) {
         value["no_agent"]["line"],
         "No agent is working on this yet."
     );
-    assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in Team:");
+    assert_eq!(value["no_agent"]["prompt"]["words"], "Work on G-1 in team:");
     assert_eq!(value["no_agent"]["needs_connect"], false);
 }
 
