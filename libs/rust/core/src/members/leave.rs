@@ -143,7 +143,7 @@ async fn lock_leave_target(
     };
     let members = MemberRepository::builder().connection(transaction).build();
     members.lock_space(&space_ref.id).await?;
-    let authorized = check_role(transaction, caller, space_ref, READ_ROLES).await?;
+    let authorized = check_role(write.handle(), caller, space_ref, READ_ROLES).await?;
     let account = person.ok_or(SpaceAccessError::NotFound)?;
     let target = members
         .by_space_and_account(&authorized.space.id, &account.id.to_string())

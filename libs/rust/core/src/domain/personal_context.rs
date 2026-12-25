@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Catalogs, Message, Value, message};
 use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
@@ -1554,8 +1554,14 @@ async fn lock_personal_context_state(
         .build()
         .lock_personal_context_members(tenant_id, space_id, person_id, agent_id)
         .await?;
-    let (human_member, agent_member) =
-        verify_locked_members(tx, caller, person_id, agent_id, members).await?;
+    let (human_member, agent_member) = verify_locked_members(
+        (tx, write.handle().catalogs()),
+        caller,
+        person_id,
+        agent_id,
+        members,
+    )
+    .await?;
     let repo = PersonalContextRepository::builder().connection(tx).build();
     let doc = repo
         .lock_doc_by_person(tenant_id, space_id, person_id)
@@ -1589,7 +1595,7 @@ async fn lock_personal_context_state(
 }
 
 async fn verify_locked_members(
-    tx: &DatabaseTransaction,
+    (tx, catalogs): (&DatabaseTransaction, &Catalogs),
     caller: &Caller,
     person_id: Uuid,
     agent_id: Option<Uuid>,
@@ -1608,7 +1614,7 @@ async fn verify_locked_members(
     if let Some(agent_row) = &agent
         && agent_row.state != "active"
     {
-        refuse_membership(tx, caller, agent_row).await?;
+        refuse_membership(tx, catalogs, caller, agent_row).await?;
     }
     if agent_id.is_some() && agent.is_none() {
         return Err(PersonalContextError::NotFound);
@@ -2118,7 +2124,9 @@ async fn lock_personal_context_promotion_state(
         .build()
         .lock_space_for_personal_context_promotion(tenant_id, space_id, person_id)
         .await?;
-    let (human_member, _) = verify_locked_members(tx, caller, person_id, None, members).await?;
+    let catalogs = write.handle().catalogs();
+    let (human_member, _) =
+        verify_locked_members((tx, catalogs), caller, person_id, None, members).await?;
     let doc = PersonalContextRepository::builder()
         .connection(tx)
         .build()

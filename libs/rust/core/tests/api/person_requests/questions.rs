@@ -1259,7 +1259,10 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
                 .as_ref()
                 .is_none_or(|record| record.id.to_string() != *withdrawn_id)
     }));
-    assert_eq!(hold.beaten_by.unwrap().channel, "CLI");
+    let beaten = hold.beaten_by.unwrap();
+    assert_eq!(beaten.channel, "CLI");
+    assert_eq!(beaten.channel_code.as_deref(), Some("cli_sign_in"));
+    assert!(beaten.channel_values.is_empty());
     Ok(())
 }
 

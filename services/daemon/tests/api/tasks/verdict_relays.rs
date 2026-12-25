@@ -141,6 +141,9 @@ async fn assert_accept_projection(
     assert_eq!(accepted["review"], "accepted");
     assert_eq!(accepted["verdict"]["by"]["name"], "alice");
     assert_eq!(accepted["verdict"]["channel"], expected_channel);
+    assert_eq!(accepted["verdict"]["channel_code"], "cli_relay");
+    let relayer = json!({"agent": "Moss", "vendor": "Claude"});
+    assert_eq!(accepted["verdict"]["channel_values"], relayer);
     assert_eq!(accepted["verdict"]["relay"]["agent"]["name"], "Moss");
     assert_eq!(accepted["verdict"]["relay"]["sponsor"]["name"], "alice");
     assert_eq!(accepted["verdict"]["relay"]["quote"], ACCEPT_WORDS);
@@ -149,6 +152,8 @@ async fn assert_accept_projection(
     let results = history_verdicts(server, alice, key).await;
     let verdicts = results[0]["verdicts"].as_array().unwrap();
     assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0]["channel_code"], "cli_relay");
+    assert_eq!(verdicts[0]["channel_values"], relayer);
     assert_eq!(verdicts[0]["relay"]["agent"]["name"], "Moss");
     assert_eq!(verdicts[0]["relay"]["sign_in"]["tool"]["name"], "Moss");
     assert_eq!(verdicts[0]["relay"]["vendor"]["name"], "Claude");
@@ -192,6 +197,11 @@ async fn mcp_verdict_relay_table_includes_owners_second_agent_on_first_agents_re
         assert_eq!(
             out["verdict"]["channel"],
             "in chat, relayed by Moss (Claude)"
+        );
+        assert_eq!(out["verdict"]["channel_code"], "chat_relay");
+        assert_eq!(
+            out["verdict"]["channel_values"],
+            json!({"agent": "Moss", "vendor": "Claude"})
         );
         assert_eq!(out["verdict"]["relay"]["agent"]["name"], "Moss");
     }

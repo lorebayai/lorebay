@@ -162,7 +162,7 @@ pub async fn readable_agent_departure(
                 .map(|item| require_stored_id(&item.space_id))
                 .collect::<Result<BTreeSet<_>, _>>()?;
             let roles = super::space_access::roles_in_spaces(
-                handle.transaction(),
+                handle,
                 caller,
                 &spaces.into_iter().collect::<Vec<_>>(),
             )
