@@ -447,9 +447,9 @@ export function NotificationSettings({ phone = false }: { phone?: boolean }) {
       <SettingsTray heading="Waiting on you" icon={Inbox}>
         <NotificationRow {...waitingOnYou} variant={variant} />
       </SettingsTray>
-      <SettingsTray heading="Digest" icon={Mail}>
+      <SettingsTray heading="Summary email" icon={Mail}>
         <NotificationRow {...sendDigest} variant={variant} />
-        <NotificationRow label="Skip days with nothing new" variant={variant} />
+        <NotificationRow label="Skip quiet days" variant={variant} />
       </SettingsTray>
       <SettingsTray
         heading="Always sent"

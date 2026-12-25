@@ -84,8 +84,9 @@ Phone Me index
 │ DEVELOPER                     │
 │ Tokens · Webhooks             │
 │ Plugin commands ›             │
-│ Help · Sign out               │
+│ Help                          │
 │ API reference ›               │
+│ Sign out                      │
 └───────────────────────────────┘
 ```
 

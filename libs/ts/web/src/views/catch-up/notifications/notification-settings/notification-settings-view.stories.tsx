@@ -49,28 +49,28 @@ export const WaitingOffPhone: Story = {
   name: "Waiting on you off on a phone",
 };
 export const Digest: Story = {
-  ...story("digest", "Digest on"),
-  name: "Digest on",
+  ...story("digest", "Summary email on"),
+  name: "Summary email on",
 };
 export const DigestPhone: Story = {
-  ...story("digest", "Digest on on a phone", true),
-  name: "Digest on on a phone",
+  ...story("digest", "Summary email on on a phone", true),
+  name: "Summary email on on a phone",
 };
 export const DigestOff: Story = {
-  ...story("digest-off", "Digest off"),
-  name: "Digest off",
+  ...story("digest-off", "Summary email off"),
+  name: "Summary email off",
 };
 export const DigestOffPhone: Story = {
-  ...story("digest-off", "Digest off on a phone", true),
-  name: "Digest off on a phone",
+  ...story("digest-off", "Summary email off on a phone", true),
+  name: "Summary email off on a phone",
 };
 export const Weekly: Story = {
-  ...story("weekly", "Weekly digest"),
-  name: "Weekly digest",
+  ...story("weekly", "Weekly summary email"),
+  name: "Weekly summary email",
 };
 export const WeeklyPhone: Story = {
-  ...story("weekly", "Weekly digest on a phone", true),
-  name: "Weekly digest on a phone",
+  ...story("weekly", "Weekly summary email on a phone", true),
+  name: "Weekly summary email on a phone",
 };
 export const Muted: Story = {
   ...story("muted", "Muted items"),

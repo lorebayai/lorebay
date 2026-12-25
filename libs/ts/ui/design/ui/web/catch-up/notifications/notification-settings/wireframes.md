@@ -18,4 +18,4 @@ The summary email example shows the summary email title and its first request ro
 
 Storybook: Notifications · phone · Request email only · phone.
 
-Stories: Request email preview · phone · Weekly digest · phone · Muted items · phone · Always sent · phone.
+Stories: Request email preview · phone · Weekly summary email · phone · Muted items · phone · Always sent · phone.

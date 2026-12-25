@@ -108,7 +108,7 @@ function PhoneExample({
             agents: longContent
               ? "Harbor, Tide, Quill and 12 more agents across Rowanfield Holdings International Research & Development"
               : "Harbor and Tide",
-            notifications: "Waiting on you · digest 8:00 AM",
+            notifications: "Waiting on you · summary email 8:00 AM",
           }}
           actions={{
             agents: {

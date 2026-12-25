@@ -17,7 +17,7 @@ A Personal digest is titled "What's new for you · Nov 19", its subject starts
 The plain-text part gives the same title and rows, with each full short
 link after its row. The action and footer links give their labels and
 URLs, as [Email](../../../../../DESIGN.md#email) sets. The reason and
-links below use the email layout's category footer with Digest as the
+links below use the email layout's category footer with Summary email as the
 category name.
 
 ## The digest
