@@ -94,6 +94,7 @@ export async function verifyTaskAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
     ...(result.fieldErrors !== undefined && {
       fieldErrors: result.fieldErrors,
     }),
@@ -216,6 +217,7 @@ export async function decideTaskResultAction(
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
     ...(result.fieldErrors !== undefined && {
       fieldErrors: result.fieldErrors,
     }),

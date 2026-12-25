@@ -1,5 +1,6 @@
 import {
   connectionMissing,
+  connectionMissingKey,
   isDroppedConnection,
   type ActionResult,
 } from "../../shell/action-result";
@@ -16,6 +17,7 @@ export async function networkResult<T extends ActionResult<unknown>>(
       ok: false as const,
       code: "unavailable",
       detail: connectionMissing,
+      messageKey: connectionMissingKey,
     };
   }
 }

@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 
 import {
   checkCatalogs,
+  namesCommand,
   readCatalog,
 } from "../libs/ts/web/src/catalog-check.ts";
 import { baseAreas } from "../libs/ts/web/src/next/base-areas.ts";
@@ -67,6 +68,12 @@ const catalog = (root, locale) =>
 // Read as whole objects, so no key of theirs is written out.
 const readWhole = ["web.shell.pageNames."];
 const problems = checkCatalogs(roots, locales);
+for (const file of globSync("libs/rust/*/messages/*/mail.ftl")) {
+  for (const [index, line] of read(file).split(/\r?\n/).entries()) {
+    if (!line.startsWith("#") && namesCommand.test(line))
+      problems.push(`${file}:${index + 1}: asks a person to run a command`);
+  }
+}
 const keys = new Set(
   roots.flatMap((root) =>
     catalog(root, "en").map(

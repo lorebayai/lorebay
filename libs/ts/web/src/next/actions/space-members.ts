@@ -14,6 +14,7 @@ import {
 import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
+import type { WebMessageKey } from "../../../messages";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -129,12 +130,14 @@ async function ensureMembersPageReleased(): Promise<void> {
 function formatActionFailure(result: {
   code: string;
   detail?: string;
+  messageKey?: WebMessageKey;
   fieldErrors?: readonly { field: string; detail: string }[];
 }): ActionResult<never> {
   return {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
   };
 }
 
