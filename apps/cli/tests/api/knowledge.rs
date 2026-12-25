@@ -9,12 +9,13 @@ use crate::helpers::{
     assert_content_file_limits, assert_foreign_knowledge_id, assert_history_pages,
     assert_json_error, assert_key_deletion, assert_key_history, assert_knowledge_error,
     assert_knowledge_prefix_pages, assert_other_content_sources, assert_prior_knowledge_version,
-    assert_rollback_content, assert_rollback_refusals, assert_single_knowledge_entry,
-    assert_success, assert_usage, assert_version_usage, assert_viewer_reads_history,
-    assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create, create_entry,
-    knowledge_context, knowledge_json, knowledge_key, list_items, next_command, output_args, pages,
-    piped_yes, read_entry_version, request_key, rollback_second_version, run_in_home,
-    run_list_hint, save_agent_credentials, show_entry, space_path, team, while_waiting,
+    assert_restored_removal_version, assert_rollback_content, assert_rollback_refusals,
+    assert_single_knowledge_entry, assert_success, assert_usage, assert_version_usage,
+    assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
+    content_input, create, create_entry, knowledge_context, knowledge_json, knowledge_key,
+    list_items, next_command, output_args, pages, piped_yes, read_entry_version, request_key,
+    rollback_second_version, run_in_home, run_list_hint, save_agent_credentials, show_entry,
+    space_path, team, while_waiting,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -114,7 +115,7 @@ async fn knowledge_edit_adds_version_shown_in_history() {
         if mode == "json" {
             let mut changed = done_body(&output);
             assert_eq!(
-                changed.as_object_mut().unwrap().remove("removed"),
+                changed.as_object_mut().unwrap().remove("removed_text"),
                 Some(json!(["1 secret removed from guide.md; rotate it."]))
             );
             assert_eq!(changed, latest);
@@ -898,6 +899,7 @@ async fn knowledge_restore_restores_prior_content() {
     )
     .await;
     assert_rollback_content(&restored, &original, name, 4);
+    assert_restored_removal_version(&server, &space, &deleted).await;
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await,
         restored

@@ -2,6 +2,35 @@
   "settingsNav": {
     "members": "Members",
     "auditLog": "Audit log",
-    "agents": "Agents"
+    "agents": "Agents",
+    "profile": "Profile",
+    "signInAndSecurity": "Sign-in & security",
+    "notifications": "Notifications",
+    "appearance": "Appearance",
+    "tokens": "Tokens",
+    "webhooks": "Webhooks",
+    "apiReference": "API reference",
+    "pluginCommands": "Plugin commands",
+    "settings": "Settings",
+    "namespaceSettings": "\u2068{name}\u2069 settings",
+    "developer": "Developer"
+  },
+  "appShell": {
+    "areas": "Areas",
+    "sections": "Sections"
+  },
+  "scopeSwitcher": {
+    "arrangeSpaces": "Arrange spaces"
+  },
+  "spaceMenu": {
+    "people": "{number, plural, one {{count} person} other {{count} people}}",
+    "agents": "{number, plural, one {{count} agent} other {{count} agents}}",
+    "copyJoinPrompt": "Copy the join prompt",
+    "spaceActions": "Space actions",
+    "leave": "Leave",
+    "settings": "Settings"
+  },
+  "userMenu": {
+    "helpAndSignOut": "Help and sign out"
   }
 }

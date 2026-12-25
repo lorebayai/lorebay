@@ -88,30 +88,64 @@ export function namespaceSettingsSections(t: Translate) {
   ] as const satisfies readonly Section[];
 }
 
-const personSections: readonly Section[] = [
-  { id: "profile", label: "Profile", icon: UserRound },
-  {
-    id: "sign-in-and-security",
-    label: "Sign-in & security",
-    icon: ShieldCheck,
-  },
-  { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "appearance", label: "Appearance", icon: SunMoon },
-];
+function personSections(t: Translate): readonly Section[] {
+  return [
+    {
+      id: "profile",
+      label: t("ui.blocks.settingsNav.profile"),
+      icon: UserRound,
+    },
+    {
+      id: "sign-in-and-security",
+      label: t("ui.blocks.settingsNav.signInAndSecurity"),
+      icon: ShieldCheck,
+    },
+    {
+      id: "notifications",
+      label: t("ui.blocks.settingsNav.notifications"),
+      icon: Bell,
+    },
+    {
+      id: "appearance",
+      label: t("ui.blocks.settingsNav.appearance"),
+      icon: SunMoon,
+    },
+  ];
+}
 
-const developerSections: readonly Section[] = [
-  { id: "tokens", label: "Tokens", icon: KeyRound },
-  { id: "webhooks", label: "Webhooks", icon: Webhook },
-];
+function developerSections(t: Translate): readonly Section[] {
+  return [
+    {
+      id: "tokens",
+      label: t("ui.blocks.settingsNav.tokens"),
+      icon: KeyRound,
+    },
+    {
+      id: "webhooks",
+      label: t("ui.blocks.settingsNav.webhooks"),
+      icon: Webhook,
+    },
+  ];
+}
 
-const externalItems: readonly {
+function externalItems(t: Translate): readonly {
   id: SettingsNavExternal;
   label: string;
   icon: LucideIcon;
-}[] = [
-  { id: "api-reference", label: "API reference", icon: Code },
-  { id: "plugin-commands", label: "Plugin commands", icon: SquareTerminal },
-];
+}[] {
+  return [
+    {
+      id: "api-reference",
+      label: t("ui.blocks.settingsNav.apiReference"),
+      icon: Code,
+    },
+    {
+      id: "plugin-commands",
+      label: t("ui.blocks.settingsNav.pluginCommands"),
+      icon: SquareTerminal,
+    },
+  ];
+}
 
 export function SettingsNav({
   account,
@@ -133,13 +167,13 @@ export function SettingsNav({
   const t = useTranslations();
   const isPerson = account.kind === "person";
   const ownSections: readonly Section[] = isPerson
-    ? personSections
+    ? personSections(t)
     : namespaceSettingsSections(t);
   const visibleSections = ownSections.filter(({ id }) => sections.includes(id));
-  const visibleDeveloperSections = developerSections.filter(({ id }) =>
+  const visibleDeveloperSections = developerSections(t).filter(({ id }) =>
     sections.includes(id),
   );
-  const visibleExternals = externalItems.filter(({ id }) =>
+  const visibleExternals = externalItems(t).filter(({ id }) =>
     externals.includes(id),
   );
   const showDeveloper =
@@ -190,13 +224,17 @@ export function SettingsNav({
     "nav",
     mergeProps(
       {
-        "aria-label": isPerson ? "Settings" : `${account.name} settings`,
+        "aria-label": isPerson
+          ? t("ui.blocks.settingsNav.settings")
+          : t("ui.blocks.settingsNav.namespaceSettings", {
+              name: account.name,
+            }),
         className: partClassName(styles.nav, className),
         children: (
           <>
             <div className={styles.header}>
               <h2 className={styles.title} id={titleId}>
-                Settings
+                {t("ui.blocks.settingsNav.settings")}
               </h2>
             </div>
             {(visibleSections.length > 0 || entries.length > 0) && (
@@ -208,7 +246,7 @@ export function SettingsNav({
             {showDeveloper && (
               <div>
                 <p className={styles.caption} id={developerId}>
-                  Developer
+                  {t("ui.blocks.settingsNav.developer")}
                 </p>
                 <ul
                   aria-labelledby={developerId}

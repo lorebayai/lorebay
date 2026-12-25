@@ -151,7 +151,7 @@ function summarizeWrite(written: KnowledgeWriteResult): KnowledgeActionAnswer {
     id: written.id,
     path: written.path,
     version: written.version ?? 1,
-    removed: written.removed,
+    removed: written.removed_text,
   };
 }
 
@@ -367,7 +367,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           id: edited.id,
           path: edited.path,
           version: edited.version ?? movedVersion,
-          removed: [...moved.removed, ...edited.removed],
+          removed: [...moved.removed_text, ...edited.removed_text],
         };
       } catch (error) {
         if (isVersionConflict(error)) {
@@ -381,7 +381,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             kind: "moved-partial",
             path: moved.path,
             version: conflict.version,
-            removed: moved.removed,
+            removed: moved.removed_text,
             conflict: conflict.conflict,
           };
         }
@@ -389,7 +389,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           kind: "moved-partial",
           path: moved.path,
           version: movedVersion,
-          removed: moved.removed,
+          removed: moved.removed_text,
           error:
             error instanceof WebApiError && error.detail
               ? error.detail
