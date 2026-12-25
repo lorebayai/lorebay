@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentIdentity, AgentListFactsRequest, AgentStorage, Caller, ChangeConsumer,
@@ -27,7 +27,7 @@ use lorebay_storage::{
     Scope, ScopeKind, reapply_journal,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait, Value};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -543,21 +543,7 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
                 ("created_at", now.into()),
             ],
         ),
-        (
-            "space_view_choice",
-            vec![
-                ("id", Uuid::now_v7().into()),
-                ("tenant_id", tenant.into()),
-                ("person_id", person.into()),
-                ("account_id", Uuid::now_v7().into()),
-                ("view", "live_view".into()),
-                (
-                    "choice",
-                    json!({"view": "outline", "twin_order": "oldest", "zoom": "chapters"}).into(),
-                ),
-                ("updated_at", now.into()),
-            ],
-        ),
+        view_choice_row(tenant, person, now),
     ];
     let filtered = [json!([space.to_string(), live]), json!([space.to_string()])];
     let filtered = (1..).zip(filtered).map(|(place, spaces)| {
@@ -565,6 +551,28 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
         ("home_widget", row)
     });
     insert_rows(f, rows.into_iter().chain(filtered)).await;
+}
+
+fn view_choice_row(
+    tenant: Uuid,
+    person: Uuid,
+    now: DateTime<FixedOffset>,
+) -> (&'static str, Vec<(&'static str, Value)>) {
+    (
+        "space_view_choice",
+        vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", tenant.into()),
+            ("person_id", person.into()),
+            ("account_id", Uuid::now_v7().into()),
+            ("view", "live_view".into()),
+            (
+                "choice",
+                json!({"view": "outline", "twin_order": "oldest", "zoom": "chapters"}).into(),
+            ),
+            ("updated_at", now.into()),
+        ],
+    )
 }
 
 // One more of each row naming the space than two purge batches take.

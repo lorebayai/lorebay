@@ -248,6 +248,7 @@ fn attach_delivery_schemas(document: &mut OpenApi, routes: &[HostRoute]) {
             let surfaces = core_surfaces(path, method);
             if !surfaces.contains(&"web_api")
                 || surfaces.contains(&"home")
+                || surfaces.contains(&"live_view")
                 || surfaces.contains(&"overview")
                 || surfaces.contains(&"pins")
                 || surfaces.contains(&"previews")

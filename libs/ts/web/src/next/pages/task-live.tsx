@@ -118,13 +118,13 @@ async function readTaskLivePage(
   };
   const pinPromise = isReleased("pins", page.navigation.released)
     ? readTaskLivePin(
-        page.namespace.slug,
-        page.space.slug,
+        page.namespace.id,
+        page.space.id,
         detail.task_id,
         page.namespace.person_id ?? "",
       )
     : Promise.resolve(undefined);
-  const choice = await readViewChoice(page.namespace.slug);
+  const choice = await readViewChoice(page.namespace.id);
   const [index, pin] = await Promise.all([
     call(readTaskOutline, {
       ...scope,

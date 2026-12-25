@@ -1509,6 +1509,17 @@ async fn assert_live_view_pin(fixture: &Fixture) {
     assert_eq!(listed.items[0].target.id, task.task_id.expose().as_str());
     pins.add(&entry.id, None).await.unwrap();
     assert_eq!(pins.move_to(&task.key, 2).await.unwrap().place, 2);
+    assert_live_view_visibility_and_delete(fixture, space, &task, &path, ids).await;
+}
+
+async fn assert_live_view_visibility_and_delete(
+    fixture: &Fixture,
+    space: Uuid,
+    task: &CreatedTask,
+    path: &str,
+    ids: PinCallIds,
+) {
+    let pins = PinOps(&fixture.state, &fixture.person);
     let denied = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
             operation: "get_task",
@@ -1530,10 +1541,10 @@ async fn assert_live_view_pin(fixture: &Fixture) {
         PinTargetKind::LiveView
     );
     pins.remove(&task.key).await.unwrap();
-    pins.add(&path, None).await.unwrap();
+    pins.add(path, None).await.unwrap();
     fixture
         .state
-        .run_write(async |w| delete_task(w, &fixture.person, target(&task)).await)
+        .run_write(async |w| delete_task(w, &fixture.person, target(task)).await)
         .await
         .unwrap();
     let after = list_pins(

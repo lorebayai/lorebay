@@ -241,41 +241,14 @@ export function TaskLiveClient({
 
   const [order, setOrder] = useState<"newest" | "oldest">(choice.twin_order);
   const lastChoice = useRef(choice);
-  type PendingChoice = {
-    value: LiveViewChoice[keyof LiveViewChoice];
-    state: "in-flight" | "confirmed" | "failed-wait" | "skip-once";
-  };
-  const pendingChoice = useRef<
-    Partial<Record<keyof LiveViewChoice, PendingChoice>>
-  >({});
-  const saveSeq = useRef<Partial<Record<keyof LiveViewChoice, number>>>({});
   const inFlight = useRef<Partial<Record<keyof LiveViewChoice, number>>>({});
-  const confirmedEcho = useRef<Partial<LiveViewChoice>>({});
-  useEffect(() => {
+  const syncChoice = useEffectEvent((next: LiveViewChoice) => {
     const previous = lastChoice.current;
-    lastChoice.current = choice;
-    const take = <K extends keyof LiveViewChoice>(key: K) => {
-      const incoming = choice[key];
-      if (confirmedEcho.current[key] === incoming)
-        confirmedEcho.current[key] = undefined;
-      const pending = pendingChoice.current[key];
-      if (pending) {
-        if (pending.state === "skip-once") {
-          pendingChoice.current[key] = undefined;
-          if (incoming === pending.value) return undefined;
-          return incoming === previous[key] ? undefined : incoming;
-        }
-        if (pending.state === "confirmed") {
-          pendingChoice.current[key] = undefined;
-          return incoming === previous[key] ? undefined : incoming;
-        }
-        if (pending.state === "in-flight" && incoming === pending.value) {
-          pendingChoice.current[key] = undefined;
-        }
-        return undefined;
-      }
-      return incoming === previous[key] ? undefined : incoming;
-    };
+    lastChoice.current = next;
+    const take = <K extends keyof LiveViewChoice>(key: K) =>
+      (inFlight.current[key] ?? 0) === 0 && next[key] !== previous[key]
+        ? next[key]
+        : undefined;
     const nextMode = take("view");
     const nextZoom = take("zoom");
     const nextOrder = take("twin_order");
@@ -289,7 +262,10 @@ export function TaskLiveClient({
       }));
     }
     if (nextOrder !== undefined) setOrder(nextOrder);
-  }, [choice, at]);
+  });
+  useEffect(() => {
+    syncChoice(choice);
+  }, [choice]);
   useEffect(() => {
     session?.setOrder(order);
   }, [session, order]);
@@ -299,46 +275,25 @@ export function TaskLiveClient({
         keyof LiveViewChoice,
         LiveViewChoice[keyof LiveViewChoice] | undefined,
       ][]
-    ).filter(([, value]) => value !== undefined);
-    const seqs: Partial<Record<keyof LiveViewChoice, number>> = {};
-    for (const [key, value] of entries) {
-      const next = (saveSeq.current[key] ?? 0) + 1;
-      saveSeq.current[key] = next;
-      seqs[key] = next;
+    ).filter(
+      (
+        entry,
+      ): entry is [
+        keyof LiveViewChoice,
+        LiveViewChoice[keyof LiveViewChoice],
+      ] => entry[1] !== undefined,
+    );
+    for (const [key] of entries) {
       inFlight.current[key] = (inFlight.current[key] ?? 0) + 1;
-      if (value !== undefined)
-        pendingChoice.current[key] = { value, state: "in-flight" };
     }
     const settle = (ok: boolean) => {
       for (const [key, value] of entries) {
-        const remaining = Math.max(0, (inFlight.current[key] ?? 1) - 1);
-        inFlight.current[key] = remaining;
-        const current = pendingChoice.current[key];
-        const latest = saveSeq.current[key] === seqs[key];
-        if (ok) {
-          if (value !== undefined)
-            Object.assign(confirmedEcho.current, { [key]: value });
-          if (current?.state === "failed-wait" && value !== undefined) {
-            pendingChoice.current[key] = { value, state: "skip-once" };
-          } else if (latest && current?.state === "in-flight") {
-            pendingChoice.current[key] = { ...current, state: "confirmed" };
-          }
-        } else if (latest) {
-          const echo = confirmedEcho.current[key];
-          if (remaining > 0 && current) {
-            pendingChoice.current[key] = { ...current, state: "failed-wait" };
-          } else if (echo !== undefined && echo !== lastChoice.current[key]) {
-            pendingChoice.current[key] = { value: echo, state: "skip-once" };
-          } else {
-            pendingChoice.current[key] = undefined;
-          }
-        } else if (remaining === 0 && current?.state === "failed-wait") {
-          pendingChoice.current[key] = undefined;
-        }
+        if (ok) lastChoice.current = { ...lastChoice.current, [key]: value };
+        inFlight.current[key] = Math.max(0, (inFlight.current[key] ?? 1) - 1);
       }
     };
     void saveLiveViewChoiceAction({
-      namespace: scene.namespace,
+      namespace: namespaceId,
       ...patch,
     })
       .then((result) => {
@@ -360,11 +315,11 @@ export function TaskLiveClient({
     const place = next ? restorePlace : optimisticPin?.place;
     const key = `live-view:${detail.task_id}`;
     const spaceName = space.name ?? "";
-    const pinnedText = t("web.spaces.liveViewPin.pinned", {
+    const pinnedText = t("web.tasks.liveViewPin.pinned", {
       key: detail.key,
       space: spaceName,
     });
-    const unpinnedText = t("web.spaces.liveViewPin.unpinned", {
+    const unpinnedText = t("web.tasks.liveViewPin.unpinned", {
       key: detail.key,
       space: spaceName,
     });
@@ -388,7 +343,7 @@ export function TaskLiveClient({
       );
       if (!result.ok) {
         pinErrorToaster(
-          refusalText(t, result) ?? t("web.spaces.liveViewPin.updateFailed"),
+          refusalText(t, result) ?? t("web.tasks.liveViewPin.updateFailed"),
         );
         return;
       }

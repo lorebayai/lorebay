@@ -345,9 +345,9 @@ async function readPins(context: OverviewContext) {
       batch.map(async ({ target }) => {
         try {
           const task = await call(readTask, {
-            namespace: context.namespace,
+            namespace: context.namespaceId,
             space: context.space.id,
-            task: target.key,
+            task: target.id,
           });
           return [target.id, task] as const;
         } catch (error) {

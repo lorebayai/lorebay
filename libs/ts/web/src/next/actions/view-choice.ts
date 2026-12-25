@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { changeLiveViewChoice, liveViewChoice } from "../../api/view-choices";
 import { isReleased } from "../../capabilities";
-import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -12,7 +11,7 @@ import { requireViewer } from "../../server/session";
 import { newIdempotencyKey } from "../../shell/action-result";
 
 const schema = z
-  .strictObject({ namespace: liveSlug })
+  .strictObject({ namespace: z.uuid() })
   .extend(liveViewChoice.partial().shape);
 
 export async function saveLiveViewChoiceAction(

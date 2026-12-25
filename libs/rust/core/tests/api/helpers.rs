@@ -1473,13 +1473,11 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     .and_then(|registry| registry.with_personal_context(personal_context_purge_function()))
     .unwrap();
     let personal_context_erasure = Arc::new(PersonalContextErasure::new(registry.clone()));
-    let state = state(
-        database.clone(),
-        Gates {
-            personal_context_erasure: Some(personal_context_erasure.clone()),
-            ..Gates::default()
-        },
-    );
+    let gates = Gates {
+        personal_context_erasure: Some(personal_context_erasure.clone()),
+        ..Gates::default()
+    };
+    let state = state(database.clone(), gates);
     Fixture {
         runtime,
         database,

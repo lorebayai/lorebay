@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-import { liveSlug } from "../live/scope";
 import { endpoint } from "./endpoint";
 
 export const liveViewChoice = z.object({
@@ -17,7 +16,7 @@ export const DEFAULT_LIVE_VIEW_CHOICE: LiveViewChoice = {
   zoom: "chapters",
 };
 
-const namespace = z.object({ namespace: liveSlug });
+const namespace = z.object({ namespace: z.string() });
 
 export const getLiveViewChoice = endpoint({
   method: "GET",

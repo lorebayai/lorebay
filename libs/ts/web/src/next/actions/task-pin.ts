@@ -45,7 +45,7 @@ export async function taskPinAction(
         403,
         "access.denied",
         "problem",
-        t("web.spaces.liveViewPin.unavailable"),
+        t("web.tasks.liveViewPin.unavailable"),
       );
     if (pinned) {
       await call(
@@ -85,7 +85,7 @@ export async function taskPinAction(
         throw error;
     }
     return undefined;
-  }, t("web.spaces.liveViewPin.updateFailed"));
+  }, t("web.tasks.liveViewPin.updateFailed"));
   if (result.ok) return result;
   return {
     ok: false,

@@ -304,6 +304,7 @@ fn reference(store: &Store, supplied: Option<&str>, input: &str) -> Result<(Spac
         ['F', 'K', 'T', 'R', 'G']
             .into_iter()
             .find_map(|letter| canonical_key(value, letter))
+            .or_else(|| records::is_task_id(value).then(|| value.to_owned()))
             .or_else(|| Uuid::parse_str(value).ok().map(|id| id.to_string()))
     };
     if input.split_once('#').is_some_and(|(prefix, item)| {
