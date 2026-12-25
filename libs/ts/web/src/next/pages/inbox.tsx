@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -127,11 +127,12 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         back={noticeWayBack()}
       />
     );
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? "The Inbox couldn’t load."}
+        detail={result.detail ?? t("web.catchUp.inbox.loadFailed")}
         retryHref={
           address === "/"
             ? webAddress(host.bases, routePath("inbox")).href
@@ -139,6 +140,7 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
         }
       />
     );
+  }
   const { scope } = result;
 
   // The page registers the nested action that the browser retains before the first write.

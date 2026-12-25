@@ -795,7 +795,10 @@ fn assert_request_schema_fields(schemas: &Value) {
                 "attached_to",
             ][..],
         ),
-        ("ErasedVersionResponse", &["number", "tombstone"][..]),
+        (
+            "ErasedVersionResponse",
+            &["number", "tombstone", "tombstone_code", "tombstone_values"][..],
+        ),
     ] {
         let required = required_schema_fields(schemas, schema);
         for field in fields {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { createContext, useCallback, useRef, useState } from "react";
 
@@ -51,6 +52,7 @@ function reportIsLocked(receipt?: ReportReceipt) {
 }
 
 export function useFileOperations() {
+  const t = useTranslations();
   const operationClaims = useRef(new Map<string, OperationReceipt>());
   const commentReceipts = useRef(new Map<string, CommentReceipt>());
   const [commentOutcomes, setCommentOutcomes] = useState<
@@ -222,7 +224,9 @@ export function useFileOperations() {
           result.kind === "pending"
             ? {
                 kind: "pending",
-                message: result.message || "The comment is still pending.",
+                message:
+                  result.message ||
+                  t("web.files.fileViewActivity.commentPending"),
               }
             : result;
         settle(receipt.outcome);

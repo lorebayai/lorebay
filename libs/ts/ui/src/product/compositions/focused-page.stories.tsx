@@ -63,6 +63,7 @@ function ConsentParties() {
         <span className={styles.harnessTile}>
           <HarnessLogo
             harness="claude-code"
+            namedBy={null}
             variant="brand"
             presentation="nested"
           />

@@ -447,6 +447,30 @@ pub async fn list_response(
         .unwrap()
 }
 
+/// Reads as a web session does, on the internal listener.
+pub async fn web_response(
+    server: &Server,
+    web: &Value,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Response {
+    let mut url = Url::parse(&format!("http://{}{path}", server.internal_listen_address)).unwrap();
+    url.query_pairs_mut().extend_pairs(query.iter().copied());
+    server
+        .client
+        .get(url)
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+pub async fn web_page(server: &Server, web: &Value, path: &str, query: &[(&str, &str)]) -> Value {
+    let response = web_response(server, web, path, query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
 pub async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
     assert_eq!(response.status(), status);
     assert_eq!(

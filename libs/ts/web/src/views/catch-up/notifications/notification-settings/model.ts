@@ -1,3 +1,5 @@
+import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { NotificationSettings } from "../../../../api/notifications";
 import type { Request } from "../../../spaces/requests/request";
 
@@ -53,10 +55,10 @@ export type MutedItem =
     }
   | { id: string; kind: "goal"; name: string; key: string };
 
-export function digestTime(time: number) {
+export function digestTime(time: number, locale: string) {
   const hours = String(Math.floor(time / 60)).padStart(2, "0");
   const minutes = String(time % 60).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return formats(locale, "UTC").clockTime(`${hours}:${minutes}`);
 }
 
 export function parseDigestHour(hour: string): number {
@@ -91,17 +93,14 @@ export function preferencesFromSettings(
   };
 }
 
-export function notificationSummary(settings: NotificationSettings): string {
-  const requestPart =
-    settings.waiting_on_you === "on" ? "Waiting on you" : "Request emails off";
-  const digestPart =
-    settings.digest.frequency === "off"
-      ? "Digest off"
-      : `${settings.digest.frequency} digest at ${settings.digest.hour}`;
-  return `${requestPart} · ${digestPart}`;
+export function notificationSummary(
+  t: Translate,
+  settings: NotificationSettings,
+  locale: string,
+): string {
+  return t("web.catchUp.notificationSettings.summary", {
+    requestEnabled: String(settings.waiting_on_you === "on"),
+    digestFrequency: settings.digest.frequency,
+    time: formats(locale, "UTC").clockTime(settings.digest.hour),
+  });
 }
-
-export const frequencyLabels = {
-  daily: "Daily",
-  weekly: "Weekly on Monday",
-} as const;

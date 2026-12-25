@@ -386,7 +386,21 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
 
 impl From<SpaceInputError> for ApiProblem {
     fn from(error: SpaceInputError) -> Self {
-        Self::invalid(error.field(), error.field_code(), error.message())
+        let field = InvalidField::builder()
+            .field(error.field())
+            .code(error.field_code())
+            .detail(error.message())
+            .build();
+        let mut problem = validation_failed(vec![field]);
+        if let SpaceInputError::SlugRequired { suggestion } = error {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the suggestion is a space slug, not a sentence"
+            )]
+            let suggestion = Message::verbatim(suggestion);
+            problem.suggestion = Some(suggestion);
+        }
+        problem.into()
     }
 }
 
@@ -543,7 +557,7 @@ impl From<TaskChangeError> for ApiProblem {
         Self::invalid(
             TaskChangeError::FIELD,
             TaskChangeError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
@@ -553,20 +567,20 @@ impl From<TaskStateError> for ApiProblem {
         Self::invalid(
             TaskStateError::FIELD,
             TaskStateError::FIELD_CODE,
-            error.to_string(),
+            error.message(),
         )
     }
 }
 
 impl From<TaskFilterError> for ApiProblem {
     fn from(error: TaskFilterError) -> Self {
-        Self::invalid(error.field(), "invalid", error.to_string())
+        Self::invalid(error.field(), "invalid", error.message())
     }
 }
 
 impl From<TaskGroupError> for ApiProblem {
     fn from(error: TaskGroupError) -> Self {
-        Self::invalid(TaskGroupError::FIELD, "invalid", error.to_string())
+        Self::invalid(TaskGroupError::FIELD, "invalid", error.message())
     }
 }
 
@@ -728,12 +742,12 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
         TaskTextError::TooLong(_) => "too_long",
         _ => "invalid",
     };
-    ApiProblem::invalid(field, code, error.to_string())
+    ApiProblem::invalid(field, code, error.message())
 }
 
 impl From<CheckpointStepsError> for ApiProblem {
     fn from(error: CheckpointStepsError) -> Self {
-        Self::invalid("steps", "invalid", error.to_string())
+        Self::invalid("steps", "invalid", error.message())
     }
 }
 
@@ -888,10 +902,10 @@ impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
         match &error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
-                Self::new(GOAL_UNIT_MISMATCH, error.to_string())
+                Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
-                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.to_string())
+                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
             _ => error
                 .problem()

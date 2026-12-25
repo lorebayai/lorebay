@@ -398,7 +398,7 @@ pub fn format_offset_time(rfc3339: &str, east_seconds: i32) -> String {
     let offset = FixedOffset::east_opt(east_seconds).unwrap();
     parsed
         .with_timezone(&offset)
-        .format("%b %-d, %H:%M")
+        .format("%b %-d, %-I:%M %p")
         .to_string()
 }
 

@@ -28,7 +28,8 @@ pub(crate) struct AgentFileVersionRepository<'a, C> {
 pub(crate) struct FileVersionHistoryRow {
     pub id: Uuid,
     pub version_number: i64,
-    pub tombstone: Option<String>,
+    pub erased_at: Option<DateTime<FixedOffset>>,
+    pub tombstone_code: Option<String>,
     pub agent_id: Option<Uuid>,
     pub person_id: Option<Uuid>,
     pub completed_at: Option<DateTime<FixedOffset>>,
@@ -151,7 +152,8 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
             .columns([
                 Column::Id,
                 Column::VersionNumber,
-                Column::Tombstone,
+                Column::ErasedAt,
+                Column::TombstoneCode,
                 Column::AgentId,
                 Column::PersonId,
                 Column::CompletedAt,
@@ -380,11 +382,11 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         &self,
         row: Model,
         at: DateTime<FixedOffset>,
-        tombstone: String,
+        tombstone_code: String,
     ) -> Result<(), DbErr> {
         let mut row = row.into_active_model();
         row.erased_at = sea_orm::Set(Some(at));
-        row.tombstone = sea_orm::Set(Some(tombstone));
+        row.tombstone_code = sea_orm::Set(Some(tombstone_code));
         row.agent_id = sea_orm::Set(None);
         row.person_id = sea_orm::Set(None);
         row.summary = sea_orm::Set(None);
@@ -407,7 +409,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.completed_at = sea_orm::Set(None);
         row.refused_at = sea_orm::Set(None);
         row.end_code = sea_orm::Set(None);
-        row.end_detail = sea_orm::Set(None);
+        row.end_values = sea_orm::Set(None);
         self.update(row).await?;
         Ok(())
     }

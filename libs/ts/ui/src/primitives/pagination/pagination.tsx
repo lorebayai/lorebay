@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Pagination as UiPagination,
   PaginationEllipsis as UiPaginationEllipsis,
@@ -12,11 +13,10 @@ import {
 } from "@ui-sdk/react/pagination";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import styles from "./pagination.module.css";
-
-const numbers = new Intl.NumberFormat("en-US");
 
 function normalizeWindowCount(count: number) {
   return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 1;
@@ -65,6 +65,8 @@ export function Pagination({
   children,
   ...props
 }: PaginationProps) {
+  const t = useTranslations();
+  const { number: formatNumber } = useFormats();
   const siblingCount = normalizeWindowCount(siblings);
   const boundaryCount = normalizeWindowCount(boundaries);
 
@@ -93,15 +95,26 @@ export function Pagination({
                   {labels.range(
                     <b>
                       {total > 0
-                        ? `${numbers.format((page - 1) * pageSize + 1)}–${numbers.format(Math.min(page * pageSize, total))}`
-                        : "0"}
+                        ? t("ui.primitives.pagination.range", {
+                            from: formatNumber((page - 1) * pageSize + 1),
+                            to: formatNumber(Math.min(page * pageSize, total)),
+                          })
+                        : formatNumber(0)}
                     </b>,
-                    <b>{numbers.format(total)}</b>,
+                    <b>{formatNumber(total)}</b>,
                   )}
                 </p>
               ) : (
                 <p className={styles.count}>
-                  <b>{numbers.format(total)}</b> {itemLabel}
+                  {itemLabel ? (
+                    t.rich("ui.primitives.pagination.count", {
+                      total: formatNumber(total),
+                      label: itemLabel,
+                      b: (chunks) => <b>{chunks}</b>,
+                    })
+                  ) : (
+                    <b>{formatNumber(total)}</b>
+                  )}
                 </p>
               ))}
             {(pageCount > 1 || (variant === "numbered" && total !== 0)) && (
@@ -123,7 +136,7 @@ export function Pagination({
                       {typeof item === "number" ? (
                         <PaginationLink
                           page={item}
-                          aria-label={labels.page(numbers.format(item))}
+                          aria-label={labels.page(formatNumber(item))}
                         />
                       ) : (
                         <PaginationEllipsis />
@@ -200,16 +213,17 @@ export type PaginationLinkProps = Omit<
 export function PaginationLink({
   className,
   page,
-  children = numbers.format(page),
+  children,
   ...props
 }: PaginationLinkProps) {
+  const { number: formatNumber } = useFormats();
   return (
     <UiPaginationLink
       {...props}
       className={cx(styles.link, className)}
       page={page}
     >
-      {children}
+      {children ?? formatNumber(page)}
     </UiPaginationLink>
   );
 }

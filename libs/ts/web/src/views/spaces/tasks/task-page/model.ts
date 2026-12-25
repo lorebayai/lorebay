@@ -255,6 +255,7 @@ export interface Scene {
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;
   claimLapsed?: boolean;
+  claimLapsedSince?: string;
   noReviewerReason?: string;
   answerAlready?: string;
   relatedTask?: { title: string; href: string; relation: string };

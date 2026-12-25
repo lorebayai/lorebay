@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -22,6 +23,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import type { LucideIcon } from "lucide-react";
 import { cx } from "../../styles/cx";
@@ -72,6 +74,8 @@ export function Timeline({
   className,
   ...props
 }: TimelineProps) {
+  const t = useTranslations();
+  const formats = useFormats();
   const [showOlder, setShowOlder] = useState(false);
   const [controller] = useState(createTimelineController);
   const focusAfterReveal = useRef<string | undefined>(undefined);
@@ -187,7 +191,9 @@ export function Timeline({
             setShowOlder(true);
           }}
         >
-          Show {olderCount} older
+          {t("ui.primitives.timeline.showOlder", {
+            count: formats.number(olderCount),
+          })}
         </Button>
       )}
       {!loading && entries.length === 1 && singleMessage != null && (

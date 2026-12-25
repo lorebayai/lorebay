@@ -58,6 +58,9 @@ export const agentServer = provider;
 /** What the server words for a person to paste into Claude Code. */
 export const pluginRequest =
   "Please add Lorebay's plugin to Claude Code. First tell me what it runs, and wait for my yes. Then run: `claude plugin install lorebay --marketplace https://github.com/lorebayai/lorebay.git#main`. If that is refused, tell me and don't try another way.";
+/** What the server words for a person to paste into Codex. */
+export const codexPluginRequest =
+  "Please add Lorebay's plugin to Codex. First tell me what it runs, and wait for my yes. Then run: `codex plugin marketplace add https://github.com/lorebayai/lorebay.git --ref main && codex plugin add lorebay@lorebay`. If that is refused, tell me and don't try another way.";
 const addressFor = () => agentsHref;
 const codes = { crew: "crew-48q", research: "research-92m", ops: "ops-13r" };
 export function joinTargets(name?: string) {
@@ -87,23 +90,31 @@ export const firstSpace = {
 };
 
 function messageTool(
-  id: "claude-code" | "codex",
+  id: "claude-code" | "codex" | "antigravity",
   origin: string,
   address: string,
 ): JoinTool {
   const quoted = "'" + address.replaceAll("'", "'\\''") + "'";
   const codex = id === "codex";
-  const label = codex ? "Codex" : "Claude Code";
-  const connection = codex ? "lorebay" : `lorebay-${world.org.slug}`;
-  const add = codex
-    ? `codex mcp add ${connection} --url ${quoted}`
-    : `claude mcp add --transport http --scope user ${connection} ${quoted}`;
-  const before = codex
-    ? "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:"
-    : "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. It installs no program. Start a new chat, paste this and press Enter:";
-  const then = codex
-    ? "Then start a new chat in Codex and paste the message above."
-    : `Type /reload-plugins, then /mcp. Choose ${connection}, then Authenticate, and sign in. Then paste the message above.`;
+  const antigravity = id === "antigravity";
+  const label = antigravity ? "Antigravity" : codex ? "Codex" : "Claude Code";
+  const connection =
+    codex || antigravity ? "lorebay" : `lorebay-${world.org.slug}`;
+  const add = antigravity
+    ? `agy mcp add ${connection} ${quoted}`
+    : codex
+      ? `codex mcp add ${connection} --url ${quoted}`
+      : `claude mcp add --transport http --scope user ${connection} ${quoted}`;
+  const before = antigravity
+    ? "This replaces any other organization in Lorebay that agy is connected to. It installs no program. Run it in a terminal:"
+    : codex
+      ? "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:"
+      : "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. It installs no program. Start a new chat, paste this and press Enter:";
+  const then = antigravity
+    ? "Then start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above."
+    : codex
+      ? "Then start a new chat in Codex and paste the message above."
+      : `Type /reload-plugins, then /mcp. Choose ${connection}, then Authenticate, and sign in. Then paste the message above.`;
   return {
     id,
     label,
@@ -114,7 +125,7 @@ function messageTool(
       `2. When I've signed in, call join_space with code ${codes.crew}.`,
       "Do only these steps. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
     ].join("\n\n"),
-    byHand: `${before}\n\`\`\`bash\n${codex ? "" : "! "}${add}\n\`\`\`\n${then}`,
+    byHand: `${before}\n\`\`\`bash\n${codex || antigravity ? "" : "! "}${add}\n\`\`\`\n${then}`,
   };
 }
 
@@ -152,6 +163,7 @@ export function joinTools(
     added("cursor", "Cursor"),
     added("copilot-cli", "Copilot CLI"),
     added("gemini-cli", "Gemini CLI"),
+    messageTool("antigravity", origin, address),
     added("other", "Other compatible tool"),
   ];
 }

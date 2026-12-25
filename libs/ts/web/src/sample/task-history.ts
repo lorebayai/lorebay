@@ -28,7 +28,7 @@ export const resultHistory: readonly RecordedChapter[] = [
     number: 1,
     version: 1,
     headline: "Drafted the FAQ",
-    when: "Nov 20, 09:17",
+    when: "Nov 20, 9:17 AM",
     dateTime: "2026-11-20T09:17:00+01:00",
     author: "Harbor",
     path:
@@ -51,7 +51,7 @@ export const resultHistory: readonly RecordedChapter[] = [
         title: "Earlier verdict",
         words: firstReturn.words,
         author: firstReturn.who,
-        after: "Nov 20, 13:02",
+        after: "Nov 20, 1:02 PM",
       },
       ...testedRecord("V-3"),
     ],
@@ -60,7 +60,7 @@ export const resultHistory: readonly RecordedChapter[] = [
     number: 2,
     version: 2,
     headline: "Updated limits and checked every link",
-    when: "Nov 24, 09:42",
+    when: "Nov 24, 9:42 AM",
     dateTime: "2026-11-24T09:42:00+01:00",
     author: "Harbor",
     path:
@@ -86,7 +86,7 @@ export const resultHistory: readonly RecordedChapter[] = [
     number: 3,
     version: 2,
     headline: "Confirmed plan limits and asked Elena to review",
-    when: "Nov 24, 10:41",
+    when: "Nov 24, 10:41 AM",
     dateTime: "2026-11-24T10:41:00+01:00",
     author: "Harbor",
     path:
@@ -115,7 +115,7 @@ export const failedHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Looked for the launch deck",
-    when: "Nov 23, 14:26",
+    when: "Nov 23, 2:26 PM",
     dateTime: "2026-11-23T14:26:00+01:00",
     author: "Harbor",
     path:
@@ -136,7 +136,7 @@ export const failedHistory: readonly RecordedChapter[] = [
   {
     number: 2,
     headline: "Couldn’t open the deck",
-    when: "Nov 24, 16:03",
+    when: "Nov 24, 4:03 PM",
     dateTime: "2026-11-24T16:03:00+01:00",
     author: "Harbor",
     path:
@@ -160,7 +160,7 @@ export const canceledHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Drafted the partner checklist",
-    when: "Nov 21, 10:44",
+    when: "Nov 21, 10:44 AM",
     dateTime: "2026-11-21T10:44:00+01:00",
     author: "Quill",
     path:
@@ -181,7 +181,7 @@ export const canceledHistory: readonly RecordedChapter[] = [
   {
     number: 2,
     headline: "Moved the work to the partner launch kit",
-    when: "Nov 24, 09:07",
+    when: "Nov 24, 9:07 AM",
     dateTime: "2026-11-24T09:07:00+01:00",
     author: "Priya Nair",
     path:
@@ -205,7 +205,7 @@ export const deliveredHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Collected notes for the launch summary",
-    when: "Nov 21, 08:52",
+    when: "Nov 21, 8:52 AM",
     dateTime: "2026-11-21T08:52:00+01:00",
     author: "Lark",
     path:
@@ -227,7 +227,7 @@ export const deliveredHistory: readonly RecordedChapter[] = [
   {
     number: 2,
     headline: "Sent the launch summary to Elena",
-    when: "Nov 23, 13:08",
+    when: "Nov 23, 1:08 PM",
     dateTime: "2026-11-23T13:08:00+01:00",
     author: "Lark",
     path:

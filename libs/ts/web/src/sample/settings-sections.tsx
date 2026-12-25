@@ -1,4 +1,6 @@
+import { useLocale } from "#translator";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { formats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { Check, CircleAlert } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
@@ -50,13 +52,20 @@ function EditableRow({
   notify: (message: string) => void;
   onOpen: () => void;
 }) {
+  const locale = useLocale();
   const [value, setValue] = useState(initial);
   const [open, setOpen] = useState(false);
   const names = fields ?? [label];
+  const shown = fields
+    ? value
+        .split(" to ")
+        .map((part) => formats(locale).clockTime(part))
+        .join(" to ")
+    : value;
   return (
     <SettingsRow
       label={label}
-      value={value}
+      value={shown}
       hint={hint}
       action={
         <Dialog

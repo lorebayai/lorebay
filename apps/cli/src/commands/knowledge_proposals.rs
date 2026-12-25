@@ -11,7 +11,7 @@ use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
 
 use super::records::{self, RecordKind};
-use super::{Listing, next_page, read_page};
+use super::{Listing, display_time, next_page, read_page};
 
 /// Finds a proposal's space and ID from its ID, or from its request's key, address or short link,
 /// followed by `/K-<n>` when the request holds several proposals. A request also gives the
@@ -225,7 +225,7 @@ fn format_proposer(proposer: &Value) -> String {
         .map(|vendor| format!(" ({})", output::safe(vendor)))
         .unwrap_or_default();
     let for_name = proposer["for"]["name"].as_str().unwrap_or_default();
-    let at = output::safe(proposer["at"].as_str().unwrap_or_default());
+    let at = output::safe(&display_time(&proposer["at"]));
     if proposer["kind"].as_str() == Some("lorebay") {
         return format!("Lorebay{vendor} for {} at {at}", output::safe(for_name));
     }

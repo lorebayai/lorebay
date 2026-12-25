@@ -6,15 +6,11 @@ import { interfaceText } from "./eslint.interface-text.js";
 
 // TODO(#1424): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
-  "src/blocks/**",
   //
-  "src/brand/**",
   //
   "src/patterns/**",
   //
-  "src/primitives/**",
   //
-  "src/product/shared/**",
   //
   "src/product/widgets/**",
   //
@@ -22,13 +18,13 @@ const unconverted = [
   //
   "src/product/tasks/**",
   //
-  "src/product/goals/**",
+  "src/product/goals/live-view/**",
+  "src/product/goals/target-readings/**",
   //
   "src/product/knowledge/**",
   //
   "src/product/requests/**",
   //
-  "src/product/files/**",
   //
   "src/product/spaces/**",
   //

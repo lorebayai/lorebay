@@ -11,6 +11,10 @@
   line-height: 1.5;
 }
 
+.label[data-required]::after {
+  content: var(--field-required-marker, " *");
+}
+
 .editor {
   overflow: hidden;
   border: var(--space-border) solid var(--color-outline-strong);

@@ -5,13 +5,25 @@ import { crewJoinPrompt } from "../sample/crew-join-prompt";
 import { isFrameSearchItem, scopedStorySearch } from "../sample/frame-search";
 import { AppFrame } from "./app-frame";
 import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Field, FieldLabel } from "@lorebay/ui/field";
+import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { MenuItem } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { routePath, type RouteId } from "../routes";
 import {
@@ -38,9 +50,13 @@ import {
   useSpaceStorySession,
 } from "../sample/story-session";
 import { refuseClipboard } from "../sample/story-clipboard";
-import { FrameWebBase, type AppFrameProps } from "./app-frame";
+import {
+  FrameWebBase,
+  useNamespaceMenuButton,
+  type AppFrameProps,
+} from "./app-frame";
 import { basedRouteHref } from "./route-navigation";
-import { PageListState } from "./state-view";
+import { DeletedBanner, PageListState } from "./state-view";
 
 type FrameStoryProps = Omit<
   AppFrameProps,
@@ -899,6 +915,162 @@ export const NamespaceMenuManyEntriesPhone: Story = {
   args: { ...NamespaceMenuManyEntries.args, phone: true },
   globals: phone,
 };
+const hostDialogListeners = new Set<() => void>();
+let hostDialogState = { open: false, saved: "" };
+
+function subscribeHostDialog(listener: () => void) {
+  hostDialogListeners.add(listener);
+  return () => {
+    hostDialogListeners.delete(listener);
+  };
+}
+
+function getHostDialogState() {
+  return hostDialogState;
+}
+
+function setHostDialogState(next: Partial<typeof hostDialogState>) {
+  hostDialogState = { ...hostDialogState, ...next };
+  for (const listener of hostDialogListeners) listener();
+}
+
+function HostNamespaceMenuItem() {
+  return (
+    <MenuItem
+      label="Edit label"
+      onSelect={() => {
+        setHostDialogState({ open: true });
+      }}
+    >
+      Edit label…
+    </MenuItem>
+  );
+}
+
+function HostFrameDialog() {
+  const menuButton = useNamespaceMenuButton();
+  const { open } = useSyncExternalStore(
+    subscribeHostDialog,
+    getHostDialogState,
+    getHostDialogState,
+  );
+  const [name, setName] = useState(world.org.name);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setHostDialogState({ open: next });
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent finalFocus={menuButton}>
+        <DialogHeader>
+          <DialogTitle>Edit label</DialogTitle>
+          <DialogClose />
+        </DialogHeader>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setHostDialogState({ open: false, saved: name });
+          }}
+        >
+          <DialogBody>
+            <Field>
+              <FieldLabel>Label</FieldLabel>
+              <Input
+                value={name}
+                onValueChange={setName}
+                aria-label="Label"
+                autoFocus
+              />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setHostDialogState({ open: false });
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary">
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function HostSavedDescription() {
+  const { saved } = useSyncExternalStore(
+    subscribeHostDialog,
+    getHostDialogState,
+    getHostDialogState,
+  );
+  return <>{saved || "Waiting on you"}</>;
+}
+
+const playNamespaceMenuDialog: NonNullable<Story["play"]> = async ({
+  canvasElement,
+  userEvent,
+}) => {
+  setHostDialogState({ open: false, saved: "" });
+  const page = within(canvasElement.ownerDocument.body);
+  const trigger = await page.findByRole("button", {
+    name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
+  });
+  await userEvent.click(trigger);
+  const item = await page.findByRole("menuitem", { name: "Edit label…" });
+  await userEvent.click(item);
+  const dialog = await page.findByRole("dialog", { name: "Edit label" });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
+  await waitFor(async () => {
+    await expect(page.queryByRole("menu")).toBeNull();
+  });
+  const input = await within(dialog).findByRole("textbox", { name: "Label" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "Team space");
+  await userEvent.keyboard("{Home}");
+  await expect(input).toHaveValue("Team space");
+  await expect(input).toHaveProperty("selectionStart", 0);
+  await expect(dialog).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(async () => {
+    await expect(page.queryByRole("dialog")).toBeNull();
+  });
+  await expect(await page.findByText("Team space")).toBeVisible();
+  await waitFor(async () => {
+    await expect(trigger).toHaveFocus();
+  });
+};
+
+export const NamespaceMenuDialog: Story = {
+  name: "A host dialog opened from the namespace menu",
+  args: {
+    ...inbox,
+    namespace: namespaceWithSettings,
+    namespaceMenuEnd: <HostNamespaceMenuItem />,
+    frameDialogs: <HostFrameDialog />,
+    children: (
+      <PageHeader title="Inbox" description={<HostSavedDescription />} />
+    ),
+  },
+  play: playNamespaceMenuDialog,
+};
+
+export const NamespaceMenuDialogPhone: Story = {
+  name: "A host dialog opened from the namespace menu on a phone",
+  args: { ...NamespaceMenuDialog.args, phone: true },
+  globals: phone,
+  play: playNamespaceMenuDialog,
+};
+
 export const SearchNoMatchLongName: Story = {
   name: "Search, no match in a long namespace name",
   args: { ...SearchNoMatch.args, namespace: longNamespace },
@@ -906,5 +1078,40 @@ export const SearchNoMatchLongName: Story = {
 export const SearchNoMatchLongNamePhone: Story = {
   name: "Search, no match in a long namespace name on a phone",
   args: { ...SearchNoMatchLongName.args, phone: true },
+  globals: phone,
+};
+
+const [deletedSpace] = world.archivedSpaces;
+if (!deletedSpace)
+  throw new Error("An archived space is missing from the Rowanfield cast.");
+
+export const AfterDeletion: Story = {
+  name: "After a deletion",
+  args: {
+    ...sharedFrame,
+    area: "spaces",
+    spaceId: undefined,
+    section: undefined,
+    breadcrumb: undefined,
+    children: (
+      <>
+        <DeletedBanner name={deletedSpace.name} />
+        <PageHeader title="All spaces" />
+      </>
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const notice = canvasElement.querySelector(
+      '[data-deleted-notice] [role="status"]',
+    );
+    await expect(notice).toBeVisible();
+    await expect(notice).toHaveTextContent(`${deletedSpace.name} is deleted.`);
+  },
+};
+
+export const AfterDeletionPhone: Story = {
+  ...AfterDeletion,
+  name: "After a deletion on a phone",
+  args: { ...AfterDeletion.args, phone: true },
   globals: phone,
 };

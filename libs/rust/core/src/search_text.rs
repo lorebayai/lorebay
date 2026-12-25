@@ -1,6 +1,8 @@
 use icu_casemap::CaseMapper;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+use crate::domain::TENANT_SLUG_MAX_BYTES;
+
 /// The stored form of a record's name fields: each folded field between line breaks, so a
 /// whole field, a field's start and a word's start are each one `LIKE`.
 pub(crate) fn stored_name<'a>(fields: impl IntoIterator<Item = &'a str>) -> String {
@@ -12,21 +14,56 @@ pub(crate) fn stored_name<'a>(fields: impl IntoIterator<Item = &'a str>) -> Stri
     format!("\n{}\n", fields.join("\n"))
 }
 
-/// Text as name search compares it: case, accents and invisible characters don't count, and
-/// words are joined by single spaces.
-pub fn fold(text: &str) -> String {
+/// Text as filters and lists compare it: case, accents, typed variants and invisible
+/// characters don't count. Punctuation and spaces stay.
+pub fn fold_letters(text: &str) -> String {
     let composed = text
         .nfkd()
         .filter(|&character| !is_optional_mark(character) && !is_invisible(character))
         .map(typed_form)
         .nfkc()
         .collect::<String>();
-    CaseMapper::new()
-        .fold_string(&composed)
+    let caseless = CaseMapper::new().fold_string(&composed);
+    let mut folded = String::with_capacity(caseless.len());
+    for character in caseless.chars() {
+        match plain_letters(character) {
+            Some(letters) => folded.push_str(letters),
+            None => folded.push(character),
+        }
+    }
+    folded
+}
+
+/// `fold_letters`, with words joined by single spaces.
+pub fn fold(text: &str) -> String {
+    fold_letters(text)
         .split(is_separator)
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// The words of a filter's text, folded; empty when nothing of it is left.
+pub fn folded_words(text: &str) -> Vec<String> {
+    fold_letters(text)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// An address made from a name, or `None` when it holds no Latin letter or digit.
+pub fn slug_from_name(name: &str) -> Option<String> {
+    let mut slug = String::new();
+    for character in fold_letters(name).chars() {
+        if character.is_ascii_lowercase() || character.is_ascii_digit() {
+            slug.push(character);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    slug.truncate(TENANT_SLUG_MAX_BYTES);
+    let slug = slug.trim_end_matches('-');
+    (!slug.is_empty()).then(|| slug.to_owned())
 }
 
 // Accents and Hebrew and Arabic vowel marks are often left out when typing.
@@ -61,6 +98,22 @@ fn typed_form(character: char) -> char {
         '٩' | '۹' => '9',
         other => other,
     }
+}
+
+// Latin letters that carry no accent to remove, typed as plain letters without their keyboard.
+fn plain_letters(character: char) -> Option<&'static str> {
+    Some(match character {
+        'æ' => "ae",
+        'ð' | 'đ' => "d",
+        'ħ' => "h",
+        'ł' => "l",
+        'ŋ' => "n",
+        'ø' => "o",
+        'œ' => "oe",
+        'ŧ' => "t",
+        'þ' => "th",
+        _ => return None,
+    })
 }
 
 // A tatweel, a soft hyphen, joiners, variation selectors and direction marks change how text
@@ -101,7 +154,7 @@ fn is_separator(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::fold;
+    use super::{fold, fold_letters};
 
     #[test]
     fn typed_forms_fold_alike() {
@@ -115,6 +168,22 @@ mod tests {
             ("4 4", "٤ ۴"),
         ] {
             assert_eq!(fold(stored), fold(typed), "{stored} / {typed}");
+        }
+    }
+
+    #[test]
+    fn fold_letters_gives_one_plain_form() {
+        for (stored, typed) in [
+            ("Æther Œuvre", "aether oeuvre"),
+            ("Øre Łódź", "ore lodz"),
+            ("Đorđe Ðóra", "dorde dora"),
+            ("Þór Ħal Ŧ Ŋ", "thor hal t n"),
+            ("Großbäckerei", "grossbackerei"),
+            ("Muſter", "muster"),
+            ("ΝΙΚΟΣ σς", "νικοσ σσ"),
+            ("C++ 100%_", "c++ 100%_"),
+        ] {
+            assert_eq!(fold_letters(stored), typed, "{stored}");
         }
     }
 }

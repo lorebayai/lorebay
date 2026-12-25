@@ -1,8 +1,8 @@
 use axum::http::{Method, StatusCode};
 use lorebay_core::{
     Caller, CallerError, OrgRole, PersonAddOffer, PersonAddVia, PersonError, Tenant, TenantError,
-    TenantKind, TenantSlug, Write, WriteAsk, WriteOperation, WriteSubject, person_by_id,
-    person_name_search_key, resolve_tenant, tenant_slug_availability, tenants_by_slug,
+    TenantKind, TenantSlug, Write, WriteAsk, WriteOperation, WriteSubject, fold_letters,
+    person_by_id, resolve_tenant, same_person_name, tenant_slug_availability, tenants_by_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -455,7 +455,6 @@ async fn resolve_by_id(
     if raw_id.contains('\0') {
         return Err(PersonAddError::NotFound);
     }
-    let folded_name = person_name_search_key(name);
     match Reference::parse(raw_id) {
         Reference::Id(person_uuid) => {
             let link = AccountPersonRepository { connection: tx }
@@ -468,7 +467,7 @@ async fn resolve_by_id(
             let person = person_by_id(tx, &tenant.id, &person_uuid.to_string())
                 .await?
                 .ok_or(PersonAddError::NotFound)?;
-            if person_name_search_key(&person.name) != folded_name {
+            if !same_person_name(&person.name, name) {
                 return Err(PersonAddError::NotFound);
             }
             Ok(ResolvedTarget::Existing {
@@ -480,7 +479,7 @@ async fn resolve_by_id(
             let account = current_slug_account(tx, username)
                 .await?
                 .ok_or(PersonAddError::NotFound)?;
-            resolve_outside_account_by_id(tx, org_uuid, account, &folded_name).await
+            resolve_outside_account_by_id(tx, org_uuid, account, name).await
         }
     }
 }
@@ -489,7 +488,7 @@ async fn resolve_outside_account_by_id(
     tx: &DatabaseTransaction,
     org_uuid: Uuid,
     account: account::Model,
-    folded_name: &str,
+    name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
     if is_deleting(tx, account.id).await?
         || is_unfinished_account(tx, &account, UnfinishedScope::AnyOrg).await?
@@ -515,7 +514,7 @@ async fn resolve_outside_account_by_id(
     )
     .await?
     .ok_or(PersonAddError::NotFound)?;
-    if person_name_search_key(&personal.name) != folded_name {
+    if !same_person_name(&personal.name, name) {
         return Err(PersonAddError::NotFound);
     }
     Ok(ResolvedTarget::Existing {
@@ -530,10 +529,10 @@ async fn resolve_by_name(
     tenant: &Tenant,
     name: &str,
 ) -> Result<ResolvedTarget, PersonAddError> {
-    let folded_name = person_name_search_key(name);
-    let matches = AccountPersonRepository { connection: tx }
-        .lookup_by_folded_name(org_uuid, &folded_name)
+    let mut matches = AccountPersonRepository { connection: tx }
+        .lookup_by_folded_name(org_uuid, &fold_letters(name))
         .await?;
+    matches.retain(|row| same_person_name(&row.name, name));
     match matches.as_slice() {
         [] => Err(PersonAddError::UsernameRequired {
             name: name.to_owned(),

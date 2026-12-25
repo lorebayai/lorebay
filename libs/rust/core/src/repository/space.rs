@@ -15,7 +15,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SearchNameRepository;
-use super::knowledge::{collated, keyword_condition};
+use super::knowledge::{collated, folded_words_condition};
 use super::member::reader_active_spaces;
 use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
@@ -27,6 +27,7 @@ use crate::{MembershipPosition, SpaceIdentity, SpaceRole, SpaceVisibility, TaskK
 pub(crate) struct OutsideSpaceRow {
     pub id: Uuid,
     pub name: String,
+    pub name_folded: String,
     pub slug: String,
     pub visibility: String,
     pub about: Option<String>,
@@ -152,7 +153,8 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     ) -> Result<Vec<OutsideSpaceRow>, DbErr> {
         let query = outside_spaces((tenant, person, reach))
             .select_only()
-            .columns([Column::Id, Column::Name, Column::Visibility, Column::About])
+            .columns([Column::Id, Column::Name, Column::NameFolded])
+            .columns([Column::Visibility, Column::About])
             .column(space_slug::Column::Slug)
             .expr_as(joinable_outside(person), "joinable");
         space_page_query(
@@ -394,15 +396,13 @@ pub(super) fn space_page_query<E: EntityTrait>(
     (q, visibility): (Option<&TaskKeyword>, Option<SpaceVisibility>),
 ) -> Result<Select<E>, DbErr> {
     if let Some(q) = q {
-        let name = (Entity, Column::Name).into_column_ref();
-        for word in q.as_str().split_whitespace() {
-            query = query.filter(keyword_condition(backend, word, [name.clone()]));
-        }
+        let column = (Entity, Column::NameFolded);
+        query = query.filter(folded_words_condition(backend, q.as_str(), column));
     }
     if let Some(visibility) = visibility {
         query = query.filter(Column::Visibility.eq(visibility.as_str()));
     }
-    let name = collated(backend, Expr::col((Entity, Column::Name)));
+    let name = collated(backend, Expr::col((Entity, Column::NameFolded)));
     if let Some(after) = after {
         let id = stored_id(after.space_id).ok_or_else(|| DbErr::Type("Invalid space ID".into()))?;
         query = query.filter(

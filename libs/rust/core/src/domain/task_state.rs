@@ -1,4 +1,4 @@
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -22,12 +22,17 @@ pub enum TaskState {
 }
 
 #[derive(Debug, Error)]
-#[error("Expected planned, working, waiting, done, failed or canceled.")]
+#[error("{}", self.message().english())]
 pub struct TaskStateError;
 
 impl TaskStateError {
     pub const FIELD: &str = "state";
     pub const FIELD_CODE: &str = "invalid";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-state")
+    }
 }
 
 impl TaskState {

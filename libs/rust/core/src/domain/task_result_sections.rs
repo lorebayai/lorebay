@@ -1,3 +1,4 @@
+use chrono::{DateTime, FixedOffset};
 use lorebay_messages::message;
 use lorebay_storage::{Scope, ScopeKind};
 use std::collections::{BTreeSet, HashMap};
@@ -5,12 +6,14 @@ use std::collections::{BTreeSet, HashMap};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_file_stores::file_scopes;
 use super::agent_files::link_person_names;
 use super::agent_names::agent_names_for_reader;
+use super::file_gone::{FILE_GONE_DELETED, erased_values, gone_line};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::space_files::{FileVisibility, SpaceFileSummary, file_summary};
@@ -187,6 +190,8 @@ pub struct ResultDeliverableTombstone {
     pub name: String,
     pub role: TombstoneDeliverableRole,
     pub tombstone: String,
+    pub tombstone_code: String,
+    pub tombstone_values: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -469,7 +474,8 @@ pub(super) async fn snapshot_deliverables(
                 file_id: Set(Some(file.id)),
                 file_number: Set(file.number),
                 file_version_number: Set(version.and_then(|row| row.version_number)),
-                tombstone_line: Set(None),
+                tombstone_code: Set(None),
+                tombstone_values: Set(None),
                 deleted_name: Set(None),
                 role: Set(if file.link_address.is_some() {
                     "link".to_owned()
@@ -987,7 +993,7 @@ async fn snapshot_tombstones<'a>(
     connection: &impl ConnectionTrait,
     files: &[space_agent_file::Model],
     versions: impl Iterator<Item = &'a space_agent_file_version::Model>,
-) -> Result<HashMap<Scope, &'static str>, DbErr> {
+) -> Result<HashMap<Scope, (&'static str, DateTime<FixedOffset>)>, DbErr> {
     let scopes = files
         .iter()
         .flat_map(|file| file_scopes(file.tenant_id, file))
@@ -1000,27 +1006,39 @@ async fn snapshot_tombstones<'a>(
 
 fn covered_deliverable(
     row: &space_task_result_deliverable::Model,
-    line: Option<&str>,
+    tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
 ) -> Result<ResultDeliverable, TaskError> {
+    let (code, erased_at) = tombstone.unwrap_or((FILE_GONE_DELETED, None));
+    let values = erased_values(erased_at);
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
         name: "File".to_owned(),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
-        tombstone: line.unwrap_or("File version deleted.").to_owned(),
+        tombstone: gone_line(code, &values).english(),
+        tombstone_code: code.to_owned(),
+        tombstone_values: values,
     }))
 }
 
 fn tombstone_deliverable(
     row: space_task_result_deliverable::Model,
 ) -> Result<ResultDeliverable, TaskError> {
+    let code = row
+        .tombstone_code
+        .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone code"))?;
+    let values = row
+        .tombstone_values
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map),
+            _ => None,
+        })
+        .unwrap_or_default();
     Ok(ResultDeliverable::Tombstone(ResultDeliverableTombstone {
         key: format_key(KeyKind::File, row.file_number),
-        tombstone: row
-            .tombstone_line
-            .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone line"))?,
-        name: row
-            .deleted_name
-            .ok_or_else(|| anyhow::anyhow!("Missing deliverable tombstone name"))?,
+        tombstone: gone_line(&code, &values).english(),
+        tombstone_code: code,
+        tombstone_values: values,
+        name: row.deleted_name.unwrap_or_else(|| "File".to_owned()),
         role: TombstoneDeliverableRole::from_db(&row.role)?,
     }))
 }

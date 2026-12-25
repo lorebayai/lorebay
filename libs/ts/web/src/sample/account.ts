@@ -75,27 +75,31 @@ const regularBrowsers = [
   {
     id: "current",
     name: "Chrome on macOS",
-    lastSignIn: "today at 09:42",
+    lastSignIn: "today at 9:42 AM",
     current: true,
   },
   {
     id: "safari",
     name: "Safari on iOS",
-    lastSignIn: "Nov 23 at 18:20",
+    lastSignIn: "Nov 23 at 6:20 PM",
     mobile: true,
   },
-  { id: "firefox", name: "Firefox on Windows", lastSignIn: "Oct 30 at 08:10" },
+  {
+    id: "firefox",
+    name: "Firefox on Windows",
+    lastSignIn: "Oct 30 at 8:10 AM",
+  },
 ] satisfies BrowserSession[];
 const unknownBrowsers = [
   {
     id: "unknown-browser",
     name: "An unknown browser on Windows",
-    lastSignIn: "Nov 22 at 14:18",
+    lastSignIn: "Nov 22 at 2:18 PM",
   },
   {
     id: "unknown-system",
     name: "Firefox on an unknown system",
-    lastSignIn: "Nov 21 at 15:53",
+    lastSignIn: "Nov 21 at 3:53 PM",
   },
 ];
 
@@ -125,7 +129,7 @@ export function browsersFor(state: string): readonly BrowserSession[] {
     ...Array.from({ length: 25 }, (_, index) => ({
       id: `earlier-${String(index)}`,
       name: names[index % names.length] ?? "Chrome on Windows",
-      lastSignIn: `Oct ${String(28 - index)} at 10:08`,
+      lastSignIn: `Oct ${String(28 - index)} at 10:08 AM`,
       mobile: index % 4 === 2,
     })),
   ];
@@ -187,7 +191,7 @@ export const previewRotatedCodes = [
 export const wrongAuthenticator =
   "That code didn't work. Enter the newest code from your app.";
 export const lockedAuthenticator =
-  "Too many codes tried. Try again after 10:15.";
+  "Too many codes tried. Try again after 10:15 AM.";
 
 export const initialSecurityDialogs: Readonly<Record<string, SecurityDialog>> =
   {

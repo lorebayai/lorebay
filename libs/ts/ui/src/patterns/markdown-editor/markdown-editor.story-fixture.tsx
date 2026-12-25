@@ -98,6 +98,7 @@ export function EntryEditorStory({
   worst = false,
   pending = false,
   readOnly = false,
+  required = false,
   phoneFrame: PhoneFrame,
 }: {
   initial?: string;
@@ -108,6 +109,7 @@ export function EntryEditorStory({
   worst?: boolean;
   pending?: boolean;
   readOnly?: boolean;
+  required?: boolean;
   phoneFrame?: ComponentType<{ children: ReactNode; onBack: () => void }>;
 }) {
   const [value, setValue] = useState(initial);
@@ -161,6 +163,7 @@ export function EntryEditorStory({
           value={value}
           onValueChange={setValue}
           readOnly={readOnly}
+          required={required}
         />
         {!lead && (
           <p className={styles.contributor}>

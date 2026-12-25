@@ -196,7 +196,7 @@ export const frames = {
           option: required(questionOptions[0]),
           keyboard: false,
         },
-        time: "10:24",
+        time: "10:24 AM",
       },
     },
   },
@@ -205,7 +205,7 @@ export const frames = {
     request: { ...already, kind: "Question" },
     answerOptions: {
       options: [],
-      alreadyAnswered: { answer: "Keep 20%", time: "10:24" },
+      alreadyAnswered: { answer: "Keep 20%", time: "10:24 AM" },
     },
   },
   worst: {

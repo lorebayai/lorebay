@@ -265,6 +265,7 @@ export function SpendFigure({
                   <HarnessLogo
                     harness={harnessName}
                     provenance={provenance}
+                    namedBy={name}
                     presentation="icon"
                   />
                 )}

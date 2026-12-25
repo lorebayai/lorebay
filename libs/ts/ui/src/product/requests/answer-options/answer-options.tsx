@@ -190,7 +190,7 @@ export function AnswerOptions({
   ...props
 }: AnswerOptionsProps) {
   const labels = { ...answerOptionsLabels, ...labelOverrides };
-  const { clock } = useFormats();
+  const { time } = useFormats();
   const name = typeof asker === "string" ? asker : asker?.name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
   const recommended = options.find(
@@ -244,7 +244,7 @@ export function AnswerOptions({
     setState({
       kind: "recorded",
       pick,
-      time: clock(new Date()),
+      time: time(new Date()),
       animate: true,
     });
     setAnnouncement("");

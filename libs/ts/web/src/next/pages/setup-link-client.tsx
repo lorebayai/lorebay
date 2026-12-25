@@ -1,6 +1,14 @@
 "use client";
 
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { SignOutGuard } from "../../shell/sign-out-guard";
+import {
+  announceSignOut,
+  signOutTarget,
+  useSignOutRedirect,
+} from "../../shell/sign-out-signal";
 
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import {
@@ -44,32 +52,44 @@ type ConfirmAction = (
 ) => Promise<ConfirmSetupLinkResult>;
 
 async function submitConfirmation(
+  basePath: string,
   action: ConfirmAction,
   previous: ConfirmSetupLinkResult | null,
   form: FormData,
 ): Promise<ConfirmSetupLinkResult> {
   const key = submissionKey(form, previous?.key);
-  if (form.get("switchAccount") !== "yes") form.set("idempotencyKey", key);
-  const response = await networkResult(async () => ({
-    ok: true as const,
-    value: await action(previous, form),
-  }));
+  const switching = form.get("switchAccount") === "yes";
+  if (!switching) form.set("idempotencyKey", key);
+  const response = await networkResult(async () => {
+    try {
+      return { ok: true as const, value: await action(previous, form) };
+    } catch (error) {
+      if (switching && isRedirectError(error)) announceSignOut(basePath);
+      throw error;
+    }
+  });
   return response.ok
     ? response.value
     : {
         ...response,
-        key: form.get("switchAccount") === "yes" ? previous?.key : key,
+        key: switching ? previous?.key : key,
         draft: previous?.ok || previous?.draft === "sent" ? "sent" : undefined,
       };
 }
 
 export function SetupLinkClient({
+  webBase,
+  reader,
+  returnPath,
   initial,
   initialRefusal,
   canSend,
   acceptAction,
   confirmAction,
 }: {
+  webBase: string;
+  reader: string;
+  returnPath: string;
   initial?: OfferDraft;
   initialRefusal?: SetupLinkRefusal;
   canSend: boolean;
@@ -77,6 +97,8 @@ export function SetupLinkClient({
   confirmAction: ConfirmAction;
 }) {
   const hydrated = useHydrated();
+  const { basePath } = signOutTarget(webBase);
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const join = useAuthSubmission(
     hydrated
       ? (previous, form) =>
@@ -86,7 +108,8 @@ export function SetupLinkClient({
   );
   const send = useAuthSubmission(
     hydrated
-      ? (previous, form) => submitConfirmation(confirmAction, previous, form)
+      ? (previous, form) =>
+          submitConfirmation(basePath, confirmAction, previous, form)
       : confirmAction,
   );
   const [switchPressed, setSwitchPressed] = useState(false);
@@ -130,108 +153,114 @@ export function SetupLinkClient({
   if (picked && revision !== undefined && picked.revision !== revision)
     setPicked({ revision, ids: selected });
 
-  if (join.result?.ok)
-    return <SetupLinkOutcome state="already_in" {...join.result.value} />;
-  const refusal = [join.result, send.result].flatMap((failure) => {
-    if (failure?.ok !== false) return [];
-    return setupLinkRefusal(failure.code, failure.detail) ?? [];
-  })[0];
-  if (refusal) return <SetupLinkOutcome {...refusal} />;
-  const confirmation = (switchAccount: boolean) => ({
-    action: send.formAction,
-    onSubmit: (event: Parameters<typeof send.onSubmit>[0]) => {
-      send.onSubmit(event);
-      if (!event.defaultPrevented) setSwitchPressed(switchAccount);
-    },
-  });
-  const confirmControls = confirmation(false);
-  const switchAccount = {
-    ...confirmation(true),
-    hidden: <HiddenFields values={{ switchAccount: "yes" }} />,
-  };
-  const switching = send.pending && switchPressed;
-  const sending = send.pending && !switchPressed;
-  if (send.result?.ok || send.result?.draft === "sent")
-    return (
-      <SetupLinkOutcome
-        state="confirm_sent"
-        controls={confirmControls}
-        switchAccount={switchAccount}
-        switching={switching}
-        offline={offline}
-        status={
-          sending
-            ? "sending"
-            : send.result.ok && send.result.value === "resent"
-              ? "sent"
+  function renderBody() {
+    if (join.result?.ok)
+      return <SetupLinkOutcome state="already_in" {...join.result.value} />;
+    const refusal = [join.result, send.result].flatMap((failure) => {
+      if (failure?.ok !== false) return [];
+      return setupLinkRefusal(failure.code, failure.detail) ?? [];
+    })[0];
+    if (refusal) return <SetupLinkOutcome {...refusal} />;
+    const confirmation = (switchAccount: boolean) => ({
+      action: send.formAction,
+      onSubmit: (event: Parameters<typeof send.onSubmit>[0]) => {
+        send.onSubmit(event);
+        if (!event.defaultPrevented) setSwitchPressed(switchAccount);
+      },
+    });
+    const confirmControls = confirmation(false);
+    const switchAccount = {
+      ...confirmation(true),
+      hidden: <HiddenFields values={{ switchAccount: "yes" }} />,
+    };
+    const switching = send.pending && switchPressed;
+    const sending = send.pending && !switchPressed;
+    if (send.result?.ok || send.result?.draft === "sent")
+      return (
+        <SetupLinkOutcome
+          state="confirm_sent"
+          controls={confirmControls}
+          switchAccount={switchAccount}
+          switching={switching}
+          offline={offline}
+          status={
+            sending
+              ? "sending"
+              : send.result.ok && send.result.value === "resent"
+                ? "sent"
+                : undefined
+          }
+          notice={refusalNotice(send.result)}
+        />
+      );
+
+    if (!draft) return initialRefusal && <SetupLinkView {...initialRefusal} />;
+    const { offer, acceptance, reloadRequired } = draft;
+    const joinNotice =
+      join.result?.ok === false &&
+      join.result.code === "person.setup_link_changed"
+        ? {
+            tone: "warning" as const,
+            message:
+              join.result.detail ??
+              "This link changed since you opened it. Check it again.",
+          }
+        : refusalNotice(join.result);
+
+    if (acceptance === "confirm_link_required")
+      return (
+        <SetupLinkView
+          state="another_address"
+          email={offer.email}
+          controls={
+            canSend &&
+            !(
+              send.result?.ok === false &&
+              send.result.code === "server.feature_unsupported"
+            )
+              ? confirmControls
               : undefined
-        }
-        notice={refusalNotice(send.result)}
-      />
-    );
+          }
+          switchAccount={switchAccount}
+          switching={switching}
+          offline={offline}
+          busy={sending}
+          notice={refusalNotice(send.result) ?? joinNotice}
+          noticeRef={noticeRef}
+        />
+      );
 
-  if (!draft) return initialRefusal && <SetupLinkView {...initialRefusal} />;
-  const { offer, acceptance, reloadRequired } = draft;
-  const joinNotice =
-    join.result?.ok === false &&
-    join.result.code === "person.setup_link_changed"
-      ? {
-          tone: "warning" as const,
-          message:
-            join.result.detail ??
-            "This link changed since you opened it. Check it again.",
-        }
-      : refusalNotice(join.result);
-
-  if (acceptance === "confirm_link_required")
     return (
       <SetupLinkView
-        state="another_address"
-        email={offer.email}
-        controls={
-          canSend &&
-          !(
-            send.result?.ok === false &&
-            send.result.code === "server.feature_unsupported"
-          )
-            ? confirmControls
-            : undefined
-        }
-        switchAccount={switchAccount}
-        switching={switching}
+        state="offer"
+        offer={offer}
+        busy={join.pending}
         offline={offline}
-        busy={sending}
-        notice={refusalNotice(send.result) ?? joinNotice}
+        notice={joinNotice}
         noticeRef={noticeRef}
+        refresh={reloadRequired}
+        native={!hydrated}
+        selected={selected}
+        onSelectionChange={(id, checked) => {
+          setPicked({
+            revision: draft.revision,
+            ids: checked
+              ? [...selected, id]
+              : selected.filter((item) => item !== id),
+          });
+        }}
+        controls={{
+          action: join.formAction,
+          onSubmit: join.onSubmit,
+          hidden: (
+            <HiddenFields values={{ revision: String(draft.revision) }} />
+          ),
+        }}
       />
     );
+  }
 
-  return (
-    <SetupLinkView
-      state="offer"
-      offer={offer}
-      busy={join.pending}
-      offline={offline}
-      notice={joinNotice}
-      noticeRef={noticeRef}
-      refresh={reloadRequired}
-      native={!hydrated}
-      selected={selected}
-      onSelectionChange={(id, checked) => {
-        setPicked({
-          revision: draft.revision,
-          ids: checked
-            ? [...selected, id]
-            : selected.filter((item) => item !== id),
-        });
-      }}
-      controls={{
-        action: join.formAction,
-        onSubmit: join.onSubmit,
-        hidden: <HiddenFields values={{ revision: String(draft.revision) }} />,
-      }}
-    />
-  );
+  return <SignOutGuard state={signOut}>{renderBody()}</SignOutGuard>;
 }
 
 function SetupLinkOutcome(props: SetupLinkViewProps) {

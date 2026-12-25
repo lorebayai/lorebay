@@ -23,7 +23,7 @@ const providers: Readonly<Record<string, Provider>> = {
 interface Tool {
   id: string;
   name: string;
-  mark: ToolMark;
+  mark?: ToolMark;
   aliases: readonly string[];
 }
 
@@ -34,6 +34,7 @@ const tools: readonly Tool[] = [
   { id: "chatgpt", name: "ChatGPT", mark: "openai", aliases: [] },
   { id: "cursor", name: "Cursor", mark: "cursor", aliases: [] },
   { id: "gemini-cli", name: "Gemini CLI", mark: "gemini", aliases: ["gemini"] },
+  { id: "antigravity", name: "Antigravity", aliases: [] },
   {
     id: "copilot-cli",
     name: "Copilot CLI",

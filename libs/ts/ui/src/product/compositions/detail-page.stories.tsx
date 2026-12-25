@@ -30,7 +30,7 @@ function RefundPolicyExample({
       variant={panel || phone ? "facts-strip" : "side-facts"}
       phone={phone}
       status={<StatusLabel object="knowledge" state="to-review" />}
-      harness={<HarnessLogo harness={harness} />}
+      harness={<HarnessLogo harness={harness} namedBy={null} />}
     />
   );
 }

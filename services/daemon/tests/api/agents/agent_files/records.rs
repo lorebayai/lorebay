@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::helpers::{register, registration};
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, list_response, login, namespace_space_path,
-    request,
+    Server, TEST_USERNAME, assert_problem, create_space, list_page, list_response, login,
+    namespace_space_path, request,
 };
 use crate::tasks::helpers::{SPACE, append, create, setup, space_member};
 use crate::tasks::{
@@ -117,10 +117,11 @@ async fn assert_version_erasure(server: &Server, alice: &Value, task: &Value, er
     assert!(!clean.to_string().contains(erased_id));
     let path = format!("{space}/files/{key}%2Fnotes.md");
     let erased = list_page(server, alice, &path, &[("v", "2")]).await;
-    assert_eq!(
-        erased,
-        json!({"number":2, "tombstone":"File version deleted."})
-    );
+    assert_eq!(erased["number"], 2);
+    assert_eq!(erased["tombstone"], "File version deleted.");
+    assert_eq!(erased["tombstone_code"], "file_gone.deleted");
+    assert!(erased["tombstone_values"]["at"].is_string());
+    assert_eq!(erased["tombstone_values"].as_object().unwrap().len(), 1);
     assert_eq!(
         list_page(server, alice, &path, &[("v", "1")]).await["versions"][0],
         erased
@@ -343,6 +344,7 @@ async fn assert_link_record_reads(
     .await;
     assert_eq!(detail["kind"], "link");
     assert_eq!(detail["link"]["address"], address);
+    assert_eq!(detail["agent_sponsor"]["name"], TEST_USERNAME);
     assert_link_task_and_content(server, alice, &root, task_id, live_link).await;
 }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use lorebay_core::fold_letters;
 use sea_orm::sea_query::{Expr, Func, Query, SelectStatement};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait,
@@ -104,11 +105,21 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.query_by_ids(tenant, ids, false).await
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn by_ids_by_name(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        self.query_by_ids(tenant, ids, true).await
+        let mut rows = self.by_ids(tenant, ids).await?;
+        rows.sort_by_cached_key(|row| (fold_letters(&row.name), row.id));
+        Ok(rows)
     }
 
     pub async fn names_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
@@ -152,23 +163,6 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .collect()
     }
 
-    async fn query_by_ids(
-        &self,
-        tenant: Uuid,
-        ids: &[Uuid],
-        by_name: bool,
-    ) -> Result<Vec<Model>, DbErr> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut query = Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Id.is_in(ids.iter().copied()));
-        if by_name {
-            query = query.order_by_asc(Column::NameKey);
-        }
-        query.order_by_asc(Column::Id).all(self.connection).await
-    }
     pub async fn disconnect_in_tenant(
         &self,
         tenant: Uuid,

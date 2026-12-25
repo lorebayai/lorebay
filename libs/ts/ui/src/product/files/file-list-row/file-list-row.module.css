@@ -118,19 +118,20 @@
   border-radius: var(--radius-full);
 }
 
-.mark[data-mark="Checked"] i {
+/* TODO(#1424): remove English data-mark selectors once task and file callers pass tone codes. */
+.mark:is([data-mark="checked"], [data-mark="Checked"]) i {
   background: var(--color-dot-success);
 }
 
-.mark[data-mark="Accepted"] i {
+.mark:is([data-mark="accepted"], [data-mark="Accepted"]) i {
   background: var(--color-success);
 }
 
-.mark:is([data-mark="Returned"], [data-warning]) i {
+.mark:is([data-mark="returned"], [data-mark="Returned"], [data-warning]) i {
   background: var(--color-warning);
 }
 
-.mark[data-mark="To review"] i {
+.mark:is([data-mark="to-review"], [data-mark="To review"]) i {
   background: var(--color-dot-warning);
 }
 

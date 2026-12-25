@@ -124,7 +124,7 @@ fn assert_footers(emails: &[RenderedEmail]) -> Result<()> {
         assert!(email.unsubscribe.is_none());
         assert_eq!(email.from, "Lorebay <notices@example.test>");
     }
-    assert!(security.text.contains("10:02 Berlin time"));
+    assert!(security.text.contains("10:02 AM Berlin time"));
     assert_eq!(
         security.html.matches("<a").count(),
         2,

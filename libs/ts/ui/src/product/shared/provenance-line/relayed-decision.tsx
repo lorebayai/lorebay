@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PhoneSheet,
@@ -55,8 +56,9 @@ export function RelayedDecision({
   onTakeBack,
   className,
 }: RelayedDecisionProps) {
+  const t = useTranslations();
   const [phase, setPhase] = useState<"decided" | "held" | "taken">("decided");
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<"takenBack" | "undone">();
   const moveFocus = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -76,19 +78,19 @@ export function RelayedDecision({
   function takeBack() {
     moveFocus.current = true;
     setPhase("held");
-    setAnnouncement("Taken back. Undo for 10 seconds");
+    setAnnouncement("takenBack");
   }
 
   function undo() {
     moveFocus.current = true;
     setPhase("decided");
-    setAnnouncement("Take back undone");
+    setAnnouncement("undone");
   }
 
   function commit() {
     moveFocus.current = document.activeElement === undoRef.current;
     setPhase("taken");
-    setAnnouncement("");
+    setAnnouncement(undefined);
     onTakeBack?.();
   }
 
@@ -99,7 +101,7 @@ export function RelayedDecision({
       size="sm"
       onClick={effect ? undefined : takeBack}
     >
-      Not me
+      {t("ui.shared.relayedDecision.notMe")}
     </Button>
   );
   const sheet = confirmationPresentation === "sheet";
@@ -119,7 +121,7 @@ export function RelayedDecision({
       variant="danger"
       onClick={takeBack}
     >
-      Take it back
+      {t("ui.shared.relayedDecision.takeItBack")}
     </Button>
   );
   const confirmActions = (close: ReactNode, stacked: boolean) => (
@@ -151,10 +153,14 @@ export function RelayedDecision({
           tabIndex={-1}
           segments={[
             {
-              kind: "action",
-              action: "taken back",
-              actor,
-              date: takenBackDate,
+              kind: "text",
+              text: t.rich("ui.shared.relayedDecision.decided", {
+                outcome: "takenBack",
+                actor,
+                date: takenBackDate,
+                strong: (chunks) => <strong>{chunks}</strong>,
+                v: (value) => <bdi>{value}</bdi>,
+              }),
             },
           ]}
         />
@@ -163,7 +169,16 @@ export function RelayedDecision({
         <>
           <ProvenanceLine
             segments={[
-              { kind: "action", action: outcome, actor, date },
+              {
+                kind: "text",
+                text: t.rich("ui.shared.relayedDecision.decided", {
+                  outcome,
+                  actor,
+                  date,
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                  v: (value) => <bdi>{value}</bdi>,
+                }),
+              },
               { kind: "channel", text: channel },
             ]}
           />
@@ -197,7 +212,9 @@ export function RelayedDecision({
                   initialFocus="[data-cancel]"
                 >
                   {confirmActions(
-                    <DrawerClose render={cancel}>Cancel</DrawerClose>,
+                    <DrawerClose render={cancel}>
+                      {t("ui.shared.relayedDecision.cancel")}
+                    </DrawerClose>,
                     true,
                   )}
                 </PhoneSheetContent>
@@ -214,7 +231,9 @@ export function RelayedDecision({
                         {effect.description}
                       </PopoverDescription>
                       {confirmActions(
-                        <PopoverClose render={cancel}>Cancel</PopoverClose>,
+                        <PopoverClose render={cancel}>
+                          {t("ui.shared.relayedDecision.cancel")}
+                        </PopoverClose>,
                         presentation === "sheet",
                       )}
                     </div>
@@ -225,7 +244,13 @@ export function RelayedDecision({
           </div>
         </>
       )}
-      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {announcement === "takenBack"
+          ? t("ui.shared.relayedDecision.takenBackAnnouncement")
+          : announcement === "undone"
+            ? t("ui.shared.relayedDecision.undoneAnnouncement")
+            : undefined}
+      </VisuallyHidden>
     </div>
   );
 }

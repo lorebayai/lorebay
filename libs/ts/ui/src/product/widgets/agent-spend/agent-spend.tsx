@@ -36,9 +36,9 @@ export interface AgentSpendInterval {
   id: string;
   /** Vendor-reported USD that cannot be allocated to a single day. */
   amount: number;
-  /** Endpoints already resolved to the reader's time zone, such as Mon 16:00. */
+  /** Endpoints already resolved to the reader's time zone, such as Mon 4:00 PM. */
   from: { dayId: AgentSpendDay["id"]; label: string };
-  /** Last touched local day and actual end label, which can name the next day at 00:00. Omit for "since" through today. */
+  /** Last touched local day and actual end label, which can name the next day at 12:00 AM. Omit for "since" through today. */
   to?: { dayId: AgentSpendDay["id"]; label: string };
 }
 

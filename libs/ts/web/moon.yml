@@ -42,8 +42,11 @@ tasks:
     inputs:
       - "src/**/*.css"
       - "stylelint.config.js"
+      - "package.json"
+      - "/pnpm-lock.yaml"
+      - "/pnpm-workspace.yaml"
       - project: "@lorebay/ui"
-        filter: ["src/styles/tokens.css"]
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
   storybook:
     toolchains: ["javascript", "node", "typescript"]
     command: "storybook dev -p 6007 --no-open"
@@ -67,5 +70,7 @@ tasks:
       - "@group(web)"
       - project: "^"
         filter: ["src/**/*", "messages/**/*", "package.json", ".storybook/**/*"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]
     outputs:
       - "storybook-static"

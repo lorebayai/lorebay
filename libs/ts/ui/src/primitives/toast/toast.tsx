@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import {
   Toast as UiToast,
@@ -119,6 +120,7 @@ export function ToastRegion({
   children,
   ...props
 }: ToastRegionProps) {
+  const t = useTranslations();
   const narrow = useSyncExternalStore(
     subscribeToPhoneWidth,
     getPhoneWidth,
@@ -164,7 +166,7 @@ export function ToastRegion({
                   {toast.cancel.label}
                 </ToastClose>
               ) : toast.dismissible !== false ? (
-                <ToastClose aria-label="Dismiss" />
+                <ToastClose aria-label={t("ui.primitives.toast.dismiss")} />
               ) : null}
               <ToastProgress />
             </Toast>
@@ -272,10 +274,11 @@ export type ToastCloseProps = Omit<
 > & { className?: string };
 
 export function ToastClose({ className, children, ...props }: ToastCloseProps) {
+  const t = useTranslations();
   const iconOnly = children == null;
   return (
     <UiToastClose
-      aria-label={iconOnly ? "Close" : undefined}
+      aria-label={iconOnly ? t("ui.primitives.toast.close") : undefined}
       {...props}
       className={cx(styles.close, className)}
       data-icon-only={iconOnly ? "" : undefined}

@@ -19,7 +19,7 @@ if (!roadTask) throw new Error("The task road needs the Help center task.");
 const { title: taskTitle, now: currentTitle } = roadTask;
 const enlargedTitle = "地域ごとのプランの上限とサポート条件を確認する";
 const questionTitle = "Publish the answers together?";
-const checkpointTime = "10:41";
+const checkpointTime = "10:41 AM";
 const earlierTitles = [
   "Found where readers look for plan limits",
   "Checked the help center against the plan",
@@ -78,7 +78,7 @@ export const taskRoadStoryData = {
     elapsed: roadTask.age,
     attempt: 1,
     liveHref: `/${world.org.slug}/${roadTask.space}/tasks/${roadTask.key}/live`,
-    detail: "Started 09:58",
+    detail: "Started 9:58 AM",
     doneSteps: 4,
   },
   actor: { name: harbor.name, harness: harbor.harness, tint: harbor.tint },
@@ -120,7 +120,7 @@ export function taskRoadStoryChapters(
     return {
       id: String(index + 1),
       name: beforeFirst
-        ? "Starting · since 9:58"
+        ? "Starting · since 9:58 AM"
         : live
           ? enlarged
             ? enlargedTitle

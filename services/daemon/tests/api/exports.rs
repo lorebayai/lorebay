@@ -1296,7 +1296,7 @@ async fn store_deleted_link_deliverable(db: &impl ConnectionTrait, file: Uuid, a
         Query::update()
             .table(Alias::new("space_task_result_deliverable"))
             .value(Alias::new("file_id"), None::<Uuid>)
-            .value(Alias::new("tombstone_line"), "Deleted by a member")
+            .value(Alias::new("tombstone_code"), "file_gone.deleted")
             .value(Alias::new("deleted_name"), address)
             .and_where(field("file_id").eq(file)),
     )

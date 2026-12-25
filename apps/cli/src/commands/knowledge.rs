@@ -15,7 +15,8 @@ use crate::writes::WriteKey;
 
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_value, knowledge_proposals, knowledge_rules, list_page,
+    Listing, content, display_field, display_time, display_value, knowledge_proposals,
+    knowledge_rules, list_page,
 };
 
 pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
@@ -381,9 +382,9 @@ fn entry_outcome(body: Value) -> Outcome {
     if body.get("requests").is_some() {
         return super::person_requests::request_outcome(body);
     }
-    // The API reports a removed entry as in force, so the text output says it from `kind`.
-    let removed = body["kind"] == "deletion";
-    let values: Vec<_> = [
+    let removed = body["removed"].is_object();
+    let removal_only = body["kind"] == "deletion" && removed;
+    let mut values: Vec<_> = [
         ("Path", "path"),
         ("Name", "name"),
         ("Key", "key"),
@@ -398,17 +399,14 @@ fn entry_outcome(body: Value) -> Outcome {
         ("At", "at"),
     ]
     .into_iter()
-    .filter(|(_, field)| !removed || !matches!(*field, "rule" | "written_by"))
+    .filter(|(_, field)| {
+        !removal_only || !matches!(*field, "rule" | "written_by" | "approved_by" | "at")
+    })
     .filter_map(|(label, field)| {
-        let label = match field {
-            "approved_by" if removed => "Removed by",
-            "at" if removed => "Removed at",
-            _ => label,
-        };
-        let value = match field {
-            "state" if removed => "Removed".to_owned(),
-            "approved_by" if removed => remover(&body),
-            field => version_field(&body, field),
+        let value = if field == "state" && body["state"] == "removed" {
+            "Removed".to_owned()
+        } else {
+            version_field(&body, field)
         };
         // A version written directly has no approver, and a reversal no writer.
         if value.is_empty() && matches!(field, "written_by" | "approved_by") {
@@ -420,6 +418,16 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
+    if removed {
+        values.push(Field::SingleLine(
+            "Removed by",
+            display_value(&body["removed"]["by"]["name"]),
+        ));
+        values.push(Field::SingleLine(
+            "Removed at",
+            display_time(&body["removed"]["at"]),
+        ));
+    }
     let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
     for field in ["effect", "rule_notice"] {
         if let Some(line) = body[field].as_str() {
@@ -447,18 +455,9 @@ fn version_field(body: &Value, field: &str) -> String {
                 None => approver,
             }
         }
-        "at" => display_value(&provenance["at"]),
+        "at" => display_time(&provenance["at"]),
         field => display_field(body, field),
     }
-}
-
-/// Who removed an entry: its approver, or whoever removed it directly.
-fn remover(body: &Value) -> String {
-    let provenance = &body["provenance"];
-    let person = provenance["approved_by"]["name"]
-        .as_str()
-        .or_else(|| provenance["written_by"]["person"]["name"].as_str());
-    person.unwrap_or_default().to_owned()
 }
 
 async fn approve_proposal(
