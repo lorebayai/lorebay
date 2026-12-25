@@ -107,8 +107,15 @@ function schemaRefs(
     }
     const resolved = resolveRef(node, document, new Set(branchSeen));
     if (!isRecord(resolved)) return;
-    if (resolved.type === "array" || isRecord(resolved.items)) {
+    const isArray =
+      resolved.type === "array" ||
+      (Array.isArray(resolved.type) && resolved.type.includes("array")) ||
+      isRecord(resolved.items);
+    if (isArray) {
       visit(resolved.items, new Set(branchSeen));
+    }
+    if (isRecord(resolved.additionalProperties)) {
+      visit(resolved.additionalProperties, new Set(branchSeen));
     }
     for (const key of ["oneOf", "anyOf", "allOf"] as const) {
       const list = resolved[key];
@@ -125,16 +132,19 @@ function schemaType(
   raw: unknown,
   document: OpenApiDocument,
   seen = new Set<string>(),
+  options?: { fullEnum?: boolean },
 ): string {
   const named = schemaRefName(raw);
+  if (named) return named;
   const schema = resolveRef(raw, document, seen);
   if (!isRecord(schema)) return "any";
   if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    const limit = options?.fullEnum ? schema.enum.length : 4;
     const shown = schema.enum
-      .slice(0, 4)
+      .slice(0, limit)
       .map((item) => JSON.stringify(item))
       .join(" | ");
-    return schema.enum.length > 4 ? `${shown} | …` : shown;
+    return schema.enum.length > limit ? `${shown} | …` : shown;
   }
   const variants = Array.isArray(schema.oneOf)
     ? schema.oneOf
@@ -159,6 +169,11 @@ function schemaType(
   if (Array.isArray(rawType)) {
     return rawType
       .filter((item): item is string => typeof item === "string")
+      .map((item) =>
+        item === "array"
+          ? `array<${schemaType(schema.items, document, new Set(seen))}>`
+          : item,
+      )
       .join(" | ");
   }
   if (rawType === "array") {
@@ -166,11 +181,9 @@ function schemaType(
   }
   if (typeof rawType === "string") {
     const format = asString(schema.format);
-    if (named && rawType === "object") return named;
     if (format && rawType === "string") return `${rawType} (${format})`;
     return schema.nullable === true ? `${rawType} | null` : rawType;
   }
-  if (named) return named;
   if (isRecord(schema.properties)) return "object";
   return "any";
 }
@@ -234,7 +247,7 @@ function collectVariants(
       : undefined;
   if (!list || list.length === 0) return undefined;
   const variants: ApiReferenceVariant[] = [];
-  for (const entry of list) {
+  for (const [index, entry] of list.entries()) {
     const ref = schemaRefName(entry);
     const resolved = resolveRef(entry, document, new Set(seen));
     const type = schemaType(entry, document, new Set(seen));
@@ -246,7 +259,17 @@ function collectVariants(
       new Set(seen),
     );
     const title = isRecord(resolved) ? asString(resolved.title) : undefined;
-    const name = ref ?? title ?? type;
+    const requiredNames =
+      isRecord(resolved) && Array.isArray(resolved.required)
+        ? resolved.required
+            .filter((item): item is string => typeof item === "string")
+            .slice(0, 3)
+        : [];
+    const inlineName =
+      type === "object" && requiredNames.length > 0
+        ? `object { ${requiredNames.join(", ")} }`
+        : `Option ${String(index + 1)}`;
+    const name = ref ?? title ?? (type === "object" ? inlineName : type);
     variants.push({
       name,
       type,
@@ -348,15 +371,14 @@ function extractProblem(description: string | undefined): {
   if (!description) return { codes: [] };
   const codes = [...new Set(description.match(problemCodePattern) ?? [])];
   if (codes.length === 0) return { codes: [], detail: description };
-  const remaining = description
+  const stripped = description
     .replace(problemCodePattern, "")
-    .replace(/\s*[;,]\s*/gu, " · ")
-    .replace(/^(?:\s*·\s*)+|(?:\s*·\s*)+$/gu, "")
-    .replace(/\s{2,}/gu, " ")
+    .replace(/\b(?:or|and)\b/gu, "")
+    .replace(/[;,.]/gu, "")
     .trim();
   return {
     codes,
-    detail: remaining || undefined,
+    detail: stripped ? description : undefined,
   };
 }
 
@@ -515,7 +537,9 @@ function projectReferencedTypes(
     types.push({
       id: typeId(name),
       name,
-      type: schemaType(raw, document, new Set([`${schemaRefPrefix}${name}`])),
+      type: schemaType(raw, document, new Set([`${schemaRefPrefix}${name}`]), {
+        fullEnum: true,
+      }),
       description: isRecord(resolved)
         ? asString(resolved.description)
         : undefined,

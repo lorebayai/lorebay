@@ -51,6 +51,28 @@ function renderInlineCode(text: string) {
   );
 }
 
+const problemTokenPattern = /(`[^`]+`|\b[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*\b)/gu;
+
+function renderProblemText(text: string) {
+  return text.split(problemTokenPattern).map((part, index) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={index} className={styles.inlineCode} dir="ltr">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*$/u.test(part)) {
+      return (
+        <code key={index} className={styles.inlineCode} dir="ltr">
+          {part}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
 function renderTypeSummary(
   type: string,
   refs?: readonly ApiReferenceTypeRef[],
@@ -190,8 +212,11 @@ function VariantsList({
 }) {
   return (
     <ul className={styles.variantList}>
-      {variants.map((variant) => (
-        <li key={variant.name} className={styles.variantCard}>
+      {variants.map((variant, index) => (
+        <li
+          key={`${variant.name}-${String(index)}`}
+          className={styles.variantCard}
+        >
           <div className={styles.payloadMeta}>
             <h4 className={styles.variantName} lang="en" dir="ltr">
               {renderTypeSummary(variant.name, variant.typeRefs)}
@@ -458,27 +483,28 @@ function OperationCard({
                       {problem.status}
                     </code>
                     <div className={styles.problemBody}>
-                      {problem.codes.length > 0 && (
-                        <div className={styles.problemCodes}>
-                          {problem.codes.map((code) => (
-                            <code
-                              key={code}
-                              className={styles.problemCode}
-                              dir="ltr"
-                            >
-                              {code}
-                            </code>
-                          ))}
-                        </div>
-                      )}
-                      {problem.detail && (
+                      {problem.detail ? (
                         <span
                           className={styles.problemText}
                           lang="en"
                           dir="ltr"
                         >
-                          {renderInlineCode(problem.detail)}
+                          {renderProblemText(problem.detail)}
                         </span>
+                      ) : (
+                        problem.codes.length > 0 && (
+                          <div className={styles.problemCodes}>
+                            {problem.codes.map((code) => (
+                              <code
+                                key={code}
+                                className={styles.problemCode}
+                                dir="ltr"
+                              >
+                                {code}
+                              </code>
+                            ))}
+                          </div>
+                        )
                       )}
                     </div>
                   </li>
@@ -571,7 +597,10 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
           0,
         )
       : 0;
-  const types = props.state === "ready" ? props.document.types : [];
+  const types =
+    props.state === "ready" && (!normalizedQuery || groups.length > 0)
+      ? props.document.types
+      : [];
   const firstOperationId = groups[0]?.operations[0]?.id;
 
   return (

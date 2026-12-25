@@ -179,7 +179,7 @@ async function PersonalUpdates({
     return (
       <SpacePageFailure
         address={address}
-        detail={result.detail ?? t("web.catchUp.personalUpdates.errorDetail")}
+        detail={result.detail ?? t("web.spaces.personalUpdates.errorDetail")}
       />
     );
   }
