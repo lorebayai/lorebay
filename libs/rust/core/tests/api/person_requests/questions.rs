@@ -15,7 +15,7 @@ use lorebay_core::{
     TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent,
     TaskOutlineInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request,
     approve_request, ask_approval, ask_question, cancel_task, change_task, decline_request,
-    finish_task, list_agent_waiting_requests, list_feed, list_person_requests,
+    finish_task, list_agent_waiting_requests, list_arrivals, list_feed, list_person_requests,
     list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
     read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
     withdraw_person_request,
@@ -360,6 +360,10 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
             })
             .await?;
         assert_eq!(changed.read.task.state, state);
+        if state == lorebay_core::TaskState::Done {
+            assert_done_task_requests(fixture, &changed, (&q, &linked, &approval)).await?;
+            continue;
+        }
         assert!(changed.read.waiting_requests.is_empty());
         for id in [
             &q.request.details.id,
@@ -2349,4 +2353,225 @@ async fn assert_feed_drops_blocking(fixture: &Fixture) {
     assert!(!blocking);
     assert_eq!(lines.len(), 1);
     assert!(!lines[0].text.contains("Blocking"));
+}
+
+async fn assert_done_task_requests(
+    fixture: &Fixture,
+    changed: &lorebay_core::TaskWrite,
+    (q, linked, approval): (&AskedRequest, &AskedRequest, &AskedRequest),
+) -> anyhow::Result<()> {
+    assert_eq!(changed.read.waiting_requests.len(), 2);
+    assert!(
+        changed
+            .read
+            .waiting_requests
+            .iter()
+            .all(|request| !request.blocking && request.id != approval.request.details.id)
+    );
+    for id in [&q.request.details.id, &linked.request.details.id] {
+        let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        assert!(!read.details.blocking);
+        assert!(read.details.holds_up.is_empty());
+        assert_eq!(
+            read.details.task.as_ref().map(|t| t.state.as_str()),
+            Some("done")
+        );
+    }
+    let withdrawn = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &approval.request.details.id,
+    )
+    .await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(withdrawn.details.cause.as_deref(), Some("task_ended"));
+    assert!(withdrawn.details.waits_on.is_none());
+    let held = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &q.request.details.id,
+    )
+    .await?
+    .details
+    .hold
+    .unwrap();
+    assert_eq!(held.state, "held");
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(waiting.items.iter().any(|r| r.id == q.request.details.id));
+    assert!(
+        waiting
+            .items
+            .iter()
+            .all(|r| r.id != approval.request.details.id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_task_keeps_questions_answerable_and_dismissable() {
+    with_sqlite(async |fixture, _| {
+        finished_questions(fixture).await.unwrap();
+    })
+    .await;
+}
+
+async fn finished_questions(fixture: &Fixture) -> anyhow::Result<()> {
+    let (task, q1, q2, app) = ask_two_questions_and_approval(fixture).await?;
+    let done = TaskFinishInput {
+        title: None,
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Wrapped up".to_owned()))
+                .build(),
+        )?),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, target(&task), done).await)
+        .await?;
+    assert_finished_question_actions(fixture, &q1, &q2, &app).await?;
+    assert_finished_arrivals(fixture).await
+}
+
+async fn ask_two_questions_and_approval(
+    fixture: &Fixture,
+) -> anyhow::Result<(CreatedTask, AskedRequest, AskedRequest, AskedRequest)> {
+    fixture.space().await;
+    list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    let task = fixture.task("Check deposit and staffing").await;
+    let q1 = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Deposit amount?","task_id":task.task_id}),
+    )
+    .await?;
+    let q2 = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Staffing count?","task_id":task.task_id}),
+    )
+    .await?;
+    let working = fixture.read(&task).await;
+    assert_eq!(working.task.state, lorebay_core::TaskState::Working);
+    assert_eq!(working.waiting_requests.len(), 2);
+    assert!(working.waiting_requests.iter().all(|r| !r.blocking));
+    let refused = fixture
+        .state
+        .run_write(async |w| {
+            decline_request(
+                w,
+                &fixture.person,
+                SPACE,
+                &q1.request.details.id,
+                RequestDecline::default(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "validation.failed");
+    let app = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
+    let waiting = fixture.read(&task).await;
+    assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
+    assert_eq!(waiting.waiting_requests[0].id, app.request.details.id);
+    assert!(waiting.waiting_requests[0].blocking);
+    assert!(!waiting.waiting_requests[1].blocking);
+    Ok((task, q1, q2, app))
+}
+
+async fn assert_finished_question_actions(
+    fixture: &Fixture,
+    q1: &AskedRequest,
+    q2: &AskedRequest,
+    app: &AskedRequest,
+) -> anyhow::Result<()> {
+    let app_read = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &app.request.details.id,
+    )
+    .await?;
+    assert_eq!(app_read.details.status, PersonRequestStatus::Withdrawn);
+    let q2_read = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &q2.request.details.id,
+    )
+    .await?;
+    assert_eq!(q2_read.details.status, PersonRequestStatus::Pending);
+    assert!(
+        q2_read
+            .details
+            .decisions
+            .iter()
+            .any(|d| d.operation == "decline_request" && d.label == "Dismiss")
+    );
+    answer(
+        fixture,
+        &fixture.person,
+        &q1.request.details.id,
+        json!({"text":"$500"}),
+    )
+    .await?;
+    let dismissed = fixture
+        .state
+        .run_write(async |w| {
+            decline_request(
+                w,
+                &fixture.person,
+                SPACE,
+                &q2.request.details.id,
+                RequestDecline::default(),
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        dismissed.request.details.status,
+        PersonRequestStatus::Resolved
+    );
+    assert_eq!(
+        dismissed.request.details.resolution.unwrap().outcome,
+        "Dismissed"
+    );
+    Ok(())
+}
+
+async fn assert_finished_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
+    let inbox = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(inbox.items.is_empty());
+    let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    let text: String = arrivals
+        .items
+        .iter()
+        .filter_map(|item| item.words.as_deref())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("answered"), "{text}");
+    assert!(text.contains("dismissed"), "{text}");
+    Ok(())
 }

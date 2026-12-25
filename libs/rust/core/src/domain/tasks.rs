@@ -429,6 +429,7 @@ pub struct TaskWaitingRequest {
     pub id: String,
     pub key: String,
     pub kind: String,
+    pub blocking: bool,
     pub waits_on: Option<TaskWaitingPerson>,
     pub asked_at: ApiTime,
     pub short_link: Option<String>,
@@ -2128,7 +2129,7 @@ async fn read_full_task(
     let holding = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_holding(&[task.id], db_now)
+        .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = if task.state == "done" {
         PersonRequestRepository::builder()
@@ -2176,6 +2177,11 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
+    if read.task.state == TaskState::Done {
+        for request in &mut read.waiting_requests {
+            request.blocking = false;
+        }
+    }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
         add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
@@ -2350,6 +2356,7 @@ pub(super) fn waiting_request_record(
                 .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
         ),
         kind: row.kind,
+        blocking: row.blocking,
         waits_on: row
             .waits_on
             .map(|id| {

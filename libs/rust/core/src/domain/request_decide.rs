@@ -842,12 +842,27 @@ pub(super) async fn withdraw_tasks_requests(
             Ok((task.id, now))
         })
         .collect::<Result<HashMap<_, _>, PersonRequestError>>()?;
+    let finished_ids: BTreeSet<Uuid> = tasks
+        .iter()
+        .filter(|task| task.state == "done")
+        .map(|task| task.id)
+        .collect();
     let task_ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
+    rows.retain(|row| {
+        !(row.kind == "question"
+            && row.host_kind.is_none()
+            && row
+                .from_task_id
+                .is_some_and(|id| finished_ids.contains(&id)))
+    });
+    if rows.is_empty() {
+        return Ok(());
+    }
     take_back_task_request_holds(write, &mut rows, |row| {
         row.from_task_id.and_then(|id| ended_at.get(&id).copied())
     })
@@ -1318,8 +1333,13 @@ async fn decision_words(
         let act = (quote, relay_act(operation));
         relay_context(write, caller, RelayTarget::Request(row), act).await?
     };
+    let allow_dismiss = operation == WriteOperation::DeclineRequest
+        && row.kind == "question"
+        && request_task(write, row)
+            .await?
+            .is_some_and(|task| task.state == "done");
     let mut cleaner = TextSanitizer::new();
-    clean_decision(caller, row, operation, input, &mut cleaner)?;
+    clean_decision(caller, row, (operation, allow_dismiss), input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();
     removed.extend(relay.iter().flat_map(|relay| relay.removed.clone()));
     Ok((relay, removed))
@@ -1490,12 +1510,12 @@ async fn validate_decider(
 fn clean_decision(
     caller: &Caller,
     row: &space_person_request::Model,
-    operation: WriteOperation,
+    (operation, allow_dismiss): (WriteOperation, bool),
     input: &mut RequestAnswer,
     cleaner: &mut TextSanitizer,
 ) -> Result<(), PersonRequestError> {
     let answer = operation == WriteOperation::AnswerRequest;
-    if (answer && row.kind != "question") || (!answer && row.kind != "approval") {
+    if (answer && row.kind != "question") || (!answer && row.kind != "approval" && !allow_dismiss) {
         return Err(kind_refusal(caller, row));
     }
     let key = request_label(row);
@@ -1623,6 +1643,7 @@ async fn check_state(
                 Some("approve_request") => "approved",
                 Some("accept_task") => "accepted",
                 Some("return_task") => "returned",
+                Some("decline_request") if row.kind == "question" => "dismissed",
                 _ => "declined",
             },
             decision_name(write, row).await?,
@@ -1697,6 +1718,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
             Some("confirm_goal") => "Confirmed".into(),
             Some("not_yet_goal") => "Not yet".into(),
             Some("return_task") => "Returned".into(),
+            Some("decline_request") if row.kind == "question" => "Dismissed".into(),
             _ => "Declined".into(),
         })
 }

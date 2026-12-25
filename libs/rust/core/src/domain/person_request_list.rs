@@ -480,6 +480,7 @@ pub struct PersonRequestListItem {
 pub struct RequestTaskRef {
     pub task_id: String,
     pub key: String,
+    pub state: String,
 }
 
 pub async fn list_person_requests(
@@ -902,7 +903,7 @@ impl RequestProjection<'_> {
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
             space: self.space_identity(row.space_id)?,
-            blocking: request_blocking(row),
+            blocking: request_blocking(row) && !self.task_finished(row),
             holds_up: self.holds_up(row),
             due: row
                 .if_no_answer_at
@@ -1007,7 +1008,7 @@ impl RequestProjection<'_> {
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
-        if !row.blocking || row.status != "pending" {
+        if !row.blocking || row.status != "pending" || self.task_finished(row) {
             return Vec::new();
         }
         self.task(row)
@@ -1019,12 +1020,19 @@ impl RequestProjection<'_> {
             .collect()
     }
 
+    fn task_finished(&self, row: &space_person_request::Model) -> bool {
+        row.from_task_id
+            .and_then(|id| self.tasks.get(&id))
+            .is_some_and(|task| task.state == "done")
+    }
+
     fn task(&self, row: &space_person_request::Model) -> Option<RequestTaskRef> {
         row.from_task_id
             .and_then(|id| self.tasks.get(&id))
             .map(|task| RequestTaskRef {
                 task_id: encode_task_id(task.random_id),
                 key: format_key(KeyKind::Task, task.number),
+                state: task.state.clone(),
             })
     }
 
@@ -1078,6 +1086,10 @@ impl RequestProjection<'_> {
                     .collect();
             }
             match row.kind.as_str() {
+                "question" if self.task_finished(row) => vec![
+                    request_decision("answer_request", "Answer", row.target_version),
+                    request_decision("decline_request", "Dismiss", row.target_version),
+                ],
                 "question" => vec![request_decision(
                     "answer_request",
                     "Answer",

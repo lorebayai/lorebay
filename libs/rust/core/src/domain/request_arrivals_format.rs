@@ -685,8 +685,17 @@ fn answer_words(
             let decider = person_name(lookups.names, request.decided_by.or(row.actor_person_id));
             let time = decided_clock(request.decided_at, row.created_at);
             let channel = channel_words(request, lookups);
-            let outcome = decision_outcome(request);
-            format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
+            if request.resolution_decision.as_deref() == Some("decline_request") {
+                match request.resolution_text.as_deref() {
+                    Some(reason) => {
+                        format!("{label} dismissed by {decider} {channel} at {time}: '{reason}'")
+                    }
+                    None => format!("{label} dismissed by {decider} {channel} at {time}"),
+                }
+            } else {
+                let outcome = decision_outcome(request);
+                format!("{label} answered by {decider} {channel} at {time}: '{outcome}'")
+            }
         }),
         "approval" => voided_relay_words(row, request, label, lookups)
             .unwrap_or_else(|| approval_answer_words(row, request, label, lookups)),
