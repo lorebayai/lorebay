@@ -12,7 +12,7 @@ use lorebay_types::{Secret, Unsupported};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::problem::email_unavailable_message;
+use crate::problem::{email_unavailable_message, setup_links_not_offered_message};
 use crate::{DatabaseAccounts, messages};
 
 pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
@@ -189,8 +189,17 @@ pub enum AccountFlow {
 
 #[derive(Clone, Debug, Error)]
 pub enum AccountStoreError {
-    #[error("{org}'s people come from its Users file, so Lorebay gives no setup links here.")]
+    #[error("{}", self.message().english())]
     SetupLinksNotOffered { org: String },
+}
+
+impl AccountStoreError {
+    /// The refusal's words for a person reading it.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::SetupLinksNotOffered { org } => setup_links_not_offered_message(org),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -283,9 +292,9 @@ pub struct WaysToSignIn {
 impl From<AccountStoreError> for Problem {
     fn from(error: AccountStoreError) -> Self {
         match error {
-            AccountStoreError::SetupLinksNotOffered { .. } => Self::builder()
+            error @ AccountStoreError::SetupLinksNotOffered { .. } => Self::builder()
                 .code(SETUP_LINK_NOT_OFFERED)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build(),
         }
     }

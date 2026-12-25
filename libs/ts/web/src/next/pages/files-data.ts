@@ -148,15 +148,6 @@ export function fileVersionHref(href: string, version?: number): string {
   return version === undefined ? href : `${href}?v=${String(version)}`;
 }
 
-export function calendarDayInZone(iso: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  }).format(new Date(iso));
-}
-
 export function linkAudienceText(audience: LinkAudience | undefined): string {
   if (!audience) return "";
   switch (audience.kind) {

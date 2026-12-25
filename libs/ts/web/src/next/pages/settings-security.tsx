@@ -1,4 +1,5 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
+import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 
@@ -13,7 +14,6 @@ import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import { noticeDate } from "../../tables/notice-change";
 import type {
   BrowserSession,
   SecurityMethod,
@@ -43,15 +43,6 @@ const systemLabels: Readonly<Record<string, string>> = {
   windows: "Windows",
 };
 
-function dayKey(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  }).format(date);
-}
-
 function yesterdayKey(today: string): string | null {
   const [year, month, day] = today.split("-").map(Number);
   if (
@@ -77,16 +68,13 @@ function formatLastSignIn(
 ): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  try {
-    const today = dayKey(new Date(nowMs), timeZone);
-    const yesterday = yesterdayKey(today);
-    const target = dayKey(date, timeZone);
-    if (target === today) return "today";
-    if (yesterday !== null && target === yesterday) return "yesterday";
-    return noticeDate(locale, iso, timeZone, nowMs);
-  } catch {
-    return noticeDate(locale, iso, "UTC", nowMs);
-  }
+  const format = formats(locale, timeZone);
+  const today = format.isoDay(nowMs);
+  const yesterday = yesterdayKey(today);
+  const target = format.isoDay(date);
+  if (target === today) return "today";
+  if (yesterday !== null && target === yesterday) return "yesterday";
+  return format.date(iso, nowMs);
 }
 
 function deviceName(device: SessionDevice): string {
@@ -147,11 +135,7 @@ function mapBrowserSessions(
 function formatDate(locale: string, iso: string, timeZone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  try {
-    return noticeDate(locale, iso, timeZone);
-  } catch {
-    return noticeDate(locale, iso, "UTC");
-  }
+  return formats(locale, timeZone).date(iso, Date.now());
 }
 
 function mapSignInMethods(

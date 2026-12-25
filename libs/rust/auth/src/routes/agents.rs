@@ -2398,7 +2398,7 @@ fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
 }
 
 fn task_access_problem(error: TaskAccessError) -> AuthProblem {
-    let detail = error.to_string();
+    let detail = error.message();
     let code = match error {
         TaskAccessError::Canceled(_) => TASK_CANCELED,
         TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,

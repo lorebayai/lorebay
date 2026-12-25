@@ -1,3 +1,4 @@
+import { formats } from "@lorebay/ui/format";
 import type { Person } from "../../api/people";
 import type { SpaceAdders } from "../../api/space-settings";
 import type {
@@ -5,7 +6,6 @@ import type {
   SpaceMemberGroup,
   SpaceMemberRole,
 } from "../../api/space-members";
-import { noticeDate } from "../../tables/notice-change";
 import {
   roles,
   withinCap,
@@ -303,9 +303,11 @@ function projectAgent(
       ? { roleChoices: [{ role: "Contributor" }, { role: "Viewer" }] as const }
       : {}),
     ...(joinedIso
-      ? { joined: noticeDate(locale, joinedIso, timeZone, clock) }
+      ? { joined: formats(locale, timeZone).date(joinedIso, clock) }
       : {}),
-    ...(leftIso ? { left: noticeDate(locale, leftIso, timeZone, clock) } : {}),
+    ...(leftIso
+      ? { left: formats(locale, timeZone).date(leftIso, clock) }
+      : {}),
   };
 }
 
@@ -346,8 +348,8 @@ export function rosterRows(
         username: item.person.username,
         name: item.person.name,
         role: viewRole(sponsorRole),
-        joined: noticeDate(locale, item.former.joined_at, timeZone, clock),
-        left: noticeDate(locale, item.former.left_at, timeZone, clock),
+        joined: formats(locale, timeZone).date(item.former.joined_at, clock),
+        left: formats(locale, timeZone).date(item.former.left_at, clock),
         agents: item.agents.map((agent) =>
           projectAgent(locale, agent, sponsorRole, timeZone, clock),
         ),
@@ -367,7 +369,7 @@ export function rosterRows(
       name: item.person.name,
       role: viewRole(sponsorRole),
       ...(reason ? { capReason: reason } : {}),
-      joined: noticeDate(locale, item.joined_at, timeZone, clock),
+      joined: formats(locale, timeZone).date(item.joined_at, clock),
       agents: item.agents.map((agent) => ({
         ...projectAgent(
           locale,
