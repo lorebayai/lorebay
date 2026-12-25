@@ -209,11 +209,7 @@ impl Catalogs {
             return Message::stored(catalog, id, parsed);
         }
         tracing::warn!(code, "stored message cannot be read from catalogs");
-        message!(
-            messages,
-            "stored-unknown",
-            code = Value::Text(code.to_owned())
-        )
+        stored_unknown(code)
     }
 
     /// The first catalog that words `id` in English, and the value names those words use.
@@ -223,6 +219,15 @@ impl Catalogs {
             Some((catalog, names))
         })
     }
+}
+
+/// The fallback message for a stored code that can't be read from a catalog.
+pub fn stored_unknown(code: &str) -> Message {
+    message!(
+        messages,
+        "stored-unknown",
+        code = Value::Text(code.to_owned())
+    )
 }
 
 /// The message ID for a problem or reason code, with `.` and `_` as `-`.

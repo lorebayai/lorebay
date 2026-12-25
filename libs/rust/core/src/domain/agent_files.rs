@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
+use lorebay_http::ApiTime;
+use lorebay_messages::{Message, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -14,6 +16,7 @@ use super::agent_file_links::parse_link_audience;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::comments::lock_task_pins_and_comments;
+use super::file_gone::FILE_GONE_DELETED;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::record_deletion::{DeletedRecord, RecordDeletion};
@@ -40,7 +43,7 @@ use crate::repository::{
 };
 use crate::{
     AgentFileRole, Caller, Entitlements, OperationHandle, TenantError, TextSanitizer, Write,
-    WriteOperation,
+    WriteOperation, messages,
 };
 use crate::{FactName, Refs};
 
@@ -56,44 +59,39 @@ pub enum AgentFileError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("The file exceeds the store size limit")]
+    #[error("{}", self.message().english())]
     FileTooLarge,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("{}", match *.0 {
-        "task" => "Expected a task key or ID.",
-        "view" => "Choose results.",
-        "space_id" => "This ID and this name are for different records. Send the ID alone.",
-        _ => "Expected a task and file name in T-1/file form.",
-    })]
+    #[error("{}", self.message().english())]
     InvalidFilter(&'static str),
     #[error(transparent)]
     InvalidPageSize(#[from] super::PageSizeError),
-    #[error("The file is larger than its declared size")]
+    #[error("{}", self.message().english())]
     LargerThanDeclared,
-    #[error("File not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("The file content has not been uploaded")]
+    #[error("{}", self.message().english())]
     NotUploaded,
-    #[error("The unfinished part has different bytes")]
+    #[error("{}", self.message().english())]
     PartChanged { received: u64 },
-    #[error("A part before the last must contain whole frames and be at least 5 MiB")]
+    #[error("{}", self.message().english())]
     PartMisaligned,
-    #[error("The part exceeds the size limit")]
+    #[error("{}", self.message().english())]
     PartTooLarge,
-    #[error("{detail}")]
-    ScanUnfinished { detail: String },
-    #[error("{detail}")]
-    SecretFound { detail: String },
-    #[error("The reported size is below the received bytes")]
+    #[error("{}", detail.english())]
+    ScanUnfinished { detail: Message },
+    #[error("{}", detail.english())]
+    SecretFound { detail: Message },
+    #[error("{}", self.message().english())]
     SentBelowReceived { received: u64 },
     #[error(transparent)]
     Storage(StorageError),
-    #[error("The store has ended")]
+    #[error("{}", self.message().english())]
     StoreEnded,
-    #[error("The store is incomplete")]
+    #[error("{}", self.message().english())]
     StoreIncomplete { received: u64 },
     #[error(transparent)]
     Tenant(#[from] TenantError),
@@ -102,8 +100,8 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
-    #[error("{tombstone}")]
-    VersionDeleted { tombstone: String },
+    #[error("{}", tombstone.english())]
+    VersionDeleted { tombstone: Message },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -317,7 +315,7 @@ impl From<StorageError> for AgentFileError {
     fn from(error: StorageError) -> Self {
         match error {
             StorageError::ScopeErased(_) => Self::VersionDeleted {
-                tombstone: "The file version was deleted.".to_owned(),
+                tombstone: message!(messages, "file-version-deleted"),
             },
             error => Self::Storage(error),
         }
@@ -358,6 +356,43 @@ impl AgentFileError {
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Tenant(error) => error.code(),
             Self::Text { .. } => "validation.failed",
+        }
+    }
+
+    /// The refusal's words; empty for failures answered as server or storage errors.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Storage(StorageError::KeysUnavailable { .. }) => {
+                message!(messages, "storage-keys-unavailable")
+            }
+            Self::Storage(_) => Message::default(),
+            Self::FileTooLarge => message!(messages, "file-too-large"),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidFilter(field) => match *field {
+                "task" => message!(messages, "core-validation-failed-file-filter-task"),
+                "view" => message!(messages, "core-validation-failed-file-filter-view"),
+                "space_id" => message!(messages, "core-validation-failed-file-filter-space-id"),
+                _ => message!(messages, "core-validation-failed-file-filter-default"),
+            },
+            Self::InvalidPageSize(error) => error.message(),
+            Self::LargerThanDeclared => message!(messages, "file-larger-than-declared"),
+            Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
+            Self::PartChanged { .. } => message!(messages, "file-part-changed"),
+            Self::PartMisaligned => message!(messages, "file-part-misaligned"),
+            Self::PartTooLarge => message!(messages, "core-validation-payload-too-large-part"),
+            Self::ScanUnfinished { detail } | Self::SecretFound { detail } => detail.clone(),
+            Self::SentBelowReceived { .. } => {
+                message!(messages, "core-validation-failed-sent-below-received")
+            }
+            Self::StoreEnded => message!(messages, "file-store-ended"),
+            Self::StoreIncomplete { .. } => message!(messages, "file-store-incomplete"),
+            Self::Tenant(error) => error.message(),
+            Self::Text { error, .. } => error.message(),
+            Self::VersionDeleted { tombstone } => tombstone.clone(),
         }
     }
 
@@ -504,15 +539,21 @@ async fn tombstone_deleted_deliverable(
 ) -> Result<(), AgentFileError> {
     let person_id = person_id.to_string();
     let names = people_names(tx, &file.tenant_id.to_string(), from_ref(&person_id)).await?;
-    let person = names
-        .get(&person_id)
-        .map_or("a former member", String::as_str);
-    let at = stored_time(at_millis)?;
-    let tombstone = format!("deleted by {person} · {}", at.format("%b %-d, %Y"));
+    let at = ApiTime(stored_time(at_millis)?.to_utc()).wire_value();
+    let mut values = serde_json::Map::new();
+    values.insert("at".to_owned(), serde_json::Value::String(at));
+    if let Some(person) = names.get(&person_id) {
+        values.insert("by".to_owned(), serde_json::Value::String(person.clone()));
+    }
     crate::repository::TaskResultDeliverableRepository::builder()
         .connection(tx)
         .build()
-        .tombstone_for_files(from_ref(&file.id), &tombstone, &file_display_name(file))
+        .tombstone_for_files(
+            from_ref(&file.id),
+            FILE_GONE_DELETED,
+            Some(serde_json::Value::Object(values)),
+            Some(&file_display_name(file)),
+        )
         .await?;
     Ok(())
 }

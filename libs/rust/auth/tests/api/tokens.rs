@@ -5125,7 +5125,10 @@ async fn assert_rate_limited(
     };
     assert_eq!(
         body["detail"],
-        format!("You've started {noun} this hour. Try again at {retry_str}.")
+        format!(
+            "You've started {noun} this hour. Try again at {} UTC.",
+            lorebay_messages::english_clock(lorebay_messages::ceil_minute(parsed_retry))
+        )
     );
     Ok(())
 }

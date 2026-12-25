@@ -223,6 +223,8 @@ impl TryFrom<FileVersion> for FileVersionResponse {
             FileVersion::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
                 number: version.number,
                 tombstone: version.tombstone,
+                tombstone_code: version.tombstone_code,
+                tombstone_values: version.tombstone_values,
             })),
             FileVersion::Live {
                 id,
@@ -272,6 +274,8 @@ impl TryFrom<FileVersion> for FileVersionResponse {
 pub(crate) struct ErasedVersionResponse {
     number: u64,
     tombstone: String,
+    tombstone_code: String,
+    tombstone_values: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -289,6 +293,8 @@ impl TryFrom<AgentFileRead> for FileDetailResponse {
             FileDetailBody::Erased(version) => Ok(Self::Erased(ErasedVersionResponse {
                 number: version.number,
                 tombstone: version.tombstone,
+                tombstone_code: version.tombstone_code,
+                tombstone_values: version.tombstone_values,
             })),
             FileDetailBody::Live(detail) => Ok(Self::Live(Box::new(LiveFileDetailResponse {
                 file: detail.file.try_into()?,

@@ -65,7 +65,7 @@ on you, then the unread updates and changed goals together.
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -124,7 +124,7 @@ The three count links follow the fifth request, unread update and goal in their 
 │ [ Answer what waits on you ]                                                       │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -166,7 +166,7 @@ your Inbox, or Open Acme when no update is unread.
 │ [ Open your Inbox ]                                                                │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time when something is new.                              │
+│ Sent daily at 8:00 AM Berlin time when something is new.                           │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘
@@ -190,7 +190,7 @@ This digest goes out when Skip days with nothing new is off. A quiet weekly dige
 │ [ Open Acme ]                                                                      │
 │                                                                                    │
 │ ────────────────────────────────────────────────────────────────────────────────   │
-│ Sent daily at 8:00 Berlin time.                                                    │
+│ Sent daily at 8:00 AM Berlin time.                                                 │
 │ You're receiving this email because Digest email is on for your Lorebay account.   │
 │ Unsubscribe from Digest email · Manage email notifications                         │
 └────────────────────────────────────────────────────────────────────────────────────┘

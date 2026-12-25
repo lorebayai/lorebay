@@ -215,7 +215,11 @@ function FeedByline({
       {actor.harness && (
         <>
           {" "}
-          <HarnessLogo harness={actor.harness} presentation="nested" />
+          <HarnessLogo
+            harness={actor.harness}
+            namedBy={actor.name}
+            presentation="nested"
+          />
         </>
       )}
       {sponsorName &&

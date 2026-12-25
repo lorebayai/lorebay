@@ -23,6 +23,7 @@ const vendors = [
   "chatgpt",
   "cursor",
   "gemini-cli",
+  "antigravity",
   "copilot-cli",
   "devin",
   "Rowanfield staff",

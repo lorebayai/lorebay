@@ -95,7 +95,7 @@ pub(super) enum SpaceAgentFileVersion {
     CreatedAt,
     DeclaredSize,
     EndCode,
-    EndDetail,
+    EndValues,
     ErasedAt,
     ExpiresAt,
     FileId,
@@ -119,7 +119,7 @@ pub(super) enum SpaceAgentFileVersion {
     TextLines,
     TextSize,
     TextStorageKey,
-    Tombstone,
+    TombstoneCode,
     VersionNumber,
 }
 
@@ -620,7 +620,8 @@ pub(super) enum SpaceTaskResultDeliverable {
     Table,
     TaskResultId,
     TenantId,
-    TombstoneLine,
+    TombstoneCode,
+    TombstoneValues,
 }
 
 #[derive(Clone, Copy, DeriveIden)]

@@ -224,7 +224,7 @@ function RunExample({ open }: { open?: boolean }) {
     <Stage label="Customer research › Knowledge › Escalations › History" run>
       <Record>
         <b>v6</b> · Nov 20 · written by Harbor{" "}
-        <HarnessLogo harness={harbor?.harness} />
+        <HarnessLogo harness={harbor?.harness} namedBy="Harbor" />
       </Record>
       <TombstoneRun label="3 versions erased" date={erasureDate} open={open}>
         {["v5", "v4", "v3"].map((version) => (

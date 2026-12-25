@@ -36,7 +36,7 @@ function Segment({ segment }: { segment: ProvenanceSegment }) {
           {segment.harness && (
             <>
               {" "}
-              <HarnessLogo {...segment.harness} />
+              <HarnessLogo {...segment.harness} namedBy={segment.name} />
             </>
           )}
           {segment.forName && (

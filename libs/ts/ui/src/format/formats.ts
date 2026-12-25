@@ -127,8 +127,15 @@ function create(tag: string, zone: string) {
     monthDay: (at: DateInput) =>
       dateTime(at, { month: "short", day: "numeric" }),
     time: (at: DateInput) => dateTime(at, { timeStyle: "short" }),
-    clock: (at: DateInput) =>
-      dateTime(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    /** Formats a local `HH:mm` clock string (such as `"19:37"`) in `locale`'s convention. */
+    clockTime: (hhmm: string) => {
+      const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(hhmm);
+      if (!match) return hhmm;
+      return dateTime(
+        Date.UTC(2026, 0, 1, Number(match[1]), Number(match[2])),
+        { timeStyle: "short", timeZone: "UTC" },
+      );
+    },
     dateTime,
     isoDay,
     age,

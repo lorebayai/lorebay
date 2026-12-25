@@ -67,8 +67,7 @@ use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
     space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
-use crate::operation::OperationAccess;
-use crate::operation::{object_ref, object_refs};
+use crate::operation::{OperationAccess, boxed, object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
@@ -1191,8 +1190,7 @@ pub(super) async fn task_write_response(
     removed: Vec<String>,
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
-        // Boxed: inline, the read overflows a debug worker's stack under a write.
-        read: Box::pin(full_task(
+        read: full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),
             task,
@@ -1202,7 +1200,7 @@ pub(super) async fn task_write_response(
                 write.pick_now().await?,
                 write.task_timers(),
             ),
-        ))
+        )
         .await?,
         removed,
         say: None,
@@ -2098,7 +2096,17 @@ pub(super) enum ToolMarks {
     Skip,
 }
 
-pub(super) async fn full_task(
+pub(super) fn full_task(
+    reader: (&LibraryState, &Caller, ToolMarks),
+    handle: OperationHandle<'_>,
+    task: task::Model,
+    checkpoints: Option<Page<Checkpoint>>,
+    time: (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+) -> impl Future<Output = Result<TaskRead, TaskError>> {
+    boxed(move || read_full_task(reader, handle, task, checkpoints, time))
+}
+
+async fn read_full_task(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     handle: OperationHandle<'_>,
     task: task::Model,
@@ -2136,7 +2144,7 @@ pub(super) async fn full_task(
     let files = completed_agent_files(handle.transaction(), caller, &task).await?;
     let silent_flag =
         super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
-    let result = load_single_task_result(handle.transaction(), caller, &task).await?;
+    let result = boxed(|| load_single_task_result(handle.transaction(), caller, &task)).await?;
     let task_id = task.id;
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
@@ -2153,13 +2161,9 @@ pub(super) async fn full_task(
     task.flags.extend(silent_flag);
     let timing = (db_now, timers.claim_lease);
     add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
-    populate_full_task_review(
-        ((state, caller), task_id),
-        handle,
-        &mut task,
-        (open_result, &space.name, &names),
-    )
-    .await?;
+    let viewer = ((state, caller), task_id);
+    let review = (open_result, space.name.as_str(), &names);
+    boxed(|| populate_full_task_review(viewer, handle, &mut task, review)).await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)

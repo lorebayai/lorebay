@@ -546,7 +546,7 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
                 .starts_with("Acme: 7 waiting on you, 10 updates · Dec ")
         );
         for part in [&email.text, &email.html] {
-            assert!(part.contains("Sent daily at 8:00 "));
+            assert!(part.contains("Sent daily at 8:00 AM "));
             assert!(part.contains(" time when something is new."));
             assert!(!part.contains("to answer them"), "the button says it all");
         }

@@ -1816,7 +1816,7 @@ async fn agent_writes_refuse_ended_connection() -> Result<()> {
         let id = agent.agent()?;
         lorebay_auth::disconnect_agent(&auth, &verified(&auth, token(&alice)?).await?, id, true)
             .await?;
-        let at = disconnected_hhmm_utc(&auth, token(&alice)?, id).await?;
+        let at = disconnected_clock_utc(&auth, token(&alice)?, id).await?;
         assert_write_refusals(
             &auth,
             (&agent, &raw),
@@ -1848,7 +1848,7 @@ async fn agent_writes_refuse_disconnected_identity_on_live_connection() -> Resul
         lorebay_auth::bind_agent_session(&auth, &raw, second_id, None).await?;
         lorebay_auth::disconnect_agent(&auth, &verified(&auth, token(&alice)?).await?, &id, true)
             .await?;
-        let at = disconnected_hhmm_utc(&auth, token(&alice)?, &id).await?;
+        let at = disconnected_clock_utc(&auth, token(&alice)?, &id).await?;
         assert_write_refusals(
             &auth,
             (&agent, &raw),
@@ -2065,7 +2065,7 @@ async fn remove_org_sponsor(auth: &AuthState, actor: &str, sponsor: &str) -> Res
     Ok(())
 }
 
-async fn disconnected_hhmm_utc(
+async fn disconnected_clock_utc(
     auth: &lorebay_auth::AuthState,
     person_token: &str,
     agent_id: &str,
@@ -2086,7 +2086,7 @@ async fn disconnected_hhmm_utc(
         .as_str()
         .context("agent disconnection time")?;
     let at = DateTime::parse_from_rfc3339(at)?.with_timezone(&Utc);
-    Ok(at.format("%H:%M UTC").to_string())
+    Ok(at.format("%-I:%M %p UTC").to_string())
 }
 
 async fn seed_ordered_ended_and_live_sign_in(

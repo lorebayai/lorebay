@@ -211,6 +211,7 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
                     {" "}
                     <HarnessLogo
                       harness={asker.harness}
+                      namedBy={asker.name}
                       presentation="nested"
                     />
                   </>

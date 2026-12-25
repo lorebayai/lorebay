@@ -259,7 +259,7 @@ function record(held: Held): Choice {
     kind: "recorded",
     recorded: {
       pick: held.pick,
-      time: "10:24",
+      time: "10:24 AM",
     },
   };
 }

@@ -224,6 +224,11 @@ function SponsoredAgents({
                     {agent.harness && (
                       <HarnessLogo
                         harness={agent.harness}
+                        namedBy={
+                          agent.vendor
+                            ? peopleText(agent.vendor)
+                            : peopleText(agent.name)
+                        }
                         presentation="nested"
                       />
                     )}
