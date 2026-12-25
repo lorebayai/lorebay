@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { DiffView } from "@lorebay/ui/diff-view";
@@ -8,7 +8,7 @@ import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
-import { formats } from "@lorebay/ui/format";
+import { useFormats } from "@lorebay/ui/format";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -34,6 +34,8 @@ import {
 } from "../../requests/step-up/step-up-view";
 import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import css from "../decision-shell/decision-shell.module.css";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 interface ProposedGoalChange {
   version: number;
@@ -214,7 +216,8 @@ function ScopedChangeCard({
   capture,
   commandScope,
 }: ChangeCardViewProps & { capture: DecisionCapture; commandScope: string }) {
-  const locale = useLocale();
+  const t = useTranslations();
+  const format = useFormats();
   const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
   const [due, setDue] = useState(change.due);
   const [wording, setWording] = useState(change.wording);
@@ -328,11 +331,13 @@ function ScopedChangeCard({
   if (!submitted && basePermissions?.decline && mode === "decline")
     return (
       <ReasonDecision
-        title="Decline the change"
+        title={t("web.goals.changeCard.declineTitle")}
         context={goal}
-        label="Why decline?"
-        submit="Decline change"
-        hint={`Your reply goes back to ${proposer}.`}
+        label={t("web.goals.changeCard.whyDecline")}
+        submit={t("web.goals.changeCard.declineSubmit")}
+        hint={t("web.goals.changeCard.declineHint", {
+          proposer: isolate(proposer),
+        })}
         phone={phone}
         optional
         onClose={onClose}
@@ -347,7 +352,7 @@ function ScopedChangeCard({
     );
   return (
     <DecisionShell
-      title="Change to this goal"
+      title={t("web.goals.changeCard.title")}
       context={context}
       phone={phone}
       onClose={onClose}
@@ -357,7 +362,7 @@ function ScopedChangeCard({
       actions={
         readOnly ? (
           <Button size={buttonSize} onClick={onClose}>
-            Close
+            {t("web.goals.changeCard.close")}
           </Button>
         ) : (
           <>
@@ -384,8 +389,12 @@ function ScopedChangeCard({
                 }}
               >
                 {editing
-                  ? "Approve with your edits"
-                  : `Approve version ${String(change.version)}`}
+                  ? t("web.goals.changeCard.approveEdits")
+                  : t("web.goals.changeCard.approveVersion", {
+                      version: format.number(change.version, {
+                        useGrouping: false,
+                      }),
+                    })}
               </Button>
             )}
             {proofHref && (
@@ -397,7 +406,7 @@ function ScopedChangeCard({
                   followRouteLink(event, proofHref, navigation.onNavigate);
                 }}
               >
-                Continue to approval
+                {t("web.goals.changeCard.continueToApproval")}
               </Button>
             )}
             {mayEdit && !editing && (
@@ -408,7 +417,7 @@ function ScopedChangeCard({
                   setMode("edit");
                 }}
               >
-                Edit, then approve
+                {t("web.goals.changeCard.editThenApprove")}
               </Button>
             )}
             {!editing && basePermissions?.decline && (
@@ -420,7 +429,7 @@ function ScopedChangeCard({
                   setMode("decline");
                 }}
               >
-                Decline…
+                {t("web.goals.changeCard.declineAction")}
               </Button>
             )}
             <Cancel
@@ -457,11 +466,11 @@ function ScopedChangeCard({
           {editing ? (
             <dl className={css.terms}>
               <div>
-                <dt>Deadline</dt>
+                <dt>{t("web.goals.changeCard.deadline")}</dt>
                 <dd>
                   <Input
                     type="date"
-                    aria-label="New deadline"
+                    aria-label={t("web.goals.changeCard.newDeadline")}
                     value={due}
                     disabled={submitted}
                     onValueChange={(value) => {
@@ -475,7 +484,7 @@ function ScopedChangeCard({
                 <dt>{change.checkId}</dt>
                 <dd>
                   <Textarea
-                    aria-label="New wording"
+                    aria-label={t("web.goals.changeCard.newWording")}
                     rows={2}
                     value={wording}
                     disabled={submitted}
@@ -490,11 +499,18 @@ function ScopedChangeCard({
           ) : !review ? (
             <>
               <p>
-                {proposer}’s rationale · <q>{rationale}</q>
+                {t.rich("web.goals.changeCard.rationale", {
+                  proposer,
+                  rationale,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                  q: (chunks) => <q>{chunks}</q>,
+                })}
               </p>
               <p>
-                Deadline · {formats(locale, "UTC").monthDay(change.currentDue)}{" "}
-                → {formats(locale, "UTC").monthDay(change.due)}
+                {t("web.goals.changeCard.deadlineChange", {
+                  current: format.monthDay(change.currentDue),
+                  next: format.monthDay(change.due),
+                })}
               </p>
               <DiffView
                 title={change.checkTitle ?? change.currentWording}
@@ -536,14 +552,19 @@ function ScopedChangeCard({
                   void showPreview();
                 }}
               >
-                {preview ? "Hide preview" : "Preview as approved"}
+                {preview
+                  ? t("web.goals.changeCard.hidePreview")
+                  : t("web.goals.changeCard.previewAsApproved")}
               </Button>
             </div>
           )}
           <OutcomeLine
             outcome={
               previewError
-                ? { kind: "failed", message: "Couldn’t load the preview." }
+                ? {
+                    kind: "failed",
+                    message: t("web.goals.changeCard.previewFailed"),
+                  }
                 : undefined
             }
             onRetry={() => {
@@ -553,10 +574,10 @@ function ScopedChangeCard({
           />
           {readOnly ? (
             <CapabilityLine cause="read-only">
-              This request is read-only.
+              {t("web.goals.changeCard.readOnly")}
             </CapabilityLine>
           ) : (
-            <p>Nothing changes until you decide.</p>
+            <p>{t("web.goals.changeCard.nothingChanges")}</p>
           )}
         </>
       )}

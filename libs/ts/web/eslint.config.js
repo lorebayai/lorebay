@@ -12,7 +12,7 @@ const unconverted = [
   //
   "src/next/pages/task*",
   //
-  "src/views/spaces/goals/**",
+  "src/views/spaces/goals/{goal-page,goals-list}/**",
   //
   "src/views/spaces/outlines/**",
   //

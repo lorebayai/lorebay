@@ -564,6 +564,7 @@ export function projectFocusedRequest(
     options,
     why,
     meanwhile: words?.meanwhile ?? undefined,
+    alreadyHolds: req.already_holds ?? undefined,
     ifNoAnswer,
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,

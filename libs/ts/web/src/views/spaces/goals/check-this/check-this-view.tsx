@@ -28,6 +28,7 @@ import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 
 type Verdict = "passed" | "failed";
+const isolate = (value: string) => `\u2068${value}\u2069`;
 export interface CheckFinding {
   checkId: string;
   wordingVersion: string;
@@ -133,7 +134,7 @@ function ScopedCheckThis({
   function submit() {
     if (lifecycle?.open === false) return;
     if (!note.trim() && !file) {
-      setFormError("Add a link, a note or a file.");
+      setFormError(t("web.goals.checkThis.addEvidenceError"));
       return;
     }
     const finding: CheckFinding = {
@@ -149,14 +150,19 @@ function ScopedCheckThis({
       const value = Number(parts?.[1]);
       if (!Number.isFinite(value)) {
         setFormError(
-          `Not recorded. A reading needs a value in ${target.unit}.`,
+          t("web.goals.checkThis.readingNeedsUnit", {
+            unit: isolate(target.unit),
+          }),
         );
         return;
       }
       const unit = parts?.[2];
       if (unit && unit !== target.unit) {
         setFormError(
-          `Not recorded. This check takes readings in ${target.unit}, rather than ${unit}.`,
+          t("web.goals.checkThis.readingWrongUnit", {
+            expected: isolate(target.unit),
+            actual: isolate(unit),
+          }),
         );
         return;
       }
@@ -166,7 +172,7 @@ function ScopedCheckThis({
         : "failed";
     } else {
       if (!verdict) {
-        setFormError("Choose Pass or Fail.");
+        setFormError(t("web.goals.checkThis.chooseVerdict"));
         return;
       }
       if (evidenceOnly) finding.evidenceVerdict = verdict;
@@ -190,7 +196,9 @@ function ScopedCheckThis({
             type="submit"
             form={id}
           >
-            {evidenceOnly ? "Add evidence" : "Save check"}
+            {evidenceOnly
+              ? t("web.goals.checkThis.addEvidence")
+              : t("web.goals.checkThis.saveCheck")}
           </Button>
           <Cancel phone={phone} onClick={onClose} />
         </>
@@ -207,40 +215,56 @@ function ScopedCheckThis({
       >
         {changed && (
           <Notice tone="warning" role="alert">
-            The wording changed. Read it and choose again.
+            {t("web.goals.checkThis.wordingChanged")}
           </Notice>
         )}
         {target && (
           <p>
-            {targetWords(
-              t,
-              formats,
-              target.direction,
-              target.target,
-              target.unit,
-            )}{" "}
-            · baseline {measure(t, formats, target.baseline, target.unit)}
+            {t("web.goals.checkThis.targetLine", {
+              target: targetWords(
+                t,
+                formats,
+                target.direction,
+                target.target,
+                target.unit,
+              ),
+              baseline: measure(t, formats, target.baseline, target.unit),
+            })}
           </p>
         )}
-        {check.proof && <p>Proof to look for · {check.proof.label}</p>}
+        {check.proof && (
+          <p>
+            {t.rich("web.goals.checkThis.proofToLookFor", {
+              label: check.proof.label,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </p>
+        )}
         {check.by && check.proof && !changed && (
           <div className={css.finding}>
             <CheckAuthor check={check} />
             <Link href={proofHref} render={proofHref ? undefined : <span />}>
-              {check.state === "claimed" ? "Claimed a pass" : "Latest evidence"}
-              {check.observedOn && ` · ${check.observedOn}`}
+              {t("web.goals.checkThis.latestEvidence", {
+                claimed: check.state === "claimed" ? "yes" : "no",
+                dated: check.observedOn ? "yes" : "no",
+                date: check.observedOn ?? "",
+              })}
             </Link>
           </div>
         )}
         {evidenceOnly && (
           <Notice>
-            Only {decider} decides this check. Yours shows beside it as
-            evidence.
+            {t.rich("web.goals.checkThis.evidenceOnly", {
+              decider: decider ?? "",
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </Notice>
         )}
         {target ? (
           <div className={css.field}>
-            <label htmlFor={id + "-reading"}>What did you find?</label>
+            <label htmlFor={id + "-reading"}>
+              {t("web.goals.checkThis.whatDidYouFind")}
+            </label>
             <div className={css.reading}>
               <Input
                 id={id + "-reading"}
@@ -257,7 +281,7 @@ function ScopedCheckThis({
           </div>
         ) : (
           <RadioGroup
-            aria-label="What did you find?"
+            aria-label={t("web.goals.checkThis.whatDidYouFind")}
             value={verdict ?? ""}
             size={phone ? "phone" : "default"}
             onValueChange={(value) => {
@@ -268,12 +292,14 @@ function ScopedCheckThis({
               }
             }}
           >
-            <RadioOption value="passed" label="Pass" />
-            <RadioOption value="failed" label="Fail" />
+            <RadioOption value="passed" label={t("web.goals.checkThis.pass")} />
+            <RadioOption value="failed" label={t("web.goals.checkThis.fail")} />
           </RadioGroup>
         )}
         <div className={css.field}>
-          <label htmlFor={id + "-note"}>Link or note</label>
+          <label htmlFor={id + "-note"}>
+            {t("web.goals.checkThis.linkOrNote")}
+          </label>
           <Textarea
             id={id + "-note"}
             rows={2}
@@ -283,7 +309,7 @@ function ScopedCheckThis({
               setFormError(undefined);
               setDismissedError(error);
             }}
-            placeholder="Paste a link or write what you saw"
+            placeholder={t("web.goals.checkThis.notePlaceholder")}
           />
           <input
             key={proofVersion}
@@ -306,7 +332,9 @@ function ScopedCheckThis({
                 fileInput.current?.click();
               }}
             >
-              {file ? "Replace file" : "Attach a file"}
+              {file
+                ? t("web.goals.checkThis.replaceFile")
+                : t("web.goals.checkThis.attachFile")}
             </Button>
           </div>
           {file && <p>{file.name}</p>}

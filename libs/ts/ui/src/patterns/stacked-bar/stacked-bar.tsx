@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { FigureMark, FigureMarks } from "../figure";
 import styles from "./stacked-bar.module.css";
@@ -39,14 +41,14 @@ export type StackedBarProps = Omit<
   highlightedPartId?: string;
 };
 
-const number = new Intl.NumberFormat("en-US");
-
-function sentenceCase(label: string) {
-  return label.charAt(0).toUpperCase() + label.slice(1);
+function sentenceCase(label: string, locale: string) {
+  return locale.startsWith("en")
+    ? label.charAt(0).toUpperCase() + label.slice(1)
+    : label;
 }
 
-function legendCase(label: string) {
-  return /^[A-Z][a-z]/.test(label)
+function legendCase(label: string, locale: string) {
+  return locale.startsWith("en") && /^[A-Z][a-z]/.test(label)
     ? label.charAt(0).toLowerCase() + label.slice(1)
     : label;
 }
@@ -129,6 +131,8 @@ export function StackedBar({
   render,
   ...props
 }: StackedBarProps) {
+  const t = useTranslations();
+  const { locale, number, percent } = useFormats();
   const track = useRef<HTMLDivElement>(null);
   const under = useRef<HTMLDivElement>(null);
   const items = parts.map((part) => ({
@@ -146,7 +150,7 @@ export function StackedBar({
   const legendItems =
     tallKind && total ? items.filter(({ count }) => !count) : items;
   const displayCount = (count: number) =>
-    count > cap ? `${number.format(cap)}+` : number.format(count);
+    count > cap ? `${number(cap)}+` : number(count);
 
   useLayoutEffect(() => {
     const element = track.current;
@@ -199,13 +203,15 @@ export function StackedBar({
                   const share = count / total;
                   const percentage =
                     share < 0.01
-                      ? "<1%"
-                      : `${String(Math.round(share * 100))}%`;
+                      ? t("ui.patterns.stackedBar.lessThanOnePercent", {
+                          percent: percent(0.01),
+                        })
+                      : percent(share);
                   return (
                     <FigureMark
                       key={id}
                       value={id}
-                      label={sentenceCase(label)}
+                      label={sentenceCase(label, locale)}
                       detail={`${displayCount(count)} · ${percentage}`}
                       className={styles.segment}
                       data-tone={(variant === "state" && tone) || "info"}
@@ -232,7 +238,9 @@ export function StackedBar({
                             data-stacked-bar-label=""
                           >
                             <b>{displayCount(count)}</b>
-                            {tallKind && <span>{legendCase(label)}</span>}
+                            {tallKind && (
+                              <span>{legendCase(label, locale)}</span>
+                            )}
                           </span>
                         )}
                       </span>
@@ -244,14 +252,14 @@ export function StackedBar({
               <span
                 className={styles.draft}
                 role="img"
-                aria-label={`${name}: nothing yet`}
+                aria-label={t("ui.patterns.stackedBar.empty", { name })}
               />
             )}
             {total > 0 && tallKind && legend && (
               <div ref={under} className={styles.under} aria-hidden="true">
                 {visible.map(({ id, count, label }) => (
                   <span key={id} className={styles.below}>
-                    <b>{displayCount(count)}</b> {legendCase(label)}
+                    <b>{displayCount(count)}</b> {legendCase(label, locale)}
                   </span>
                 ))}
               </div>
@@ -279,8 +287,8 @@ export function StackedBar({
                         </>
                       )}
                       {tall && variant === "state"
-                        ? sentenceCase(label)
-                        : legendCase(label)}
+                        ? sentenceCase(label, locale)
+                        : legendCase(label, locale)}
                     </span>
                   ))}
                 </p>

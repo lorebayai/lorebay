@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../../primitives/button";
@@ -31,6 +32,7 @@ export function WidgetGalleryCard({
   addedAriaLabel,
   onAdd,
 }: WidgetGalleryCardProps) {
+  const t = useTranslations();
   return (
     <article className={styles.card} aria-label={title}>
       <div className={styles.picture} aria-hidden="true" inert>
@@ -49,7 +51,9 @@ export function WidgetGalleryCard({
           focusableWhenDisabled
           onClick={onAdd}
         >
-          {added ? "Added" : "Add"}
+          {added
+            ? t("ui.patterns.widgetGallery.added")
+            : t("ui.patterns.widgetGallery.add")}
         </Button>
       </div>
     </article>

@@ -12,7 +12,10 @@ import {
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
-import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
+import {
+  defaultGoalFinding,
+  type GoalSetupDraft,
+} from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import { world } from "@lorebay/ui/story-data";
 import { formats } from "@lorebay/ui/format";
@@ -223,7 +226,7 @@ export function goalProofWords(check: GoalCheck) {
   if (check.proof) return check.proof.label;
   return check.state === "unchecked" &&
     check.finding !== "Not checked yet." &&
-    check.finding !== "a link or a note"
+    check.finding !== defaultGoalFinding
     ? check.finding
     : "";
 }
