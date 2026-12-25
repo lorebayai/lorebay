@@ -14,6 +14,7 @@ import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
+import { notMeRequestAction } from "../actions/request";
 import type {
   DecisionDetails,
   Outcome,
@@ -30,6 +31,7 @@ import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
   clientHold,
+  clientNotMeHold,
   decisionIntent,
   holdDelay,
   holdFromResult,
@@ -169,6 +171,9 @@ export function FocusedRequestClient({
   const [hold, setHold] = useState<ClientHold | undefined>(() =>
     clientHold(model?.hold),
   );
+  const [notMeHold, setNotMeHold] = useState<
+    { decisionId: string; until: number } | undefined
+  >(() => clientNotMeHold(model?.notMeHold));
   const [optimisticOutcome, setOptimisticOutcome] = useState<
     Outcome | undefined
   >();
@@ -191,12 +196,14 @@ export function FocusedRequestClient({
       setFailedWrite(undefined);
     }
     setHold(clientHold(model?.hold));
+    setNotMeHold(clientNotMeHold(model?.notMeHold));
     setOptimisticOutcome(undefined);
   }
 
   const holdMove = useContext(HoldMove);
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
+    notMeHold !== undefined ||
     failedWrite !== undefined;
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
@@ -213,6 +220,17 @@ export function FocusedRequestClient({
       clearTimeout(timer);
     };
   }, [hold, refresh]);
+
+  useEffect(() => {
+    if (!notMeHold) return;
+    const timer = setTimeout(() => {
+      setNotMeHold(undefined);
+      refresh();
+    }, holdDelay(notMeHold.until));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [notMeHold, refresh]);
 
   const closeDrawer = useCallback(() => {
     startLeaving(() => {
@@ -385,6 +403,57 @@ export function FocusedRequestClient({
     if (intent) submitIntent(intent);
   }
 
+  async function runNotMe(decisionId: string, phase: "hold" | "undo") {
+    const space = currentModel.writeTarget.space;
+    if (!space || busy) return;
+    setBusy(true);
+    setError(undefined);
+    setErrorCode(undefined);
+    try {
+      const result = await notMeRequestAction({
+        namespace: currentModel.writeTarget.namespace,
+        space,
+        request: currentModel.writeTarget.request,
+        decision: decisionId,
+        phase,
+        idempotencyKey: newIdempotencyKey(),
+      });
+      if (!result.ok) {
+        setError(
+          result.detail ??
+            t("web.requests.notMe.unavailable", { brand: t("brand") }),
+        );
+        if (refreshErrorCodes.has(result.code)) {
+          if (phase === "undo") setNotMeHold(undefined);
+          refresh();
+        }
+        return;
+      }
+      if (result.value.kind !== "write") return;
+      const held = result.value.value.hold;
+      if (
+        phase === "hold" &&
+        held?.kind === "not_me" &&
+        held.state === "held"
+      ) {
+        const remainingMs = Math.max(
+          0,
+          Date.parse(held.deadline) - Date.parse(held.server_time),
+        );
+        setNotMeHold({ decisionId, until: Date.now() + remainingMs });
+        return;
+      }
+      if (phase === "undo") {
+        setNotMeHold(undefined);
+        refresh();
+      }
+    } catch {
+      setError(t("web.requests.notMe.unavailable", { brand: t("brand") }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const request = withSettledProposals(
     currentModel.request,
     currentModel.status,
@@ -458,6 +527,30 @@ export function FocusedRequestClient({
         (error ? normalizeAlreadyDecidedText(error) : undefined))
       : error;
 
+  const receipt = notMeHold
+    ? {
+        words: t("web.requests.notMe.takenBack"),
+        when: currentModel.receipt?.when ?? "",
+        action: {
+          label: t("web.requests.notMe.undo"),
+          run: () => {
+            void runNotMe(notMeHold.decisionId, "undo");
+          },
+        },
+      }
+    : currentModel.receipt && currentModel.notMe?.mode === "hold"
+      ? {
+          ...currentModel.receipt,
+          action: {
+            label: t("web.requests.notMe.notMe"),
+            run: () => {
+              const target = currentModel.notMe;
+              if (target) void runNotMe(target.decisionId, "hold");
+            },
+          },
+        }
+      : currentModel.receipt;
+
   const view = (
     <FocusedRequestView
       variant={variant}
@@ -469,7 +562,7 @@ export function FocusedRequestClient({
       space={currentModel.space}
       provenance={currentModel.provenance}
       outcome={outcome}
-      receipt={currentModel.receipt}
+      receipt={receipt}
       notice={currentModel.notice}
       held={activeHold ? { until: activeHold.until } : undefined}
       onUndo={activeHold ? handleUndo : undefined}

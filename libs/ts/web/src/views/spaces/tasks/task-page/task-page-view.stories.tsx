@@ -1418,10 +1418,60 @@ export const GateStepUpPhone: Story = {
 export const RelayedVerdict: Story = {
   name: "Returned · relayed verdict",
   args: { state: "relayed-verdict" },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(/in chat, relayed by Lark \(ChatGPT\)/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/relayed by Lark, which made T-47/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Link the plan sheet from answer 9 first/),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Not me" })).toBeVisible();
+  },
 };
 
 export const RelayedVerdictPhone: Story = {
   name: "Returned · relayed verdict on a phone",
+  args: { state: "relayed-verdict", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const RelayedVerdictHistory: Story = {
+  name: "Returned · taken-back verdict in next attempt History",
+  args: { state: "relayed-verdict" },
+  play: async ({ canvas, canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const historyButton = canvas.queryByRole("button", { name: /^History\b/i });
+    if (historyButton) {
+      await userEvent.click(historyButton);
+    } else {
+      await userEvent.click(
+        await canvas.findByRole("button", { name: /^More for /i }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "History" }),
+      );
+    }
+    await expect(
+      await canvas.findByRole("heading", { name: "How it got here" }),
+    ).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Previous chapter" }),
+    );
+    await expect(
+      await canvas.findByText(/taken back by Elena Ortiz \(Not me\)/),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Hold off until answer 9 links the sheet/),
+    ).toBeVisible();
+  },
+};
+
+export const RelayedVerdictHistoryPhone: Story = {
+  ...RelayedVerdictHistory,
+  name: "Returned · taken-back verdict in next attempt History on a phone",
   args: { state: "relayed-verdict", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

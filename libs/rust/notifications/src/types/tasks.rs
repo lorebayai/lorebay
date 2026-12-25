@@ -135,10 +135,10 @@ impl TypeHandler for TaskNotice {
             }
         };
         let action = Action {
-            sentence: format!("Open {task} in Lorebay."),
+            sentence: Some(format!("Open {task} in Lorebay.").into()),
             link: context.space_page(space_id, &format!("/tasks/{task}"), format!("Open {task}")),
         };
-        Some(RenderedText::sentence(words, Some(action)))
+        Some(RenderedText::sentence(words.into(), Some(action)))
     }
 }
 

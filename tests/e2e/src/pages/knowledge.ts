@@ -60,13 +60,15 @@ export class KnowledgePage {
     ).toBeVisible();
   }
 
+  entryMoreButton(entryName: string): Locator {
+    return this.page.getByRole("button", {
+      name: `More for \u2068${entryName}\u2069`,
+      exact: true,
+    });
+  }
+
   async openEntryAction(entryName: string, action: string): Promise<void> {
-    await this.page
-      .getByRole("button", {
-        name: `More for \u2068${entryName}\u2069`,
-        exact: true,
-      })
-      .click();
+    await this.entryMoreButton(entryName).click();
     await this.page
       .getByRole("menuitem", { name: action, exact: true })
       .click();
@@ -213,12 +215,7 @@ export class KnowledgePage {
     await expect(
       this.page.getByRole("button", { name: "New entry", exact: true }),
     ).toHaveCount(0);
-    await this.page
-      .getByRole("button", {
-        name: `More for \u2068${entryName}\u2069`,
-        exact: true,
-      })
-      .click();
+    await this.entryMoreButton(entryName).click();
     await expect(
       this.page.getByRole("menuitem", { name: "Edit entry", exact: true }),
     ).toHaveCount(0);

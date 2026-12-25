@@ -266,6 +266,7 @@ async fn resolve(store: &Store, supplied: Option<&str>, input: &str) -> Result<R
         return proposal(store, supplied, input).await;
     }
     let named = records::named(store, supplied, input, kind).await?;
+    let store = &named.store;
     let space = named.space.as_deref();
     let record = match kind {
         RecordKind::Task => task_result(store, space, &named.item).await,
@@ -313,11 +314,13 @@ async fn proposal(store: &Store, supplied: Option<&str>, input: &str) -> Result<
         None => (input, None),
     };
     let named = records::named(store, supplied, request, RecordKind::Request).await?;
+    let store = &named.store;
     // A request outside every space proposes no Knowledge.
     if named.space.is_none() && Uuid::parse_str(&named.item).is_ok() {
         return Err(not_offered());
     }
-    let (space, key) = Space::item(store, named.space.as_deref(), &named.item, KNOWLEDGE_GROUP)?;
+    let (space, key) =
+        Space::item(store, named.space.as_deref(), &named.item, KNOWLEDGE_GROUP).await?;
     require_comments(&space)?;
     if let Some(record) = saved(&space).await? {
         return Ok(record);
@@ -369,7 +372,7 @@ async fn read(space: &Space, path: &str) -> Result<Value> {
 }
 
 async fn task_result(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
-    let (space, task) = Space::item(store, supplied, item, TASK_GROUP)?;
+    let (space, task) = Space::item(store, supplied, item, TASK_GROUP).await?;
     require_comments(&space)?;
     if let Some(record) = saved(&space).await? {
         return Ok(record);
@@ -384,10 +387,11 @@ async fn task_result(store: &Store, supplied: Option<&str>, item: &str) -> Resul
 async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
     // A task's file address names its space, and `T-n/name` isn't a key to look up in one.
     let (space, item) = match (supplied, item.split_once('/')) {
-        (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
-            (Space::resolve(store, space, FILE_GROUP)?, item.to_owned())
-        }
-        _ => Space::item(store, supplied, item, FILE_GROUP)?,
+        (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => (
+            Space::resolve(store, space, FILE_GROUP).await?,
+            item.to_owned(),
+        ),
+        _ => Space::item(store, supplied, item, FILE_GROUP).await?,
     };
     require_comments(&space)?;
     if let Some(record) = saved(&space).await? {
@@ -411,7 +415,7 @@ async fn file(store: &Store, supplied: Option<&str>, item: &str) -> Result<Recor
 }
 
 async fn entry(store: &Store, supplied: Option<&str>, item: &str) -> Result<Record> {
-    let (space, entry) = Space::knowledge(store, supplied, item, KNOWLEDGE_GROUP)?;
+    let (space, entry) = Space::knowledge(store, supplied, item, KNOWLEDGE_GROUP).await?;
     require_comments(&space)?;
     if let Some(record) = saved(&space).await? {
         return Ok(record);

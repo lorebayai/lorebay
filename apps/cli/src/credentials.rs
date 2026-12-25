@@ -47,14 +47,9 @@ pub(crate) struct SavedState {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CliSignIn {
     pub id: Uuid,
+    /// The slug, shown and matched against a typed name; requests go by `namespace_id`.
     pub namespace: String,
-    /// The org keeps this when its address changes and another org takes the old one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[builder(default = None)]
-    pub namespace_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[builder(default = None)]
-    pub personal_account: Option<Uuid>,
+    pub namespace_id: String,
     pub surfaces: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
@@ -94,7 +89,10 @@ pub(crate) enum Credential {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SignIn {
     pub id: Uuid,
+    /// The name requests carry: as the command typed it, else the ID.
     pub namespace: String,
+    /// The slug, for the commands and sentences the CLI prints.
+    pub slug: String,
     pub surfaces: Vec<String>,
     pub bases: Bases,
     pub credential: Credential,
@@ -147,8 +145,27 @@ pub(crate) enum StateAccess {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Saved {
-    pub current_server: Option<String>,
+    #[builder(default = None)]
+    pub current: Option<Current>,
     pub sign_ins: Vec<CliSignIn>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Current {
+    pub server: String,
+    /// `None` after the person signed the current one out. An ID no sign-in has means the server
+    /// ended it, which switches nothing.
+    pub namespace: Option<String>,
+}
+
+/// Which saved sign-in of the current server a command runs on.
+#[derive(Debug)]
+pub(crate) enum Selection {
+    /// No saved sign-in has the typed name, so the server says which of these it names.
+    Ask(Vec<CliSignIn>),
+    Picked(Box<CliSignIn>),
+    SignedOut,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -200,12 +217,6 @@ pub(crate) struct PendingWrite {
     pub kept_space: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FollowPhase {
-    Finish,
-    Prepare,
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PrivateContextOp {
@@ -248,17 +259,56 @@ pub(crate) struct CachedSpace {
     pub space_name: Option<String>,
 }
 
-impl CliSignIn {
-    fn is_replaced_by(&self, new: &Self) -> bool {
-        match &self.namespace_id {
-            Some(id) => new.namespace_id.as_ref() == Some(id),
-            // An address can pass to another org; a person's ID shows it is the same one.
-            None => {
-                self.namespace == new.namespace
-                    && self.person_id.is_some()
-                    && self.person_id == new.person_id
-            }
-        }
+impl Saved {
+    /// The current server's sign-ins: the current one first, then from the newest.
+    pub fn on_current_server(&self) -> Vec<&CliSignIn> {
+        let Some(current) = &self.current else {
+            return Vec::new();
+        };
+        let mut entries: Vec<_> = self
+            .sign_ins
+            .iter()
+            .rev()
+            .filter(|entry| entry.bases.api == current.server)
+            .collect();
+        entries.sort_by_key(|entry| Some(&entry.namespace_id) != current.namespace.as_ref());
+        entries
+    }
+
+    fn current_sign_in(&self) -> Option<&CliSignIn> {
+        let id = self.current.as_ref()?.namespace.as_ref()?;
+        let entries = self.on_current_server().into_iter();
+        entries.take(1).find(|entry| entry.namespace_id == *id)
+    }
+
+    fn of_server<'a>(&'a self, api: &'a str) -> impl Iterator<Item = &'a CliSignIn> {
+        let sign_ins = self.sign_ins.iter();
+        sign_ins.filter(move |entry| entry.bases.api == api)
+    }
+
+    fn make_current(&mut self, sign_in: &CliSignIn) {
+        self.current = Some(
+            Current::builder()
+                .server(&sign_in.bases.api)
+                .namespace(Some(sign_in.namespace_id.clone()))
+                .build(),
+        );
+    }
+
+    /// How to choose among the sign-ins of the current server, where `None` is current.
+    fn how_to_choose(&self) -> Option<String> {
+        let server = &self.current.as_ref()?.server;
+        let slugs: Vec<_> = self
+            .of_server(server)
+            .map(|entry| entry.namespace.as_str())
+            .collect();
+        (!slugs.is_empty()).then(|| {
+            format!(
+                "Signed in to: {}. Choose one with --namespace <namespace>, or for later commands \
+                 too with `lorebay space use <namespace>/<space>`.",
+                slugs.join(", ")
+            )
+        })
     }
 }
 
@@ -272,7 +322,8 @@ impl From<CliSignIn> for SignIn {
     fn from(sign_in: CliSignIn) -> Self {
         Self {
             id: sign_in.id,
-            namespace: sign_in.namespace.clone(),
+            namespace: sign_in.namespace_id.clone(),
+            slug: sign_in.namespace.clone(),
             surfaces: sign_in.surfaces.clone(),
             bases: sign_in.bases.clone(),
             credential: Credential::Person(sign_in),
@@ -355,55 +406,55 @@ impl Store {
         }
     }
 
+    /// The sign-in of a command that names no namespace.
     pub fn load(&self) -> Result<Option<CliSignIn>> {
-        self.select(&self.read()?)
+        match self.select(&self.read()?, None)? {
+            Selection::Picked(sign_in) => Ok(Some(*sign_in)),
+            Selection::Ask(_) | Selection::SignedOut => Ok(None),
+        }
     }
 
-    pub fn select(&self, saved: &Saved) -> Result<Option<CliSignIn>> {
-        let entries: Vec<_> = saved
-            .sign_ins
-            .iter()
-            .filter(|entry| {
-                Some(&entry.bases.api) == saved.current_server.as_ref()
-                    && self
-                        .namespace
-                        .as_ref()
-                        .is_none_or(|ns| ns == &entry.namespace)
-            })
-            .collect();
-        // Of two sign-ins under one address, the later one is the org that holds it now.
-        let entries: Vec<_> = entries
-            .iter()
-            .enumerate()
-            .filter(|(index, entry)| {
-                let later = &entries[index + 1..];
-                !later.iter().any(|other| other.namespace == entry.namespace)
-            })
-            .map(|(_, entry)| *entry)
-            .collect();
-        match entries.as_slice() {
-            [] => Ok(None),
-            [entry] => Ok(Some((*entry).clone())),
-            entries => Err(Failure::local(
-                CLI_USAGE,
-                format!(
-                    "Choose --namespace from: {}.",
-                    entries
-                        .iter()
-                        .map(|entry| entry.namespace.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )),
+    /// The one place that picks a sign-in. `typed` is the namespace a reference, an address or
+    /// `namespace show` names; `--namespace` picks ahead of it.
+    pub fn select(&self, saved: &Saved, typed: Option<&str>) -> Result<Selection> {
+        let entries = saved.on_current_server();
+        if entries.is_empty() {
+            return Ok(Selection::SignedOut);
         }
+        let named = |name: &str| {
+            let mut entries = entries.iter();
+            entries.find(|entry| entry.namespace_id == name || entry.namespace == name)
+        };
+        let picked = |entry: &CliSignIn| Selection::Picked(Box::new(entry.clone()));
+        let refused = || {
+            let sentence = saved.how_to_choose().unwrap_or_default();
+            Failure::local(CLI_USAGE, sentence)
+        };
+        if let Some(flag) = &self.namespace {
+            return named(flag).map(|entry| picked(entry)).ok_or_else(refused);
+        }
+        let Some(typed) = typed else {
+            return saved.current_sign_in().map(picked).ok_or_else(refused);
+        };
+        Ok(match (named(typed), entries.as_slice()) {
+            (Some(entry), _) | (None, [entry]) => picked(entry),
+            (None, _) => Selection::Ask(entries.into_iter().cloned().collect()),
+        })
+    }
+
+    /// The store for the rest of a command, once a link or an old name has found its sign-in.
+    pub fn pinned(&self, sign_in: &SignIn) -> Self {
+        let mut store = self.clone();
+        if let Credential::Person(person) = &sign_in.credential {
+            store.namespace = Some(person.namespace_id.clone());
+        }
+        store
     }
 
     pub fn session(&self) -> Result<Session> {
         if let Some(agent) = &self.agent {
-            let namespace = self
-                .namespace
-                .clone()
-                .unwrap_or_else(|| agent.pointer_namespace.clone());
+            let namespace = self.namespace.clone();
+            let namespace = namespace.unwrap_or_else(|| agent.pointer_id.clone());
             return Ok(Session::builder()
                 .store(self.clone())
                 .sign_in(agent.sign_in(namespace))
@@ -510,7 +561,8 @@ impl Store {
 
     /// The API base of the last successful sign-in.
     pub fn last_server(&self) -> Result<Option<String>> {
-        Ok(self.read_saved()?.and_then(|saved| saved.current_server))
+        let current = self.read_saved()?.and_then(|saved| saved.current);
+        Ok(current.map(|current| current.server))
     }
 
     pub async fn keep_space(&self, sign_in_id: Uuid, space: KeptSpace) -> Result<()> {
@@ -522,6 +574,8 @@ impl Store {
             .find(|entry| entry.id == sign_in_id)
             .ok_or_else(Failure::login_required)?;
         entry.kept_space = Some(space);
+        let used = entry.clone();
+        saved.make_current(&used);
         self.persist(&saved)
     }
 
@@ -529,21 +583,17 @@ impl Store {
     pub fn save(&self, mut sign_in: CliSignIn) -> Result<Vec<CliSignIn>> {
         let mut saved = self.read_saved()?.unwrap_or_default();
         let (replaced, others): (Vec<_>, Vec<_>) = saved.sign_ins.into_iter().partition(|entry| {
-            entry.bases.api == sign_in.bases.api && entry.is_replaced_by(&sign_in)
+            entry.bases.api == sign_in.bases.api && entry.namespace_id == sign_in.namespace_id
         });
         sign_in.kept_space = replaced
             .iter()
             .filter(|entry| entry.person_id == sign_in.person_id)
             .find_map(|entry| entry.kept_space.clone());
         saved.sign_ins = others;
-        saved.current_server = Some(sign_in.bases.api.clone());
+        saved.make_current(&sign_in);
         saved.sign_ins.push(sign_in);
         self.persist(&saved)?;
-        // Without an ID the match was by address, which another org may have held.
-        let known = replaced
-            .into_iter()
-            .filter(|entry| entry.namespace_id.is_some());
-        Ok(known.collect())
+        Ok(replaced)
     }
 
     pub fn update(&self, sign_in: &CliSignIn) -> Result<()> {
@@ -559,52 +609,81 @@ impl Store {
         self.persist(&saved)
     }
 
-    pub(crate) async fn follow_username(
-        &self,
-        sign_in: &CliSignIn,
-        account: Uuid,
-        username: &str,
-        phase: FollowPhase,
-    ) -> Result<Option<CliSignIn>> {
+    /// Saves the slugs the server answered with, so a renamed namespace shows and matches by
+    /// its new one. An agent's command never writes the person's file.
+    pub async fn keep_slugs(&self, sign_in: &SignIn, named: &[(&str, &str)]) -> Result<()> {
+        let Credential::Person(person) = &sign_in.credential else {
+            return Ok(());
+        };
         let _lock = self.lock().await?;
         let mut saved = self.read()?;
-        let is_tagged = |entry: &CliSignIn| {
-            entry.bases.api == sign_in.bases.api && entry.personal_account == Some(account)
-        };
-        let is_untagged = |entry: &CliSignIn| {
-            entry.bases.api == sign_in.bases.api
-                && entry.personal_account.is_none()
-                && entry.namespace == username
-        };
-        let Some(kept_id) = pick_sign_in(&saved.sign_ins, sign_in.id, is_tagged).or_else(|| {
-            (phase == FollowPhase::Prepare)
-                .then(|| pick_sign_in(&saved.sign_ins, sign_in.id, is_untagged))
-                .flatten()
-        }) else {
-            return Ok(None);
-        };
-        saved.sign_ins.retain(|entry| {
-            entry.id == kept_id
-                || !(entry.bases.api == sign_in.bases.api
-                    && (entry.personal_account == Some(account) || entry.namespace == username))
-        });
-        let mut kept = None;
-        if let Some(entry) = saved.sign_ins.iter_mut().find(|entry| entry.id == kept_id) {
-            entry.personal_account = Some(account);
-            entry.namespace = username.to_owned();
-            kept = Some(entry.clone());
+        let mut changed = false;
+        for entry in &mut saved.sign_ins {
+            if entry.bases.api == person.bases.api
+                && let Some((_, slug)) = named.iter().find(|(id, _)| *id == entry.namespace_id)
+                && entry.namespace != *slug
+            {
+                entry.namespace = (*slug).to_owned();
+                changed = true;
+            }
         }
-        let replacement = (!saved.sign_ins.iter().any(|entry| entry.id == sign_in.id))
-            .then_some(kept)
-            .flatten();
+        if changed {
+            self.persist(&saved)?;
+        }
+        Ok(())
+    }
+
+    /// Whether commands that name no namespace run on this sign-in, or did until it was removed.
+    pub fn is_current(&self, sign_in: &CliSignIn) -> Result<bool> {
+        let current = self.read()?.current;
+        Ok(current.is_some_and(|current| {
+            current.server == sign_in.bases.api
+                && current.namespace.as_ref() == Some(&sign_in.namespace_id)
+        }))
+    }
+
+    /// Removes a sign-in the person signed out. Where that leaves one for its server and none is
+    /// current, or this one was, the one left becomes current and its slug is returned.
+    pub fn sign_out(&self, signed_out: &CliSignIn) -> Result<Option<String>> {
+        let mut saved = self.read()?;
+        saved.sign_ins.retain(|entry| entry.id != signed_out.id);
+        let left: Vec<_> = saved.of_server(&signed_out.bases.api).collect();
+        let only = <[_; 1]>::try_from(left).ok().map(|[only]| only.clone());
+        let mut moved = None;
+        if let Some(current) = &mut saved.current
+            && current.server == signed_out.bases.api
+            && current
+                .namespace
+                .as_ref()
+                .is_none_or(|id| *id == signed_out.namespace_id)
+        {
+            current.namespace = only.as_ref().map(|entry| entry.namespace_id.clone());
+            moved = only.map(|entry| entry.namespace);
+        }
         self.persist(&saved)?;
-        Ok(replacement)
+        Ok(moved)
+    }
+
+    /// Removes a sign-in the server ended, which switches nothing, and adds to its refusal how
+    /// to choose another where one is left.
+    pub fn remove_ended(&self, sign_in: &CliSignIn, refusal: Failure) -> Result<Failure> {
+        self.remove_sign_in(sign_in)?;
+        let saved = self.read()?;
+        let others = saved
+            .current
+            .as_ref()
+            .filter(|current| current.server == sign_in.bases.api)
+            .and_then(|_| saved.how_to_choose());
+        Ok(match others {
+            Some(sentence) => refusal.context(&sentence),
+            None => refusal,
+        })
     }
 
     pub fn remove_sign_in(&self, sign_in: &CliSignIn) -> Result<()> {
         let mut saved = self.read()?;
         saved.sign_ins.retain(|entry| entry.id != sign_in.id);
-        // `current_server` stays: signing out must never move later commands to another server.
+        // `current` stays: signing out must never move later commands to another server.
         self.persist(&saved)
     }
 
@@ -694,16 +773,4 @@ const LOCK_POLL: Duration = Duration::from_millis(25);
 
 fn is_default_target_kind(kind: &WriteTargetKind) -> bool {
     matches!(kind, WriteTargetKind::Default)
-}
-
-fn pick_sign_in(
-    sign_ins: &[CliSignIn],
-    sign_in_id: Uuid,
-    matches: impl Fn(&CliSignIn) -> bool,
-) -> Option<Uuid> {
-    sign_ins
-        .iter()
-        .find(|entry| entry.id == sign_in_id && matches(entry))
-        .or_else(|| sign_ins.iter().rev().find(|entry| matches(entry)))
-        .map(|entry| entry.id)
 }

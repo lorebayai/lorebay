@@ -37,11 +37,11 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
-    DeliverySettings, DeliveryWorker, EmailClass, IdenticalAsk, NoDigestSections, NoNotifier,
-    NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
+    DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, NoDigestSections,
+    NoNotifier, NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory,
     RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types,
     inbox_routes, routes, settings_routes,
@@ -450,6 +450,7 @@ pub(super) fn worker_settings(
         .sections(Arc::new(NoDigestSections) as Arc<dyn lorebay_notifications::DigestSections>)
         .released(released(&[]))
         .web_base(Some("https://lorebay.example.com/team/".parse()?))
+        .catalogs(Catalogs::new(&[&lorebay_notifications::MESSAGES]))
         .unsubscribe_keys(keys)
         .clock(clock as Arc<dyn Clock>)
         .build())
@@ -613,6 +614,22 @@ pub(super) async fn append(database: &Database, events: &[Event]) -> Result<()> 
         .write(async |tx| log.append(tx, events).await)
         .await?;
     Ok(())
+}
+
+/// The rule with its messages worded in English, so a test compares them as text.
+pub(super) fn worded(rule: &EmailRule) -> EmailRule {
+    match rule {
+        EmailRule::Always {
+            footer,
+            listed,
+            pace,
+        } => EmailRule::Always {
+            footer: footer.english().into(),
+            listed: listed.as_ref().map(|words| words.english().into()),
+            pace: *pace,
+        },
+        other => other.clone(),
+    }
 }
 
 pub(super) fn released(

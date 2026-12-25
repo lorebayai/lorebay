@@ -118,10 +118,10 @@ impl TypeHandler for SpaceNotice {
             Self::Added => {
                 let words = added_to(&[space], actor);
                 let action = Action {
-                    sentence: format!("Open {space} in Lorebay."),
+                    sentence: Some(format!("Open {space} in Lorebay.").into()),
                     link: context.space_page(space_id, "", format!("Open {space}")),
                 };
-                Some(RenderedText::sentence(words, Some(action)))
+                Some(RenderedText::sentence(words.into(), Some(action)))
             }
             Self::Removed => {
                 let mut words = format!("You were removed from {space}");
@@ -132,7 +132,7 @@ impl TypeHandler for SpaceNotice {
                     words.push_str(&note);
                 }
                 Some(RenderedText::sentence(
-                    words,
+                    words.into(),
                     Action::button(context.home_link()),
                 ))
             }
@@ -146,16 +146,17 @@ impl TypeHandler for SpaceNotice {
                     None => format!("You were made a Viewer of {space}"),
                 };
                 let action = Action {
-                    sentence: format!("Open {space} in Lorebay."),
+                    sentence: Some(format!("Open {space} in Lorebay.").into()),
                     link: context.space_page(space_id, "", format!("Open {space}")),
                 };
-                Some(RenderedText::sentence(words, Some(action)))
+                Some(RenderedText::sentence(words.into(), Some(action)))
             }
             Self::Changed => Some(RenderedText::sentence(
                 format!(
                     "{} joined {space} as an Owner through reach into every space",
                     actor.unwrap_or("Someone")
-                ),
+                )
+                .into(),
                 Action::button(context.space_page(space_id, "", format!("Open {space}"))),
             )),
         }
@@ -180,7 +181,7 @@ fn render_goals_received(
         format!("{person} became a Viewer of {space}: {goal} passed to you")
     };
     Some(RenderedText::sentence(
-        sentence,
+        sentence.into(),
         Action::button(context.space_page(space_id, "", format!("Open {space}"))),
     ))
 }

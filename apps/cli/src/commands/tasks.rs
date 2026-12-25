@@ -42,7 +42,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             page,
             filters,
         } => {
-            let space = Space::required(store, space.as_deref(), TASK_GROUP)?;
+            let space = Space::required(store, space.as_deref(), TASK_GROUP).await?;
             list(&space, page, filters, mode).await
         }
         TaskCommand::Outline { space, task, page } => {
@@ -140,7 +140,8 @@ fn checkpoint_output(body: Value) -> Outcome {
 
 async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
     let named = records::named(store, space, task, RecordKind::Task).await?;
-    Space::task(store, named.space.as_deref(), &named.item)
+    let store = &named.store;
+    Space::task(store, named.space.as_deref(), &named.item).await
 }
 
 async fn run_verify(

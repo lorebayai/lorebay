@@ -1,3 +1,4 @@
+import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -84,6 +85,14 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       : first && scene.why.startsWith(`${first},`)
         ? first
         : undefined;
+  const relayBy = scene.verdictRelayBy ?? statusName;
+  const notMe =
+    view.canTakeBackVerdict &&
+    view.takeBackVerdict &&
+    scene.standingVerdictId !== undefined &&
+    scene.standingVerdictId === view.takeBackVerdictId
+      ? view.takeBackVerdict
+      : undefined;
   const verdict =
     scene.verdictChannel && statusName ? (
       <>
@@ -91,8 +100,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           name={statusName}
           label={leadingName}
           channel={scene.verdictChannel}
-          version={view.version}
-          onNotMe={view.canTakeBackVerdict ? view.takeBackVerdict : undefined}
         />
         {leadingName ? (
           <>
@@ -121,6 +128,31 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             <q>{scene.why}</q>
           </>
         )}
+        {" · "}
+        {scene.verdictChannel}
+        {scene.verdictRelayAttribution && ` · ${scene.verdictRelayAttribution}`}
+        {scene.verdictRelayQuote && relayBy && (
+          <>
+            {" · "}
+            <bdi>{relayBy}</bdi>’s reply:{" "}
+            <q dir="auto">{scene.verdictRelayQuote}</q>
+          </>
+        )}
+        {notMe &&
+          (phone ? (
+            <span style={{ display: "block" }}>
+              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+                Not me
+              </Button>
+            </span>
+          ) : (
+            <>
+              {" "}
+              <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
+                Not me
+              </Button>
+            </>
+          ))}
       </>
     ) : undefined;
   // A waiting review's bar, card or phone dock may quote the headline; the review dock has no words.

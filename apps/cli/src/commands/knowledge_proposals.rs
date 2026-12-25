@@ -23,7 +23,7 @@ pub(super) async fn named(
 ) -> Result<(Space, String, Option<String>)> {
     let id = proposal.rsplit_once('#').map_or(proposal, |(_, id)| id);
     if Uuid::parse_str(id).is_ok() {
-        let (space, id) = Space::item(store, supplied, proposal, KNOWLEDGE_GROUP)?;
+        let (space, id) = Space::item(store, supplied, proposal, KNOWLEDGE_GROUP).await?;
         return Ok((space, id, None));
     }
     let (request, entry) = match proposal.rsplit_once('/') {
@@ -33,12 +33,14 @@ pub(super) async fn named(
         _ => (proposal, None),
     };
     let request = records::named(store, supplied, request, RecordKind::Request).await?;
+    let store = &request.store;
     let (space, key) = Space::item(
         store,
         request.space.as_deref(),
         &request.item,
         KNOWLEDGE_GROUP,
-    )?;
+    )
+    .await?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -74,7 +76,7 @@ fn one_of<'a>(request: &'a Value, entry: Option<&str>) -> Result<&'a Value> {
 }
 
 pub(super) async fn list(store: &Store, options: ProposalListOptions) -> Result<Outcome> {
-    let space = Space::required(store, options.space.as_deref(), KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, options.space.as_deref(), KNOWLEDGE_GROUP).await?;
     let mut command = format!("knowledge proposals --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(by) = options.by {

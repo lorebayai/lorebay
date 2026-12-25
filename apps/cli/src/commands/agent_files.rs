@@ -44,11 +44,12 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
 
 async fn locate(store: &Store, supplied: Option<&str>, file: &str) -> Result<(Space, String)> {
     let named = records::named(store, supplied, file, RecordKind::File).await?;
+    let store = &named.store;
     Ok(match (named.space.as_deref(), named.item.split_once('/')) {
         (Some(space), Some((task, _))) if records::canonical_key(task, 'T').is_some() => {
-            (Space::resolve(store, space, FILE_GROUP)?, named.item)
+            (Space::resolve(store, space, FILE_GROUP).await?, named.item)
         }
-        _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP)?,
+        _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP).await?,
     })
 }
 
@@ -85,7 +86,7 @@ async fn list(
     task: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let space = Space::required(store, input, FILE_GROUP)?;
+    let space = Space::required(store, input, FILE_GROUP).await?;
     let mut command = format!("file list --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(task) = task {
@@ -140,7 +141,7 @@ fn listed_field(item: &Value, field: &str) -> String {
 }
 
 async fn storage(store: &Store, input: Option<&str>) -> Result<Outcome> {
-    let space = Space::required(store, input, FILE_GROUP)?;
+    let space = Space::required(store, input, FILE_GROUP).await?;
     let body = Http::new()?
         .authorized(
             &space.session,

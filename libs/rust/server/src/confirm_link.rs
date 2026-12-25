@@ -3,16 +3,17 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use futures_util::future::BoxFuture;
-use lorebay_auth::{confirm_link_email_in, confirm_link_send_in};
+use lorebay_auth::{account_language_in, confirm_link_email_in, confirm_link_send_in};
 use lorebay_core::Event;
 use lorebay_database::{Database, begin_read};
+use lorebay_messages::{Message, message};
 use lorebay_notifications::{AddressRead, AddressedSend, ConfirmLinkNotice, RenderContext};
 use lorebay_types::{Clock, HashKey};
 use sea_orm::DatabaseTransaction;
 use url::Url;
 use uuid::Uuid;
 
-use crate::ConfirmLinkPage;
+use crate::{ConfirmLinkPage, messages};
 
 pub(crate) struct ServerConfirmLinkReader {
     database: OnceLock<Database>,
@@ -88,20 +89,21 @@ impl AddressRead for ServerConfirmLinkReader {
                 return Ok(AddressedSend::Ended);
             };
             let page = self.page(&tx, send.setup_link_id).await?;
+            // The address may have no account, so the mail speaks the asking account's language.
+            let language = account_language_in(&tx, send.account_id).await?;
             tx.commit().await?;
             let url = confirm_url(context, &page, send.code.expose())?;
             let action = ConfirmLinkNotice::action(&send.org, url);
             Ok(AddressedSend::Owed {
                 action: Some(action),
                 names: BTreeMap::from([(send.tenant_id, send.org)]),
+                language,
             })
         })
     }
 
-    fn reason(&self) -> Option<&str> {
-        Some(
-            "Lorebay always sends confirm links. You're receiving this email because someone asked to confirm joining an org with this address; ignore it if that wasn't you.",
-        )
+    fn reason(&self) -> Option<Message> {
+        Some(message!(messages, "server-confirm-link-reason"))
     }
 }
 

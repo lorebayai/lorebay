@@ -28,7 +28,7 @@ import {
 } from "../../files/storage-bar";
 import styles from "./storage.module.css";
 
-const partsName = "Storage by part";
+const isolate = (text: string) => `\u2068${text}\u2069`;
 
 export type StorageUsage = { usedGb: number; limitGb?: number };
 
@@ -115,6 +115,7 @@ function PartsFigure({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const partsName = t("ui.widgets.storage.byPart");
   const unit = (gb: number) => formatStorage(locale, gb, limitGb);
   const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
   // BarList's default scale never drops below 1, which would shrink a small space's bars.
@@ -125,8 +126,8 @@ function PartsFigure({
       name={partsName}
       table={barListTable(t, rows, {
         caption: partsName,
-        rowColumn: "Part",
-        valueColumn: "Stored",
+        rowColumn: t("ui.widgets.storage.partColumn"),
+        valueColumn: t("ui.widgets.storage.stored"),
         unit,
       })}
     >
@@ -167,45 +168,63 @@ function ProjectionFigure({
             {
               id: "stop",
               value: limitGb,
-              label: `New files stop at ${formatStorage(locale, limitGb)}`,
+              label: t("ui.widgets.storage.newFilesStopAt", {
+                amount: formatStorage(locale, limitGb),
+              }),
             },
           ],
     formatValue: format,
-    end: { value: format(usedGb), label: "stored now" },
+    end: { value: format(usedGb), label: t("ui.widgets.storage.storedNow") },
   };
 
   return (
     <Figure
       className={styles.chart}
-      name={`${name}, ${String(recorded.length)} weeks back${hasProjection ? ` and ${String(projected.length)} projected` : ""}`}
-      title="Storage"
+      name={
+        hasProjection
+          ? t("ui.widgets.storage.projectionNameWithFuture", {
+              name,
+              weeks: recorded.length,
+              projected: projected.length,
+            })
+          : t("ui.widgets.storage.projectionName", {
+              name,
+              weeks: recorded.length,
+            })
+      }
+      title={t("ui.widgets.storage.title")}
       takeaway={
         hasProjection && limitGb !== undefined && atLimit
-          ? `Past ${formatStorage(locale, limitGb)} around ${atLimit}.`
+          ? t("ui.widgets.storage.pastLimitAround", {
+              limit: formatStorage(locale, limitGb),
+              date: atLimit,
+            })
           : undefined
       }
       continuation={
         hasProjection
-          ? `Projected at ${perWeekGb < 0 ? "-" : ""}${formatStorage(locale, Math.abs(perWeekGb))} a week.`
+          ? t("ui.widgets.storage.projectedPerWeek", {
+              amount: `${perWeekGb < 0 ? "-" : ""}${formatStorage(locale, Math.abs(perWeekGb))}`,
+            })
           : undefined
       }
       legend={
         <p className={styles.legend}>
           <span>
             <i aria-hidden="true" />
-            Stored
+            {t("ui.widgets.storage.stored")}
           </span>
           {hasProjection && (
             <span className={styles.projected}>
               <i aria-hidden="true" />
-              Projected
+              {t("ui.widgets.storage.projected")}
             </span>
           )}
         </p>
       }
       table={lineChartTable(t, chart, {
-        dateColumn: "Week",
-        valueColumn: "Stored",
+        dateColumn: t("ui.widgets.storage.weekColumn"),
+        valueColumn: t("ui.widgets.storage.stored"),
       })}
     >
       <LineChart {...chart} />
@@ -236,7 +255,12 @@ export function Storage({
   const pending = state?.kind === "loading" || state?.kind === "failed";
   const frameState =
     state?.kind === "stale"
-      ? { ...state, label: state.label ?? `Figures updated ${state.age} ago` }
+      ? {
+          ...state,
+          label:
+            state.label ??
+            t("ui.widgets.storage.updatedAgo", { age: state.age }),
+        }
       : state;
   const selected = new Set(spaceId === undefined ? scopeIds : [spaceId]);
   const breakdown = breakdowns?.find(
@@ -247,7 +271,11 @@ export function Storage({
 
   const { usage, parts } = shownStorage(given, breakdown);
   const { usedGb = 0, limitGb } = usage ?? {};
-  const name = `Storage in ${limitGb === undefined && breakdown ? breakdown.label : orgName}`;
+  const name = t("ui.widgets.storage.inPlace", {
+    place: isolate(
+      limitGb === undefined && breakdown ? breakdown.label : orgName,
+    ),
+  });
   const nearLimit = isNearStorageLimit(usedGb, limitGb);
   const detail = size !== "phone" && (size !== "S" || nearLimit);
   const showParts = detail && usedGb > 0 && !!parts?.length;
@@ -258,11 +286,18 @@ export function Storage({
       {limitGb !== undefined && (
         <p className={styles.lead} dir="auto">
           {usedGb > 0 && usedGb >= limitGb
-            ? "Full."
-            : `${storageShare(t, usedGb, limitGb)} used.`}
+            ? t("ui.widgets.storage.full")
+            : t("ui.widgets.storage.shareUsed", {
+                share: storageShare(t, usedGb, limitGb),
+              })}
           {breakdown && (
             <span className={styles.continuation}>
-              {` ${breakdown.label} holds ${formatStorage(locale, breakdown.totalGb, limitGb)}.`}
+              {" "}
+              {t.rich("ui.widgets.storage.placeHolds", {
+                place: breakdown.label,
+                amount: formatStorage(locale, breakdown.totalGb, limitGb),
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </span>
           )}
         </p>
@@ -288,7 +323,7 @@ export function Storage({
             disabled={trimDisabled}
             onClick={onTrimOlderVersions}
           >
-            Trim older versions
+            {t("ui.widgets.storage.trimOlderVersions")}
           </Button>
         </div>
       )}
@@ -298,11 +333,11 @@ export function Storage({
   return (
     <WidgetFrame
       {...frameProps}
-      title="Storage"
+      title={t("ui.widgets.storage.title")}
       icon={HardDrive}
       size={size}
       state={frameState}
-      seeAll={seeAll && { ...seeAll, label: "See all in Files" }}
+      seeAll={seeAll && { ...seeAll, label: t("ui.widgets.seeAllInFiles") }}
       className={cx(styles.frame, className)}
       cardClassName={cx(pending && styles.pending, cardClassName)}
     >

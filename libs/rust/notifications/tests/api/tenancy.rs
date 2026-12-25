@@ -7,6 +7,7 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HOME_SURFACE, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::Message;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
     EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationFacts, NotificationReader,
@@ -23,7 +24,7 @@ use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    run_worker, seed_directory, seed_tenant_people, with_database, worker_settings,
+    run_worker, seed_directory, seed_tenant_people, with_database, worded, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part, fan_out};
@@ -39,7 +40,10 @@ const ORG_DELETED: &str = "tenancy.org_deleted";
 fn core_catalog_registers_tenancy_moments() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let access_email = EmailRule::Always {
-        phrase: "emails about changes to your access".into(),
+        footer:
+            "Lorebay always sends emails about changes to your access. You can't turn them off."
+                .into(),
+        listed: Some("changes to your access".into()),
         pace: EmailPace::AtOnce,
     };
     for (kind, key, class, row, email) in [
@@ -72,7 +76,7 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
         assert_eq!(notice.key, key);
         assert_eq!(notice.class, class);
         assert_eq!(notice.update_kind, Some(UpdateKind::Org));
-        assert_eq!(notice.email, email);
+        assert_eq!(worded(&notice.email), email);
         assert_eq!(
             notice.row, row,
             "Access losses need a home that survives the reader's access to the org"
@@ -394,7 +398,7 @@ async fn inbox_lines(
     let rendered = TypeRegistry::new(core_types())?
         .render(&row.type_key, &row.fields, &context)
         .context("missing deletion renderer")?;
-    Ok(rendered.lines)
+    Ok(rendered.lines.iter().map(Message::english).collect())
 }
 
 async fn delivered(
@@ -448,7 +452,7 @@ fn text(words: &str) -> RenderedText {
         subject: words.into(),
         preheader: None,
         lines: vec![words.into()],
-        action: Some(Action::builder().sentence("").link(home).build()),
+        action: Some(Action::builder().link(home).build()),
     }
 }
 

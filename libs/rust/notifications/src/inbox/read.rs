@@ -10,6 +10,7 @@ use lorebay_core::{
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
+use lorebay_messages::Locale;
 use lorebay_types::{
     CursorBinding, CursorError, KeysetPosition, SortKey, decode_keyset_cursor,
     encode_keyset_cursor, sha256_hex,
@@ -60,6 +61,8 @@ pub(crate) struct InboxListOptions {
     #[builder(default = None)]
     pub(crate) kind: Option<KindGroup>,
     pub(crate) limit: u8,
+    /// The language of each item's words.
+    pub(crate) locale: Locale,
     /// Lists New for you in place of the updates.
     #[builder(default = false)]
     pub(crate) new_work: bool,
@@ -215,7 +218,7 @@ pub(crate) async fn show_inbox_update(
     state: &NotificationsState,
     scope: &InboxScope,
     account_id: Uuid,
-    raw_code: &str,
+    (raw_code, locale): (&str, Locale),
     caller: &Caller,
 ) -> Result<InboxUpdateResponse, InboxReadError> {
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
@@ -255,6 +258,7 @@ pub(crate) async fn show_inbox_update(
         &item,
         records,
         state.web_base.as_ref(),
+        &locale,
     ))
 }
 
@@ -482,6 +486,7 @@ struct PageRequest<'a> {
 #[derive(Clone, Copy)]
 struct PageWindow<'a> {
     include_read: bool,
+    locale: Locale,
     limit: usize,
     pos_binding: &'a CursorBinding,
 }
@@ -674,6 +679,7 @@ impl<'a> InboxReader<'a> {
                 order: options.order,
                 page: Some(PageWindow {
                     include_read: options.include_read,
+                    locale: options.locale,
                     limit: usize::from(options.limit),
                     pos_binding: request.pos_binding,
                 }),
@@ -700,6 +706,7 @@ impl<'a> InboxReader<'a> {
             order: InboxOrder::Newest,
             page: Some(PageWindow {
                 include_read: options.include_read,
+                locale: options.locale,
                 limit: usize::MAX,
                 pos_binding: request.pos_binding,
             }),
@@ -1146,7 +1153,7 @@ impl ScanState {
         if self.items.len() < window.limit {
             let (at, id) = (item.update.row.occurred_at.to_utc(), item.update.row.id);
             let pos = encode_pos(window.pos_binding, at, id);
-            let response = build_list_item(scope, item, pos, window.include_read);
+            let response = build_list_item(scope, item, pos, window.include_read, &window.locale);
             self.items.push(((at, id), response));
         } else {
             self.more = true;

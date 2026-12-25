@@ -25,7 +25,7 @@ impl Render for Lines {
 pub(super) async fn run(store: &Store, words: &[String], space: Option<&str>) -> Result<Outcome> {
     let (session, slug) = match space.or_else(|| store.agent_space()) {
         Some(space) => {
-            let space = Space::resolve(store, space, SEARCH_GROUP)?;
+            let space = Space::resolve(store, space, SEARCH_GROUP).await?;
             (space.session, Some(space.slug))
         }
         None => (resolve_sign_in(store, SEARCH_GROUP)?, None),
@@ -51,7 +51,7 @@ pub(super) async fn run(store: &Store, words: &[String], space: Option<&str>) ->
         .await?;
     let groups = body["groups"].as_array().ok_or_else(invalid_response)?;
     let lines = if groups.is_empty() {
-        vec![format!("No matches in {namespace}.")]
+        vec![format!("No matches in {}.", session.sign_in.slug)]
     } else {
         groups.iter().flat_map(group).collect()
     };

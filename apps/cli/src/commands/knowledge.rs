@@ -106,10 +106,13 @@ pub(super) async fn entry_named(
     group: &str,
 ) -> Result<(Space, String, Option<i64>)> {
     let named = records::named(store, supplied, entry, RecordKind::Entry).await?;
+    let store = &named.store;
     // A decoded address path can contain a literal '#'.
     let (space, entry) = match named.space.as_deref() {
-        Some(space) if named.item != entry => (Space::resolve(store, space, group)?, named.item),
-        _ => Space::knowledge(store, named.space.as_deref(), &named.item, group)?,
+        Some(space) if named.item != entry => {
+            (Space::resolve(store, space, group).await?, named.item)
+        }
+        _ => Space::knowledge(store, named.space.as_deref(), &named.item, group).await?,
     };
     Ok((space, entry, named.revision))
 }
@@ -157,7 +160,7 @@ async fn create(
     summary: String,
     source: ContentOptions,
 ) -> Result<Outcome> {
-    let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let (text, digest) = content::read(source)?;
     request(
         &space,
@@ -342,7 +345,7 @@ async fn list(
     page: Page,
     folder: Option<String>,
 ) -> Result<Outcome> {
-    let space = Space::required(store, supplied, KNOWLEDGE_GROUP)?;
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let mut command = "knowledge list".to_owned();
     let query = folder
         .into_iter()
@@ -465,7 +468,7 @@ async fn approve_proposal(
     (supplied, proposal): (Option<String>, String),
     (hash, no_wait): (String, bool),
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
+    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
     let path = space.path(&["knowledge", "proposals", &key, "approve"])?;
     let body = json!({"hash":hash});
     let response = Http::new()?
@@ -486,7 +489,7 @@ async fn decline_proposal(
     hash: String,
     (reason, duplicate_of, text): (Option<DeclineReason>, Option<String>, Option<String>),
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
+    let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP).await?;
     let mut body = json!({"hash":hash});
     for (field, value) in [
         ("reason", reason.map(|r| r.as_str().to_owned())),

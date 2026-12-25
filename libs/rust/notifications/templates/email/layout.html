@@ -1,5 +1,5 @@
-{% macro show_action(action) %} {% if !action.sentence.is_empty() %}
-<p style="margin: 16px 0 0">{{ action.sentence|whole_keys }}</p>
+{% macro show_action(action) %} {% if let Some(sentence) = action.sentence %}
+<p style="margin: 16px 0 0">{{- sentence|marked(data.locale)|whole_keys -}}</p>
 {% endif %} {% if let Some(link) = action.link %}
 <table
   role="presentation"
@@ -27,23 +27,27 @@
             sans-serif;
           text-decoration: none;
         "
-        >{{ link.label|whole_keys }}</a
+        >{{ link.label|marked(data.locale)|whole_keys }}</a
       >
     </td>
   </tr>
 </table>
 {% endif %} {% endmacro %}
 <!doctype html>
-<html lang="en" style="color-scheme: light">
+<html
+  lang="{{ data.locale.as_str() }}"
+  dir="{{ data.direction() }}"
+  style="color-scheme: light"
+>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <meta name="supported-color-schemes" content="light" />
-    <title>{{ data.title }}</title>
+    <title>{{ data.title|plain(data.locale) }}</title>
   </head>
   <body style="margin: 0; padding: 0; background-color: #f8f5f1">
-    {% if let Some(preheader) = data.rendered.preheader %}
+    {% if let Some(preheader) = data.preheader %}
     <div
       aria-hidden="true"
       style="
@@ -127,10 +131,12 @@
                       serif;
                   "
                 >
-                  {{ data.title|whole_keys }}
+                  {{ data.title|marked(data.locale)|whole_keys }}
                 </h1>
-                {% for line in data.rendered.body_lines() %}
-                <p style="margin: 16px 0 0">{{ line|whole_keys }}</p>
+                {% for line in data.rendered.body_lines(data.locale) %}
+                <p style="margin: 16px 0 0">
+                  {{- line|marked(data.locale)|whole_keys -}}
+                </p>
                 {% endfor %} {% for section in data.sections %} {% if let
                 Some(heading) = section.heading %}
                 <h2
@@ -145,7 +151,7 @@
                       sans-serif;
                   "
                 >
-                  {{ heading }}
+                  {{ heading|marked(data.locale) }}
                 </h2>
                 {% endif %} {% for row in section.rows %}
                 <p style="margin: 16px 0 0">
@@ -162,42 +168,51 @@
                       font-weight: 500;
                       line-height: 1.45;
                     "
-                    >{{ chip }}</span
+                    >{{ chip|marked(data.locale) }}</span
                   >
                   {% endif %} {% if let Some(url) = row.url %}
                   <a
                     href="{{ url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >{{ row.title|whole_keys }}</a
+                    >{{ row.title|marked(data.locale)|whole_keys }}</a
                   >
-                  {% else %} {{ row.title|whole_keys }} {% endif %} {% if let
-                  Some(aside) = row.aside %}
+                  {% else %} {{ row.title|marked(data.locale)|whole_keys }} {%
+                  endif %} {% if let Some(aside) = row.aside %}
                   <span
                     style="color: #536468; font-size: 13px; white-space: nowrap"
-                    >· {{ aside }}</span
+                    >· {{ aside|marked(data.locale) }}</span
                   >
                   {% endif %}
                 </p>
                 {% for detail in row.details %}
-                <p style="margin: 8px 0 0">{{ detail|whole_keys }}</p>
+                <p style="margin: 8px 0 0">
+                  {{- detail|marked(data.locale)|whole_keys -}}
+                </p>
                 {% endfor %} {% endfor %} {% endfor %} {% if let Some(action) =
                 data.rendered.action %} {% call show_action(action) %}{% endcall
                 %} {% endif %} {% for entry in data.entries %}
                 <p style="margin: 16px 0 0">
-                  <strong>{{ entry.subject|whole_keys }}</strong>
+                  <strong>
+                    {{- entry.subject|marked(data.locale)|whole_keys -}}
+                  </strong>
                 </p>
-                {% for line in entry.body_lines() %}
-                <p style="margin: 8px 0 0">{{ line|whole_keys }}</p>
+                {% for line in entry.body_lines(data.locale) %}
+                <p style="margin: 8px 0 0">
+                  {{- line|marked(data.locale)|whole_keys -}}
+                </p>
                 {% endfor %} {% if let Some(action) = entry.action %} {% if
                 data.entries.len() == 1 %} {% call show_action(action) %}{%
-                endcall %} {% else %} {% if !action.sentence.is_empty() %}
-                <p style="margin: 8px 0 0">{{ action.sentence|whole_keys }}</p>
+                endcall %} {% else %} {% if let Some(sentence) = action.sentence
+                %}
+                <p style="margin: 8px 0 0">
+                  {{- sentence|marked(data.locale)|whole_keys -}}
+                </p>
                 {% endif %} {% if let Some(link) = action.link %}
                 <p style="margin: 8px 0 0">
                   <a
                     href="{{ link.url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >{{ link.label|whole_keys }}</a
+                    >{{ link.label|marked(data.locale)|whole_keys }}</a
                   >
                 </p>
                 {% endif %} {% endif %} {% endif %} {% endfor %}
@@ -216,13 +231,15 @@
                 "
               >
                 {% for line in data.footer %}
-                <p style="margin: 8px 0 0">{{ line|whole_keys }}</p>
+                <p style="margin: 8px 0 0">
+                  {{- line|marked(data.locale)|whole_keys -}}
+                </p>
                 {% endfor %} {% if let Some(link) = data.unsubscribe %}
                 <p style="margin: 8px 0 0">
                   <a
                     href="{{ link.url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >Unsubscribe from {{ link.category }} email</a
+                    >{{ link.words|marked(data.locale) }}</a
                   >
                 </p>
                 {% endif %} {% if let Some(url) = data.settings %}
@@ -230,7 +247,7 @@
                   <a
                     href="{{ url }}"
                     style="color: #1f6f78; text-decoration: underline"
-                    >Manage email notifications</a
+                    >{{ data.manage|marked(data.locale) }}</a
                   >
                 </p>
                 {% endif %}

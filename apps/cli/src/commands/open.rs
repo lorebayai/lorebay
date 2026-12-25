@@ -44,7 +44,7 @@ async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) 
         'S' => return Err(unsupported(&[SUGGESTION.to_owned()])),
         _ => {}
     }
-    let (space, key) = Space::item(store, supplied, reference, OPEN_COMMAND)?;
+    let (space, key) = Space::item(store, supplied, reference, OPEN_COMMAND).await?;
     match letter {
         'G' => goal_record(&space, &key, None).await,
         'F' => agent_files::read(&space, &key).await,
@@ -64,7 +64,7 @@ async fn open_address(store: &Store, address: &Address, api: &str) -> Result<Out
     } else {
         refuse_versions(&address.query).map(|()| None)
     };
-    let space = link_space(store, namespace, slug, api, OPEN_COMMAND)?;
+    let space = link_space(store, namespace, slug, api, OPEN_COMMAND).await?;
     let has_request = address.query.iter().any(|(key, _)| key == "request");
     let member = if has_request
         || matches!(
@@ -119,7 +119,8 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
         "t" => "task",
         _ => return Err(Failure::not_found()),
     };
-    let link = read_short(store, short, kind, api).await?;
+    let (store, link) = read_short(store, short, kind, api).await?;
+    let store = &store;
     if link["space"].is_null() {
         if kind != "request" {
             return Err(unsupported(&[kind.to_owned()]));

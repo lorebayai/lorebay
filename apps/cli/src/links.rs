@@ -75,14 +75,11 @@ fn current_bases(store: &Store) -> Result<(String, Url)> {
         return Ok((agent.bases.api.clone(), web));
     }
     let saved = store.read()?;
-    let sign_in = saved
-        .sign_ins
-        .into_iter()
-        .rev()
-        .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
-        .ok_or_else(Failure::login_required)?;
+    // Any sign-in has the server's bases, so a link opens while none is current.
+    let entries = saved.on_current_server();
+    let sign_in = entries.first().ok_or_else(Failure::login_required)?;
     let web = Url::parse(&sign_in.bases.web).map_err(|_| Failure::login_required())?;
-    Ok((sign_in.bases.api, web))
+    Ok((sign_in.bases.api.clone(), web))
 }
 
 fn not_a_link(input: &str) -> Failure {
