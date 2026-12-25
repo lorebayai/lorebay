@@ -129,7 +129,7 @@ async fn resume_request_deliveries(server: &Server) -> Result<()> {
     let update = Query::update()
         .table(Alias::new("notification_delivery"))
         .value(Alias::new("next_attempt_at"), now)
-        .and_where(Expr::col(Alias::new("purpose")).is_in(["request", "reminder"]))
+        .and_where(Expr::col(Alias::new("purpose")).is_in(["request", "reminder", "batched"]))
         .and_where(Expr::col(Alias::new("state")).eq("pending"))
         .to_owned();
     database.execute(&update).await?;
@@ -309,18 +309,23 @@ async fn wait_for_deliveries(
     ready: impl Fn(&[DeliveryIntent]) -> bool,
 ) -> Result<Vec<DeliveryIntent>> {
     let database = server.open_database().await;
+    let mut last = Vec::new();
     let result = timeout(Duration::from_secs(15), async {
         loop {
             let rows = list_deliveries(&database, account).await?;
             if ready(&rows) {
                 return Ok::<_, anyhow::Error>(rows);
             }
+            last = rows;
             sleep(Duration::from_millis(25)).await;
         }
     })
     .await;
     database.close().await?;
-    result?
+    match result {
+        Ok(rows) => rows,
+        Err(error) => Err(error).with_context(|| format!("deliveries did not settle: {last:?}")),
+    }
 }
 
 async fn wait_for_reminder(stub: &MailStub, to: &str) -> Result<RecordedMail> {
@@ -462,5 +467,224 @@ async fn question_email_qualifies_asker_for_other_readers() -> Result<()> {
         .await?;
     }
     server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn sixth_question_in_hour_sends_one_summary_for_own_and_other_reader_across_restart()
+-> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (alice_account, alice) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let (bob_account, _) = person_with_email(&server, "bob", "bob@example.com").await?;
+    let space = create_space_as(&server, &alice, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?.to_owned();
+    add_member(&server, &alice, &slug, "bob", "contributor").await?;
+    let harbor = authorized_agent(&server, &alice, "Harbor").await;
+    let space_id = space["id"].as_str().context("space id")?;
+    for username in ["alice", "bob"] {
+        let to = person_id(&server, &alice, username).await?;
+        ask_questions(&server, &harbor, space_id, &to, (username, 7)).await?;
+    }
+    wait_for_batched_queue(&server, &[alice_account, bob_account]).await?;
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    for (account, address, agent) in [
+        (alice_account, "alice@example.com", "Harbor"),
+        (bob_account, "bob@example.com", "alice's Harbor"),
+    ] {
+        assert_summary_delivered(&server, &stub, account, address, agent).await?;
+    }
+    let alice_id = person_id(&server, &alice, "alice").await?;
+    let q8 = json!({"question": "Question 8 after restart?", "options": []});
+    ask_question(&server, &harbor, space_id, &alice_id, q8).await?;
+    let juno = authorized_agent(&server, &alice, "Juno").await;
+    let sentinel = json!({"question": "Other agent sentinel?", "options": []});
+    ask_question(&server, &juno, space_id, &alice_id, sentinel).await?;
+    wait_for_mail(&stub, 0, ACT_DOMAIN, "alice@example.com", |mail| {
+        mail.subject
+            .as_deref()
+            .is_some_and(|subject| subject.contains("Other agent sentinel?"))
+    })
+    .await?;
+    let alice_act = act_emails_for(&stub, "alice@example.com");
+    ensure!(
+        alice_act == 7,
+        "no further email from Harbor within the hour: got {alice_act}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+async fn assert_summary_delivered(
+    server: &Server,
+    stub: &MailStub,
+    account: Uuid,
+    address: &str,
+    agent: &str,
+) -> Result<()> {
+    let rows = wait_for_deliveries(server, account, |rows| {
+        let batched = request_and_batched(rows);
+        batched.len() == 6 && batched.iter().all(|r| r.state != DeliveryState::Pending)
+    })
+    .await?;
+    let batched = request_and_batched(&rows);
+    ensure!(
+        batched.iter().all(|r| r.state == DeliveryState::Sent),
+        "{address}: expected 5 requests + 1 summary sent, got {batched:?}"
+    );
+    let summary = wait_for_mail(stub, 0, ACT_DOMAIN, address, |mail| {
+        mail.subject.as_deref() == Some(&format!("More from {agent} are waiting"))
+    })
+    .await?;
+    ensure!(
+        summary
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains("They're in Team."))
+            && summary
+                .html
+                .as_deref()
+                .is_some_and(|html| html.contains("They&#39;re in Team.")),
+        "{summary:?}"
+    );
+    let link = format!("{WEB_BASE}/inbox?namespace=team");
+    ensure!(mail_contains(&summary, &link), "{summary:?}");
+    let delivered = act_emails_for(stub, address);
+    ensure!(delivered == 6, "{address}: got {delivered}");
+    Ok(())
+}
+
+fn act_emails_for(stub: &MailStub, address: &str) -> usize {
+    stub.messages()
+        .into_iter()
+        .filter(|m| m.domain == ACT_DOMAIN && m.to.as_deref() == Some(address))
+        .count()
+}
+
+#[tokio::test]
+async fn batched_summary_is_dropped_when_all_questions_are_answered() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (alice_account, alice) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let space = create_space_as(&server, &alice, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?.to_owned();
+    let harbor = authorized_agent(&server, &alice, "Harbor").await;
+    let space_id = space["id"].as_str().context("space id")?;
+    let alice_id = person_id(&server, &alice, "alice").await?;
+    let asked = ask_questions(&server, &harbor, space_id, &alice_id, ("alice", 6)).await?;
+    wait_for_batched_queue(&server, &[alice_account]).await?;
+    for id in asked {
+        answer_question(&server, &alice, &slug, &id).await?;
+    }
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let rows = wait_for_deliveries(&server, alice_account, |rows| {
+        let batched = request_and_batched(rows);
+        batched.len() == 6 && batched.iter().all(|r| r.state != DeliveryState::Pending)
+    })
+    .await?;
+    let summary = rows
+        .iter()
+        .find(|r| r.purpose == "batched")
+        .context("missing batched row")?;
+    ensure!(
+        summary.state == DeliveryState::Skipped && summary.reason.as_deref() == Some("resolved"),
+        "expected skipped resolved summary, got {summary:?}"
+    );
+    ensure!(
+        !stub.messages().iter().any(|m| {
+            m.domain == ACT_DOMAIN
+                && m.subject
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("More from "))
+        }),
+        "answered questions must not send a summary email"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn batched_summary_is_dropped_when_reader_loses_access() -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, alice) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let (bob_account, _) = person_with_email(&server, "bob", "bob@example.com").await?;
+    let space = create_space_as(&server, &alice, "Annual plans").await?;
+    let slug = space["slug"].as_str().context("space slug")?.to_owned();
+    add_member(&server, &alice, &slug, "bob", "contributor").await?;
+    let harbor = authorized_agent(&server, &alice, "Harbor").await;
+    let space_id = space["id"].as_str().context("space id")?;
+    let bob_id = person_id(&server, &alice, "bob").await?;
+    ask_questions(&server, &harbor, space_id, &bob_id, ("bob", 6)).await?;
+    wait_for_batched_queue(&server, &[bob_account]).await?;
+    remove_member(&server, &alice, &slug, "bob").await?;
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    let rows = wait_for_deliveries(&server, bob_account, |rows| {
+        let batched = request_and_batched(rows);
+        batched.len() == 6 && batched.iter().all(|r| r.state != DeliveryState::Pending)
+    })
+    .await?;
+    let summary = rows
+        .iter()
+        .find(|r| r.purpose == "batched")
+        .context("missing batched row")?;
+    ensure!(
+        summary.state == DeliveryState::Skipped,
+        "expected skipped summary after access loss, got {summary:?}"
+    );
+    ensure!(
+        !stub.messages().iter().any(|m| {
+            m.to.as_deref() == Some("bob@example.com")
+                && m.subject
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("More from "))
+        }),
+        "reader who lost access must not receive a summary email"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+async fn ask_questions(
+    server: &Server,
+    agent: &Value,
+    space_id: &str,
+    to: &Uuid,
+    (label, count): (&str, usize),
+) -> Result<Vec<String>> {
+    let mut ids = Vec::with_capacity(count);
+    for n in 1..=count {
+        let args = json!({"question": format!("Question {n} for {label}?"), "options": []});
+        let asked = ask_question(server, agent, space_id, to, args).await?;
+        ids.push(asked["id"].as_str().context("request id")?.to_owned());
+    }
+    Ok(ids)
+}
+
+async fn answer_question(server: &Server, person: &Value, slug: &str, id: &str) -> Result<()> {
+    let path = format!("{}/requests/{id}/answer", namespace_space_path(slug));
+    let response = send_person(server, person, Method::POST, &path, json!({"text": "Done"})).await;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "answer failed: {}",
+        response.text().await?
+    );
+    Ok(())
+}
+
+fn request_and_batched(rows: &[DeliveryIntent]) -> Vec<&DeliveryIntent> {
+    rows.iter()
+        .filter(|r| matches!(r.purpose.as_str(), "request" | "batched"))
+        .collect()
+}
+
+async fn wait_for_batched_queue(server: &Server, accounts: &[Uuid]) -> Result<()> {
+    for &account in accounts {
+        wait_for_deliveries(server, account, |rows| {
+            rows.iter().filter(|r| r.purpose == "request").count() == 5
+                && rows.iter().filter(|r| r.purpose == "batched").count() == 1
+        })
+        .await?;
+    }
     Ok(())
 }
