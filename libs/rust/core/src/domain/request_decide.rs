@@ -1518,7 +1518,7 @@ async fn validate_decider(
             let detail = match &words.link {
                 Some(link) => format!(
                     "{prefix} It waits on {name}, so {name} {} at {link}.",
-                    act.does()
+                    act.does(target)
                 ),
                 None => format!("{prefix} It waits on {name}."),
             };

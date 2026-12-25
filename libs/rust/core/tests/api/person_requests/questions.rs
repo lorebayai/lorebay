@@ -728,10 +728,12 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(resumed.task.holder_id, Some(fixture.agent.agent()?.into()));
     assert!(resumed.waiting_requests.is_empty());
     let repeated = answer(fixture, &bob, &id, picked).await?;
-    assert_eq!(
-        serde_json::to_value(first.request)?,
-        serde_json::to_value(repeated.request)?
-    );
+    let mut first_json = serde_json::to_value(first.request)?;
+    let repeated_json = serde_json::to_value(repeated.request)?;
+    assert_eq!(first_json["task"]["state"], "waiting");
+    assert_eq!(repeated_json["task"]["state"], "working");
+    first_json["task"]["state"] = repeated_json["task"]["state"].clone();
+    assert_eq!(first_json, repeated_json);
     let conflict = answer(fixture, &bob, &id, json!({"text":"Another answer"}))
         .await
         .unwrap_err();

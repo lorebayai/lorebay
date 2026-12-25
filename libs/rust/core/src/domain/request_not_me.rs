@@ -89,14 +89,24 @@ impl Askers {
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
         }
+        let dismissed_question =
+            row.kind == "question" && row.resolution_decision.as_deref() == Some("decline_request");
         if row.from_task_deleted {
-            if row.kind != "question" {
+            if !dismissed_question {
                 return true;
             }
         } else if let Some(task) = row.from_task_id {
             let task = self.tasks.get(&task);
-            let keep = row.kind == "question" && task.is_some_and(|task| task.state == "done");
-            if !keep {
+            let after_done = row.kind == "question"
+                && task.is_some_and(|task| {
+                    task.state == "done"
+                        && (dismissed_question
+                            || row
+                                .decided_at
+                                .zip(task.ended_at)
+                                .is_some_and(|(decided, ended)| decided > ended))
+                });
+            if !after_done {
                 return task.is_none_or(|task| {
                     task.ended_at.is_some() || row.target_version < task.result_revision
                 });

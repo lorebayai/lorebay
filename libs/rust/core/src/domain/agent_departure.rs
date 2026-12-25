@@ -2088,10 +2088,17 @@ pub(super) async fn lock_sponsor_work(
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope).await?;
     let (waiting, _) = departing_requests(transaction, spaces, person).await?;
+    let before_tasks =
+        departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
     let task_ids = tasks
         .iter()
         .map(|row| row.id)
-        .chain(waiting.iter().filter_map(|row| row.from_task_id))
+        .chain(
+            waiting
+                .iter()
+                .chain(&before_tasks)
+                .filter_map(|row| row.from_task_id),
+        )
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
