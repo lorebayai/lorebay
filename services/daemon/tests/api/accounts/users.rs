@@ -167,7 +167,6 @@ async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, Stri
         name_admin(config, "user-24");
     })
     .await;
-    let admin = login(&server, "user-24").await;
     let response = request(
         &server,
         &admin,
@@ -186,7 +185,6 @@ async fn assert_roles_after_restarts(server: Server, ids: &BTreeMap<String, Stri
         name_admin(config, "alice");
     })
     .await;
-    let admin = login(&server, "user-24").await;
     assert_eq!(
         admin_ids(&server, &admin).await,
         BTreeSet::from([ids["alice"].clone(), ids["user-24"].clone()])
