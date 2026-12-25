@@ -120,3 +120,112 @@ export function relayedAnswerActivity() {
     englishTranslator,
   );
 }
+
+const voidedRequest = {
+  id: "019ba8d1-c480-7c12-82c9-001970990013",
+  key: "R-59",
+};
+const voidedDecision = "019ba8d1-c480-7c12-82c9-001970990014";
+const voidedTask = {
+  task_id: "019ba8d1-c480-7c12-82c9-001970990015",
+  key: "T-65",
+  state: "done",
+};
+const voidedAttribution = `relayed by ${agent.name}, which made ${voidedTask.key}`;
+
+/** A relayed verdict that its sponsor took back, kept resolved by another verdict. */
+const relayedTakenBackVerdict = {
+  ...voidedRequest,
+  state: "resolved",
+  kind: "result",
+  verb: "review",
+  space: relayedAnswer.space,
+  asker: { kind: "agent", ...agent, sponsor: reader },
+  waits_on: reader,
+  target: {
+    id: voidedTask.task_id,
+    key: voidedTask.key,
+    kind: "task",
+    title: "Crew FAQ and emails",
+    version: 1,
+  },
+  task: voidedTask,
+  asked_at: askedAt,
+  due: null,
+  blocking: false,
+  holds_up: [],
+  words: {
+    version: 1,
+    headline: "Updated the Crew FAQ and draft launch email.",
+  },
+  fold: null,
+  agent_open_count: null,
+  hold: null,
+  acknowledged: null,
+  hand_offs: [],
+  held_space_detail: null,
+  already_holds: null,
+  receipts: { picked_up_at: null, addressed: null },
+  requested_by: reader.name,
+  requester_agent_name: agent.name,
+  proposals: [],
+  decisions: [],
+  resolution: {
+    by: reader,
+    resolved_at: answeredAt,
+    channel: `in chat, relayed by ${agent.name} (Claude)`,
+    decision: "accept_task",
+    outcome: `accepted v1 by ${reader.name} · taken back by ${reader.name} (Not me)`,
+    version: 1,
+    bound: { task: voidedTask.task_id, version: 1 },
+    relay: {
+      agent,
+      sponsor: reader,
+      vendor: { code: "claude", name: "Claude", strength: "declared" },
+      sign_in: {
+        id: "019ba8d1-c480-7c12-82c9-001970990017",
+        tool: { name: "Claude Code", version: null },
+      },
+      quote: "The tone is right, ship it.",
+      mapped_option: null,
+      attribution: voidedAttribution,
+    },
+    not_me: {
+      state: "voided",
+      operation: "not_me_request",
+      request: voidedRequest,
+      decision: voidedDecision,
+      mode: "preview",
+      voided_by: reader,
+    },
+  },
+} satisfies z.input<typeof getInboxRequest.answer>;
+
+export const relayedTakenBackVerdictId = voidedRequest.id;
+
+export function relayedTakenBackVerdictActivity() {
+  getInboxRequest.answer.parse(relayedTakenBackVerdict);
+  const [row] = listInboxRequests.answer.parse({
+    as_of: answeredAt,
+    items: [{ ...relayedTakenBackVerdict, position: voidedRequest.id }],
+    next_cursor: null,
+  }).items;
+  if (!row)
+    throw new Error("The All list left out the served taken-back verdict");
+  const now = Date.parse(answeredAt) + 12 * 60_000;
+  const scope = {
+    namespace: world.org.slug,
+    namespaceId: "019ba8d1-c480-7c12-82c9-001970990008",
+    viewer: reader.id,
+  };
+  const view = requestView(englishTranslator, "en", row, scope, now);
+  const target = { ...view.target, spaceId: "crew" };
+  return requestRowActivity(
+    row,
+    { ...view, target },
+    now,
+    false,
+    resolutionOutcome(englishTranslator, row, reader.id),
+    englishTranslator,
+  );
+}

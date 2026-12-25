@@ -13,7 +13,7 @@ import type {
   OlderStatus,
 } from "../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../views/catch-up/notifications/inbox/inbox-view";
-import { TakeBackDialog } from "../views/catch-up/notifications/inbox/take-back-dialog";
+import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
 import { SampleAppFrame } from "./frame-search";
 import { sampleCounts, sampleNavigation, sharedFrame } from "./frame";
 import {

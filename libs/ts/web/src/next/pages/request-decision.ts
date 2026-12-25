@@ -50,6 +50,16 @@ export function clientHold(
   };
 }
 
+export function clientNotMeHold(
+  hold: { decisionId: string; remainingMs: number } | undefined,
+): { decisionId: string; until: number } | undefined {
+  if (!hold) return undefined;
+  return {
+    decisionId: hold.decisionId,
+    until: Date.now() + hold.remainingMs,
+  };
+}
+
 export function holdOutcome(
   hold: Pick<ClientHold, "optionLabel"> | undefined,
   outcome: Outcome | undefined,

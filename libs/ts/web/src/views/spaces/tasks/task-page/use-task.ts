@@ -147,8 +147,13 @@ export interface EarlierVerdict {
   who: string;
   version: number;
   when: string;
+  at?: string;
   words: string;
   channel: string;
+  relayQuote?: string;
+  relayBy?: string;
+  relayAttribution?: string;
+  voidedBy?: { id: string; name: string };
   reason?: string;
   tag?: string;
   declineReason?: string;
@@ -205,6 +210,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   ownAgentWork?: boolean;
   canAnswer?: boolean;
   canTakeBackVerdict?: boolean;
+  takeBackVerdictId?: string;
   waitingOnReviewer?: string;
   pendingVerdict?: boolean;
   decisionError?: string;
@@ -462,6 +468,15 @@ export function useTask(
   const [detailsOpen, setDetailsShown] = useState(
     props.initialDetails ?? false,
   );
+  const initialDetailsKey = props.initialDetails
+    ? (props.takeBackVerdictId ?? "initial")
+    : undefined;
+  const [seenInitialDetailsKey, setSeenInitialDetailsKey] =
+    useState(initialDetailsKey);
+  if (initialDetailsKey !== seenInitialDetailsKey) {
+    setSeenInitialDetailsKey(initialDetailsKey);
+    if (initialDetailsKey !== undefined) setDetailsShown(true);
+  }
   const [reviewOpen, setReviewOpen] = useState(props.dialog != null);
   const [reviewKey, setReviewKey] = useState(0);
   const [pickedMode, setPickedMode] = useState<{
@@ -609,8 +624,7 @@ export function useTask(
   const decisionAsk =
     canAct &&
     (canAnswer || request?.kind === "prompt") &&
-    (request?.kind !== "verdict" || canDecideResult) &&
-    (!props.canTakeBackVerdict || props.voidedVerdict)
+    (request?.kind !== "verdict" || canDecideResult)
       ? request
       : undefined;
   const scopedAnswer =
@@ -1335,6 +1349,7 @@ export function useTask(
     setStepUp,
     canTakeBackVerdict:
       canAct && props.canTakeBackVerdict && !props.voidedVerdict,
+    takeBackVerdictId: props.takeBackVerdictId,
     takeBackVerdict: canAct ? props.onTakeBackVerdict : undefined,
     verdict,
     verdictDialog,
