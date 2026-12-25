@@ -50,8 +50,6 @@ pub enum SpaceAccessError {
     Database(#[from] DbErr),
     #[error("{0}")]
     GoalDecisionOwnerRequired(String),
-    #[error("{0}")]
-    GoalDecisionPersonRequired(String),
     #[error("{goal} is not changed. Only {owner} can edit {goal}.")]
     GoalEditOwnerRequired { goal: String, owner: String },
     #[error(
@@ -78,6 +76,8 @@ pub enum SpaceAccessError {
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
     #[error("{0}")]
+    RelayNotAllowed(String),
+    #[error("{0}")]
     SponsorRemoved(String),
     #[error("{}", self.message().english())]
     StalePlan,
@@ -94,9 +94,7 @@ impl SpaceAccessError {
             Self::Archived { .. } => "space.archived",
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::GoalDecisionPersonRequired(_) | Self::GoalPersonRequired { .. } => {
-                "caller.person_only"
-            }
+            Self::GoalPersonRequired { .. } => "caller.person_only",
             Self::GoalDecisionOwnerRequired(_) | Self::GoalEditOwnerRequired { .. } => {
                 "access.role_not_allowed"
             }
@@ -109,6 +107,7 @@ impl SpaceAccessError {
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
@@ -163,7 +162,6 @@ impl SpaceAccessError {
             Self::AgentJoinWaiting { .. }
             | Self::CommentRemovalRoleRequired { .. }
             | Self::GoalDecisionOwnerRequired(_)
-            | Self::GoalDecisionPersonRequired(_)
             | Self::GoalEditOwnerRequired { .. }
             | Self::GoalOwnerRequired
             | Self::GoalPersonRequired { .. }
@@ -171,6 +169,7 @@ impl SpaceAccessError {
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
+            | Self::RelayNotAllowed(_)
             | Self::SponsorRemoved(_) => self.to_string().into(),
         }
     }

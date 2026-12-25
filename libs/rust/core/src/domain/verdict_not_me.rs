@@ -2,11 +2,10 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::request_decide::lock_decision_target;
 use super::request_not_me::{
-    NotMeStep, apply_due_void, decision_noun, locked_relay, not_me_result, record_void,
+    NotMeStep, apply_due_void, finish_preview_not_me, not_me_result, prepare_preview_not_me,
+    record_void,
 };
-use super::request_relays::{RelayAct, RelayTarget, relay_gate, relay_words};
 use super::stored::stored_time;
 use super::task_verdicts::standing_verdicts_for_result;
 use super::{DecidedRequest, NotMeRequestInput, PersonRequestError};
@@ -15,7 +14,7 @@ use crate::entity::{
     space_task_result as result, space_task_verdict as verdict,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, Write};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RequestAfter {
@@ -39,44 +38,23 @@ pub(super) async fn not_me_verdict(
     target: super::PersonRequestTarget<'_>,
     (recorded, step, input): (&relay::Model, NotMeStep, NotMeRequestInput),
 ) -> Result<DecidedRequest, PersonRequestError> {
-    let (row, _) =
-        lock_decision_target(write, caller, target, WriteOperation::NotMeRequest).await?;
-    let relay = locked_relay(write, caller, row.id, recorded).await?;
-    if step != NotMeStep::Void {
-        let field = if step == NotMeStep::Hold {
-            "hold"
-        } else {
-            "undo"
-        };
-        return Err(super::request_ask::invalid(
-            field,
-            "A verdict cannot be held or undone; confirm its preview to take it back.",
-        ));
-    }
-    let sign_in = relay_gate(
+    let prep = prepare_preview_not_me(
         write,
         caller,
-        RelayTarget::Request(&row),
-        (input.quote.is_some(), RelayAct::TakeBack),
+        target,
+        (recorded, step, input.quote.as_deref(), "verdict"),
     )
     .await?;
-    let plan = build_plan(write, row, relay).await?;
+    let plan = build_plan(write, prep.row, prep.relay).await?;
     let preview = preview_lines(write, caller, &plan).await?;
-    let noun = decision_noun(Some(&plan.relay.operation));
-    if input.confirm != Some(true) || input.preview.is_none() {
-        return Err(PersonRequestError::ConfirmRequired { noun, preview });
-    }
-    if input.preview.as_deref() != Some(preview.as_slice()) {
-        return Err(PersonRequestError::PreviewChanged { noun, preview });
-    }
-    let words = relay_words(
+    let removed = finish_preview_not_me(
         write,
         caller,
-        RelayTarget::Request(&plan.request),
-        (sign_in, input.quote, RelayAct::TakeBack),
+        (&plan.request, &plan.relay, prep.sign_in),
+        input,
+        preview,
     )
     .await?;
-    let removed = words.map_or_else(Vec::new, |words| words.removed);
     apply_plan(write, caller, plan, removed).await
 }
 

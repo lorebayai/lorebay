@@ -701,7 +701,7 @@ async fn achieve_g1(state: &LibraryState, owner: &Caller) {
         .await
         .unwrap();
     let preview = state
-        .run_write(async |w| confirm_goal(w, owner, (SPACE, "G-1"), GoalConfirm::default()).await)
+        .run_write(async |w| confirm_goal(w, owner, at("G-1"), GoalConfirm::default()).await)
         .await;
     let shown = match preview {
         Err(GoalError::ConfirmPreview { preview, .. }) => Some(preview),
@@ -713,7 +713,7 @@ async fn achieve_g1(state: &LibraryState, owner: &Caller) {
         ..GoalConfirm::default()
     };
     state
-        .run_write(async |w| confirm_goal(w, owner, (SPACE, "G-1"), confirmed.clone()).await)
+        .run_write(async |w| confirm_goal(w, owner, at("G-1"), confirmed.clone()).await)
         .await
         .unwrap();
 }

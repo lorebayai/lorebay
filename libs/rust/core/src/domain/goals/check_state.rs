@@ -12,7 +12,6 @@ use super::{
 };
 use crate::domain::agent_names::{agent_name, agent_names_for};
 use crate::domain::notification_reads::format_month_day;
-use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::{space_goal, space_goal_finding, space_goal_term_check};
 use crate::repository::{
     GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
@@ -56,7 +55,7 @@ impl Board {
     pub(super) async fn load(
         (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
         row: &space_goal::Model,
-        space: &AuthorizedSpace,
+        space_name: &str,
         (checks, version): (&[space_goal_term_check::Model], i64),
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
@@ -107,7 +106,7 @@ impl Board {
             reopened,
             absent,
             owner: row.owner_person_id,
-            space: space.space.name.clone(),
+            space: space_name.to_owned(),
             today: state.read_time().date_naive(),
         })
     }

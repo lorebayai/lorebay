@@ -922,6 +922,107 @@ async fn assert_cli_doing_now(server: &Server, space: &str) {
 }
 
 #[tokio::test]
+async fn agent_shell_relays_goal_confirmation() {
+    let server = Server::signed_in_with(json!({"release":{"achievement_requests":true}})).await;
+    let space = create(&server, "Team").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--role",
+        "contributor",
+        "--space",
+        &space,
+    ];
+    assert_success(&server.run(&add).await);
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let pass_args = [
+        "goal",
+        "check",
+        "G-1",
+        "C-1",
+        "--pass",
+        "--evidence",
+        "https://ci.example.com/1",
+        "--wording-version",
+        "1",
+        "--space",
+        &space,
+    ];
+    assert_success(&server.run_as(SECOND_USERNAME, &pass_args).await);
+    let tokens = server.agent("Juno").await;
+    let agent_id = find_agent_id(&server, "Juno").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "relay",
+    )
+    .await;
+    assert_shell_goal_relays(&server, &space, &env, &pass_args).await;
+}
+
+async fn assert_shell_goal_relays(
+    server: &Server,
+    space: &str,
+    env: &[(String, String)],
+    pass_args: &[&str],
+) {
+    let missing = run_shell(
+        server,
+        env,
+        &["goal", "not-yet", "G-1", "--reason", "Wait", "--json"],
+    )
+    .await;
+    assert_json_error(&missing, 2, "validation.failed");
+    let not_yet = run_shell(
+        server,
+        env,
+        &[
+            "goal",
+            "not-yet",
+            "G-1",
+            "--reason",
+            "Need docs",
+            "--quote",
+            "Need docs",
+        ],
+    )
+    .await;
+    assert_success(&not_yet);
+    assert!(String::from_utf8_lossy(&not_yet.stdout).contains("said not yet: 'Need docs'"));
+    assert_success(&server.run_as(SECOND_USERNAME, pass_args).await);
+    let person_quote = goal_command(
+        server,
+        space,
+        "not-yet",
+        &["--reason", "No", "--quote", "Nope", "--json"],
+    )
+    .await;
+    assert_json_error(&person_quote, 2, "validation.failed");
+    let preview_quote =
+        goal_command(server, space, "confirm", &["--quote", "Nope", "--json"]).await;
+    let preview_err = assert_json_error(&preview_quote, 2, "validation.failed");
+    assert_eq!(preview_err["errors"][0]["field"], "quote");
+    let req_key = get(server, &format!("{}/goals/G-1", space_path(space))).await["waiting"][0]
+        ["request"]["key"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let confirmed = run_shell(
+        server,
+        env,
+        &[
+            "request", "confirm", &req_key, "--yes", "--quote", "Ship G-1",
+        ],
+    )
+    .await;
+    assert_success(&confirmed);
+    assert!(String::from_utf8_lossy(&confirmed.stdout).contains(" · Achieved · "));
+}
+
+#[tokio::test]
 async fn goal_list_pursuer_accepts_reader_form_and_refuses_ambiguous_name() {
     let server = team().await;
     let space = create(&server, "Team").await;
