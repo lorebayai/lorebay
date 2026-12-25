@@ -13,10 +13,10 @@ export async function POST(request: Request): Promise<Response> {
     store.getAll().map(({ name, value }) => [name, value]),
   );
   const changes = await signOutChanges(session);
-  const response = new NextResponse(null, {
-    status: 204,
-    headers: { ...changes.headers, ...privateHeaders },
-  });
+  const response = new NextResponse(null, { status: 204 });
+  for (const [name, value] of Object.entries(changes.headers))
+    response.headers.set(name, value);
+  response.headers.set("Cache-Control", privateHeaders["Cache-Control"]);
   for (const change of changes.cookies) response.cookies.set(change);
   return response;
 }
