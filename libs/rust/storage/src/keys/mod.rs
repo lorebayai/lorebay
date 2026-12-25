@@ -127,7 +127,8 @@ pub(crate) const KEY_LEN: usize = 32;
 pub(crate) const NONCE_LEN: usize = 12;
 pub(crate) const TAG_LEN: usize = 16;
 
-pub(crate) async fn key_call<T, F: Future<Output = Result<T, KeyProviderError>>>(
+/// Gives each try of a key provider call 1 second, and tries once more after an outage or a throttle.
+pub async fn key_call<T, F: Future<Output = Result<T, KeyProviderError>>>(
     mut call: impl FnMut() -> F,
 ) -> Result<T, KeyProviderError> {
     let result = key_attempt(call()).await;

@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -17,6 +17,7 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Root, Scope, ScopeKind,
     erase, jobs as storage_jobs, journal_entry,
 };
+use lorebay_types::Parts;
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -134,6 +135,33 @@ async fn former_member_account_works_once_org_rows_removed() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn expired_personal_agent_token_stays_unauthorized_while_account_deletion_runs() -> Result<()>
+{
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let (_, parts, _, agent) = personal_agent(&harness).await?;
+        let alice = account_of(&harness, "alice").await?;
+        // Without its journal the job stops after erasing the namespace, the account still there.
+        harness.blobs.set_fail_journal(true);
+        delete_account(&harness.state, alice).await?;
+        harness.take_records();
+        let account_job = harness.start_job(db).await?;
+        until(PURGE_WAIT, || async {
+            // The person leaving the org, then the namespace.
+            Ok((harness.snapshot_records().len() == 2).then_some(()))
+        })
+        .await?;
+        account_job.stop().await;
+        harness
+            .clock
+            .set(SystemTime::now() + Duration::from_secs(17 * 60));
+        assert!(resolve_agent(&parts, token(&agent)?).await?.is_none());
+        Ok(())
+    })
+    .await
+}
+
 async fn run_purge(harness: &AuthHarness, db: &TestDatabase) -> Result<RunningJobs> {
     let registry = harness
         .parts
@@ -164,8 +192,8 @@ async fn account_of(harness: &AuthHarness, username: &str) -> Result<Uuid> {
     harness.account_id_from_records(&harness.personal_tenant(username).await?.id)
 }
 
-/// A task in a space of alice's Personal namespace.
-async fn personal_task(harness: &AuthHarness) -> Result<Uuid> {
+/// A tool alice connects in her Personal namespace, after joining an org.
+async fn personal_agent(harness: &AuthHarness) -> Result<(AuthState, Parts, String, Value)> {
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
     let (org_state, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
@@ -175,6 +203,12 @@ async fn personal_task(harness: &AuthHarness) -> Result<Uuid> {
     personal.org_tenant.set(namespace.clone())?;
     let cli = cli_sign_in(&personal, "alice").await?;
     let (_, agent) = agent_sign_in(&personal, token(&cli)?, "Scribe").await?;
+    Ok((personal, parts, namespace, agent))
+}
+
+/// A task in a space of alice's Personal namespace.
+async fn personal_task(harness: &AuthHarness) -> Result<Uuid> {
+    let (personal, parts, namespace, agent) = personal_agent(harness).await?;
     let agent = resolve_agent(&parts, token(&agent)?)
         .await?
         .context("named agent")?;
