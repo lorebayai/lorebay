@@ -7,7 +7,7 @@ account creation, email, session ends, second-step passes, deletion and events i
 `default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
-`SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH.
+`SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH; `appearance_routes()` serves `appearance` GET/PATCH.
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
