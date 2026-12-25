@@ -751,11 +751,11 @@ fn goal_relay_error(error: PersonRequestError) -> GoalError {
         PersonRequestError::RelayNotAllowed(detail) => GoalError::RelayNotAllowed(detail),
         PersonRequestError::Validation { field, detail } => GoalError::Validation {
             field: field.to_owned(),
-            detail,
+            detail: detail.into(),
         },
         PersonRequestError::TooManyCharacters { field, .. } => GoalError::Validation {
             field: field.to_owned(),
-            detail: error.to_string(),
+            detail: error.to_string().into(),
         },
         other => GoalError::Internal(anyhow::anyhow!(other)),
     }

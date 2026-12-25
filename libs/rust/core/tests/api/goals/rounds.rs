@@ -180,7 +180,7 @@ async fn assert_finding_rollback(t: &Team) {
         .await
         .unwrap_err();
     assert!(
-        matches!(err, GoalError::Validation { ref field, ref detail } if field == "findings.1.check" && detail == "G-1 has no C-9."),
+        matches!(err, GoalError::Validation { ref field, ref detail } if field == "findings.1.check" && detail.english() == "G-1 has no C-9."),
         "{err:?}"
     );
     let wrong_unit = NewRound {

@@ -4,6 +4,7 @@ use std::iter;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -27,6 +28,7 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_list;
+use crate::messages;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
 };
@@ -650,7 +652,12 @@ async fn pursuer_filter(
             .join(", ");
         return Err(GoalError::Validation {
             field: "pursuer".into(),
-            detail: format!("Several agents match {pursuer}: {list}. Use the agent's ID."),
+            detail: message!(
+                messages,
+                "core-validation-failed-goal-pursuer-ambiguous",
+                pursuer = MessageValue::Text(pursuer.to_owned()),
+                list = MessageValue::Text(list)
+            ),
         });
     }
     Ok(Some(matches.into_iter().map(|(id, _)| id).collect()))

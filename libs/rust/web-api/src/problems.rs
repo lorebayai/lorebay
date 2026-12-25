@@ -728,7 +728,7 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
         TaskTextError::TooLong(_) => "too_long",
         _ => "invalid",
     };
-    ApiProblem::invalid(field, code, error.to_string())
+    ApiProblem::invalid(field, code, error.message())
 }
 
 impl From<CheckpointStepsError> for ApiProblem {
@@ -888,10 +888,10 @@ impl From<lorebay_core::GoalError> for ApiProblem {
     fn from(error: lorebay_core::GoalError) -> Self {
         match &error {
             lorebay_core::GoalError::UnitMismatch { .. } => {
-                Self::new(GOAL_UNIT_MISMATCH, error.to_string())
+                Self::new(GOAL_UNIT_MISMATCH, error.message())
             }
             lorebay_core::GoalError::DeciderNotAllowed(_) => {
-                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.to_string())
+                Self::new(GOAL_DECIDER_NOT_ALLOWED, error.message())
             }
             _ => error
                 .problem()

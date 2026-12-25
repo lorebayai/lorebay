@@ -828,7 +828,7 @@ async fn gate_person(
     deciding_person(write.transaction(), caller, space, Some(person))
         .await
         .map_err(|error| match error {
-            GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.to_string()),
+            GoalError::DeciderNotAllowed(refusal) => invalid(field, refusal.message()),
             error => error,
         })
 }

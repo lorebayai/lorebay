@@ -773,7 +773,7 @@ impl TaskError {
                 actual = number(*actual),
                 limit = number(*limit)
             ),
-            Self::Text { error, .. } => error.to_string().into(),
+            Self::Text { error, .. } => error.message(),
             Self::VerifiedItemNotFound => message!(messages, "verified-item-not-found"),
         }
     }

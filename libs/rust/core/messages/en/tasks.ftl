@@ -65,6 +65,7 @@ core-validation-failed-return-tag = Choose incomplete, needs_evidence or has_err
 core-validation-failed-review-done-only = Ask for review only when finishing a task as done.
 core-validation-failed-review-false-reviewer = Do not set review to false when naming a reviewer.
 core-validation-failed-reviewer = Name an active Owner, Admin, or Contributor in this space.
+core-validation-failed-single-line = Must be a single line.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks
    *[paths] paths

@@ -97,9 +97,7 @@ async fn resolve_people(
         let person = deciding_person(write.transaction(), caller, space, Some(&gate.person))
             .await
             .map_err(|error| match error {
-                GoalError::DeciderNotAllowed(refusal) => {
-                    invalid("gates.person", refusal.to_string())
-                }
+                GoalError::DeciderNotAllowed(refusal) => invalid("gates.person", refusal.message()),
                 error => error,
             })?;
         gates.push(json!({"id": primary_key(), "wording": quoted(&gate.wording, caller), "person_id": person}));
