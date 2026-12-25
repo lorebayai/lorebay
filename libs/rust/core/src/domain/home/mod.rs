@@ -1,4 +1,4 @@
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::previews::browser_only_refusal;
 use crate::{
     ActorChannel, Caller, CallerError, HOME_SURFACE, LibraryState, SpaceAccessError, TenantError,
+    messages,
 };
 
 pub(super) use kinds::offers;
@@ -110,26 +111,44 @@ pub enum HomeError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{message}")]
+    #[error("{}", self.message().english())]
     Invalid {
         field: &'static str,
-        message: &'static str,
+        message: Message,
     },
-    #[error("Your Home changed on another device. Look it over and save again.")]
+    #[error("{}", self.message().english())]
     LayoutChanged,
-    #[error("It doesn't exist or you don't have access.")]
+    #[error("{}", self.message().english())]
     NotFound,
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("Home holds up to 100 pins. Unpin one to pin another.")]
+    #[error("{}", self.message().english())]
     TooManyPins,
-    #[error("Home holds up to 50 widgets. Remove one to add another.")]
+    #[error("{}", self.message().english())]
     TooManyWidgets,
-    #[error("Home is unavailable.")]
+    #[error("{}", self.message().english())]
     Unsupported,
 }
 
-fn invalid(field: &'static str, message: &'static str) -> HomeError {
+impl HomeError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::BrowserOnly(detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Invalid { message, .. } => message.clone(),
+            Self::LayoutChanged => message!(messages, "home-layout-changed"),
+            Self::NotFound => message!(messages, "core-not-found-generic"),
+            Self::Tenant(error) => error.message(),
+            Self::TooManyPins => message!(messages, "home-too-many-pins"),
+            Self::TooManyWidgets => message!(messages, "home-too-many-widgets"),
+            Self::Unsupported => message!(messages, "core-server-feature-unsupported-home"),
+        }
+    }
+}
+
+fn invalid(field: &'static str, message: Message) -> HomeError {
     HomeError::Invalid { field, message }
 }
 

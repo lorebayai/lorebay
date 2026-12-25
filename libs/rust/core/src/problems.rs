@@ -242,13 +242,13 @@ pub(crate) fn search_problem(error: &SearchError) -> Option<Problem> {
 impl HomeError {
     /// Maps public Home refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),
             Self::Tenant(TenantError::Caller(error)) => error.problem(),
             Self::Tenant(TenantError::NotFound) => {
-                let detail = Self::NotFound.to_string();
+                let detail = Self::NotFound.message();
                 refusal("not_found.generic", 404, "Not found", 4, detail)
             }
             Self::Tenant(_) | Self::Database(_) | Self::Internal(_) => return None,
@@ -300,7 +300,7 @@ impl PinError {
 impl SpaceLayoutError {
     /// Maps public layout refusals. Internal failures use the Host's error mapper.
     pub fn problem(&self) -> Option<Problem> {
-        let detail = self.to_string();
+        let detail = self.message();
         Some(match self {
             Self::Access(error) => return error.problem(),
             Self::Caller(error) => error.problem(),

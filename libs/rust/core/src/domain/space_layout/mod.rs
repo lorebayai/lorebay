@@ -1,5 +1,6 @@
+use chrono::TimeDelta;
 use lorebay_http::ApiTime;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -12,7 +13,7 @@ use super::previews::browser_only_refusal;
 use super::space_access::AuthorizedSpace;
 use crate::{
     ActorChannel, Caller, CallerError, HomeFilters, LibraryState, OVERVIEW_SURFACE,
-    SUGGESTIONS_SURFACE, SpaceAccessError, SpaceRole,
+    SUGGESTIONS_SURFACE, SpaceAccessError, SpaceRole, messages,
 };
 
 pub use purge::space_layout_purge_functions;
@@ -20,6 +21,7 @@ pub use read::get_space_layout;
 pub use setup_card::{
     SetupAgent, SetupCard, SetupCardAnswer, SetupCardChange, SetupCardDismissal, hide_setup_card,
 };
+use write::Elapsed;
 pub(crate) use write::ago;
 pub use write::{LayoutSave, change_space_layout, change_space_template, restore_space_layout};
 
@@ -75,22 +77,66 @@ pub enum SpaceLayoutError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{message}")]
+    #[error("{}", self.message().english())]
     Invalid {
         field: &'static str,
-        message: &'static str,
+        message: Message,
     },
-    #[error("{} changed the layout {ago}.", saved_by.name)]
+    #[error("{}", self.message().english())]
     LayoutChanged {
         saved_by: PersonRef,
         saved_at: ApiTime,
-        ago: String,
+        elapsed: TimeDelta,
         revision: i64,
     },
-    #[error("Suggestions are unavailable.")]
+    #[error("{}", self.message().english())]
     SuggestionsUnsupported,
-    #[error("Space layouts are unavailable.")]
+    #[error("{}", self.message().english())]
     Unsupported,
+}
+
+impl SpaceLayoutError {
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::BrowserOnly(detail) => detail.clone(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Invalid { message, .. } => message.clone(),
+            Self::LayoutChanged {
+                saved_by, elapsed, ..
+            } => layout_changed_message(&saved_by.name, *elapsed),
+            Self::SuggestionsUnsupported => {
+                message!(messages, "core-server-feature-unsupported-suggestions")
+            }
+            Self::Unsupported => message!(messages, "core-server-feature-unsupported-space-layouts"),
+        }
+    }
+}
+
+fn layout_changed_message(name: &str, elapsed: TimeDelta) -> Message {
+    let name = Value::Text(name.to_owned());
+    match Elapsed::from_delta(elapsed) {
+        Elapsed::JustNow => message!(messages, "layout-changed-just-now", name = name),
+        Elapsed::Minutes(count) => message!(
+            messages,
+            "layout-changed-minutes",
+            name = name,
+            count = Value::Count(count),
+        ),
+        Elapsed::Hours(count) => message!(
+            messages,
+            "layout-changed-hours",
+            name = name,
+            count = Value::Count(count),
+        ),
+        Elapsed::Days(count) => message!(
+            messages,
+            "layout-changed-days",
+            name = name,
+            count = Value::Count(count),
+        ),
+    }
 }
 
 /// Only a space's Owners and Admins change its layout.
@@ -111,7 +157,7 @@ pub fn require_suggestions(state: &LibraryState) -> Result<(), SpaceLayoutError>
     Ok(())
 }
 
-fn invalid(field: &'static str, message: &'static str) -> SpaceLayoutError {
+fn invalid(field: &'static str, message: Message) -> SpaceLayoutError {
     SpaceLayoutError::Invalid { field, message }
 }
 

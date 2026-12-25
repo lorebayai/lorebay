@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{TimeDelta, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use crate::entity::{space, space_layout as layout};
 use crate::repository::MemberRepository;
 use crate::{
     CallTarget, Caller, Hint, HomeFilters, OperationAccess, Scope, SpaceAccessError, SpaceEntry,
-    WidgetKinds, Write, WriteOperation, lock_tenant_for_write, open_space,
+    WidgetKinds, Write, WriteOperation, lock_tenant_for_write, messages, open_space,
 };
 
 /// Edit layout's whole save: the widgets in order, from the revision it was opened at.
@@ -234,14 +235,14 @@ impl Open {
         let Some(row) = &self.row else {
             return Ok(invalid(
                 "revision",
-                "Open the layout again and save from there.",
+                message!(messages, "core-validation-failed-layout-revision"),
             ));
         };
         let now = stored_time(write.now_millis()?)?;
         Ok(SpaceLayoutError::LayoutChanged {
             saved_by: person_ref(write.transaction(), caller, row.saved_by).await?,
             saved_at: ApiTime(row.saved_at.with_timezone(&Utc)),
-            ago: ago(now - row.saved_at),
+            elapsed: now - row.saved_at,
             revision: row.revision,
         })
     }
@@ -310,7 +311,12 @@ async fn lead(
 }
 
 fn known(template: &str) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
-    templates::widgets(template).ok_or_else(|| invalid("template", "Choose a template."))
+    templates::widgets(template).ok_or_else(|| {
+        invalid(
+            "template",
+            message!(messages, "core-validation-failed-template"),
+        )
+    })
 }
 
 fn numbered(widgets: Vec<LayoutWidget>) -> Vec<LayoutWidget> {
@@ -329,7 +335,10 @@ fn kept(
     sent: Vec<LayoutWidget>,
 ) -> Result<Vec<LayoutWidget>, SpaceLayoutError> {
     if sent.len() > MAX_WIDGETS {
-        return Err(invalid("widgets", "A layout holds up to 50 widgets."));
+        return Err(invalid(
+            "widgets",
+            message!(messages, "core-validation-failed-layout-widgets-limit"),
+        ));
     }
     let mut saved: HashMap<Uuid, &LayoutWidget> = saved
         .iter()
@@ -344,7 +353,12 @@ fn kept(
                     saved
                         .remove(&id)
                         .filter(|before| before.kind == widget.kind)
-                        .ok_or_else(|| invalid("widgets", "Save widgets the layout holds."))
+                        .ok_or_else(|| {
+                            invalid(
+                                "widgets",
+                                message!(messages, "core-validation-failed-layout-widgets-held"),
+                            )
+                        })
                 })
                 .transpose()?;
             if before
@@ -360,20 +374,45 @@ fn kept(
 
 fn offered(widget: &LayoutWidget) -> Result<(), SpaceLayoutError> {
     if !widget.filters.is_empty() {
-        return Err(invalid("filters", "Send the widget without filters."));
+        return Err(invalid(
+            "filters",
+            message!(messages, "core-validation-failed-layout-filters"),
+        ));
     }
     let host = WidgetKinds::default();
-    offers(&host, (&widget.kind, &widget.size, true), &widget.filters)
-        .map_err(|field| invalid(field, "Choose a widget the Overview offers."))
+    offers(&host, (&widget.kind, &widget.size, true), &widget.filters).map_err(|field| {
+        invalid(
+            field,
+            message!(messages, "core-validation-failed-layout-widget-offered"),
+        )
+    })
+}
+
+pub(super) enum Elapsed {
+    JustNow,
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+impl Elapsed {
+    pub(super) fn from_delta(elapsed: TimeDelta) -> Self {
+        match elapsed.num_minutes() {
+            ..1 => Self::JustNow,
+            minutes @ 1..60 => Self::Minutes(minutes),
+            minutes @ 60..1440 => Self::Hours(minutes / 60),
+            minutes => Self::Days(minutes / 1440),
+        }
+    }
 }
 
 /// A past time in words, such as "11 minutes ago".
 pub(crate) fn ago(elapsed: TimeDelta) -> String {
-    let (count, unit) = match elapsed.num_minutes() {
-        ..1 => return "just now".to_owned(),
-        minutes @ 1..60 => (minutes, "minute"),
-        minutes @ 60..1440 => (minutes / 60, "hour"),
-        minutes => (minutes / 1440, "day"),
+    let (count, unit) = match Elapsed::from_delta(elapsed) {
+        Elapsed::JustNow => return "just now".to_owned(),
+        Elapsed::Minutes(count) => (count, "minute"),
+        Elapsed::Hours(count) => (count, "hour"),
+        Elapsed::Days(count) => (count, "day"),
     };
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} {unit}{plural} ago")
