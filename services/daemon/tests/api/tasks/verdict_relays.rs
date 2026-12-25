@@ -173,16 +173,17 @@ async fn relayed_verdict_names_other_persons_agent_with_its_person() {
 
     let args = json!({"task_id":done["task_id"],"version":1,"quote":ACCEPT_WORDS});
     done_result(call(&server, &bobs_harbor, "accept_task", args).await);
+    let alice_id = read_task(&server, &alice, key).await["person_id"].clone();
 
     let decided = format!("bob accepted alice's Harbor's result v1 on {key} · Team");
-    assert_update_of_harbor(&server, &bob, &decided).await;
+    assert_update_of_harbor(&server, &bob, &alice_id, &decided).await;
     let own = format!("bob accepted Harbor's result v1 on {key} · Team");
-    assert_update_of_harbor(&server, &alice, &own).await;
+    assert_update_of_harbor(&server, &alice, &alice_id, &own).await;
     server.stop().await;
 }
 
 /// The reader's Inbox holds `line`, about Alice's agent Harbor.
-async fn assert_update_of_harbor(server: &Server, reader: &Value, line: &str) {
+async fn assert_update_of_harbor(server: &Server, reader: &Value, alice_id: &Value, line: &str) {
     let bearer = reader["access_token"].as_str().unwrap();
     let inbox = "/v1/namespaces/team/inbox";
     let page = wait_for_inbox_update(server, bearer, inbox, |item| item["text"] == line)
@@ -191,6 +192,7 @@ async fn assert_update_of_harbor(server: &Server, reader: &Value, line: &str) {
     let items = page["items"].as_array().unwrap();
     let update = items.iter().find(|item| item["text"] == line).unwrap();
     assert_eq!(update["agent"]["name"], "Harbor");
+    assert_eq!(update["agent"]["sponsor"]["id"], *alice_id);
     assert_eq!(update["agent"]["sponsor"]["name"], "alice");
 }
 

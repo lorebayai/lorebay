@@ -361,6 +361,7 @@ async fn canceled_task_names_its_last_agent_with_its_person() {
     let claim = format!("{}/{key}/claim", tasks_path());
     let claimed = request(&server, &harbor, Method::POST, &claim, json!({})).await;
     assert_eq!(claimed.status(), StatusCode::OK);
+    let dana_id = read(&server, &dana, key).await["person_id"].clone();
     let harbor_id = named_agent_id(&server, &harbor).await;
     let disconnect = format!("{}/disconnect", agent_path(&harbor_id));
     let confirm = json!({"confirm":true});
@@ -382,6 +383,7 @@ async fn canceled_task_names_its_last_agent_with_its_person() {
     let items = page["items"].as_array().unwrap();
     let update = items.iter().find(|item| item["text"] == line).unwrap();
     assert_eq!(update["agent"]["name"], "Harbor");
+    assert_eq!(update["agent"]["sponsor"]["id"], dana_id);
     assert_eq!(update["agent"]["sponsor"]["name"], "dana");
     server.stop().await;
 }
