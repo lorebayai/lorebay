@@ -95,7 +95,7 @@ pub(super) enum SpaceAgentFileVersion {
     CreatedAt,
     DeclaredSize,
     EndCode,
-    EndDetail,
+    EndValues,
     ErasedAt,
     ExpiresAt,
     FileId,

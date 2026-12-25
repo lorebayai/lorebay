@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
+use lorebay_messages::Catalogs;
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -371,7 +372,7 @@ pub async fn read_started_agent_file(
                     ));
                 }
                 if row.refused_at.is_some() {
-                    return Err(ended_store_error(&row, caller));
+                    return Err(ended_store_error(&row, caller, &state.settings().catalogs));
                 }
                 part_open(&row, received(&row)?)?;
                 let store =
@@ -466,7 +467,7 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (parent, row) = read_report_store(state, caller, &report).await?;
-    report_ready(&row, caller, report.sent)?;
+    report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     let content = if row.completed_at.is_some() {
         None
     } else {
@@ -528,7 +529,12 @@ pub async fn complete_agent_file(
         true,
     )
     .await?;
-    report_ready(&row, caller, report.sent)?;
+    report_ready(
+        &row,
+        caller,
+        &write.state().settings().catalogs,
+        report.sent,
+    )?;
     if row.completed_at.is_some() {
         write.finish_without_record();
         return replayed(
@@ -2011,13 +2017,20 @@ fn part_open(row: &version::Model, offset: u64) -> Result<bool, AgentFileError> 
     Ok(offset == received(row)?)
 }
 
-fn ended_store_error(row: &version::Model, caller: &Caller) -> AgentFileError {
+fn ended_store_error(row: &version::Model, caller: &Caller, catalogs: &Catalogs) -> AgentFileError {
     if caller.agent_id() != row.agent_id {
         return AgentFileError::StoreEnded;
     }
-    match (row.end_code.as_deref(), row.end_detail.clone()) {
-        (Some(SECRET_FOUND_CODE), Some(detail)) => AgentFileError::SecretFound { detail },
-        (Some(SCAN_UNFINISHED_CODE), Some(detail)) => AgentFileError::ScanUnfinished { detail },
+    match (
+        row.end_code.as_deref(),
+        row.end_values.as_ref().and_then(Value::as_object),
+    ) {
+        (Some(SECRET_FOUND_CODE), Some(values)) => AgentFileError::SecretFound {
+            detail: catalogs.stored(SECRET_FOUND_CODE, values),
+        },
+        (Some(SCAN_UNFINISHED_CODE), Some(values)) => AgentFileError::ScanUnfinished {
+            detail: catalogs.stored(SCAN_UNFINISHED_CODE, values),
+        },
         (Some(code), _) if code == AgentFileError::LargerThanDeclared.code() => {
             AgentFileError::LargerThanDeclared
         }
@@ -2025,9 +2038,14 @@ fn ended_store_error(row: &version::Model, caller: &Caller) -> AgentFileError {
     }
 }
 
-fn report_ready(row: &version::Model, caller: &Caller, sent: u64) -> Result<(), AgentFileError> {
+fn report_ready(
+    row: &version::Model,
+    caller: &Caller,
+    catalogs: &Catalogs,
+    sent: u64,
+) -> Result<(), AgentFileError> {
     if row.refused_at.is_some() {
-        return Err(ended_store_error(row, caller));
+        return Err(ended_store_error(row, caller, catalogs));
     }
     if row.completed_at.is_some() {
         return Ok(());
@@ -2245,11 +2263,16 @@ async fn end_scan_refusal(
                 write.finish_without_record();
                 return Ok::<_, AgentFileError>(row);
             }
+            let values = match &error {
+                AgentFileError::SecretFound { detail }
+                | AgentFileError::ScanUnfinished { detail } => detail.values().map(Value::Object),
+                _ => None,
+            };
             end_store(
                 write,
                 &row,
                 &caller.tenant_id,
-                (error.code(), Some(error.to_string())),
+                (error.code(), values),
                 WriteOperation::RefuseAgentFile,
             )
             .await?;
@@ -2265,7 +2288,7 @@ async fn end_scan_refusal(
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(if row.refused_at.is_some() {
-        ended_store_error(&row, caller)
+        ended_store_error(&row, caller, &state.settings().catalogs)
     } else {
         error
     })
@@ -2377,13 +2400,13 @@ async fn end_store(
     write: &mut Write<'_>,
     row: &version::Model,
     tenant: &str,
-    refusal: (&str, Option<String>),
+    refusal: (&str, Option<Value>),
     operation: WriteOperation,
 ) -> Result<(), AgentFileError> {
     let mut model = row.clone().into_active_model();
     model.refused_at = Set(Some(stored_time(now_millis()?)?));
     model.end_code = Set(Some(refusal.0.to_owned()));
-    model.end_detail = Set(refusal.1);
+    model.end_values = Set(refusal.1);
     AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build()

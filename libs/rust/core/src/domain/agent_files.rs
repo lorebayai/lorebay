@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
+use lorebay_messages::Message;
 use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -83,10 +84,10 @@ pub enum AgentFileError {
     PartMisaligned,
     #[error("The part exceeds the size limit")]
     PartTooLarge,
-    #[error("{detail}")]
-    ScanUnfinished { detail: String },
-    #[error("{detail}")]
-    SecretFound { detail: String },
+    #[error("{}", detail.english())]
+    ScanUnfinished { detail: Message },
+    #[error("{}", detail.english())]
+    SecretFound { detail: Message },
     #[error("The reported size is below the received bytes")]
     SentBelowReceived { received: u64 },
     #[error(transparent)]

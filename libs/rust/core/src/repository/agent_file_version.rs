@@ -407,7 +407,7 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         row.completed_at = sea_orm::Set(None);
         row.refused_at = sea_orm::Set(None);
         row.end_code = sea_orm::Set(None);
-        row.end_detail = sea_orm::Set(None);
+        row.end_values = sea_orm::Set(None);
         self.update(row).await?;
         Ok(())
     }

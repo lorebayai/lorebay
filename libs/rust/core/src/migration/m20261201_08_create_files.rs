@@ -446,7 +446,7 @@ fn erased_version_check() -> Condition {
         CompletedAt,
         RefusedAt,
         EndCode,
-        EndDetail,
+        EndValues,
     ];
     let live = required.iter().fold(
         Condition::all()
@@ -479,14 +479,12 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(Version::Multipart))
         .col(timestamp_with_time_zone_null(Version::ExpiresAt))
         .col(text_null(Version::EndCode))
-        .col(text_null(Version::EndDetail))
+        .col(json_binary_null(Version::EndValues))
         .check((
-            "space_agent_file_version_end_detail_check",
-            Expr::col(Version::EndDetail)
+            "space_agent_file_version_end_values_check",
+            Expr::col(Version::EndValues)
                 .is_null()
-                .or(Expr::col(Version::EndCode)
-                    .is_not_null()
-                    .and(length(Version::EndDetail).between(1, LINE_CEILING))),
+                .or(Expr::col(Version::EndCode).is_not_null()),
         ))
         .check((
             "space_agent_file_version_end_code_check",
