@@ -35,7 +35,7 @@ use super::{
 };
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
-    space_agent_approval, space_goal, space_knowledge as entry,
+    space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_knowledge_version as version, space_person_request,
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
@@ -43,8 +43,8 @@ use crate::entity::{
 use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
-    AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
+    AgentApprovalRepository, GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository,
+    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
@@ -600,6 +600,7 @@ pub(super) async fn project_requests_at(
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let goals = request_goals(handle, rows).await?;
+    let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = request_agents(handle, tenant, reader, rows).await?;
     let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
@@ -625,6 +626,7 @@ pub(super) async fn project_requests_at(
         attached: &attached,
         tasks: &tasks,
         goals: &goals,
+        goal_pursuits: &goal_pursuits,
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
@@ -853,6 +855,7 @@ struct RequestProjection<'a> {
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     goals: &'a HashMap<Uuid, space_goal::Model>,
+    goal_pursuits: &'a HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
     results: &'a HashMap<Uuid, space_task_result::Model>,
     verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
     decline_tasks: &'a HashMap<Uuid, ParentTask>,
@@ -1374,12 +1377,7 @@ impl RequestProjection<'_> {
                 })
                 .flatten()
         } else {
-            (row.requester_agent_id == Some(relay.agent_id)).then(|| {
-                format!(
-                    "relayed by {bare}, which raised {}",
-                    format_key(KeyKind::Request, row.number.unwrap_or_default())
-                )
-            })
+            self.non_result_relay_attribution(row, relay, &bare)
         };
         Ok(Some(build_request_relay(
             relay,
@@ -1388,6 +1386,40 @@ impl RequestProjection<'_> {
             mapped_option,
             attribution,
         )))
+    }
+
+    fn non_result_relay_attribution(
+        &self,
+        row: &space_person_request::Model,
+        relay: &relay::Model,
+        bare: &str,
+    ) -> Option<String> {
+        if row.kind == "achievement"
+            && let Some(goal_id) = row.goal_id
+            && self
+                .goal_pursuits
+                .get(&goal_id)
+                .into_iter()
+                .flatten()
+                .any(|pursuit| {
+                    pursuit.agent_id == relay.agent_id
+                        && pursuit.started_at <= relay.created_at
+                        && pursuit.ended_at.is_none_or(|end| end >= relay.created_at)
+                })
+        {
+            return self.goal(row).map(|goal| {
+                format!(
+                    "relayed by {bare}, working on {}",
+                    format_key(KeyKind::Goal, goal.number)
+                )
+            });
+        }
+        (row.requester_agent_id == Some(relay.agent_id)).then(|| {
+            format!(
+                "relayed by {bare}, which raised {}",
+                format_key(KeyKind::Request, row.number.unwrap_or_default())
+            )
+        })
     }
 
     /// The winner's channel words, read from its relay so they outlive a later Not me.
@@ -2131,6 +2163,32 @@ async fn request_goals(
         .into_iter()
         .map(|goal| (goal.id, goal))
         .collect())
+}
+
+async fn request_goal_pursuits(
+    handle: OperationHandle<'_>,
+    rows: &[space_person_request::Model],
+    relays: &HashMap<Uuid, relay::Model>,
+) -> Result<HashMap<Uuid, Vec<space_goal_pursuit::Model>>, PersonRequestError> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| {
+            row.kind == "achievement" && row.decision_id.is_some_and(|id| relays.contains_key(&id))
+        })
+        .filter_map(|row| row.goal_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let rows = GoalPursuitRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .for_goals(&ids)
+        .await?;
+    let mut grouped: HashMap<Uuid, Vec<space_goal_pursuit::Model>> = HashMap::new();
+    for pursuit in rows {
+        grouped.entry(pursuit.goal_id).or_default().push(pursuit);
+    }
+    Ok(grouped)
 }
 
 fn achievement_bound(row: &space_person_request::Model, operation: &str) -> DecisionBound {

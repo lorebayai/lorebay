@@ -28,15 +28,16 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
-use crate::entity::{space_goal, space_goal_pursuit};
+use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalTermsRepository,
     MemberRepository, unique_uuids,
 };
 use crate::{
-    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
-    SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation, open_space,
+    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
+    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation,
+    open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -486,23 +487,37 @@ pub(super) async fn update_goal(
     latest: Option<&space_goal_pursuit::Model>,
     now: DateTime<Utc>,
 ) -> Result<space_goal::Model, GoalError> {
+    let active = row.clone().into_active_model();
+    apply_health(write, (row, active, row), latest, now).await
+}
+
+/// Applies state and health derived from `facts` onto `active` and saves the goal.
+pub(super) async fn apply_health(
+    write: &mut Write<'_>,
+    (before, mut active, facts): (
+        &space_goal::Model,
+        space_goal::ActiveModel,
+        &space_goal::Model,
+    ),
+    latest: Option<&space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+) -> Result<space_goal::Model, GoalError> {
     let terms = GoalTermsRepository::builder()
         .connection(write.transaction())
         .build()
-        .at_version(row.id, row.terms_version)
+        .at_version(facts.id, facts.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
     let standings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .states_at(&[(row.id, row.terms_version)])
+        .states_at(&[(facts.id, facts.terms_version)])
         .await?;
-    let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
-    let derived = health::for_goal(row, &terms, (latest, waiting), &standings, now);
-    let mut active = row.clone().into_active_model();
-    active.revision = Set(row.revision + 1);
+    let waiting = waiting_goals(write, &[facts.id]).await?.contains(&facts.id);
+    let derived = health::for_goal(facts, &terms, (latest, waiting), &standings, now);
+    active.revision = Set(before.revision + 1);
     active.updated_at = Set(now.fixed_offset());
-    health::apply(write, row, &mut active, derived)?;
+    health::apply(write, before, &mut active, derived)?;
     Ok(GoalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -600,6 +615,44 @@ pub(in crate::domain) async fn end_departed_pursuits(
     Ok(())
 }
 
+pub(in crate::domain) async fn refresh_if_reopened(
+    write: &mut Write<'_>,
+    before_status: &str,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    if before_status == "resolved"
+        && row.status == "pending"
+        && let Some(goal_id) = row.goal_id
+    {
+        refresh_reopened_many(write, &[goal_id]).await?;
+    }
+    Ok(())
+}
+
+/// Refreshes health in bulk for goals whose Achievement request just reopened.
+pub(in crate::domain) async fn refresh_reopened_many(
+    write: &mut Write<'_>,
+    goal_ids: &[Uuid],
+) -> Result<(), PersonRequestError> {
+    if goal_ids.is_empty() {
+        return Ok(());
+    }
+    let mut ids = goal_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let latest: HashMap<_, _> = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .latest_for(&ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.goal_id, row))
+        .collect();
+    let now = stored_time(write.now_millis()?)?.to_utc();
+    refresh_goals_health(write, &ids, &latest, now).await?;
+    Ok(())
+}
+
 // Goals that derive the same health share one update, however many agents left.
 async fn refresh_released_goals(
     write: &mut Write<'_>,
@@ -607,10 +660,19 @@ async fn refresh_released_goals(
     now: DateTime<Utc>,
 ) -> Result<(), DbErr> {
     let ids: Vec<_> = ended.keys().copied().collect();
+    refresh_goals_health(write, &ids, ended, now).await
+}
+
+async fn refresh_goals_health(
+    write: &mut Write<'_>,
+    ids: &[Uuid],
+    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
     let goals = GoalRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_ids(&ids)
+        .by_ids(ids)
         .await?;
     let pairs: Vec<_> = goals
         .iter()
@@ -642,7 +704,7 @@ async fn refresh_released_goals(
             .get(&goal.id)
             .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
         let checks = standings.get(&goal.id).map_or(&[][..], Vec::as_slice);
-        let pursuit = (ended.get(&goal.id), waiting.contains(&goal.id));
+        let pursuit = (pursuits.get(&goal.id), waiting.contains(&goal.id));
         let derived = health::for_goal(goal, terms, pursuit, checks, now);
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);

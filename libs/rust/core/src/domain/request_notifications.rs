@@ -404,10 +404,7 @@ fn build_open_facts(
     };
     Some(RequestNotificationFacts {
         space_id: row.space_id,
-        relayable: matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
-            && row.host_kind.is_none()
-            && row.operation.is_none()
-            && row.space_id.is_some(),
+        relayable: is_relayable(row),
         asker_agent_id: row.requester_agent_id,
         asker_person_id: row.requested_by,
         kind: row.kind.clone(),
@@ -421,6 +418,13 @@ fn build_open_facts(
         link,
         identical_open,
     })
+}
+
+fn is_relayable(row: &spr::Model) -> bool {
+    let kind_ok = matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
+        || (row.kind == "achievement"
+            && super::goals::AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
+    kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()
 }
 
 async fn load_goal_targets(
