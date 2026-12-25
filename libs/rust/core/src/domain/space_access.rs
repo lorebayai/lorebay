@@ -64,6 +64,8 @@ pub enum SpaceAccessError {
     #[error("Only Owners and Admins of {space} can pin.")]
     PinRoleRequired { space: String },
     #[error("{0}")]
+    RelayNotAllowed(String),
+    #[error("{0}")]
     SponsorRemoved(String),
     #[error("{}", self.message().english())]
     StalePlan,
@@ -92,6 +94,7 @@ impl SpaceAccessError {
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
             | Self::CommentRemovalRoleRequired { .. } => "access.role_not_allowed",
+            Self::RelayNotAllowed(_) => "request.relay_not_allowed",
             Self::SponsorRemoved(_) => "space.sponsor_removed",
             Self::StalePlan => "server.timeout",
             Self::Tenant(error) => error.code(),
@@ -131,6 +134,7 @@ impl SpaceAccessError {
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
+            | Self::RelayNotAllowed(_)
             | Self::SponsorRemoved(_) => self.to_string().into(),
         }
     }

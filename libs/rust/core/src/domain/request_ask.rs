@@ -402,6 +402,17 @@ pub(crate) async fn space_request_destination(
     .await
 }
 
+pub(crate) async fn space_goal_destination(
+    transaction: &DatabaseTransaction,
+    web_base: &str,
+    tenant_id: &str,
+    space_id: Uuid,
+    number: i64,
+) -> Result<String, PersonRequestError> {
+    let key = format_key(KeyKind::Goal, number);
+    space_record_destination(transaction, web_base, tenant_id, space_id, ("goals", &key)).await
+}
+
 pub(crate) async fn space_task_destination(
     transaction: &DatabaseTransaction,
     web_base: &str,

@@ -1,4 +1,4 @@
-use sea_orm::Set;
+use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
@@ -6,7 +6,7 @@ use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
     approval_page, browser_click_words, clean_text, inbox_with_request, invalid,
-    space_request_destination, space_task_destination, unapprovable,
+    space_goal_destination, space_request_destination, space_task_destination, unapprovable,
 };
 use super::short_links::request_short_link;
 use super::{CHECKPOINT_MAX_CHARACTERS, PersonRequestError, agent_join_destination, people_names};
@@ -17,7 +17,7 @@ use crate::entity::{
 use crate::repository::{
     PersonRepository, RequestRelayRepository, SpaceRepository, TaskRepository,
 };
-use crate::{ActorChannel, Caller, CallerError, RelaySignIn, TextSanitizer, Write};
+use crate::{ActorChannel, Caller, CallerError, LibraryState, RelaySignIn, TextSanitizer, Write};
 
 /// Proposal, decision, act, the approved entry version and the mapped option.
 pub(super) type RelayedDecision = (
@@ -92,7 +92,7 @@ pub(super) enum RelayTarget<'a> {
     Entry(&'a space_person_request::Model, &'a space_knowledge::Model),
     Goal {
         goal: &'a space_goal::Model,
-        request: &'a space_person_request::Model,
+        request: Option<&'a space_person_request::Model>,
     },
     Request(&'a space_person_request::Model),
     Result {
@@ -123,8 +123,7 @@ impl<'a> RelayTarget<'a> {
     fn request(self) -> Option<&'a space_person_request::Model> {
         match self {
             Self::Entry(parent, _) | Self::Request(parent) => Some(parent),
-            Self::Goal { request, .. } => Some(request),
-            Self::Result { request, .. } => request,
+            Self::Goal { request, .. } | Self::Result { request, .. } => request,
         }
     }
 
@@ -181,6 +180,21 @@ pub(super) async fn relay_gate(
     target: RelayTarget<'_>,
     (has_quote, act): (bool, RelayAct),
 ) -> Result<Option<RelaySignIn>, PersonRequestError> {
+    relay_gate_at(
+        (write.state(), write.transaction()),
+        caller,
+        target,
+        (has_quote, act),
+    )
+    .await
+}
+
+pub(super) async fn relay_gate_at(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    target: RelayTarget<'_>,
+    (has_quote, act): (bool, RelayAct),
+) -> Result<Option<RelaySignIn>, PersonRequestError> {
     if !caller.is_agent() {
         if has_quote {
             return Err(invalid(
@@ -190,15 +204,14 @@ pub(super) async fn relay_gate(
         }
         return Ok(None);
     }
-    let sign_in = write
-        .state()
-        .relay_sign_in(write.transaction(), caller)
+    let sign_in = state
+        .relay_sign_in(tx, caller)
         .await?
         .ok_or(CallerError::AgentNotFound)?;
     if !sign_in.unattended && !sign_in.posts {
         return Ok(Some(sign_in));
     }
-    let words = refusal_words(write, caller, target, act).await?;
+    let words = refusal_words_at((state, tx), caller, target, act).await?;
     let why = if sign_in.unattended {
         let person = &words.person;
         format!("An unattended run can't relay {person}'s decisions")
@@ -263,9 +276,18 @@ pub(super) async fn refusal_words(
     target: RelayTarget<'_>,
     act: RelayAct,
 ) -> Result<RelayWords, PersonRequestError> {
+    refusal_words_at((write.state(), write.transaction()), caller, target, act).await
+}
+
+async fn refusal_words_at(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    target: RelayTarget<'_>,
+    act: RelayAct,
+) -> Result<RelayWords, PersonRequestError> {
     let space = target.space().ok();
     let parent = target.request();
-    let names = relay_names(write, caller, target, space).await?;
+    let names = relay_names(tx, caller, target, space).await?;
     // A Host request in no space has no number, so its words name no key.
     let key = parent
         .and_then(|row| row.number)
@@ -285,7 +307,7 @@ pub(super) async fn refusal_words(
             format!("{goal_key} isn't {verb} yet.")
         }
         RelayTarget::Request(row) => {
-            let subject = request_subject(write, caller, row).await?;
+            let subject = request_subject(tx, caller, row).await?;
             format!("{}'s {subject} isn't {verb} yet{key}.", names.asker)
         }
         RelayTarget::Result { task, version, .. } => {
@@ -293,7 +315,7 @@ pub(super) async fn refusal_words(
             format!("{task_key}'s v{version} isn't {verb} yet.")
         }
     };
-    let link = refusal_destination(write, caller, target).await?;
+    let link = refusal_destination((state, tx), caller, target).await?;
     Ok(RelayWords {
         prefix,
         person: names.person,
@@ -303,47 +325,38 @@ pub(super) async fn refusal_words(
 }
 
 async fn refusal_destination(
-    write: &Write<'_>,
+    (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
     target: RelayTarget<'_>,
 ) -> Result<Option<String>, PersonRequestError> {
-    let base = &write.state().settings().web_base;
+    let base = &state.settings().web_base;
     // Space pages can be off, so an Approval names only the page where it can be clicked.
     if let RelayTarget::Request(row) = target
         && row.kind == "approval"
     {
-        let at = (write.transaction(), write.state());
-        return approval_page(at, &caller.tenant_id, row).await;
+        return approval_page((tx, state), &caller.tenant_id, row).await;
     }
     let page = match target {
+        RelayTarget::Goal {
+            goal,
+            request: None,
+        } => space_goal_destination(tx, base, &caller.tenant_id, goal.space_id, goal.number).await,
         RelayTarget::Result {
             task,
             request: None,
             ..
-        } => {
-            space_task_destination(
-                write.transaction(),
-                base,
-                &caller.tenant_id,
-                task.space_id,
-                task.number,
-            )
-            .await
-        }
+        } => space_task_destination(tx, base, &caller.tenant_id, task.space_id, task.number).await,
         RelayTarget::Request(parent) if parent.space_id.is_none() => {
-            let inbox = agent_join_destination(
-                write.transaction(),
-                base,
-                &caller.tenant_id,
-                &parent.id.to_string(),
-            )
-            .await
-            .map_err(anyhow::Error::from)?;
+            let inbox =
+                agent_join_destination(tx, base, &caller.tenant_id, &parent.id.to_string())
+                    .await
+                    .map_err(anyhow::Error::from)?;
             Ok(inbox_with_request(&inbox, parent.id))
         }
         RelayTarget::Entry(parent, _)
         | RelayTarget::Goal {
-            request: parent, ..
+            request: Some(parent),
+            ..
         }
         | RelayTarget::Request(parent)
         | RelayTarget::Result {
@@ -354,8 +367,7 @@ async fn refusal_destination(
             let number = parent
                 .number
                 .ok_or_else(|| anyhow::anyhow!("Missing request number"))?;
-            space_request_destination(write.transaction(), base, &caller.tenant_id, space, number)
-                .await
+            space_request_destination(tx, base, &caller.tenant_id, space, number).await
         }
     };
     page.map(Some)
@@ -368,7 +380,7 @@ struct RelayNames {
 }
 
 async fn relay_names(
-    write: &Write<'_>,
+    tx: &DatabaseTransaction,
     caller: &Caller,
     target: RelayTarget<'_>,
     space: Option<Uuid>,
@@ -382,7 +394,7 @@ async fn relay_names(
         person_ids.push(parent.requested_by.to_string());
     }
     let people = PersonRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .by_ids(&caller.tenant_id, &person_ids)
         .await?;
@@ -394,7 +406,7 @@ async fn relay_names(
             .ok_or_else(|| anyhow::anyhow!("Missing relay person name"))
     };
     let mut agents = super::agent_names::agent_names_for_caller(
-        write.transaction(),
+        tx,
         &space.into_iter().collect::<Vec<_>>(),
         caller,
     )
@@ -423,13 +435,13 @@ async fn relay_names(
 
 /// Names a request by its space and, where it has one, the task it was asked from.
 async fn request_subject(
-    write: &Write<'_>,
+    tx: &DatabaseTransaction,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<String, PersonRequestError> {
     let space = match row.space_id {
         Some(id) => SpaceRepository::builder()
-            .connection(write.transaction())
+            .connection(tx)
             .build()
             .identities(&caller.tenant_id, &[id])
             .await?
@@ -449,7 +461,7 @@ async fn request_subject(
     let joint = if row.kind == "agent_join" { "in" } else { "on" };
     let task = match row.from_task_id {
         Some(id) => TaskRepository::builder()
-            .connection(write.transaction())
+            .connection(tx)
             .build()
             .by_id(&id.to_string())
             .await?

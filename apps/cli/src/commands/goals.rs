@@ -545,7 +545,7 @@ async fn confirm_bound(
                 .as_str()
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .ok_or_else(invalid_response)?;
-            let preview = match previewed(&http, space, (&id.to_string(), request)).await? {
+            let preview = match previewed(&http, space, (&id.to_string(), request, quote)).await? {
                 Previewed::Ready(preview) => preview,
                 Previewed::Waiting(body) => return Ok(goal_outcome(body, Vec::new())),
             };
@@ -560,10 +560,7 @@ async fn confirm_bound(
         }
     };
     let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
-    let mut input = json!({"request": request, "revision": target.version, "confirm": true});
-    if let Some(quote) = quote {
-        input["quote"] = json!(quote);
-    }
+    let input = confirm_body(request, target.version, true, quote);
     let body = http
         .authorized_write(&space.session, (Method::POST, &path), &input, write)
         .await?;
@@ -574,17 +571,34 @@ async fn confirm_bound(
     Ok(goal_outcome(body, lines))
 }
 
+fn confirm_body(
+    request: Option<&str>,
+    revision: Option<i64>,
+    confirm: bool,
+    quote: Option<&str>,
+) -> Value {
+    let mut input = json!({"request": request, "confirm": confirm});
+    if let Some(revision) = revision {
+        input["revision"] = json!(revision);
+    }
+    if let Some(quote) = quote {
+        input["quote"] = json!(quote);
+    }
+    input
+}
+
 async fn previewed(
     http: &Http,
     space: &Space,
-    (goal, request): (&str, Option<&str>),
+    (goal, request, quote): (&str, Option<&str>, Option<&str>),
 ) -> Result<Previewed> {
+    let input = confirm_body(request, None, false, quote);
     let result = http
         .authorized_without_key(
             &space.session,
             Method::POST,
             &space.path(&[GOALS, goal, "confirm"])?,
-            Some(&json!({"request": request, "confirm": false})),
+            Some(&input),
         )
         .await;
     match result {

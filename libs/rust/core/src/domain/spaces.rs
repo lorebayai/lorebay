@@ -1498,7 +1498,7 @@ async fn authorize_repeat_in(
             return Ok(());
         }
         RepeatAccess::GoalDecision => {
-            return super::goals::authorize_decision_repeat(handle, caller, operation, target)
+            return super::goals::authorize_decision_repeat(state, handle, caller, operation, target)
                 .await;
         }
         RepeatAccess::GoalOwner => {
