@@ -1,1 +1,32 @@
 # The refusals lorebay-notifications words.
+
+notifications-not-found-generic = It doesn't exist or you don't have access.
+notifications-not-found-update = Update { $id } doesn't exist or you don't have access.
+notifications-unsubscribe-token-invalid = This unsubscribe link doesn't work. Change your email in Settings › Notifications.
+    .title = Invalid unsubscribe token
+notifications-validation-failed-agent-id = Send an agent ID.
+notifications-validation-failed-always-sent = Your server decides which emails are always sent.
+notifications-validation-failed-bool = Send true or false.
+notifications-validation-failed-cursor-or-after = Send either cursor or after, not both.
+notifications-validation-failed-digest-frequency = Choose daily, weekly, or off.
+notifications-validation-failed-digest-hour = Pick a whole hour, such as 08:00.
+notifications-validation-failed-digest-object = Send an object of digest settings.
+notifications-validation-failed-digest-time-zone = Change your time zone in Profile settings.
+notifications-validation-failed-duplicate = Send { $field } at most once.
+notifications-validation-failed-kind = Pick requests, results_and_tasks, goals, people_and_spaces or security.
+notifications-validation-failed-new-work-unread = New for you lists unread updates only.
+notifications-validation-failed-on-or-off = Choose on or off.
+notifications-validation-failed-order = Pick newest or oldest.
+notifications-validation-failed-read-bool = Send read as true or false.
+notifications-validation-failed-read-required = Send whether the update is read.
+notifications-validation-failed-task-conflict = Send only one of an update with read, through or task.
+notifications-validation-failed-task-id = That isn't a task ID.
+notifications-validation-failed-through-conflict = Send either an update with read or through, not both.
+notifications-validation-failed-unknown-digest-setting = Unknown digest setting.
+notifications-validation-failed-unknown-mark-read = Unknown Inbox mark-read field.
+notifications-validation-failed-unknown-setting = Unknown notification setting.
+notifications-validation-failed-unsubscribe-token-required = Send the unsubscribe token.
+notifications-validation-failed-unsubscribe-token-text = Send the unsubscribe token as text.
+notifications-validation-failed-update-id = That isn't an update ID, such as up_7kd2.
+notifications-validation-failed-update-required = Send an update ID, through or task.
+notifications-validation-failed-update-text = Send the update ID as text.
