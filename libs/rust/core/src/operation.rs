@@ -291,6 +291,18 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Lists the sponsor's connected agents with a live, unexpired tool sign-in
+    /// and no refusal or disconnection in this tenant, as `(agent_id, name)`.
+    fn connected_agents_for_sponsor<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _sponsor_person_id: Uuid,
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, InterfaceResult<Vec<(Uuid, String)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -703,6 +715,18 @@ impl LibraryState {
     ) -> InterfaceResult<bool> {
         self.caller
             .connected_agent_in_space(tx, tenant, person, space)
+            .await
+    }
+
+    pub(crate) async fn connected_agents_for_sponsor(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsor_person_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> InterfaceResult<Vec<(Uuid, String)>> {
+        self.caller
+            .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
             .await
     }
 
