@@ -827,11 +827,34 @@ async fn verify_consent_hand_off(db: &Database, ctx: &Fixtures) -> Result<()> {
         insert_hand_off(db, (ctx.org_a, ctx.sign_in_a, None, ctx.space_b), ctx).await,
         "consent_hand_off cross-tenant space_id insert",
     );
+    for (label, space_id, join_code) in [
+        (
+            "consent_hand_off space_id without join_code",
+            Some(ctx.space_a),
+            None,
+        ),
+        (
+            "consent_hand_off join_code without space_id",
+            None,
+            Some("sample-join-code"),
+        ),
+    ] {
+        let result = insert_hand_off_with_id(
+            db,
+            Uuid::now_v7(),
+            (ctx.org_a, ctx.sign_in_a, Some(ctx.agent_a), space_id),
+            join_code,
+            ctx,
+        )
+        .await;
+        assert!(result.is_err(), "{label}: expected check violation");
+    }
     let valid_id = Uuid::now_v7();
     insert_hand_off_with_id(
         db,
         valid_id,
-        (ctx.org_a, ctx.sign_in_a, None, ctx.space_a),
+        (ctx.org_a, ctx.sign_in_a, None, Some(ctx.space_a)),
+        Some("sample-join-code"),
         ctx,
     )
     .await?;
@@ -1318,13 +1341,21 @@ async fn insert_hand_off(
     ids: (Uuid, Uuid, Option<Uuid>, Uuid),
     ctx: &Fixtures,
 ) -> Result<ExecResult, DbErr> {
-    insert_hand_off_with_id(db, Uuid::now_v7(), ids, ctx).await
+    insert_hand_off_with_id(
+        db,
+        Uuid::now_v7(),
+        (ids.0, ids.1, ids.2, Some(ids.3)),
+        Some("sample-join-code"),
+        ctx,
+    )
+    .await
 }
 
 async fn insert_hand_off_with_id(
     db: &Database,
     id: Uuid,
-    (tenant_id, agent_sign_in_id, agent_id, space_id): (Uuid, Uuid, Option<Uuid>, Uuid),
+    (tenant_id, agent_sign_in_id, agent_id, space_id): (Uuid, Uuid, Option<Uuid>, Option<Uuid>),
+    join_code: Option<&str>,
     ctx: &Fixtures,
 ) -> Result<ExecResult, DbErr> {
     exec_write(
@@ -1356,7 +1387,7 @@ async fn insert_hand_off_with_id(
                 agent_sign_in_id.into(),
                 agent_id.into(),
                 space_id.into(),
-                "sample-join-code".into(),
+                join_code.into(),
                 "Scout".into(),
                 "second_agent".into(),
                 Option::<String>::None.into(),

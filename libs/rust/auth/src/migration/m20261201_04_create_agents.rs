@@ -709,8 +709,22 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(uuid(ConsentHandOff::AccountId))
         .col(uuid(ConsentHandOff::AgentSignInId))
         .col(uuid_null(ConsentHandOff::AgentId))
-        .col(uuid(ConsentHandOff::SpaceId))
-        .col(text(ConsentHandOff::JoinCode))
+        .col(uuid_null(ConsentHandOff::SpaceId))
+        .col(text_null(ConsentHandOff::JoinCode))
+        .check((
+            "consent_hand_off_space_join_code_check",
+            Cond::any()
+                .add(
+                    Expr::col(ConsentHandOff::SpaceId)
+                        .is_null()
+                        .and(Expr::col(ConsentHandOff::JoinCode).is_null()),
+                )
+                .add(
+                    Expr::col(ConsentHandOff::SpaceId)
+                        .is_not_null()
+                        .and(Expr::col(ConsentHandOff::JoinCode).is_not_null()),
+                ),
+        ))
         .col(text(ConsentHandOff::Name))
         .check((
             "consent_hand_off_name_check",

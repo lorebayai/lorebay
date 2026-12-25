@@ -5402,18 +5402,6 @@ async fn second_sign_in_request_id(
     name: &str,
 ) -> Result<String> {
     let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &join_path,
-            json!({"name": name, "code": prompt.join_code}),
-            Some(token(agent_tok)?),
-        )
-        .await?,
-        StatusCode::CONFLICT,
-    )
-    .await?;
     let wait = auth_json(
         auth,
         (Method::POST, &join_path),
