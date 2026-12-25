@@ -5,7 +5,7 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::GATED_COMMANDS;
+use crate::constants::{GATED_COMMANDS, RUN_CREDENTIAL_ENV};
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -21,6 +21,7 @@ mod http;
 mod links;
 mod login;
 mod output;
+mod unattended_run;
 mod writes;
 
 #[tokio::main]
@@ -83,7 +84,8 @@ async fn run(
 
 fn help_command() -> clap::Command {
     let command = Cli::command();
-    if !matches!(agent_shell::read_pointer(), Ok(None)) {
+    if env::var_os(RUN_CREDENTIAL_ENV).is_some() || !matches!(agent_shell::read_pointer(), Ok(None))
+    {
         return command;
     }
     let saved = credentials::Store::from_environment()

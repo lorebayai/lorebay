@@ -1,4 +1,4 @@
-use crate::domain::{pass_ineligible_goals, preview_passing_goals};
+use lorebay_messages::Message;
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -24,6 +24,7 @@ use crate::domain::{
     erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
+use crate::domain::{pass_ineligible_goals, preview_passing_goals};
 use crate::entity::{member, space, space_person};
 use crate::events::ALREADY_VIEWER;
 use crate::operation::object_refs;
@@ -70,6 +71,17 @@ pub struct MemberRemovalPreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+}
+
+impl MemberRemovalPreview {
+    /// What a removal says before its effects.
+    pub fn departure_lines(&self) -> [String; 2] {
+        let (person, space) = (&self.person_name, &self.space_name);
+        [
+            format!("{person} loses access to {space} now."),
+            format!("{person}'s work stays marked as theirs."),
+        ]
+    }
 }
 
 /// Work affected when a sponsored agent leaves.
@@ -146,6 +158,44 @@ pub enum SpaceMemberError {
     RemovedByLead { person: String, space: String },
     #[error("User not found")]
     UserNotFound,
+}
+
+impl SpaceMemberError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Access(error) => error.code(),
+            Self::Caller(error) => error.code(),
+            Self::ConfirmPreview(_)
+            | Self::ConfirmViewerPreview(_)
+            | Self::InvalidInput { .. }
+            | Self::JoinPreview { .. } => "validation.failed",
+            Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::LastOwner => "space.last_owner",
+            Self::NotFound => "space.not_found",
+            Self::RemovedByLead { .. } => "access.role_not_allowed",
+            Self::UserNotFound => "member.not_in_tenant",
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::ConfirmPreview(_)
+            | Self::ConfirmViewerPreview(_)
+            | Self::InvalidCursor
+            | Self::InvalidInput { .. }
+            | Self::JoinPreview { .. }
+            | Self::LastOwner
+            | Self::NotFound
+            | Self::RemovedByLead { .. }
+            | Self::UserNotFound => self.to_string().into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -706,6 +756,51 @@ async fn member_add_target(
     })
 }
 
+/// An addition the person may make now, as their own call would judge it before the limits.
+pub(crate) async fn eligible_addition(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    (space, person): (&str, &str),
+    role: Option<SpaceRole>,
+) -> Result<EligibleAddition, SpaceMemberError> {
+    let space = member_add_space(handle, caller, space, role).await?;
+    let plan = member_add_target(handle.transaction(), caller, space, (person, None)).await?;
+    Ok(EligibleAddition {
+        role: plan.space.grant,
+        person: plan.person,
+    })
+}
+
+/// The right to add someone with this role, or the joining role, without judging whom.
+pub(crate) async fn check_adder(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    role: Option<SpaceRole>,
+) -> Result<(), SpaceMemberError> {
+    member_add_space(handle, caller, space, role).await?;
+    Ok(())
+}
+
+pub(crate) struct EligibleAddition {
+    pub person: space_person::Model,
+    pub role: SpaceRole,
+}
+
+/// The addition in the current write, whose person and roster the caller has locked.
+pub(crate) async fn add_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, person): (&str, &str),
+    role: SpaceRole,
+) -> Result<(), SpaceMemberError> {
+    let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
+    let space = member_add_space(handle, caller, space, Some(role)).await?;
+    let plan = member_add_target(write.transaction(), caller, space, (person, None)).await?;
+    finish_member_add(write, caller, plan).await?;
+    Ok(())
+}
+
 async fn add_member_in(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -906,6 +1001,17 @@ pub async fn change_space_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
+    change_member_role(write, caller, slug, person, (role, confirm)).await
+}
+
+/// The role change in the current write, for the person's own call or their agent's approval.
+pub(crate) async fn change_member_role(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    person: (&str, Option<Uuid>),
+    (role, confirm): (SpaceRole, bool),
+) -> Result<SpaceMember, SpaceMemberError> {
     let (target, account, space_name) =
         mutation_target(write, caller, slug, person, Some(role)).await?;
     if role == SpaceRole::Viewer && parse_role(&target.own_role)? == SpaceRole::Viewer {
@@ -1017,10 +1123,25 @@ pub async fn change_agent_member_role_in(
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
-    let operation = WriteOperation::ChangeMember;
     write
-        .begin_operation(caller, operation, CallTarget::Space(slug))
+        .begin_operation(
+            caller,
+            WriteOperation::ChangeMember,
+            CallTarget::Space(slug),
+        )
         .await??;
+    change_agent_role(write, caller, slug, target, role).await
+}
+
+/// The agent's role change in the current write, shared as `change_member_role` is.
+pub(crate) async fn change_agent_role(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    target: AgentMemberTarget<'_>,
+    role: SpaceRole,
+) -> Result<SpaceMember, SpaceMemberError> {
+    let operation = WriteOperation::ChangeMember;
     validate_agent_member_target(target)?;
     let tx = write.transaction();
     lock_tenant_for_write(tx, &caller.tenant_id)
@@ -1070,7 +1191,10 @@ pub async fn change_agent_member_role_in(
     Ok(agent_member(sponsor, agent_id, agent_name, role))
 }
 
-fn check_agent_role_cap(role: SpaceRole, sponsor_role: SpaceRole) -> Result<(), SpaceMemberError> {
+pub(crate) fn check_agent_role_cap(
+    role: SpaceRole,
+    sponsor_role: SpaceRole,
+) -> Result<(), SpaceMemberError> {
     if role.rank() > SpaceRole::Contributor.rank() || role.rank() > sponsor_role.rank() {
         return Err(SpaceMemberError::InvalidInput {
             field: "role",
@@ -1135,6 +1259,17 @@ pub async fn remove_space_member_in(
             CallTarget::Space(slug),
         )
         .await??;
+    remove_member(write, caller, slug, person, confirmation).await
+}
+
+/// The removal in the current write, shared as `change_member_role` is.
+pub(crate) async fn remove_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    slug: &str,
+    person: (&str, Option<Uuid>),
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
     let (target, account, space_name) = mutation_target(write, caller, slug, person, None).await?;
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
@@ -1702,9 +1837,7 @@ async fn mutation_target(
         .by_space_and_account(&authorized.space.id, &account.id.to_string())
         .await?
         .ok_or(SpaceMemberError::NotFound)?;
-    let owner_change =
-        parse_role(&target.own_role)? == SpaceRole::Owner || role == Some(SpaceRole::Owner);
-    if authorized.role != SpaceRole::Owner && owner_change {
+    if !may_change_role(authorized.role, Some(parse_role(&target.own_role)?), role) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     let space = open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
@@ -1714,20 +1847,42 @@ async fn mutation_target(
     {
         return Err(hold.refusal().into());
     }
-    if target.role == "owner" && role != Some(SpaceRole::Owner) {
-        let owners = MemberRepository::builder()
-            .connection(transaction)
-            .build()
-            .active_in_space(&caller.tenant_id, &authorized.space.id)
-            .await?
-            .into_iter()
-            .filter(|member| member.role == "owner")
-            .count();
-        if owners <= 1 {
-            return Err(SpaceMemberError::LastOwner);
-        }
-    }
+    keep_an_owner(transaction, &caller.tenant_id, &target, role).await?;
     Ok((target, account, space_name))
+}
+
+/// Only an Owner changes an Owner or makes one.
+pub(crate) fn may_change_role(
+    caller: SpaceRole,
+    held: Option<SpaceRole>,
+    wanted: Option<SpaceRole>,
+) -> bool {
+    caller == SpaceRole::Owner
+        || (held != Some(SpaceRole::Owner) && wanted != Some(SpaceRole::Owner))
+}
+
+/// Refuses to leave the space without an Owner; `role` is none for a removal.
+pub(crate) async fn keep_an_owner(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    target: &member::Model,
+    role: Option<SpaceRole>,
+) -> Result<(), SpaceMemberError> {
+    if target.role != "owner" || role == Some(SpaceRole::Owner) {
+        return Ok(());
+    }
+    let owners = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(tenant, &target.space_id.to_string())
+        .await?
+        .into_iter()
+        .filter(|member| member.role == "owner")
+        .count();
+    if owners <= 1 {
+        return Err(SpaceMemberError::LastOwner);
+    }
+    Ok(())
 }
 
 struct AuthorizedSpace {
@@ -1968,7 +2123,7 @@ async fn lock_sponsor_person(
         .await
 }
 
-async fn active_sponsor_role(
+pub(crate) async fn active_sponsor_role(
     tx: &DatabaseTransaction,
     space: Uuid,
     sponsor: Uuid,
@@ -1982,7 +2137,7 @@ async fn active_sponsor_role(
     Ok(parse_role(&member.role)?)
 }
 
-async fn find_agent_member(
+pub(crate) async fn find_agent_member(
     tx: &DatabaseTransaction,
     space: Uuid,
     sponsor: Uuid,
@@ -2041,7 +2196,7 @@ async fn lock_member_person(
     }
 }
 
-async fn removal_preview(
+pub(crate) async fn removal_preview(
     write: &Write<'_>,
     caller: &Caller,
     target: &member::Model,

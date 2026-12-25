@@ -15,12 +15,13 @@ use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
-use super::control_operations;
+use super::control_operations::{self, Prepared};
 use super::decision_channel::DecisionChannel;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_apply::StepUpWait;
 use super::person_request_withdraw::PersonRequestTarget;
+use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
@@ -53,9 +54,9 @@ use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::sync_request_attachments;
 use crate::repository::{
-    AgentApprovalRepository, AgentDepartureNoticeRepository, KnowledgeRepository, MemberRepository,
-    PersonRequestRepository, RequestHoldRepository, RequestRelayRepository, ResolvedPick,
-    SpaceRepository, TaskRepository,
+    AgentApprovalRepository, AgentDepartureNoticeRepository, GoalRepository, KnowledgeRepository,
+    MemberRepository, PersonRequestRepository, RequestHoldRepository, RequestRelayRepository,
+    ResolvedPick, SpaceRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, HostRequestKind, HostTarget,
@@ -113,6 +114,19 @@ const JOIN_OK_WEB_ONLY_DETAIL: &str =
 pub enum ApproveRequestOutcome {
     Done(Box<DecidedRequest>),
     Waiting(StepUpWait),
+    /// The change asked for can never be made, so the approval only withdrew the request.
+    Withdrawn(Box<DecidedRequest>),
+}
+
+/// A request already withdrawn refuses an approval, so only this approval can have withdrawn it.
+fn approved(decided: DecidedRequest) -> ApproveRequestOutcome {
+    let status = decided.request.details.status;
+    let decided = Box::new(decided);
+    if status == PersonRequestStatus::Withdrawn {
+        ApproveRequestOutcome::Withdrawn(decided)
+    } else {
+        ApproveRequestOutcome::Done(decided)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -210,7 +224,7 @@ pub async fn approve_request(
         },
     )
     .await
-    .map(|decided| ApproveRequestOutcome::Done(Box::new(decided)))
+    .map(approved)
 }
 
 pub async fn approve_request_in_namespace(
@@ -235,7 +249,7 @@ pub async fn approve_request_in_namespace(
         },
     )
     .await
-    .map(|decided| ApproveRequestOutcome::Done(Box::new(decided)))
+    .map(approved)
 }
 
 pub async fn decline_request(
@@ -590,7 +604,9 @@ pub async fn record_request_pickup(
     )
     .await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    let before_status = row.status.clone();
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    super::goals::refresh_if_reopened(write, &before_status, &row).await?;
     super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
         row.picked_up_at = Some(now.fixed_offset());
@@ -997,6 +1013,14 @@ pub(super) async fn lock_request_with(
         .read(space, ItemRef::parse(KeyKind::Request, request))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    // Settling a held Not me on an Achievement writes the goal, whose lock precedes task and request.
+    if let Some(goal) = discovered.goal_id {
+        GoalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_by_ids(&[goal])
+            .await?;
+    }
     if let Some(task) = discovered.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -1013,7 +1037,7 @@ pub(super) async fn lock_request_with(
         .locked(space, ItemRef::Id(&discovered.id.to_string()))
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if row.from_task_id != discovered.from_task_id {
+    if row.from_task_id != discovered.from_task_id || row.goal_id != discovered.goal_id {
         return Err(PersonRequestError::NotFound);
     }
     Ok(row)
@@ -1671,6 +1695,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
             Some("approve_request" | "ok_agent") => "Approved".into(),
             Some("accept_task") => "Accepted".into(),
             Some("confirm_goal") => "Confirmed".into(),
+            Some("not_yet_goal") => "Not yet".into(),
             Some("return_task") => "Returned".into(),
             _ => "Declined".into(),
         })
@@ -1750,8 +1775,13 @@ async fn resolve_immediate(
         ask_policy_about_kind(write, caller, row).await?;
         control_operations::prepare_change(write, caller, row).await?
     } else {
-        None
+        Prepared::Nothing
     };
+    if let Prepared::Withdraw { cause, words } = &change {
+        let end = (*cause, words.as_str(), stored_id(caller.person_id()));
+        *row = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now).await?;
+        return Ok(());
+    }
     let decider = kind_decider(caller)?;
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
@@ -1784,8 +1814,8 @@ async fn resolve_immediate(
             .await?;
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
-    if let Some(change) = change {
-        control_operations::make_change(write, change, row).await?;
+    if let Prepared::Change(control, approver) = change {
+        control_operations::make_change(write, (control, approver), row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));

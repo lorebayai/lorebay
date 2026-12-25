@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { LucideIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -28,13 +29,15 @@ export function StatusLine({
   tone = "neutral",
   reason,
   additional,
-  additionalLabel = "1 more reason",
+  additionalLabel,
   onOpen,
   className,
   phone,
 }: StatusLineProps) {
+  const t = useTranslations();
   const [expanded, setExpanded] = useState(false);
   const reasonsId = useId();
+  const moreLabel = additionalLabel ?? t("ui.shared.statusLine.oneMoreReason");
 
   return (
     <div className={cx(styles.line, className)}>
@@ -62,7 +65,9 @@ export function StatusLine({
                     setExpanded((value) => !value);
                   }}
                 >
-                  {expanded ? "Fewer reasons" : additionalLabel}
+                  {expanded
+                    ? t("ui.shared.statusLine.fewerReasons")
+                    : moreLabel}
                 </Link>
               </>
             )}

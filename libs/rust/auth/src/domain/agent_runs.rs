@@ -27,7 +27,7 @@ use super::agents::{
 };
 use super::authorization::{AuthorizationError, charge_sign_in_start, check_sign_in_cap};
 use super::caller::VerifiedCaller;
-use super::client_document::require_current_document;
+use super::client_document::has_accepted_document;
 use super::named_agents::{NamedAgentError, build_keyed_write, carried_agents};
 use super::oauth_client::RegisteredClientMetadata;
 use super::oauth_token::{RunCodeExchange, TokenError, check_target_tenant, set_client};
@@ -406,7 +406,7 @@ pub(super) async fn exchange_run_code(
     let seen = OAuthClientRepository::new(&transaction)
         .by_client_id(&input.client_id)
         .await?
-        .filter(|client| require_current_document(state, client).is_ok())
+        .filter(|client| has_accepted_document(state, client))
         .ok_or(TokenError::InvalidGrant)?;
     let hash = run_code_hash(state, &input.code);
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
@@ -485,7 +485,7 @@ async fn lock_run_client(
     OAuthClientRepository::new(transaction)
         .lock_by_id(seen.id, lock)
         .await?
-        .filter(|client| require_current_document(state, client).is_ok())
+        .filter(|client| has_accepted_document(state, client))
         .ok_or(TokenError::InvalidGrant)
 }
 

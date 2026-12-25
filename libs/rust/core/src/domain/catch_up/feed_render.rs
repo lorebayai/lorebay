@@ -723,7 +723,7 @@ impl Records {
     }
 }
 
-/// A Question or Approval decision its request no longer carries was taken back.
+/// A decision its request no longer carries was taken back.
 fn voided_decisions(
     requests: &HashMap<Uuid, request::Model>,
     rows: &[&change::Model],
@@ -732,8 +732,10 @@ fn voided_decisions(
         .filter_map(|row| {
             let request = requests.get(&row.record_id)?;
             stored_decision(row).filter(|id| {
-                matches!(request.kind.as_str(), "approval" | "question" | "result")
-                    && request.decision_id != Some(*id)
+                matches!(
+                    request.kind.as_str(),
+                    "achievement" | "approval" | "question" | "result"
+                ) && request.decision_id != Some(*id)
             })
         })
         .collect()
@@ -749,7 +751,9 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
             .unwrap_or_else(|| "Answered".into()),
         "approve_knowledge" => knowledge_decision_outcome("approved", None).1,
         "approve_request" => "Approved".into(),
+        "confirm_goal" => "Confirmed".into(),
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
+        "not_yet_goal" => "Not yet".into(),
         "return_task" => "Returned".into(),
         _ => "Declined".into(),
     }

@@ -27,7 +27,7 @@ pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     relay_state(fixture, Gates::default())
 }
 
-pub(super) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
+pub(crate) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(

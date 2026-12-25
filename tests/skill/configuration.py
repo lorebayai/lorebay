@@ -7,6 +7,7 @@ from pathlib import Path
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
 OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
+SCENARIOS = range(1, 26)
 
 
 class RunInterrupted(Exception):
@@ -31,9 +32,12 @@ def outside(path):
 
 def validate_action(action):
     require(isinstance(action, dict), "Actions must be objects")
-    require(sum(key in action for key in ("cli", "tool", "query")) == 1, "An action needs exactly one caller")
-    require(set(action) <= {"cli", "tool", "query", "person", "agent", "arguments", "save", "failure"},
-            "Unknown action field")
+    require(sum(key in action for key in ("cli", "tool", "query", "click")) == 1, "An action needs exactly one caller")
+    require(set(action) <= {"cli", "tool", "query", "click", "request", "person", "agent", "arguments", "save",
+                            "failure"}, "Unknown action field")
+    if "click" in action:
+        require(action["click"] in {"approve", "decline"} and isinstance(action.get("request"), str),
+                "A click approves or declines one request")
     if "query" in action:
         validate_query(action["query"])
 
@@ -53,7 +57,7 @@ def _validate_rel_paths(paths, label):
 
 def load_scenarios():
     scenarios = [json.loads(path.read_text()) for path in sorted((DIRECTORY / "scenarios").glob("*.json"))]
-    require([row["number"] for row in scenarios] == list(range(1, 20)), "Expected scenarios 1 through 19")
+    require([row["number"] for row in scenarios] == list(SCENARIOS), f"Expected scenarios 1 through {SCENARIOS[-1]}")
     for row in scenarios:
         required = {"number", "name", "harnesses", "roles", "starting_state", "steps", "questions"}
         require(required <= set(row) <= required | {"worktrees", "folders", "repos"}, "Invalid scenario fields")
@@ -133,7 +137,7 @@ def validate_configuration(config):
     require(isinstance(config["namespace"], str)
             and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
-    require(config["scenarios"] and set(config["scenarios"]) <= set(range(1, 20)), "Invalid scenario selection")
+    require(config["scenarios"] and set(config["scenarios"]) <= set(SCENARIOS), "Invalid scenario selection")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():

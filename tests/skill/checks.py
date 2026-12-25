@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,14 +25,17 @@ def expand(value, variables) -> Any:
 
 
 class Checks:
-    def __init__(self, clients, space, variables, agents, project):
+    def __init__(self, clients, space, variables, agents, project, timeout=600):
         self.clients, self.space, self.variables, self.agents = clients, space, variables, agents
+        self.timeout = timeout
         self.results = []
         self.project = project
 
     def action(self, action):
         action = expand(action, self.variables)
-        if "query" in action:
+        if "click" in action:
+            value = self.person_click(action["click"], action["request"])
+        elif "query" in action:
             value = self.query(action["query"])
         elif "cli" in action:
             value = self.clients.cli(*action["cli"], person=action.get("person", 0), failure=action.get("failure"))
@@ -43,6 +47,23 @@ class Checks:
                 item = item[part]
             self.variables[name] = item
         return value
+
+    def person_click(self, decision, request):
+        # The suite holds no password, so it cannot open the person's web session and click for them.
+        def shown():
+            return self.clients.cli("request", "show", request, "--space", self.space)
+
+        record = shown()
+        print(f'WAITING Open {record.get("short_link") or request} and {decision} it', flush=True)
+        deadline = time.monotonic() + self.timeout
+        while record["status"] == "pending":
+            require(time.monotonic() < deadline, f"The person did not {decision} {request} in time")
+            time.sleep(2)
+            record = shown()
+        recorded = (record.get("resolution") or {}).get("decision")
+        ended = f"{request} ended {record['status']} without the person's {decision}"
+        require(recorded == f"{decision}_request", ended)
+        return record
 
     def query(self, query):
         query = expand(query, self.variables)

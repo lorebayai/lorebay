@@ -19,7 +19,7 @@ use lorebay_core::{
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
     moment_facts, namespace_name, namespace_slugs_in, notification_names_in, qualified_agent_name,
     read_comment_notifications_in, read_notifications_in, request_notifications_in,
-    savable_exports_in, space_paths_in,
+    savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs};
@@ -429,26 +429,30 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
     }
     let core: Vec<_> = cands.iter().map(core_candidate).collect();
     let mut dec = read_notifications_in(conn, r.tenant_id, r.person_id, &core).await?;
-    let (open, mut out) = prepare_requests_on(conn, web_base, r, cands, &mut dec).await?;
-    for (id, facts) in &open {
-        if let Some(NotificationReadDecision::Ready { unresolved_ids, .. }) = dec.get_mut(id) {
-            unresolved_ids.insert(facts.asker_person_id);
-            unresolved_ids.extend(facts.asker_agent_id);
-            unresolved_ids.extend(facts.passed_from);
-        }
-    }
+    let (prepared, mut out) = prepare_requests_on(conn, web_base, r, cands, &mut dec).await?;
+    add_request_unresolved_ids(&prepared, &mut dec);
     let ids = unresolved_names(&dec);
     let extra = resolve_names(conn, &ids).await?;
-    if !open.is_empty()
-        && let Some(person_id) = r.person_id
-    {
-        let relay_spaces = relaying_request_spaces(conn, r, &open).await?;
-        for (candidate_id, facts) in open {
+    if let Some(person_id) = r.person_id {
+        if !prepared.requests.is_empty() {
+            let relay_spaces = relaying_request_spaces(conn, r, &prepared.requests).await?;
+            for (candidate_id, facts) in prepared.requests {
+                let Some(decision) = dec.remove(&candidate_id) else {
+                    continue;
+                };
+                if let Some(current) =
+                    map_request_current(facts, decision, &extra, (person_id, &relay_spaces))
+                {
+                    out.insert(candidate_id, current);
+                }
+            }
+        }
+        for (candidate_id, (agent_id, sponsor_id)) in prepared.summaries {
             let Some(decision) = dec.remove(&candidate_id) else {
                 continue;
             };
             if let Some(current) =
-                map_request_current(facts, decision, &extra, (person_id, &relay_spaces))
+                map_summary_current((agent_id, sponsor_id), decision, &extra, person_id)
             {
                 out.insert(candidate_id, current);
             }
@@ -486,16 +490,38 @@ async fn relaying_request_spaces(
     Ok(lorebay_core::relaying_agent_spaces_in(conn, tenant, person, &agents, &spaces).await?)
 }
 
+#[derive(Default)]
+struct PreparedRequests {
+    requests: HashMap<Uuid, RequestNotificationFacts>,
+    summaries: HashMap<Uuid, (Uuid, Uuid)>,
+}
+
+fn add_request_unresolved_ids(
+    prepared: &PreparedRequests,
+    dec: &mut HashMap<Uuid, NotificationReadDecision>,
+) {
+    for (id, facts) in &prepared.requests {
+        if let Some(NotificationReadDecision::Ready { unresolved_ids, .. }) = dec.get_mut(id) {
+            unresolved_ids.insert(facts.asker_person_id);
+            unresolved_ids.extend(facts.asker_agent_id);
+            unresolved_ids.extend(facts.passed_from);
+        }
+    }
+    for (id, &(agent_id, sponsor_id)) in &prepared.summaries {
+        if let Some(NotificationReadDecision::Ready { unresolved_ids, .. }) = dec.get_mut(id) {
+            unresolved_ids.insert(agent_id);
+            unresolved_ids.insert(sponsor_id);
+        }
+    }
+}
+
 async fn prepare_requests_on<C: ConnectionTrait + Sync>(
     conn: &C,
     web_base: &Url,
     r: &NotificationReader,
     cands: &[NotificationCandidate],
     dec: &mut HashMap<Uuid, NotificationReadDecision>,
-) -> Result<(
-    HashMap<Uuid, RequestNotificationFacts>,
-    HashMap<Uuid, CurrentNotification>,
-)> {
+) -> Result<(PreparedRequests, HashMap<Uuid, CurrentNotification>)> {
     let (Some(tenant_id), Some(person_id)) = (r.tenant_id, r.person_id) else {
         for c in cands
             .iter()
@@ -505,14 +531,74 @@ async fn prepare_requests_on<C: ConnectionTrait + Sync>(
                 dec.remove(&c.id);
             }
         }
-        return Ok((HashMap::new(), HashMap::new()));
+        return Ok((PreparedRequests::default(), HashMap::new()));
     };
-    let mut eligible = Vec::new();
+    let eligible = partition_request_candidates(cands, dec);
+    let mut prepared = PreparedRequests::default();
+    let mut out = HashMap::new();
+    if !eligible.requests.is_empty() {
+        let request_ids: Vec<Uuid> = eligible.requests.iter().map(|(_, id)| *id).collect();
+        let reads =
+            request_notifications_in(conn, web_base.as_str(), tenant_id, person_id, &request_ids)
+                .await?;
+        for (candidate_id, request_id) in eligible.requests {
+            match reads.get(&request_id) {
+                Some(RequestNotificationRead::Open(facts)) => {
+                    prepared
+                        .requests
+                        .insert(candidate_id, facts.as_ref().clone());
+                }
+                Some(RequestNotificationRead::Closed) => {
+                    dec.remove(&candidate_id);
+                    out.insert(candidate_id, CurrentNotification::Resolved);
+                }
+                None => {
+                    dec.remove(&candidate_id);
+                }
+            }
+        }
+    }
+    if !eligible.summaries.is_empty() {
+        let agent_ids: Vec<Uuid> = eligible.summaries.iter().map(|(_, id)| *id).collect();
+        let sponsors = waiting_agent_sponsors_in(conn, tenant_id, person_id, &agent_ids).await?;
+        for (candidate_id, agent_id) in eligible.summaries {
+            if let Some(&sponsor_id) = sponsors.get(&agent_id) {
+                prepared
+                    .summaries
+                    .insert(candidate_id, (agent_id, sponsor_id));
+            } else {
+                dec.remove(&candidate_id);
+                out.insert(candidate_id, CurrentNotification::Resolved);
+            }
+        }
+    }
+    Ok((prepared, out))
+}
+
+#[derive(Default)]
+struct EligibleRequests {
+    requests: Vec<(Uuid, Uuid)>,
+    summaries: Vec<(Uuid, Uuid)>,
+}
+
+fn partition_request_candidates(
+    cands: &[NotificationCandidate],
+    dec: &mut HashMap<Uuid, NotificationReadDecision>,
+) -> EligibleRequests {
+    let mut eligible = EligibleRequests::default();
     for c in cands
         .iter()
         .filter(|c| matches!(c.kind, NotificationReadKind::Request))
     {
         if !matches!(dec.get(&c.id), Some(NotificationReadDecision::Ready { .. })) {
+            continue;
+        }
+        if matches!(c.source, NotificationSource::Slot { .. }) {
+            let Some(agent_id) = c.agent_id else {
+                dec.remove(&c.id);
+                continue;
+            };
+            eligible.summaries.push((c.id, agent_id));
             continue;
         }
         let Some(request_id) = c
@@ -525,32 +611,9 @@ async fn prepare_requests_on<C: ConnectionTrait + Sync>(
             dec.remove(&c.id);
             continue;
         };
-        eligible.push((c.id, request_id));
+        eligible.requests.push((c.id, request_id));
     }
-    if eligible.is_empty() {
-        return Ok((HashMap::new(), HashMap::new()));
-    }
-    let request_ids: Vec<Uuid> = eligible.iter().map(|(_, id)| *id).collect();
-    let reads =
-        request_notifications_in(conn, web_base.as_str(), tenant_id, person_id, &request_ids)
-            .await?;
-    let mut open = HashMap::new();
-    let mut out = HashMap::new();
-    for (candidate_id, request_id) in eligible {
-        match reads.get(&request_id) {
-            Some(RequestNotificationRead::Open(facts)) => {
-                open.insert(candidate_id, facts.as_ref().clone());
-            }
-            Some(RequestNotificationRead::Closed) => {
-                dec.remove(&candidate_id);
-                out.insert(candidate_id, CurrentNotification::Resolved);
-            }
-            None => {
-                dec.remove(&candidate_id);
-            }
-        }
-    }
-    Ok((open, out))
+    eligible
 }
 
 fn unresolved_names(dec: &HashMap<Uuid, NotificationReadDecision>) -> Vec<Uuid> {
@@ -610,6 +673,47 @@ fn map_request_current(
     ))
 }
 
+fn map_summary_current(
+    (agent_id, sponsor_id): (Uuid, Uuid),
+    decision: NotificationReadDecision,
+    extra: &BTreeMap<Uuid, String>,
+    reader_person_id: Uuid,
+) -> Option<CurrentNotification> {
+    let NotificationReadDecision::Ready {
+        mut names,
+        unresolved_ids,
+        ..
+    } = decision
+    else {
+        return None;
+    };
+    for id in unresolved_ids {
+        if let Some(name) = extra.get(&id) {
+            names.insert(id, name.clone());
+        }
+    }
+    let agent = agent_for_reader(agent_id, sponsor_id, &names, reader_person_id)?;
+    names.insert(agent_id, agent);
+    Some(CurrentNotification::Ready(
+        NotificationFacts::builder().names(names).build(),
+    ))
+}
+
+fn agent_for_reader(
+    agent_id: Uuid,
+    asker_person_id: Uuid,
+    names: &BTreeMap<Uuid, String>,
+    reader_person_id: Uuid,
+) -> Option<String> {
+    let agent = names.get(&agent_id)?;
+    let sponsor = if asker_person_id == reader_person_id {
+        None
+    } else {
+        Some(names.get(&asker_person_id)?.as_str())
+    };
+    Some(qualified_agent_name(agent, sponsor))
+}
+
 fn request_provenance(
     facts: &RequestNotificationFacts,
     names: &BTreeMap<Uuid, String>,
@@ -618,13 +722,7 @@ fn request_provenance(
     let Some(agent_id) = facts.asker_agent_id else {
         return names.get(&facts.asker_person_id).cloned();
     };
-    let agent = names.get(&agent_id)?;
-    let sponsor = if facts.asker_person_id == reader_person_id {
-        None
-    } else {
-        Some(names.get(&facts.asker_person_id)?.as_str())
-    };
-    Some(qualified_agent_name(agent, sponsor))
+    agent_for_reader(agent_id, facts.asker_person_id, names, reader_person_id)
 }
 
 async fn moment_facts_on<C: ConnectionTrait + Sync>(

@@ -742,7 +742,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 config["homes"][home_name], directory, home_name, project, repo_paths,
                 space, config["namespace"], config["mcp"],
             )
-        checks = Checks(clients, space, variables, agents, project)
+        checks = Checks(clients, space, variables, agents, project, config.get("timeout", 600))
         expected_tools = server_tools(agents["owner"])
         for action in scenario["starting_state"]:
             if isinstance(action, dict):

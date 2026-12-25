@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -35,10 +35,27 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
 
     /// Every pursuit the goal has had, ended ones included.
     pub async fn for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.for_goals(&[goal]).await
+    }
+
+    /// Every pursuit the given goals have had, ended ones included.
+    pub async fn for_goals(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
-            .filter(Column::GoalId.eq(goal))
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
             .all(self.connection)
             .await
+    }
+
+    /// Reopens a pursuit that ended when its goal was prematurely confirmed.
+    pub async fn reopen(&self, row: Model, at: DateTimeWithTimeZone) -> Result<Model, DbErr> {
+        let mut active = row.into_active_model();
+        active.ended_at = sea_orm::Set(None);
+        active.end_reason = sea_orm::Set(None);
+        active.updated_at = sea_orm::Set(at);
+        active.update(self.connection).await
     }
 
     /// Each goal's active pursuit, or else the one that ended last.
