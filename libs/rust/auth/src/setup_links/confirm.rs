@@ -371,6 +371,8 @@ pub async fn confirm_link_email_in(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ConfirmLinkSend {
+    /// The account that asked for the link.
+    pub account_id: Uuid,
     pub tenant_id: Uuid,
     pub org: String,
     pub setup_link_id: Uuid,
@@ -402,6 +404,7 @@ pub async fn confirm_link_send_in(
     };
     Ok(Some(
         ConfirmLinkSend::builder()
+            .account_id(confirm.account_id)
             .tenant_id(link.tenant_id)
             .org(tenant.name)
             .setup_link_id(link.id)

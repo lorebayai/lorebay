@@ -611,7 +611,8 @@ fn role_notice_consumer(
         "test.role_notice",
         NotificationClass::Transactional,
         EmailRule::Always {
-            phrase: "role change emails".into(),
+            footer: "Lorebay always sends role change emails. You can't turn them off.".into(),
+            listed: Some("role change emails".into()),
             pace: EmailPace::AtOnce,
         },
     );

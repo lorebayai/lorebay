@@ -636,7 +636,7 @@ impl TypeHandler for InboxLink {
 
 fn fixture_action(target: &str) -> Result<Action> {
     Ok(Action {
-        sentence: "Open the target.".into(),
+        sentence: Some("Open the target.".into()),
         link: Some(Link {
             label: "Open".into(),
             url: target.parse()?,
@@ -653,10 +653,11 @@ fn assert_windows(asks: &[DigestAsk], first: DateTime<Utc>, second: DateTime<Utc
         assert_eq!(ask.updates.total, 7);
         assert_eq!(ask.updates.lines.len(), 5);
         assert!(
-            ask.updates
-                .lines
-                .iter()
-                .all(|line| line.text.subject.contains("Included org"))
+            ask.updates.lines.iter().all(|line| line
+                .text
+                .subject
+                .english()
+                .contains("Included org"))
         );
     }
     assert_eq!(asks[2].window, asks[0].window);

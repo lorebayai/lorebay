@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::Event;
+use lorebay_messages::{Value, message};
 use lorebay_types::Surface;
 use serde_json::json;
 use url::Url;
@@ -11,6 +12,7 @@ use super::{
     Action, AddressRead, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler,
 };
+use crate::messages;
 use crate::zone::zoned_time;
 
 pub const CONFIRM_LINK_TYPE_KEY: &str = "setup_links.confirm_link";
@@ -22,14 +24,17 @@ pub struct ConfirmLinkNotice;
 
 impl ConfirmLinkNotice {
     pub fn action(org: &str, url: Url) -> Action {
+        let join = message!(
+            messages,
+            "notifications-confirm-link-join",
+            org = Value::Text(org.into())
+        );
         Action::builder()
-            .sentence("Sign in to Lorebay first.")
-            .link(Some(
-                Link::builder()
-                    .label(format!("Join {org}"))
-                    .url(url)
-                    .build(),
-            ))
+            .sentence(Some(message!(
+                messages,
+                "notifications-confirm-link-sign-in"
+            )))
+            .link(Some(Link::builder().label(join).url(url).build()))
             .build()
     }
 }
@@ -39,7 +44,8 @@ pub fn confirm_link_type(address: Arc<dyn AddressRead>) -> NotificationType {
         .key(CONFIRM_LINK_TYPE_KEY)
         .class(NotificationClass::Activity { category: None })
         .email(EmailRule::Always {
-            phrase: "confirm links".into(),
+            footer: message!(messages, "notifications-always-confirm-links"),
+            listed: None,
             pace: EmailPace::AtOnce,
         })
         .moments(BTreeMap::from([(CONFIRM_LINK_TYPE_KEY.into(), vec![1])]))
@@ -58,14 +64,20 @@ impl TypeHandler for ConfirmLinkNotice {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let org = context.name(fields.uuid(TENANT_ID))?;
+        let org = context.name_value(fields.uuid(TENANT_ID))?;
         let until = zoned_time(fields.text(EXPIRES_AT)?.parse().ok()?, &context.zone);
-        Some(RenderedText::builder()
-            .subject(format!("Confirm joining {org} on Lorebay"))
-            .lines(vec![
-                format!("Someone signed in to Lorebay with another address asked to join {org} using this address."),
-                format!("This link works once, until {until}, for the account that asked for it."),
-            ])
-            .build())
+        let subject = message!(
+            messages,
+            "notifications-confirm-link-subject",
+            org = org.clone()
+        );
+        let asked = message!(messages, "notifications-confirm-link-asked", org = org);
+        let once = message!(messages, "notifications-confirm-link-once", until = until);
+        Some(
+            RenderedText::builder()
+                .subject(subject)
+                .lines(vec![asked, once])
+                .build(),
+        )
     }
 }

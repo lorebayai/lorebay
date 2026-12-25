@@ -1,5 +1,5 @@
 use lorebay_http::ApiTime;
-use lorebay_messages::{TimeStyle, Value, english_clock, message};
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -27,9 +27,7 @@ use super::person_requests::{
 };
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
-use super::request_ask::{
-    approval_page, clean_optional, invalid, person_in_cli, request_name, unapprovable,
-};
+use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
@@ -43,7 +41,7 @@ use super::space_state::{open_spaces, open_spaces_for};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, PersonRequestStatus, lock_tenant_for_write,
+    PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
 use crate::entity::{space_person_request, space_request_hold, space_task};
 use crate::events::{
@@ -106,9 +104,6 @@ pub struct RequestDecline {
     #[builder(default = None)]
     pub quote: Option<String>,
 }
-
-const JOIN_OK_WEB_ONLY_DETAIL: &str =
-    "Approving an agent's join requires a browser session; open this request in Lorebay to OK it.";
 
 #[derive(Clone, Debug)]
 pub enum ApproveRequestOutcome {
@@ -345,7 +340,7 @@ async fn approve_join_request(
         .await
         .map_err(map_agent_membership_error)?;
     if version.is_some_and(|version| version < 1) {
-        return Err(invalid("version", "Provide a positive version."));
+        return Err(invalid("version", positive_version()));
     }
     if caller.channel != Some(ActorChannel::Web) {
         return non_web_join_approve(write, caller, &prepared, version).await;
@@ -390,7 +385,7 @@ async fn non_web_join_approve(
             waiting_on,
             request_id: parent.id.to_string(),
             short_link: request_short_link(write.state().settings(), &parent.link_token),
-            detail: JOIN_OK_WEB_ONLY_DETAIL.to_owned(),
+            detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
         }));
     }
@@ -455,7 +450,7 @@ async fn decline_join_request(
         .await
         .map_err(map_agent_membership_error)?;
     if input.version.is_some_and(|version| version < 1) {
-        return Err(invalid("version", "Provide a positive version."));
+        return Err(invalid("version", positive_version()));
     }
     if input
         .reason
@@ -464,7 +459,7 @@ async fn decline_join_request(
     {
         return Err(invalid(
             "reason",
-            "Declining an agent's join does not take a reason.",
+            message!(messages, "core-validation-failed-join-decline-reason"),
         ));
     }
     if prepared.parent.status == "pending" {
@@ -498,30 +493,91 @@ async fn rebuild_join_request(
 async fn closed_join_message(
     write: &Write<'_>,
     row: &space_person_request::Model,
-) -> Result<String, PersonRequestError> {
-    let key = request_label(row);
+) -> Result<Message, PersonRequestError> {
     if row.status != "resolved" {
-        return Ok(format!(
-            "Nothing new was recorded. {key} is already closed."
+        return Ok(message!(
+            messages,
+            "request-already-decided-closed",
+            request = named_request(row, "the")
         ));
     }
-    Ok(format!(
-        "Nothing new was recorded. {key} was already {} by {} {} at {}: '{}'.",
-        if row.resolution_decision.as_deref() == Some("ok_agent") {
-            "approved"
-        } else {
-            "declined"
-        },
-        decision_name(write, row).await?,
-        DecisionChannel::of_request(row).message().english(),
-        row.decided_at.map(english_clock).unwrap_or_default(),
-        decision_outcome(row)
+    let decision = if row.resolution_decision.as_deref() == Some("ok_agent") {
+        "approve_request"
+    } else {
+        "decline_request"
+    };
+    let channel = DecisionChannel::of_request(row);
+    decided_receipt(write, row, (decision, channel)).await
+}
+
+/// Says who decided a request, how, when and to what.
+async fn decided_receipt(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+    (decision, channel): (&str, DecisionChannel),
+) -> Result<Message, PersonRequestError> {
+    Ok(message!(
+        messages,
+        "request-already-decided-at",
+        request = named_request(row, "the"),
+        decision = Value::Text(receipt_decision(row, decision).to_owned()),
+        decider = decision_name(write, row).await?,
+        channel = Value::Message(channel.message()),
+        time = decided_time(row),
+        words = outcome_words(row)
     ))
+}
+
+fn receipt_decision<'a>(row: &space_person_request::Model, decision: &'a str) -> &'a str {
+    if decision == "decline_request" && row.kind == "question" {
+        "dismiss_question"
+    } else {
+        decision
+    }
+}
+
+fn decided_time(row: &space_person_request::Model) -> Value {
+    row.decided_at.map_or_else(
+        || Value::Text(String::new()),
+        |at| Value::Time {
+            at: at.with_timezone(&Utc),
+            zone: None,
+            style: TimeStyle::Time,
+        },
+    )
+}
+
+/// The decision's own words, or what a decision without any came to.
+fn outcome_words(row: &space_person_request::Model) -> Value {
+    own_words(row).map_or_else(
+        || {
+            let decision =
+                receipt_decision(row, row.resolution_decision.as_deref().unwrap_or_default());
+            Value::Message(message!(
+                messages,
+                "request-decision-outcome",
+                decision = Value::Text(decision.to_owned())
+            ))
+        },
+        Value::Text,
+    )
+}
+
+fn own_words(row: &space_person_request::Model) -> Option<String> {
+    row.resolution_option_id
+        .and_then(|id| option_label(row, &id.to_string()))
+        .or_else(|| row.resolution_text.clone())
+}
+
+fn positive_version() -> Message {
+    message!(messages, "core-validation-failed-positive-version")
 }
 
 fn map_agent_membership_error(error: AgentMembershipError) -> PersonRequestError {
     match error {
-        AgentMembershipError::NotWaiting(detail) => PersonRequestError::AlreadyDecided(detail),
+        err @ AgentMembershipError::NotWaiting { .. } => {
+            PersonRequestError::AlreadyDecided(err.message())
+        }
         AgentMembershipError::Withdrawn(detail) => PersonRequestError::Withdrawn(detail),
         AgentMembershipError::PermissionRequired => {
             PersonRequestError::Access(SpaceAccessError::PermissionRequired)
@@ -1387,19 +1443,19 @@ async fn answered_approval(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let page = approval_page((write.transaction(), write.state()), &caller.tenant_id, row).await?;
     let detail = match page {
-        Some(link) if person_in_cli(caller) => {
-            let named = request_name(row, "This request");
-            format!(
-                "{named} is an Approval. Only a click in your browser approves it: {link}. To decline it, use lorebay request decline."
-            )
-        }
-        Some(link) => format!(
-            "This is an Approval. Its person approves it at {link}; decline_request records a no."
+        Some(link) if person_in_cli(caller) => message!(
+            messages,
+            "core-validation-failed-answered-approval",
+            request = named_request(row, "this-start"),
+            link = Value::Text(link)
         ),
+        Some(link) => agent_only(format!(
+            "This is an Approval. Its person approves it at {link}; decline_request records a no."
+        )),
         None if person_in_cli(caller) => unapprovable(row),
-        None => "This is an Approval; decline_request records a no.".to_owned(),
+        None => agent_only("This is an Approval; decline_request records a no."),
     };
-    Ok(invalid("request", &detail))
+    Ok(invalid("request", detail))
 }
 
 async fn decided_response(
@@ -1457,7 +1513,7 @@ fn validate_answer_shape(
         caller.agent()?;
     }
     if input.version.is_some_and(|version| version < 1) {
-        return Err(invalid("version", "Provide a positive version."));
+        return Err(invalid("version", positive_version()));
     }
     if (input.hold == Some(true) || input.undo == Some(true))
         && caller.channel != Some(ActorChannel::Web)
@@ -1467,7 +1523,7 @@ fn validate_answer_shape(
     if !caller.is_agent() && input.quote.is_some() {
         return Err(invalid(
             "quote",
-            "Send the person's words only when relaying.",
+            message!(messages, "core-validation-failed-quote-not-relaying"),
         ));
     }
     if operation != WriteOperation::AnswerRequest {
@@ -1480,14 +1536,14 @@ fn validate_answer_shape(
     {
         return Err(invalid(
             "option",
-            "Provide an option UUID from this Question.",
+            message!(messages, "core-validation-failed-option-id"),
         ));
     }
     if input.undo == Some(true) {
         if input.hold == Some(true) || input.option.is_some() || input.text.is_some() {
             return Err(invalid(
                 "undo",
-                "Undo cannot include hold, option, or text.",
+                message!(messages, "core-validation-failed-undo-alone"),
             ));
         }
     } else if input.option.is_some() == input.text.is_some()
@@ -1495,7 +1551,7 @@ fn validate_answer_shape(
     {
         return Err(invalid(
             "option",
-            "Provide exactly one option or written text; a held pick requires an option.",
+            message!(messages, "core-validation-failed-one-answer"),
         ));
     }
     Ok(())
@@ -1517,11 +1573,9 @@ async fn validate_decider(
                 .collect::<Vec<_>>(),
         )
         .await?;
-        let name = row
-            .waits_on
-            .and_then(|id| names.get(&id.to_string()))
-            .map_or("its decider", String::as_str);
+        let decider = row.waits_on.and_then(|id| names.get(&id.to_string()));
         if caller.is_agent() {
+            let name = decider.map_or("its decider", String::as_str);
             let act = relay_act(operation);
             let target = RelayTarget::Request(row);
             let words = refusal_words(write, caller, target, act).await?;
@@ -1533,11 +1587,19 @@ async fn validate_decider(
                 ),
                 None => format!("{prefix} It waits on {name}."),
             };
-            return Err(PersonRequestError::NotDecider(detail));
+            return Err(PersonRequestError::NotDecider(agent_only(detail)));
         }
-        return Err(PersonRequestError::NotDecider(format!(
-            "This request waits on {name}; {name} decides it from the request in Lorebay."
-        )));
+        let detail = decider.map_or_else(
+            || message!(messages, "request-not-decider-waits-unnamed"),
+            |name| {
+                message!(
+                    messages,
+                    "request-not-decider-waits",
+                    decider = Value::Text(name.clone())
+                )
+            },
+        );
+        return Err(PersonRequestError::NotDecider(detail));
     }
     Ok(())
 }
@@ -1567,49 +1629,80 @@ fn clean_decision(
     if let Some(option) = &input.option
         && (option_label(row, option).is_none())
     {
-        return Err(invalid("option", "Pick an option from this Question."));
+        return Err(invalid(
+            "option",
+            message!(messages, "core-validation-failed-option-unknown"),
+        ));
     }
     Ok(())
 }
 
 fn kind_refusal(caller: &Caller, row: &space_person_request::Model) -> PersonRequestError {
-    let named = request_name(row, "This request");
     // A proposal that reverses a change can't be declined, only dismissed.
     let no = if row.reverses_decision.is_some() {
         "dismiss"
     } else {
         "decline"
     };
-    let detail = match (row.kind.as_str(), person_in_cli(caller)) {
-        ("achievement", false) => {
-            "Use confirm_goal or not_yet_goal to decide an Achievement request."
-        }
-        ("achievement", true) => &format!(
-            "{named} asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet."
+    let command = person_in_cli(caller)
+        .then(|| command_words(row, no))
+        .flatten();
+    invalid("request", command.unwrap_or_else(|| tool_words(row, no)))
+}
+
+/// Which commands of a person's CLI decide this request.
+fn command_words(row: &space_person_request::Model, no: &str) -> Option<Message> {
+    let request = named_request(row, "this-start");
+    Some(match row.kind.as_str() {
+        "achievement" => message!(
+            messages,
+            "core-validation-failed-kind-achievement",
+            request = request
         ),
-        ("agent_join", false) => {
+        "agent_join" => message!(
+            messages,
+            "core-validation-failed-kind-agent-join",
+            request = request
+        ),
+        "knowledge" => message!(
+            messages,
+            "core-validation-failed-kind-knowledge",
+            request = request,
+            no = Value::Text(no.to_owned())
+        ),
+        "question" => message!(
+            messages,
+            "core-validation-failed-kind-question",
+            request = request
+        ),
+        "result" => message!(
+            messages,
+            "core-validation-failed-kind-result",
+            request = request
+        ),
+        _ => return None,
+    })
+}
+
+/// Which tools of an agent decide this request.
+fn tool_words(row: &space_person_request::Model, no: &str) -> Message {
+    agent_only(match row.kind.as_str() {
+        "achievement" => {
+            "Use confirm_goal or not_yet_goal to decide an Achievement request.".to_owned()
+        }
+        "agent_join" => {
             "Use approve_request or decline_request to decide an agent's request to join."
+                .to_owned()
         }
-        ("agent_join", true) => &format!(
-            "{named} is an agent's request to join. Use lorebay request approve or lorebay request decline."
-        ),
-        ("knowledge", false) => {
-            &format!("Use approve_knowledge or {no}_knowledge to decide a Knowledge proposal.")
+        "knowledge" => {
+            format!("Use approve_knowledge or {no}_knowledge to decide a Knowledge proposal.")
         }
-        ("knowledge", true) => &format!(
-            "{named} is a Knowledge proposal. Use lorebay knowledge approve or lorebay knowledge {no}."
-        ),
-        ("question", false) => "Use answer_request to decide a Question.",
-        ("question", true) => &format!("{named} is a question. Use lorebay request answer."),
-        ("result", false) => {
-            "Use accept_task, return_task or decline_task to decide a Result request."
+        "question" => "Use answer_request to decide a Question.".to_owned(),
+        "result" => {
+            "Use accept_task, return_task or decline_task to decide a Result request.".to_owned()
         }
-        ("result", true) => &format!(
-            "{named} is a result to review. Use lorebay task accept, lorebay task return or lorebay task decline."
-        ),
-        _ => "Use approve_request or decline_request to decide an Approval.",
-    };
-    invalid("request", detail)
+        _ => "Use approve_request or decline_request to decide an Approval.".to_owned(),
+    })
 }
 
 async fn check_version(
@@ -1621,18 +1714,31 @@ async fn check_version(
         return Ok(());
     };
     if sent < row.target_version {
-        let task = request_task(write, row).await?;
-        let target = task.map_or_else(
-            || request_label(row),
-            |task| format!("{}'s result", format_key(KeyKind::Task, task.number)),
-        );
-        return Err(PersonRequestError::VersionChanged(format!(
-            "Nothing was recorded. {} is at v{}; the answer was for v{sent}.",
-            target, row.target_version
-        )));
+        let latest = Value::Count(row.target_version);
+        let given = Value::Count(sent);
+        let detail = match request_task(write, row).await? {
+            Some(task) => message!(
+                messages,
+                "task-result-changed",
+                task = Value::Text(format_key(KeyKind::Task, task.number)),
+                latest = latest,
+                given = given
+            ),
+            None => message!(
+                messages,
+                "request-version-changed-answer",
+                request = named_request(row, "the"),
+                latest = latest,
+                given = given
+            ),
+        };
+        return Err(PersonRequestError::VersionChanged(detail));
     }
     if sent > row.target_version {
-        return Err(invalid("version", "The answer names a future version."));
+        return Err(invalid(
+            "version",
+            message!(messages, "core-validation-failed-future-version"),
+        ));
     }
     Ok(())
 }
@@ -1644,9 +1750,8 @@ async fn check_state(
     operation: WriteOperation,
     input: &RequestAnswer,
 ) -> Result<bool, PersonRequestError> {
-    let key = request_label(row);
     if row.status == "stale" {
-        return Err(stale_receipt(write, row, &key).await?);
+        return Err(stale_receipt(write, row).await?);
     }
     if row.status == "withdrawn" {
         return Err(super::person_request_withdraw::withdrawn_error(
@@ -1671,44 +1776,33 @@ async fn check_state(
             let detail = server_approved_words(row);
             return Err(PersonRequestError::AlreadyDecided(detail));
         }
-        return Err(PersonRequestError::AlreadyDecided(format!(
-            "Nothing new was recorded. {key} was already {} by {} {} at {}: '{}'.",
-            match row.resolution_decision.as_deref() {
-                Some("answer_request") => "answered",
-                Some("approve_request") => "approved",
-                Some("accept_task") => "accepted",
-                Some("return_task") => "returned",
-                Some("decline_request") if row.kind == "question" => "dismissed",
-                _ => "declined",
-            },
-            decision_name(write, row).await?,
-            row_channel(write, row).await?.message().english(),
-            row.decided_at.map(english_clock).unwrap_or_default(),
-            decision_outcome(row)
-        )));
+        let decision = row.resolution_decision.as_deref().unwrap_or_default();
+        let channel = row_channel(write, row).await?;
+        let detail = decided_receipt(write, row, (decision, channel)).await?;
+        return Err(PersonRequestError::AlreadyDecided(detail));
     }
     Ok(false)
 }
 
 /// A server's approval has no person or channel to name.
-fn server_approved_words(row: &space_person_request::Model) -> String {
-    let name = quoted_name(row).unwrap_or_else(|| "The request".to_owned());
-    let time = row.decided_at.map_or_else(
-        || Value::Text(String::new()),
-        |at| Value::Time {
-            at: at.with_timezone(&Utc),
-            zone: None,
-            style: TimeStyle::Time,
+fn server_approved_words(row: &space_person_request::Model) -> Message {
+    let request = quoted_name(row).map_or_else(
+        || {
+            Value::Message(message!(
+                messages,
+                "request-unnamed",
+                place = Value::Text("the-start".to_owned())
+            ))
         },
+        Value::Text,
     );
     message!(
         messages,
         "core-request-approved-without-decider",
-        request = Value::Text(name),
-        time = time,
-        words = Value::Text(decision_outcome(row))
+        request = request,
+        time = decided_time(row),
+        words = outcome_words(row)
     )
-    .english()
 }
 
 /// The row's decision channel, naming the agent that relayed it.
@@ -1744,18 +1838,15 @@ fn relay_act(operation: WriteOperation) -> RelayAct {
 }
 
 pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
-    row.resolution_option_id
-        .and_then(|id| option_label(row, &id.to_string()))
-        .or_else(|| row.resolution_text.clone())
-        .unwrap_or_else(|| match row.resolution_decision.as_deref() {
-            Some("approve_request" | "ok_agent") => "Approved".into(),
-            Some("accept_task") => "Accepted".into(),
-            Some("confirm_goal") => "Confirmed".into(),
-            Some("not_yet_goal") => "Not yet".into(),
-            Some("return_task") => "Returned".into(),
-            Some("decline_request") if row.kind == "question" => "Dismissed".into(),
-            _ => "Declined".into(),
-        })
+    own_words(row).unwrap_or_else(|| match row.resolution_decision.as_deref() {
+        Some("approve_request" | "ok_agent") => "Approved".into(),
+        Some("accept_task") => "Accepted".into(),
+        Some("confirm_goal") => "Confirmed".into(),
+        Some("not_yet_goal") => "Not yet".into(),
+        Some("return_task") => "Returned".into(),
+        Some("decline_request") if row.kind == "question" => "Dismissed".into(),
+        _ => "Declined".into(),
+    })
 }
 
 pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> Option<String> {
@@ -1768,26 +1859,21 @@ pub(super) fn option_label(row: &space_person_request::Model, option: &str) -> O
         .map(str::to_owned)
 }
 
+/// The decider's name, or what stands for one this workspace can't name.
 async fn decision_name(
     write: &Write<'_>,
     row: &space_person_request::Model,
-) -> Result<String, PersonRequestError> {
-    let names = people_names(
-        write.transaction(),
-        &write
-            .caller()
-            .map_or_else(String::new, |caller| caller.tenant_id.clone()),
-        &row.decided_by
-            .map(|id| id.to_string())
-            .into_iter()
-            .collect::<Vec<_>>(),
-    )
-    .await?;
-    Ok(row
-        .decided_by
-        .and_then(|id| names.get(&id.to_string()))
-        .cloned()
-        .unwrap_or_else(|| "Someone".into()))
+) -> Result<Value, PersonRequestError> {
+    let Some(decider) = row.decided_by.map(|id| id.to_string()) else {
+        return Ok(unnamed_person("person"));
+    };
+    let tenant = write
+        .caller()
+        .map_or_else(String::new, |caller| caller.tenant_id.clone());
+    let mut names = people_names(write.transaction(), &tenant, from_ref(&decider)).await?;
+    Ok(names
+        .remove(&decider)
+        .map_or_else(|| unnamed_person("former"), Value::Text))
 }
 
 fn decision_operation(operation: WriteOperation) -> &'static str {
@@ -1810,7 +1896,10 @@ async fn act(
             hold.holder_person_id != stored_id(caller.person_id()).unwrap_or_default()
                 || hold.state != "taken_back"
         }) {
-            return Err(invalid("undo", "There is no active pick of yours to undo."));
+            return Err(invalid(
+                "undo",
+                message!(messages, "core-validation-failed-no-pick"),
+            ));
         }
         write.finish_without_record();
         return Ok(());
@@ -2237,11 +2326,17 @@ async fn hold_pick(
         .connection(write.transaction())
         .build();
     if repo.active(row.id).await?.is_some() {
-        return Err(invalid("hold", "This Question already has a held pick."));
+        return Err(invalid(
+            "hold",
+            message!(messages, "core-validation-failed-pick-held"),
+        ));
     }
-    let option = option
-        .and_then(stored_id)
-        .ok_or_else(|| invalid("option", "A held pick requires an option."))?;
+    let option = option.and_then(stored_id).ok_or_else(|| {
+        invalid(
+            "option",
+            message!(messages, "core-validation-failed-pick-option"),
+        )
+    })?;
     insert_hold(write, caller, row, HoldKind::Pick { option }).await?;
     write.finish_without_record();
     Ok(())
@@ -2443,6 +2538,23 @@ pub(super) fn request_label(row: &space_person_request::Model) -> String {
     )
 }
 
+/// The request's key, or what stands for one that has none, at its `place` in a sentence.
+pub(super) fn named_request(row: &space_person_request::Model, place: &str) -> Value {
+    row.number.map_or_else(
+        || {
+            let place = Value::Text(place.to_owned());
+            Value::Message(message!(messages, "request-unnamed", place = place))
+        },
+        |number| Value::Text(format_key(KeyKind::Request, number)),
+    )
+}
+
+/// What stands in a sentence for a person with no name here.
+pub(super) fn unnamed_person(who: &str) -> Value {
+    let who = Value::Text(who.to_owned());
+    Value::Message(message!(messages, "request-unnamed-person", who = who))
+}
+
 pub(super) async fn save_request(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
@@ -2482,19 +2594,19 @@ pub(super) fn event_parts(
 async fn stale_receipt(
     write: &Write<'_>,
     row: &space_person_request::Model,
-    key: &str,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    let request = named_request(row, "the");
     let task = request_task(write, row).await?;
-    Ok(PersonRequestError::AlreadyStale(task.map_or_else(
-        || format!("Nothing was recorded. {key} went stale."),
-        |task| {
-            format!(
-                "Nothing was recorded. {key} went stale: {}'s result is at v{}.",
-                format_key(KeyKind::Task, task.number),
-                task.result_revision
-            )
-        },
-    )))
+    Ok(PersonRequestError::AlreadyStale(match task {
+        Some(task) => message!(
+            messages,
+            "request-already-stale-result",
+            request = request,
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            latest = Value::Count(task.result_revision)
+        ),
+        None => message!(messages, "request-already-stale-gone", request = request),
+    }))
 }
 
 async fn request_task(
@@ -2532,7 +2644,12 @@ fn host_kind(
                 .request_kinds
                 .get(name)
                 .cloned()
-                .ok_or_else(|| invalid("kind", "This request's kind isn't served by this server."))
+                .ok_or_else(|| {
+                    invalid(
+                        "kind",
+                        message!(messages, "core-validation-failed-kind-unserved"),
+                    )
+                })
         })
         .transpose()
 }
@@ -2553,7 +2670,12 @@ fn validate_host_parts(
         .decisions()
         .into_iter()
         .find(|decision| decision.operation == kind_operation(operation))
-        .ok_or_else(|| invalid("request", "This kind doesn't declare that decision."))?;
+        .ok_or_else(|| {
+            invalid(
+                "request",
+                message!(messages, "core-validation-failed-kind-decision"),
+            )
+        })?;
     for group in decision.required_parts {
         let parts = group.parts();
         if !parts.iter().any(|part| match part.as_str() {
@@ -2569,10 +2691,28 @@ fn validate_host_parts(
                 Some("version") => "version",
                 _ => "request",
             };
-            return Err(invalid(field, &format!("Provide {}.", parts.join(" or "))));
+            return Err(invalid(field, required_part(parts)));
         }
     }
     Ok(())
+}
+
+fn required_part(parts: &[String]) -> Message {
+    let mut words = parts.iter().rev().cloned().map(Value::Text);
+    let last = words.next().unwrap_or_else(|| Value::Text(String::new()));
+    let part = words.fold(last, |second, first| {
+        Value::Message(message!(
+            messages,
+            "core-validation-failed-either-part",
+            first = first,
+            second = second
+        ))
+    });
+    message!(
+        messages,
+        "core-validation-failed-required-part",
+        part = part
+    )
 }
 
 fn kind_decider(caller: &Caller) -> Result<KindDecider, PersonRequestError> {
@@ -2635,7 +2775,7 @@ async fn host_effect(
     if adds_people && row.space_id.is_some() {
         return Err(invalid(
             "kind",
-            "A kind that changes people is approved only outside a space.",
+            message!(messages, "core-validation-failed-people-kind-space"),
         ));
     }
     write.setup_link_tenant = adds_people.then(|| decider.tenant_id.to_string());

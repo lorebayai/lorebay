@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_database::Database;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode};
+use lorebay_messages::Catalogs;
 use lorebay_types::{Clock, Surface};
 use tokio::task::{JoinError, JoinSet};
 use tokio::time::{Instant, sleep_until};
@@ -39,6 +40,8 @@ pub struct DeliverySettings {
     pub notifier: Arc<dyn Notifier>,
     pub directory: Arc<dyn RecipientDirectory>,
     pub sections: Arc<dyn DigestSections>,
+    /// Words each email in its reader's language, else in the server's default.
+    pub catalogs: Arc<Catalogs>,
     #[builder(setter(!into))]
     pub released: Arc<dyn Fn(Surface) -> bool + Send + Sync>,
     pub web_base: Option<Url>,

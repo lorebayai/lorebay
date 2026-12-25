@@ -607,7 +607,7 @@ fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
         .lines(vec!["Recorded for this recipient.".into()])
         .action(Some(
             Action::builder()
-                .sentence("Open the decision.")
+                .sentence(Some("Open the decision.".into()))
                 .link(Some(
                     Link::builder().label("Open in Lorebay").url(url).build(),
                 ))

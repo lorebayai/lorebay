@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
+use lorebay_messages::Locale;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -211,7 +212,7 @@ impl TypeHandler for Waiting {
         let mut text = view.text(headline.heading, headline.holds_words, context);
         // It reads under the provenance line, ahead of the asker's words.
         if let Some(why) = view.why_passed(fields, context) {
-            text.lines.insert(1, why);
+            text.lines.insert(1, why.into());
         }
         Some(text)
     }
@@ -467,21 +468,21 @@ impl<'a> View<'a> {
             ));
         }
         if let Some(since) = request.blocking_since {
-            lines.push(format!(
-                "Blocking since {}",
-                zoned_time(since, &context.zone)
-            ));
+            let since = zoned_time(since, &context.zone)
+                .render(&Locale::ENGLISH)
+                .unwrap_or_default();
+            lines.push(format!("Blocking since {since}"));
         }
         let label = match self.verb {
             Verb::Answer => "Answer in Lorebay",
             Verb::Open => "Open in Lorebay",
         };
         RenderedText {
-            subject: one_line(&subject),
+            subject: one_line(&subject).into(),
             preheader: None,
-            lines,
+            lines: lines.into_iter().map(Into::into).collect(),
             action: Some(Action {
-                sentence: String::new(),
+                sentence: None,
                 link: Some(Link {
                     label: label.into(),
                     url: request.link.clone(),
