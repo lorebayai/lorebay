@@ -74,7 +74,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
   ).size;
   const decisionKey = viewStateKey(scene.id, scene.review?.requestId, version);
   const editorKey = viewStateKey(decisionKey, canAccept, canReturn, canDecline);
-  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const [refusalKey, setRefusalKey] = useState<string>();
   const submitted = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (lastVerdict.current === scene.verdict) return;
@@ -150,8 +150,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
           )}
           <OutcomeLine
             outcome={
-              refusal?.key === editorKey
-                ? { kind: "refused", message: refusal.words }
+              refusalKey === editorKey
+                ? {
+                    kind: "refused",
+                    message: t("web.outlines.result.declineRefused"),
+                  }
                 : undefined
             }
           />
@@ -325,14 +328,11 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               ? taskDeclineDetails(details, scene.key, view.duplicateTaskKeys)
               : undefined;
           if (verdict === "declined" && !decline) {
-            setRefusal({
-              key: editorKey,
-              words: t("web.outlines.result.declineRefused"),
-            });
+            setRefusalKey(editorKey);
             return;
           }
           submitted.current = decisionKey;
-          setRefusal(undefined);
+          setRefusalKey(undefined);
           view.onVerdict(
             version,
             verdict === "changes" ? "returned" : verdict,

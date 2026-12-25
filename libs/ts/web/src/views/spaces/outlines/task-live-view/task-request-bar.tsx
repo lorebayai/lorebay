@@ -110,10 +110,10 @@ export function TaskRequestBar({
                 mine
                   ? "web.outlines.task.answeringOnHold"
                   : theirs.reviewHref
-                    ? "web.outlines.task.reviewsOnTask"
+                    ? "web.outlines.bar.reviewsOnTask"
                     : theirs.chat
-                      ? "web.outlines.task.answersHereOrChat"
-                      : "web.outlines.task.answersHere",
+                      ? "web.outlines.bar.answersHereOrChat"
+                      : "web.outlines.bar.answersHere",
               ),
             }
           : held

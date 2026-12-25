@@ -65,15 +65,14 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
     <PanelFrame
       view={view}
       title={proposal.title}
-      context={
-        <PersonLine
-          name={scene.agent}
-          actor={view.actor(scene.agent, scene.harness)}
-        >
-          {" "}
-          {t("web.outlines.proposal.proposed")}
-        </PersonLine>
-      }
+      context={t.rich("web.outlines.proposal.proposed", {
+        person: () => (
+          <PersonLine
+            name={scene.agent}
+            actor={view.actor(scene.agent, scene.harness)}
+          />
+        ),
+      })}
       actions={
         handoff && (
           <Button

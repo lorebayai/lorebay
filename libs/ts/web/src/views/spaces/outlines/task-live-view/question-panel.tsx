@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import type { Request } from "../../requests/request";
 import {
+  isolateText,
   taskQuestionBinding,
   type TaskLiveQuestion,
   type TaskLiveScene,
@@ -91,7 +92,9 @@ function ScopedQuestion({
     canAnswer && subject && answer?.optionId && answer.status === "held" ? (
       <div className={css.hold}>
         <strong role="status">
-          {t("web.outlines.task.answered", { text: answer.text })}
+          {t("web.outlines.task.answered", {
+            text: isolateText(answer.text),
+          })}
         </strong>
         <div>
           <span>
@@ -145,27 +148,30 @@ function ScopedQuestion({
   return (
     <PanelFrame
       view={view}
-      title={t("web.outlines.question.titleQuoted", { title: question.title })}
-      context={
-        <PersonLine
-          name={question.asker}
-          actor={view.actor(question.asker, question.askerHarness)}
-        >
-          {" "}
-          {t.rich("web.outlines.question.asksAge", {
-            age: question.age,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </PersonLine>
-      }
+      title={t("web.outlines.question.titleQuoted", {
+        title: isolateText(question.title),
+      })}
+      context={t.rich("web.outlines.question.asksAge", {
+        person: () => (
+          <PersonLine
+            name={question.asker}
+            actor={view.actor(question.asker, question.askerHarness)}
+          />
+        ),
+        age: question.age,
+        v: (chunks) => <bdi>{chunks}</bdi>,
+      })}
       actions={actions}
     >
       {answer?.status === "recorded" ? (
         <div className={css.receipt} ref={receipt} role="status" tabIndex={-1}>
-          <PersonLine name={answerer.name} actor={answerer}>
-            {" "}
-            {t("web.outlines.question.answered")}
-          </PersonLine>
+          <span>
+            {t.rich("web.outlines.question.answeredBy", {
+              person: () => (
+                <PersonLine name={answerer.name} actor={answerer} />
+              ),
+            })}
+          </span>
           <strong dir="auto">{answer.text}</strong>
           <span>
             {t.rich("web.outlines.question.recordedMeta", {
@@ -177,32 +183,33 @@ function ScopedQuestion({
         </div>
       ) : (
         <div className={own ? undefined : css.otherAnswerer}>
-          <PersonLine name={answerer.name} actor={answerer}>
-            {own ? (
-              answer?.status === "held" ? (
-                ""
-              ) : (
-                <>
-                  {" "}
-                  ·{" "}
-                  {t(
-                    canAnswer
-                      ? "web.outlines.task.waitingOnYou"
-                      : "web.outlines.task.answeringOnHold",
-                  )}
-                </>
-              )
+          {own ? (
+            answer?.status === "held" ? (
+              <PersonLine name={answerer.name} actor={answerer} />
             ) : (
-              <>
-                {" "}
-                {t(
-                  question.chat
-                    ? "web.outlines.task.answersHereOrChatSentence"
-                    : "web.outlines.task.answersHereSentence",
-                )}
-              </>
-            )}
-          </PersonLine>
+              t.rich(
+                canAnswer
+                  ? "web.outlines.question.waitingOnPerson"
+                  : "web.outlines.question.onHoldForPerson",
+                {
+                  person: () => (
+                    <PersonLine name={answerer.name} actor={answerer} />
+                  ),
+                },
+              )
+            )
+          ) : (
+            t.rich(
+              question.chat
+                ? "web.outlines.question.answersHereOrChat"
+                : "web.outlines.question.answersHere",
+              {
+                person: () => (
+                  <PersonLine name={answerer.name} actor={answerer} />
+                ),
+              },
+            )
+          )}
         </div>
       )}
       <dl className={css.facts}>

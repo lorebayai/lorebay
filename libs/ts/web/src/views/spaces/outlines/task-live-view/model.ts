@@ -451,7 +451,7 @@ export function checkpointTally(t: Translate, chapter: TaskLiveChapter) {
       chapter.records.filter(({ kind }) => kind === "file").length,
       "web.outlines.task.tallyFiles",
     ],
-    [chapter.notes.length, "web.outlines.task.tallyNotes"],
+    [chapter.notes.length, "web.outlines.menu.notes"],
   ] as const;
   return parts
     .filter(([count]) => count > 0)

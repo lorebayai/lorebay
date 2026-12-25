@@ -198,15 +198,15 @@ export function TaskPanel(props: PanelProps) {
           }
         >
           <p>{child.headline}</p>
-          {child.waitingOn && (
-            <PersonLine
-              name={child.waitingOn}
-              actor={view.actor(child.waitingOn)}
-            >
-              {" "}
-              {t("web.outlines.panel.answers")}
-            </PersonLine>
-          )}
+          {child.waitingOn &&
+            t.rich("web.outlines.panel.personAnswers", {
+              person: () => (
+                <PersonLine
+                  name={child.waitingOn ?? ""}
+                  actor={view.actor(child.waitingOn ?? "")}
+                />
+              ),
+            })}
           {child.href && (
             <PageLink href={child.href} navigate={view.onNavigate}>
               {t("web.outlines.menu.openLiveView")}

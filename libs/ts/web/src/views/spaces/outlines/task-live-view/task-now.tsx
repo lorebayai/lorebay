@@ -181,20 +181,19 @@ export function TaskNow({
       )}
       {waiting.length > 0 && (
         <div className={css.childFact}>
-          <span>
-            {t(
-              waitingOn
-                ? "web.outlines.now.childTasksWaitingOn"
-                : "web.outlines.now.childTasksWaiting",
-              { count: waiting.length },
-            )}
-          </span>
-          {waitingOn && (
-            <>
-              <RecordMark actor={actor(waitingOn)} size="xs" />
-              <span>{waitingOn}</span>
-            </>
-          )}
+          {waitingOn
+            ? t.rich("web.outlines.now.childTasksWaitingOn", {
+                count: waiting.length,
+                person: () => (
+                  <>
+                    <RecordMark actor={actor(waitingOn)} size="xs" />
+                    <span>{waitingOn}</span>
+                  </>
+                ),
+              })
+            : t("web.outlines.now.childTasksWaiting", {
+                count: waiting.length,
+              })}
         </div>
       )}
       {failed.length > 0 && (
