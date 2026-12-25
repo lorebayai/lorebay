@@ -135,7 +135,10 @@ function NavigationItem({
   );
 }
 
-function useScrollRow<T extends HTMLElement>(current: string | undefined) {
+function useScrollRow<T extends HTMLElement>(
+  current: string | undefined,
+  edgeInset = 28,
+) {
   const scrollport = useRef<T>(null);
   const [edges, setEdges] = useState({ start: false, end: false });
 
@@ -158,7 +161,7 @@ function useScrollRow<T extends HTMLElement>(current: string | undefined) {
     function layout() {
       if (!viewport || !list) return;
       const active = list.querySelector('[aria-current="page"]');
-      if (active) revealItem(viewport, active);
+      if (active) revealItem(viewport, active, false, edgeInset);
       sync(viewport);
     }
 
@@ -169,7 +172,7 @@ function useScrollRow<T extends HTMLElement>(current: string | undefined) {
     return () => {
       observer.disconnect();
     };
-  }, [current]);
+  }, [current, edgeInset]);
 
   function scrollByEdge(direction: "start" | "end") {
     const viewport = scrollport.current;
@@ -205,7 +208,7 @@ function useScrollRow<T extends HTMLElement>(current: string | undefined) {
       // A press that scrolled the row would move its target from under the pointer.
       onFocus: (event: FocusEvent<T>) => {
         if (event.target.matches(":focus-visible"))
-          revealItem(event.currentTarget, event.target);
+          revealItem(event.currentTarget, event.target, false, edgeInset);
       },
     },
   };
@@ -219,9 +222,10 @@ export function AppShellSections({
   label: string;
   sections: readonly AppShellSection[];
 }) {
-  const t = useTranslations();
+  // Matches `--space-2xl` edge buttons so active and focused labels clear them.
   const row = useScrollRow<HTMLElement>(
     sections.find(({ current }) => current)?.id,
+    48,
   );
 
   return (
@@ -229,9 +233,10 @@ export function AppShellSections({
       {row.edges.start && (
         <button
           type="button"
+          tabIndex={-1}
+          aria-hidden="true"
           className={styles.sectionsEdge}
           data-edge="start"
-          aria-label={t("ui.blocks.appShell.previousSections")}
           onClick={() => {
             row.scrollByEdge("start");
           }}
@@ -262,9 +267,10 @@ export function AppShellSections({
       {row.edges.end && (
         <button
           type="button"
+          tabIndex={-1}
+          aria-hidden="true"
           className={styles.sectionsEdge}
           data-edge="end"
-          aria-label={t("ui.blocks.appShell.moreSections")}
           onClick={() => {
             row.scrollByEdge("end");
           }}

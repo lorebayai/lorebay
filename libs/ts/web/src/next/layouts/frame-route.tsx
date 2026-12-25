@@ -951,6 +951,7 @@ export default function FrameRoute({
     personal,
     canCreate: canCreateSpace,
     takenSlugs: spaceSlugs,
+    startMove,
     onCreated: () => {
       setCreatingSpace(false);
     },
@@ -1162,9 +1163,9 @@ export default function FrameRoute({
             personal={personal}
             pending={createSpace.pending}
             refusal={createSpace.refusal}
-            addressUnavailable={createSpace.addressUnavailable}
+            takenSlugs={createSpace.takenSlugs}
             onClose={() => {
-              if (!createSpace.pendingRef.current) setCreatingSpace(false);
+              setCreatingSpace(false);
             }}
             onCreate={(draft) => {
               void createSpace.handleCreate(draft);

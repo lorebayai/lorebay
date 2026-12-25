@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
-import { useContext, useRef, useState } from "react";
+import { useMemo, useRef, useState, type TransitionStartFunction } from "react";
 
 import { newIdempotencyKey } from "../../shell/action-result";
 import { OverlayPresence } from "../../shell/overlay-presence";
@@ -16,7 +16,6 @@ import {
   type SpaceDraft,
 } from "../../views/spaces/spaces/create-a-space/create-a-space-view";
 import { createSpaceAction } from "../actions/space";
-import { StartMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 
 type CreationState = {
@@ -31,6 +30,7 @@ export function useCreateSpace({
   personal,
   canCreate,
   takenSlugs,
+  startMove,
   onCreated,
 }: {
   namespace: string;
@@ -39,11 +39,11 @@ export function useCreateSpace({
   personal: boolean;
   canCreate: boolean;
   takenSlugs: ReadonlySet<string>;
+  startMove: TransitionStartFunction;
   onCreated: () => void;
 }) {
   const t = useTranslations();
   const router = useRouter();
-  const startMove = useContext(StartMove);
   const [creation, setCreation] = useState<CreationState>({ pending: false });
   const [unresolvedSlug, setUnresolvedSlug] = useState<string | undefined>();
   const pendingRef = useRef(false);
@@ -51,13 +51,13 @@ export function useCreateSpace({
     undefined,
   );
 
-  function addressUnavailable(slug: string) {
-    if (slug === "settings") return "reserved" as const;
-    // Keep retrying an unresolved submit with its stored key even after live refresh lists the new space.
-    if (slug === unresolvedSlug) return undefined;
-    if (takenSlugs.has(slug)) return "taken" as const;
-    return undefined;
-  }
+  // Keep retrying an unresolved submit with its stored key even after live refresh lists the new space.
+  const checkedSlugs = useMemo(() => {
+    if (!unresolvedSlug || !takenSlugs.has(unresolvedSlug)) return takenSlugs;
+    const next = new Set(takenSlugs);
+    next.delete(unresolvedSlug);
+    return next;
+  }, [takenSlugs, unresolvedSlug]);
 
   function reset() {
     if (!pendingRef.current) setCreation({ pending: false });
@@ -118,7 +118,6 @@ export function useCreateSpace({
       const refusalMessage =
         takenSuggestion !== undefined
           ? t("web.spaces.address.taken", {
-              slug: draft.slug,
               organization,
               suggestion: takenSuggestion,
             })
@@ -150,7 +149,7 @@ export function useCreateSpace({
     pending: creation.pending,
     refusal: creation.refusal,
     pendingRef,
-    addressUnavailable,
+    takenSlugs: checkedSlugs,
     reset,
     handleCreate,
   };
@@ -166,7 +165,7 @@ export function SpaceCreateDialog({
   personal,
   pending,
   refusal,
-  addressUnavailable,
+  takenSlugs,
   onClose,
   onCreate,
 }: {
@@ -179,7 +178,7 @@ export function SpaceCreateDialog({
   personal: boolean;
   pending: boolean;
   refusal?: CreateASpaceViewProps["refusal"];
-  addressUnavailable: CreateASpaceViewProps["addressUnavailable"];
+  takenSlugs: ReadonlySet<string>;
   onClose: () => void;
   onCreate: (draft: SpaceDraft) => void;
 }) {
@@ -199,7 +198,7 @@ export function SpaceCreateDialog({
           personal={personal}
           pending={pending}
           refusal={refusal}
-          addressUnavailable={addressUnavailable}
+          takenSlugs={takenSlugs}
           onClose={onClose}
           onCreate={(draft) => {
             if (lifecycle.open) onCreate(draft);

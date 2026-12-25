@@ -1,6 +1,6 @@
 export const spaceSlugMaxLength = 63;
 
-const validSpaceSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const validSpaceSlugPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 
 export function isValidSpaceSlug(slug: string): boolean {
   return slug.length <= spaceSlugMaxLength && validSpaceSlugPattern.test(slug);
@@ -42,9 +42,10 @@ export function validateSpaceSlug(
   },
   currentSlug?: string,
 ): string | undefined {
+  if (currentSlug !== undefined && slug === currentSlug) return undefined;
   if (slug === "settings") return labels.reserved;
   if (!isValidSpaceSlug(slug)) return labels.invalid;
-  if (slug !== currentSlug && taken.has(slug)) {
+  if (taken.has(slug)) {
     return labels.taken(suggestSpaceSlug(slug, taken));
   }
   return undefined;

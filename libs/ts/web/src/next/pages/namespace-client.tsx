@@ -5,6 +5,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
 import { useRouter } from "next/navigation";
 import {
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -22,6 +23,7 @@ import {
   type DirectoryDialogState,
 } from "../../views/spaces/spaces/org-spaces/org-spaces-view";
 import { joinSpaceAction } from "../actions/space";
+import { StartMove } from "../layouts/moved-address";
 import { FocusedRequestClient } from "./focused-request-client";
 import { namespaceSearch, type NamespaceQuery } from "./namespace-projection";
 import { networkResult } from "./network-result";
@@ -66,6 +68,7 @@ export function NamespaceClient({
   spacesTabEmpty?: ReactNode;
 }) {
   const router = useRouter();
+  const startMove = useContext(StartMove);
   const refresh = useAppRefresh();
   const phone = usePhone();
   const [dialog, setDialog] = useState<DirectoryDialogState | undefined>();
@@ -127,6 +130,7 @@ export function NamespaceClient({
     personal,
     canCreate,
     takenSlugs,
+    startMove,
     onCreated: () => {
       setDialog(undefined);
     },
@@ -197,7 +201,7 @@ export function NamespaceClient({
     personal,
     pending: createSpace.pending,
     refusal: createSpace.refusal,
-    addressUnavailable: createSpace.addressUnavailable,
+    takenSlugs: createSpace.takenSlugs,
   };
 
   return (
@@ -229,7 +233,7 @@ export function NamespaceClient({
             personal={personal}
             pending={createSpace.pending}
             refusal={createSpace.refusal}
-            addressUnavailable={createSpace.addressUnavailable}
+            takenSlugs={createSpace.takenSlugs}
             onClose={() => {
               changeDialog();
             }}

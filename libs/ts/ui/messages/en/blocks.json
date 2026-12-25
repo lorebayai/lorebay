@@ -17,9 +17,7 @@
   },
   "appShell": {
     "areas": "Areas",
-    "sections": "Sections",
-    "moreSections": "More sections",
-    "previousSections": "Previous sections"
+    "sections": "Sections"
   },
   "scopeSwitcher": {
     "arrangeSpaces": "Arrange spaces"

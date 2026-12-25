@@ -1294,11 +1294,12 @@ export function SpaceSettingsClient({
                   value,
                   takenSlugs,
                   {
-                    reserved: t("web.spaces.address.reserved"),
+                    reserved: t("web.spaces.address.reserved", {
+                      organization: namespace.name,
+                    }),
                     invalid: t("web.spaces.address.invalid"),
                     taken: (suggestion) =>
                       t("web.spaces.address.taken", {
-                        slug: value,
                         organization: namespace.name,
                         suggestion,
                       }),

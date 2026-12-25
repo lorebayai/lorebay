@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useContext } from "react";
 import { filled } from "../../../../slots";
 import { isReleased } from "../../../../capabilities";
@@ -32,7 +33,11 @@ import {
   type SubmitEvent,
   type RefObject,
 } from "react";
-import { isValidSpaceSlug, spaceSlugMaxLength } from "../../space-address";
+import {
+  isValidSpaceSlug,
+  spaceSlugMaxLength,
+  validateSpaceSlug,
+} from "../../space-address";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
 import css from "./create-a-space-view.module.css";
 
@@ -53,7 +58,7 @@ export interface CreateASpaceViewProps {
   showVisibility?: boolean;
   pending?: boolean;
   refusal?: { draft: SpaceDraft; field?: "name" | "slug"; message: string };
-  addressUnavailable: (slug: string) => "reserved" | "taken" | undefined;
+  takenSlugs: ReadonlySet<string>;
   initialName?: string;
   initialAddress?: string;
   privateLimit?: { line: string };
@@ -74,7 +79,7 @@ export function CreateASpaceView({
   showVisibility = true,
   pending = false,
   refusal,
-  addressUnavailable,
+  takenSlugs,
   initialName = "",
   initialAddress,
   privateLimit,
@@ -83,6 +88,7 @@ export function CreateASpaceView({
   onClose,
   onCreate,
 }: CreateASpaceViewProps) {
+  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const form = useId();
@@ -103,16 +109,14 @@ export function CreateASpaceView({
       .slice(0, spaceSlugMaxLength)
       .replace(/-+$/u, "");
   const validSlug = isValidSpaceSlug(slug);
-  const availability = validSlug ? addressUnavailable(slug) : undefined;
   const nameError = name.trim() ? "" : "Enter a space name.";
   const addressError =
-    availability === "reserved"
-      ? `${slug} is reserved for settings. Choose another.`
-      : availability === "taken"
-        ? `${slug} is already taken in ${organization}. Try ${slug}-2.`
-        : validSlug
-          ? ""
-          : "Use 1 to 63 lowercase letters (a–z), numbers or hyphens, starting and ending with a letter or number.";
+    validateSpaceSlug(slug, takenSlugs, {
+      reserved: t("web.spaces.address.reserved", { organization }),
+      invalid: t("web.spaces.address.invalid"),
+      taken: (suggestion) =>
+        t("web.spaces.address.taken", { organization, suggestion }),
+    }) ?? "";
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&
@@ -120,10 +124,10 @@ export function CreateASpaceView({
     visibility === refusal.draft.visibility
       ? refusal
       : undefined;
+  const isUnavailable =
+    slug === "settings" || (validSlug && takenSlugs.has(slug));
   const showAddressError =
-    attempted ||
-    (edited !== undefined && edited !== "") ||
-    availability !== undefined;
+    attempted || (edited !== undefined && edited !== "") || isUnavailable;
   const nameMessage =
     (attempted && nameError) ||
     (shownRefusal?.field === "name" ? shownRefusal.message : "");
