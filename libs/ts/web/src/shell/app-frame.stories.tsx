@@ -5,6 +5,18 @@ import { crewJoinPrompt } from "../sample/crew-join-prompt";
 import { isFrameSearchItem, scopedStorySearch } from "../sample/frame-search";
 import { AppFrame } from "./app-frame";
 import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Field, FieldLabel } from "@lorebay/ui/field";
+import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { MenuItem } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -38,7 +50,7 @@ import {
   useSpaceStorySession,
 } from "../sample/story-session";
 import { refuseClipboard } from "../sample/story-clipboard";
-import { FrameWebBase, type AppFrameProps } from "./app-frame";
+import { FrameWebBase, useNamespaceMenuButton, type AppFrameProps } from "./app-frame";
 import { basedRouteHref } from "./route-navigation";
 import { PageListState } from "./state-view";
 
@@ -899,6 +911,135 @@ export const NamespaceMenuManyEntriesPhone: Story = {
   args: { ...NamespaceMenuManyEntries.args, phone: true },
   globals: phone,
 };
+function HostFrameDialog({
+  open,
+  onOpenChange,
+  onSubmitName,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSubmitName: (name: string) => void;
+}) {
+  const menuButton = useNamespaceMenuButton();
+  const [name, setName] = useState(world.org.name);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogBackdrop />
+      <DialogContent finalFocus={menuButton}>
+        <DialogHeader>
+          <DialogTitle>Edit label</DialogTitle>
+          <DialogClose />
+        </DialogHeader>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmitName(name);
+            onOpenChange(false);
+          }}
+        >
+          <DialogBody>
+            <Field>
+              <FieldLabel>Label</FieldLabel>
+              <Input
+                value={name}
+                onValueChange={setName}
+                aria-label="Label"
+                autoFocus
+              />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                onOpenChange(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary">
+              Save
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function HostDialogFrameStory({ phone = false }: { phone?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState("");
+  return (
+    <FrameStory
+      {...InboxSelected.args}
+      phone={phone}
+      namespace={namespaceWithSettings}
+      namespaceMenuEnd={
+        <MenuItem
+          label="Edit label"
+          onSelect={() => {
+            setOpen(true);
+          }}
+        >
+          Edit label…
+        </MenuItem>
+      }
+      frameDialogs={
+        <HostFrameDialog
+          open={open}
+          onOpenChange={setOpen}
+          onSubmitName={setSaved}
+        />
+      }
+    >
+      <PageHeader title="Inbox" description={saved || "Waiting on you"} />
+    </FrameStory>
+  );
+}
+
+export const NamespaceMenuDialog: Story = {
+  name: "A host dialog opened from the namespace menu",
+  render: () => <HostDialogFrameStory />,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const trigger = await page.findByRole("button", {
+      name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
+    });
+    await userEvent.click(trigger);
+    const item = await page.findByRole("menuitem", { name: "Edit label" });
+    await userEvent.click(item);
+    const dialog = await page.findByRole("dialog", { name: "Edit label" });
+    await expect(dialog).toBeVisible();
+    await waitFor(async () => {
+      await expect(page.queryByRole("menu")).toBeNull();
+    });
+    const input = await within(dialog).findByRole("textbox", { name: "Label" });
+    await userEvent.clear(input);
+    await userEvent.type(input, "Team space");
+    await userEvent.keyboard("{Home}");
+    await expect(input).toHaveValue("Team space");
+    await expect(input).toHaveProperty("selectionStart", 0);
+    await expect(dialog).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(async () => {
+      await expect(page.queryByRole("dialog")).toBeNull();
+    });
+    await expect(await page.findByText("Team space")).toBeVisible();
+    await waitFor(async () => {
+      await expect(trigger).toHaveFocus();
+    });
+  },
+};
+
+export const NamespaceMenuDialogPhone: Story = {
+  name: "A host dialog opened from the namespace menu on a phone",
+  args: { ...InboxSelected.args, phone: true },
+  globals: phone,
+  render: () => <HostDialogFrameStory phone />,
+};
+
 export const SearchNoMatchLongName: Story = {
   name: "Search, no match in a long namespace name",
   args: { ...SearchNoMatch.args, namespace: longNamespace },
