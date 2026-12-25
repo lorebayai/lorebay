@@ -230,60 +230,53 @@ fn state_invalid_message(
     state: &str,
     op: Option<WriteOperation>,
 ) -> Result<Message, GoalError> {
-    let goal = MessageValue::Text(key.to_owned());
     Ok(match state {
-        "achieved" | "dropped" => {
-            ended_state_message(goal, MessageValue::Text(state.to_owned()), op)
-        }
-        "declined" => declined_state_message(goal, op),
-        "active" => message!(messages, "goal-state-invalid-active", goal = goal),
+        "achieved" | "dropped" => ended_state_message(key, state, op),
+        "declined" => declined_state_message(key, op),
+        "active" => message!(
+            messages,
+            "goal-state-invalid-active",
+            goal = MessageValue::Text(key.to_owned())
+        ),
         _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
     })
 }
 
-fn ended_state_message(
-    goal: MessageValue,
-    state: MessageValue,
-    op: Option<WriteOperation>,
-) -> Message {
+fn ended_state_message(key: &str, state: &str, op: Option<WriteOperation>) -> Message {
     match op {
         Some(WriteOperation::AddFinding) => message!(
             messages,
             "goal-state-invalid-finding-ended",
-            goal = goal,
-            state = state
+            goal = MessageValue::Text(key.to_owned()),
+            state = MessageValue::Text(state.to_owned())
         ),
-        Some(WriteOperation::PursueGoal) => message!(
-            messages,
-            "goal-state-invalid-pursue-ended",
-            goal = goal,
-            state = state
-        ),
-        Some(WriteOperation::JoinGoal) => message!(
-            messages,
-            "goal-state-invalid-join-ended",
-            goal = goal,
-            state = state
-        ),
+        Some(WriteOperation::PursueGoal) => {
+            agent_only(format!("{key} is {state}, so no agent can work on it."))
+        }
+        Some(WriteOperation::JoinGoal) => {
+            agent_only(format!("{key} is {state}, so no agent can verify it."))
+        }
         _ => message!(
             messages,
             "goal-state-invalid-change-ended",
-            goal = goal,
-            state = state
+            goal = MessageValue::Text(key.to_owned()),
+            state = MessageValue::Text(state.to_owned())
         ),
     }
 }
 
-fn declined_state_message(goal: MessageValue, op: Option<WriteOperation>) -> Message {
+fn declined_state_message(key: &str, op: Option<WriteOperation>) -> Message {
     match op {
-        Some(WriteOperation::AddFinding) => {
-            message!(messages, "goal-state-invalid-finding-declined", goal = goal)
-        }
+        Some(WriteOperation::AddFinding) => message!(
+            messages,
+            "goal-state-invalid-finding-declined",
+            goal = MessageValue::Text(key.to_owned())
+        ),
         Some(WriteOperation::PursueGoal) => {
-            message!(messages, "goal-state-invalid-pursue-declined", goal = goal)
+            agent_only(format!("{key} was declined, so no agent can work on it."))
         }
         Some(WriteOperation::JoinGoal) => {
-            message!(messages, "goal-state-invalid-join-declined", goal = goal)
+            agent_only(format!("{key} was declined, so no agent can verify it."))
         }
         op => {
             let action = if op == Some(WriteOperation::ReopenGoal) {
@@ -294,11 +287,19 @@ fn declined_state_message(goal: MessageValue, op: Option<WriteOperation>) -> Mes
             message!(
                 messages,
                 "goal-state-invalid-change-declined",
-                goal = goal,
+                goal = MessageValue::Text(key.to_owned()),
                 action = MessageValue::Text(action.to_owned())
             )
         }
     }
+}
+
+fn agent_only(sentence: String) -> Message {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    Message::verbatim(sentence)
 }
 
 pub(super) async fn draft(write: &Write<'_>, row: &space_goal::Model) -> Result<Draft, GoalError> {

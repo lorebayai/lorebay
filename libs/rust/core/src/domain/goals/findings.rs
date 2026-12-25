@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use uuid::Uuid;
@@ -458,11 +458,15 @@ async fn require_role(
     if verifies(write, row.id, require_stored_id(caller.agent()?)?).await? {
         return Ok(());
     }
-    Err(GoalError::NotJoined(message!(
-        messages,
-        "goal-not-joined",
-        goal = Value::Text(goal_key(row))
-    )))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    let detail = Message::verbatim(format!(
+        "Join {} as verifying before you record a finding on it.",
+        goal_key(row)
+    ));
+    Err(GoalError::NotJoined(detail))
 }
 
 /// A person's finding is independent; an agent's only outside every pursuer's party.
@@ -664,10 +668,12 @@ fn evidence(
     note: Option<String>,
 ) -> Result<(Option<String>, Option<String>), GoalError> {
     if caller.is_agent() && note.is_some() {
-        return Err(invalid(
-            "note",
-            message!(messages, "core-validation-failed-goal-note-person-only"),
-        ));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "agent-only refusal stays English"
+        )]
+        let detail = Message::verbatim("Only a person can add a note.");
+        return Err(invalid("note", detail));
     }
     let link = link
         .map(|link| {

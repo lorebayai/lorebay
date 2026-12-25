@@ -36,7 +36,7 @@ pub enum AgentFileTextError {
 
 impl AgentFileTextError {
     // TODO(#1779): replace this placeholder bridge with catalog messages.
-    /// The field refusal's words (currently bridged from Display until #1779).
+    /// The field refusal's words.
     pub fn message(&self) -> Message {
         self.to_string().into()
     }

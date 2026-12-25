@@ -23,7 +23,6 @@ core-validation-failed-goal-gate-edit-required = Give gate { $gate } new wording
 core-validation-failed-goal-keep-check = Keep at least one check.
 core-validation-failed-goal-no-check = { $goal } has no { $reference }.
 core-validation-failed-goal-no-gate = { $goal } has no gate { $reference }.
-core-validation-failed-goal-note-person-only = Only a person can add a note.
 core-validation-failed-goal-pursuer-ambiguous = Several agents match { $pursuer }: { $list }. Use the agent's ID.
 core-validation-failed-goal-reading-finite = Give a finite number.
 core-validation-failed-goal-reading-required = Not recorded: a reading on { $check } needs a value in { $expected }.
@@ -49,7 +48,7 @@ goal-decider-not-allowed =
 goal-decider-not-allowed-agent = Not saved: only a person can decide a check.
 goal-decider-not-allowed-not-member = Not saved: only people in { $space } can decide a check.
 goal-decider-not-allowed-viewer = Not saved: Viewers in { $space } can't decide a check.
-goal-not-joined = Join { $goal } as verifying before you record a finding on it.
+goal-not-joined =
     .title = Not joined
 goal-not-pursuer =
     .title = Not the pursuer
@@ -86,17 +85,7 @@ goal-state-invalid-finding-ended = { $state ->
     [achieved] { $goal } is achieved, so its checks take no findings.
    *[dropped] { $goal } is dropped, so its checks take no findings.
 }
-goal-state-invalid-join-declined = { $goal } was declined, so no agent can verify it.
-goal-state-invalid-join-ended = { $state ->
-    [achieved] { $goal } is achieved, so no agent can verify it.
-   *[dropped] { $goal } is dropped, so no agent can verify it.
-}
 goal-state-invalid-proposed = { $goal } isn't started yet. It's still proposed, so agents wait until { $owner } approves it.
-goal-state-invalid-pursue-declined = { $goal } was declined, so no agent can work on it.
-goal-state-invalid-pursue-ended = { $state ->
-    [achieved] { $goal } is achieved, so no agent can work on it.
-   *[dropped] { $goal } is dropped, so no agent can work on it.
-}
 goal-unit-mismatch =
     .title = Unit mismatch
 goal-unit-mismatch-baseline = Not recorded: the baseline of C-{ $check } is in { $given }, not { $expected }.
