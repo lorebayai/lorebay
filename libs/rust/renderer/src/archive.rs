@@ -605,11 +605,11 @@ mod tests {
             .listing_paths(path_bytes)
             .build();
         let mut kept = Kept::new(&output);
-        // Paths of control characters, which JSON writes longest, that use up both tops.
+        // Paths of quotes, which JSON doubles, that use up both tops.
         for index in 0..entries {
             let length = path_bytes / entries + usize::from(index < path_bytes % entries);
             let entry = ListedEntry::builder()
-                .path("\u{1}".repeat(length))
+                .path("\"".repeat(length))
                 .size(u64::MAX)
                 .kind(EntryKind::Folder)
                 .build();

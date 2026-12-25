@@ -21,9 +21,9 @@ pub struct OutputConfig {
     pub text_size: Option<SizeText>,
     /// The most lines a document or deck shows, 1 to 50,000; 5,000 by default.
     pub text_lines: Option<i64>,
-    /// The most entries an archive lists, 1 to 35,000; 5,000 by default.
+    /// The most entries an archive lists, 1 to 50,000; 5,000 by default.
     pub listing_entries: Option<i64>,
-    /// The most bytes of paths an archive lists, `10KB` to `1MB`; `1MB` by default.
+    /// The most bytes of paths an archive lists, `10KB` to `2500KB`; `1MB` by default.
     pub listing_paths: Option<SizeText>,
     /// The quality of a JPEG, 1 to 100; 82 by default.
     pub jpeg_quality: Option<i64>,
@@ -224,14 +224,14 @@ impl OutputConfig {
     }
 }
 
-// The tops keep a text, a listing and a one-sheet table within 8 MB at the worst escaping: JSON at most doubles XML 1.0
-// text, and writes a control character of an archive's path in 6 bytes.
+// The tops keep a text, a listing and a one-sheet table within 8 MB where JSON at most doubles a byte, as in XML 1.0.
+// An archive with many control characters in its names, 6 JSON bytes each, can still pass it and fail to preview.
 pub(crate) const TABLE_SIZE_RANGE: RangeInclusive<u64> = 10_000..=1_500_000;
 pub(crate) const TEXT_SIZE_RANGE: RangeInclusive<u64> = 10_000..=2_000_000;
-pub(crate) const LISTING_PATHS_RANGE: RangeInclusive<u64> = 10_000..=1_000_000;
+pub(crate) const LISTING_PATHS_RANGE: RangeInclusive<u64> = 10_000..=2_500_000;
 pub(crate) const TABLE_ROWS_RANGE: RangeInclusive<usize> = 1..=10_000;
 pub(crate) const TEXT_LINES_RANGE: RangeInclusive<usize> = 1..=50_000;
-pub(crate) const LISTING_ENTRIES_RANGE: RangeInclusive<usize> = 1..=35_000;
+pub(crate) const LISTING_ENTRIES_RANGE: RangeInclusive<usize> = 1..=50_000;
 const JPEG_QUALITY_RANGE: RangeInclusive<u8> = 1..=100;
 const PAGE_SIDE_RANGE: RangeInclusive<u32> = 320..=4_096;
 const STRIP_SIDE_RANGE: RangeInclusive<u32> = 80..=480;
