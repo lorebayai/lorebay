@@ -776,7 +776,7 @@ export function TaskRoadCanvas({
         <div className={local.request}>{requestBar}</div>
         <div className={local.viewport} ref={frame}>
           <LiveRoadCamera
-            scope="task"
+            kind="task"
             className={local.camera}
             stageRef={stage}
             worldRef={bindWorld}

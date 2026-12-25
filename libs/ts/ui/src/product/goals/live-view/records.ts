@@ -240,18 +240,6 @@ export function tallies(
   return list.slice(0, max);
 }
 
-export function chapterSays(t: Translate, chapter: Chapter): string {
-  return [
-    ...tallies(t, chapter, 4).map(({ text }) => text),
-    ...(chapter.tasksOpen
-      ? [t("ui.goals.liveRoad.tasksOpen", { count: chapter.tasksOpen })]
-      : []),
-    ...(chapter.notes
-      ? [t("ui.goals.liveRoad.notes", { count: chapter.notes })]
-      : []),
-  ].join(", ");
-}
-
 export function passedChecks(chapter: Chapter): readonly Thing[] {
   const found = chapter.things.filter(({ kind }) => kind === "checked");
   return found.length > 1 && found.every(({ state }) => state === "passed")

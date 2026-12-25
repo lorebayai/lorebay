@@ -493,7 +493,7 @@ export function Finish({
             words: check.words,
           }),
         )
-        .join(". ")}
+        .join(" ")}
     >
       {
         <Pier

@@ -8,7 +8,7 @@ import type { CanvasStageProps } from "../../../patterns/canvas/canvas-stage";
 import css from "./road.module.css";
 
 export function LiveRoadCamera({
-  scope,
+  kind,
   camera,
   shortcuts,
   onStationFocus,
@@ -18,7 +18,7 @@ export function LiveRoadCamera({
   CanvasStageProps,
   "worldRef" | "stageRef" | "className" | "children"
 > & {
-  scope: "goal" | "task";
+  kind: "goal" | "task";
   camera: RefObject<Camera | null>;
   shortcuts?: boolean;
   onStationFocus?: (focused: boolean) => void;
@@ -32,7 +32,7 @@ export function LiveRoadCamera({
       data-stage-camera=""
       role="region"
       aria-label={t(
-        scope === "goal"
+        kind === "goal"
           ? "ui.goals.liveRoad.goalCanvasLabel"
           : "ui.goals.liveRoad.taskCanvasLabel",
         { shortcuts: shortcuts === false ? "no" : "yes" },
@@ -62,14 +62,14 @@ export function LiveRoadCamera({
         if (
           target instanceof HTMLElement &&
           target !== event.currentTarget &&
-          (scope === "task"
+          (kind === "task"
             ? target.matches(":focus-visible")
             : !target.closest("[data-detail-sheet]"))
         ) {
           onStationFocus?.(true);
           camera.current?.reveal(
             target.getBoundingClientRect(),
-            scope === "task" ? 24 : 5,
+            kind === "task" ? 24 : 5,
           );
         } else onStationFocus?.(false);
       }}

@@ -1380,19 +1380,13 @@
     [data-small-pier],
     [data-enlarged-text],
     [data-fit-terminal]
-  ) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.finish[data-pinned][data-compact]:not(
-    [data-small-pier],
-    [data-enlarged-text],
-    [data-fit-terminal]
   )
   > strong {
-  justify-self: center;
   inline-size: max-content;
-  max-inline-size: calc(100% + var(--space-lg));
+  max-inline-size: calc(
+    var(--goal-road-pier-compact-width, 72px) + var(--space-xs)
+  );
+  text-wrap: balance;
 }
 
 .finish[data-fit-terminal] > strong {

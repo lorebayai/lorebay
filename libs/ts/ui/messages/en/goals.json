@@ -288,7 +288,6 @@
     "results": "{count, plural, one {# result} other {# results}}",
     "tasksFailed": "{count, plural, one {# task failed} other {# tasks failed}}",
     "decisions": "{count, plural, one {# decision} other {# decisions}}",
-    "tasksOpen": "{count, plural, one {# task open} other {# tasks open}}",
     "notes": "{count, plural, one {# note} other {# notes}}",
     "deadEnds": "{count, plural, one {# dead end} other {# dead ends}}",
     "tasksEnded": "{count, plural, one {# task ended} other {# tasks ended}}",
@@ -332,7 +331,7 @@
     "next": "Next",
     "periodEnds": "Period ends<br></br><d>{date}</d>",
     "nextWeekFollows": "Next week follows",
-    "checkDescription": "\u2068{name}\u2069: {words}",
+    "checkDescription": "\u2068{name}\u2069: {words}.",
     "due": "Due <d>{date}</d>",
     "failedChecks": "{count, plural, one {# failed check} other {# failed checks}}"
   },

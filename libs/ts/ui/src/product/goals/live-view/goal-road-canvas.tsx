@@ -796,7 +796,7 @@ export function GoalRoadCanvas({
         style={stageStyle}
       >
         <LiveRoadCamera
-          scope="goal"
+          kind="goal"
           className={css.cameraStage}
           stageRef={stage}
           worldRef={world}
