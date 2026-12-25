@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { foldLetters } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
@@ -102,19 +103,19 @@ function matchesQuery(
   operation: ApiReferenceOperation,
   query: string,
 ): boolean {
-  const haystack = [
-    operation.method,
-    operation.path,
-    operation.summary,
-    operation.operationId ?? "",
-    ...operation.problems.flatMap((problem) => [
-      problem.status,
-      ...problem.codes,
-      problem.detail ?? "",
-    ]),
-  ]
-    .join(" ")
-    .toLowerCase();
+  const haystack = foldLetters(
+    [
+      operation.method,
+      operation.path,
+      operation.summary,
+      operation.operationId ?? "",
+      ...operation.problems.flatMap((problem) => [
+        problem.status,
+        ...problem.codes,
+        problem.detail ?? "",
+      ]),
+    ].join(" "),
+  );
   return haystack.includes(query);
 }
 
@@ -550,7 +551,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const phoneSearchRef = useRef<HTMLInputElement>(null);
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = foldLetters(query).trim();
   const groups: readonly ApiReferenceGroup[] = useMemo(() => {
     if (props.state !== "ready") return [];
     if (!normalizedQuery) return props.document.groups;

@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -41,7 +42,11 @@ const lanes: readonly {
   { id: "done", label: groupNames.done, groups: ["done"] },
 ];
 
-function columns(tasks: readonly Task[], grouped: GroupBy): KanbanColumn[] {
+function columns(
+  tasks: readonly Task[],
+  grouped: GroupBy,
+  compare: (a: string, b: string) => number,
+): KanbanColumn[] {
   const shown = tasks.filter(({ group }) => group !== "canceled");
   if (grouped !== "status") {
     const key = (task: Task) =>
@@ -56,7 +61,7 @@ function columns(tasks: readonly Task[], grouped: GroupBy): KanbanColumn[] {
       .sort((first, second) => {
         if (first[0] === "unfiled") return 1;
         if (second[0] === "unfiled") return -1;
-        return first[1].localeCompare(second[1]);
+        return compare(first[1], second[1]);
       })
       .map(([id, label]) => ({
         id,
@@ -98,6 +103,7 @@ export interface TasksBoardViewProps extends SceneNavigation {
 }
 
 export function TasksBoardView(props: TasksBoardViewProps) {
+  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
   const { navigation, spaceId, selected } = props;
@@ -216,7 +222,7 @@ function ScopedTasksBoard({
         <div className={css.kanban} data-task-form="kanban" ref={kanban}>
           {!phone && (
             <KanbanBoard
-              columns={columns(tasks, groupBy)}
+              columns={columns(tasks, groupBy, format.compare)}
               groupBy={groupBy}
               selectedId={selected}
               anchorTaskKey={place?.key}

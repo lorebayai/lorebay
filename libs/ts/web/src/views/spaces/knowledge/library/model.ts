@@ -4,7 +4,7 @@ import {
 } from "../../../../shell/route-navigation";
 import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
-import { formats } from "@lorebay/ui/format";
+import { foldLetters, formats } from "@lorebay/ui/format";
 import { elapsedDays } from "../../goals/goal-page/goal-model";
 
 type Hue = CoverHue;
@@ -266,8 +266,14 @@ export function countsFor(
   return counts;
 }
 
-export function compareNames(a: { name: string }, b: { name: string }) {
-  return a.name.localeCompare(b.name, "en-US");
+const defaultCompare = formats("en").compare;
+
+export function compareNames(
+  a: { name: string },
+  b: { name: string },
+  compare: (first: string, second: string) => number = defaultCompare,
+) {
+  return compare(a.name, b.name);
 }
 
 export function folderNumbers(folder: Folder) {
@@ -293,10 +299,18 @@ export function mostRead(entries: readonly Entry[]) {
 }
 
 function matchingSnippet(text: string, term: string) {
-  const start = text.toLocaleLowerCase().indexOf(term);
+  const folded = foldLetters(text);
+  const start = folded.indexOf(term);
   if (start < 0) return undefined;
-  const left = Math.max(0, start - 45);
-  const right = Math.min(text.length, start + Math.max(100, term.length));
+  let rawStart = 0;
+  let seen = 0;
+  for (const ch of text) {
+    if (seen >= start) break;
+    seen += foldLetters(ch).length;
+    rawStart += ch.length;
+  }
+  const left = Math.max(0, rawStart - 45);
+  const right = Math.min(text.length, rawStart + Math.max(100, term.length));
   return `${left ? "…" : ""}${text.slice(left, right).trim()}${right < text.length ? "…" : ""}`;
 }
 
@@ -306,7 +320,7 @@ export function searchKnowledge(
   query: string,
   canSeeProposed: boolean,
 ) {
-  const term = query.trim().toLocaleLowerCase();
+  const term = foldLetters(query).trim();
   const path = levels.slice(1).map(({ name }) => name);
   function search(
     at: Folder,
@@ -315,9 +329,9 @@ export function searchKnowledge(
     const place = names.join(" › ");
     const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
       if (entry.canonicalPath && folder !== at) return [];
-      const pathMatch = `${place} ${entry.name} ${entry.slug ?? entry.id}`
-        .toLocaleLowerCase()
-        .includes(term);
+      const pathMatch = foldLetters(
+        `${place} ${entry.name} ${entry.slug ?? entry.id}`,
+      ).includes(term);
       const summary = matchingSnippet(entry.summary, term);
       const body = matchingSnippet(entry.body, term);
       if (!pathMatch && !summary && !body) return [];

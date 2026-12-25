@@ -1,3 +1,4 @@
+import { foldLetters, formats } from "@lorebay/ui/format";
 import type { FilterField } from "@lorebay/ui/filter-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -25,13 +26,15 @@ function personField(
     single: true,
     options: chosen.map((value) => ({ value })),
     find: peopleFind((query) => {
-      const words = query.toLowerCase().split(/\s+/u);
+      const words = foldLetters(query).trim().split(/\s+/u).filter(Boolean);
+      const compare = formats("en").compare;
       return Promise.resolve({
         items: [...new Set(names)]
-          .filter((name) =>
-            words.every((word) => name.toLowerCase().includes(word)),
-          )
-          .sort((a, b) => a.localeCompare(b))
+          .filter((name) => {
+            const folded = foldLetters(name);
+            return words.every((word) => folded.includes(word));
+          })
+          .sort((a, b) => compare(a, b))
           .map((value) => ({ value })),
         hasMore: false,
       });

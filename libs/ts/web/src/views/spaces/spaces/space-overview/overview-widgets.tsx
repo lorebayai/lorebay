@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { useState, type ComponentProps } from "react";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import {
@@ -780,6 +781,7 @@ function WaitingOnPeople({
   size: WidgetFrameProps["size"];
   navigation: RouteNavigation;
 }) {
+  const format = useFormats();
   const {
     waitCount,
     ownCount,
@@ -820,8 +822,8 @@ function WaitingOnPeople({
       (a, b) =>
         Number(isReader(b)) - Number(isReader(a)) ||
         (data.order === "person"
-          ? a.who.localeCompare(b.who) ||
-            (a.whoId ?? "").localeCompare(b.whoId ?? "")
+          ? format.compare(a.who, b.who) ||
+            format.compare(a.whoId ?? "", b.whoId ?? "")
           : 0) ||
         (b.minutes ?? 0) - (a.minutes ?? 0) ||
         Number(b.preview) - Number(a.preview),
@@ -859,7 +861,7 @@ function WaitingOnPeople({
                 </span>
               )}
               {Array.from(people)
-                .sort(([, a], [, b]) => a.who.localeCompare(b.who))
+                .sort(([, a], [, b]) => format.compare(a.who, b.who))
                 .slice(0, ownCount > 0 ? 4 : 5)
                 .map(([key, { who, count }]) => (
                   <span key={key} className={css.actor}>

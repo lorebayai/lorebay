@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import {
   NamedOrderMotion,
   useNamedOrderMotion,
@@ -731,6 +732,7 @@ export function MyAgentsView({
             },
           ]
         : [];
+  const format = useFormats();
   const showGroups = sponsoredCount >= 6;
   const narrowed =
     search.trim() !== "" ||
@@ -744,10 +746,11 @@ export function MyAgentsView({
   const visible = page
     ? showRosterControls
       ? records
-      : sortAgents(records, "name")
+      : sortAgents(records, "name", format.compare)
     : sortAgents(
         showGroups ? matchingAgents(records, filters, search) : records,
         rosterOrder,
+        format.compare,
       );
   const shown =
     canOpenAgent && selection?.kind === "agent"

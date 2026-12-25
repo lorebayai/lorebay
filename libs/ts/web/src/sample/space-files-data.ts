@@ -1,3 +1,4 @@
+import { foldLetters } from "@lorebay/ui/format";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
@@ -1281,27 +1282,27 @@ export function searchMatch(
   query: string,
 ): SearchMatch | undefined {
   if (!query) return { rank: 0, line: "" };
-  const q = query.toLocaleLowerCase().trim();
+  const q = foldLetters(query).trim();
   const task = taskOf(item);
-  const name = [
-    item.title,
-    item.filename,
-    ...(item.attachmentHref
-      ? []
-      : [
-          item.task,
-          task.title,
-          task.goal,
-          goals[task.goal],
-          task.agent,
-          task.vendor,
-          task.sponsor,
-        ]),
-    item.host,
-    `version ${String(item.version)}`,
-  ]
-    .join(" ")
-    .toLocaleLowerCase();
+  const name = foldLetters(
+    [
+      item.title,
+      item.filename,
+      ...(item.attachmentHref
+        ? []
+        : [
+            item.task,
+            task.title,
+            task.goal,
+            goals[task.goal],
+            task.agent,
+            task.vendor,
+            task.sponsor,
+          ]),
+      item.host,
+      `version ${String(item.version)}`,
+    ].join(" "),
+  );
   if (
     name.includes(q) ||
     (q.length >= 3 &&
@@ -1317,7 +1318,7 @@ export function searchMatch(
             ? "In the name"
             : "In the name or its task",
     };
-  if (item.description?.toLocaleLowerCase().includes(q))
+  if (item.description && foldLetters(item.description).includes(q))
     return {
       rank: 2,
       line: `In ${task.agent}’s description`,
@@ -1325,7 +1326,8 @@ export function searchMatch(
     };
   if (
     item.kind !== "image" &&
-    item.body?.slice(0, 1048576).toLocaleLowerCase().includes(q)
+    item.body !== undefined &&
+    foldLetters(item.body.slice(0, 1048576)).includes(q)
   )
     return {
       rank: 1,

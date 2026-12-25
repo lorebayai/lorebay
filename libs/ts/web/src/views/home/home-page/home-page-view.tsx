@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import { OverlayPresence } from "../../../shell/overlay-presence";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 
@@ -534,6 +535,7 @@ function useEditFocus(editing: boolean) {
 export class SaveRefused extends Error {}
 
 export function HomePageView(props: HomePageViewProps) {
+  const format = useFormats();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   useEditFocus(Boolean(props.edit));
@@ -1508,6 +1510,7 @@ function HomePageContent({
       open.filter((request) => scoped(request.target.spaceId)),
       preference,
       spaces,
+      format.compare,
     );
     const waiting = kind === "waiting";
     const promoted = waiting && waitingFirst && items[0]?.id === item.id;
@@ -1893,6 +1896,7 @@ function HomePageContent({
           open.filter((item) => scoped(item.target.spaceId)),
           preference,
           spaces,
+          format.compare,
         );
         const pending = waiting.filter(stillWaiting);
         return (

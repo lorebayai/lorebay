@@ -166,6 +166,7 @@ function Asked({
   order,
   filters,
 }: BodyProps) {
+  const format = useFormats();
   const records = data.askedByYou
     .filter(
       ({ request }) =>
@@ -174,9 +175,9 @@ function Asked({
     )
     .sort(
       (a, b) =>
-        (order === "person" ? a.person.localeCompare(b.person) : 0) ||
+        (order === "person" ? format.compare(a.person, b.person) : 0) ||
         (order === "space"
-          ? a.request.target.spaceId.localeCompare(b.request.target.spaceId)
+          ? format.compare(a.request.target.spaceId, b.request.target.spaceId)
           : 0) ||
         b.request.minutes - a.request.minutes,
     );
@@ -306,12 +307,13 @@ function Done({
         spaceName: goal.space.name,
       })),
   ];
+  const format = useFormats();
   const spaceName = (id: string) =>
     spaces.find((space) => space.id === id)?.name ?? id;
   const records = events.sort(
     (a, b) =>
       (order === "space"
-        ? spaceName(a.spaceId).localeCompare(spaceName(b.spaceId))
+        ? format.compare(spaceName(a.spaceId), spaceName(b.spaceId))
         : 0) || b.time - a.time,
   );
   return (
@@ -453,7 +455,9 @@ function Knowledge({
       (a, b) =>
         Number(b.waitingOn.id === data.knowledge.reader.id) -
           Number(a.waitingOn.id === data.knowledge.reader.id) ||
-        (order === "space" ? a.space.name.localeCompare(b.space.name) : 0) ||
+        (order === "space"
+          ? format.compare(a.space.name, b.space.name)
+          : 0) ||
         (order === "most" ? b.changeCount - a.changeCount : 0) ||
         b.ageMinutes - a.ageMinutes,
     );
@@ -529,6 +533,7 @@ function homePinRecords(
   visibleSpaces: BodyProps["visibleSpaces"],
   order: BodyProps["order"],
   filters: BodyProps["filters"],
+  compare: (a: string, b: string) => number,
 ) {
   return pins
     .filter(
@@ -543,7 +548,7 @@ function homePinRecords(
       (a, b) =>
         Number(a.access === "unavailable") -
           Number(b.access === "unavailable") ||
-        (order === "name" ? a.title.localeCompare(b.title) : 0),
+        (order === "name" ? compare(a.title, b.title) : 0),
     );
 }
 
@@ -561,6 +566,7 @@ function Pinned({
   offline,
 }: BodyProps) {
   const words = healthWords(useTranslations());
+  const format = useFormats();
   const feedback = usePinUndoFeedback();
   const removePin = data.pinned.onUnpin;
   const records = homePinRecords(
@@ -569,6 +575,7 @@ function Pinned({
     visibleSpaces,
     order,
     filters,
+    format.compare,
   ).slice(0, fullList ? undefined : preview ? 2 : phone ? 3 : sizeLimit[size]);
   if (!records.length)
     return (
@@ -699,6 +706,7 @@ function Connected({
   order,
   filters,
 }: BodyProps) {
+  const format = useFormats();
   const records = data.tools
     .filter(
       (record) =>
@@ -713,9 +721,9 @@ function Connected({
     )
     .sort((a, b) =>
       order === "tool"
-        ? a.name.localeCompare(b.name)
+        ? format.compare(a.name, b.name)
         : order === "agent"
-          ? a.agent.name.localeCompare(b.agent.name)
+          ? format.compare(a.agent.name, b.agent.name)
           : toolStates.indexOf(a.status.state) -
             toolStates.indexOf(b.status.state),
     );
@@ -799,14 +807,16 @@ function CantOpen({
   order,
 }: BodyProps) {
   const dayFormat = date(useLocale());
+  const format = useFormats();
   const records = data.inaccessible
     .filter((record) => inScope(scope, record.spaceId))
     .sort(
       (a, b) =>
         (order === "source"
-          ? a.source.localeCompare(b.source)
+          ? format.compare(a.source, b.source)
           : order === "goal"
-            ? (a.backingCheck?.goalId ?? "").localeCompare(
+            ? format.compare(
+                a.backingCheck?.goalId ?? "",
                 b.backingCheck?.goalId ?? "",
               )
             : Number(Boolean(b.backingCheck)) -

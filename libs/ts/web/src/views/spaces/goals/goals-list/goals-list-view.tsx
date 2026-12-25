@@ -1,5 +1,6 @@
 "use client";
 
+import { foldLetters } from "@lorebay/ui/format";
 import {
   NamedOrderMotion,
   sameFilters,
@@ -564,7 +565,7 @@ function ScopedGoalsList({
   }
   const canCheckId = (id: string) =>
     selected?.checks.some((check) => check.id === id && check.canCheck);
-  const queryString = query.trim().toLocaleLowerCase();
+  const queryString = foldLetters(query).trim();
   const dateReference =
     create?.today ??
     goals.find(({ due }) => due && /^\d{4}-\d{2}-\d{2}/u.test(due))?.due ??
@@ -578,7 +579,7 @@ function ScopedGoalsList({
     if (
       queryString &&
       ![goal.key, goal.title, goal.reason, goal.owner, goal.agent?.name].some(
-        (value) => value?.toLocaleLowerCase().includes(queryString),
+        (value) => value !== undefined && foldLetters(value).includes(queryString),
       )
     )
       return false;
