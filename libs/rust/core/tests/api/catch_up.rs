@@ -3033,3 +3033,148 @@ async fn assert_bounded_feed_pages(fixture: &Fixture) {
     assert_eq!(seen.len(), 1_000);
     assert_eq!(seen.into_iter().collect::<BTreeSet<_>>().len(), 1_000);
 }
+
+#[tokio::test]
+async fn feed_wording_keeps_relayed_goal_decisions_after_not_me() {
+    use lorebay_core::{GoalVerdict, NewFinding, PursuitTarget, add_finding, set_goal};
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (state, juno) = super::person_requests::relay_state(fixture, Gates::default());
+        let goal_at = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: "G-1",
+        };
+        state
+            .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
+            .await
+            .unwrap();
+        let pass = NewFinding {
+            verdict: Some(GoalVerdict::Pass),
+            evidence: Some("https://ci.example.com/1".into()),
+            wording_version: Some(1),
+            ..NewFinding::default()
+        };
+        state
+            .run_write(async |w| add_finding(w, &fixture.person, goal_at, "C-1", pass).await)
+            .await
+            .unwrap();
+        let (ev1, ev2) = relay_and_void_goal_decisions(fixture, &state, &juno, goal_at).await;
+        let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+        let handler = consumer.after_commit().unwrap();
+        let base = Utc::now();
+        let (f1, f2) = (
+            feed_event(&ev1, base),
+            feed_event(&ev2, base + TimeDelta::days(2)),
+        );
+        apply_batch(&fixture.runtime, handler, &[f1.clone(), f2.clone()])
+            .await
+            .unwrap();
+        let page = read_feed(
+            fixture,
+            &state,
+            FeedFilters {
+                cards: Some(BTreeSet::from([f1.id, f2.id])),
+                ..FeedFilters::default()
+            },
+        )
+        .await;
+        let texts: Vec<_> = page
+            .items
+            .iter()
+            .map(|c| c.lines[0].text.as_str())
+            .collect();
+        assert_eq!(texts, ["answer: Confirmed", "answer: Not yet"]);
+    })
+    .await;
+}
+
+async fn relay_and_void_goal_decisions(
+    fixture: &Fixture,
+    state: &LibraryState,
+    juno: &Caller,
+    goal_at: lorebay_core::PursuitTarget<'_>,
+) -> (Event, Event) {
+    use lorebay_core::{
+        GoalConfirm, GoalError, GoalNotYetAnswer, NotMeRequestInput, PersonRequestError,
+        PersonRequestTarget, confirm_goal, not_me_request, not_yet_goal,
+    };
+    let ny = GoalNotYetAnswer {
+        request: None,
+        reason: "Wait".into(),
+        quote: Some("Hold on".into()),
+    };
+    state
+        .run_write(async |w| not_yet_goal(w, juno, goal_at, ny.clone()).await)
+        .await
+        .unwrap();
+    let ev1 = wait_for_events(&fixture.database, 1, |e| e.kind == "request.resolved")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.kind == "request.resolved")
+        .unwrap();
+    let req_uuid = ev1.refs.record.as_ref().unwrap().id.to_string();
+    let target = PersonRequestTarget::Id(&req_uuid);
+    let void =
+        |decision: String, confirm: Option<bool>, preview: Option<Vec<String>>| NotMeRequestInput {
+            decision,
+            quote: None,
+            hold: None,
+            undo: None,
+            confirm,
+            preview,
+        };
+    let d1 = ev1.metadata["decision"].as_str().unwrap().to_owned();
+    state
+        .run_write(async |w| not_me_request(w, &fixture.person, target, void(d1, None, None)).await)
+        .await
+        .unwrap();
+    let Err(GoalError::ConfirmPreview { preview, .. }) = state
+        .run_write(async |w| confirm_goal(w, juno, goal_at, GoalConfirm::default()).await)
+        .await
+    else {
+        panic!("expected preview");
+    };
+    let rev = preview["revision"].as_i64().unwrap();
+    state
+        .run_write(async |w| {
+            let input = GoalConfirm {
+                revision: Some(rev),
+                confirm: true,
+                quote: Some("Confirm it".into()),
+                ..GoalConfirm::default()
+            };
+            confirm_goal(w, juno, goal_at, input).await
+        })
+        .await
+        .unwrap();
+    let ev2 = wait_for_events(&fixture.database, 2, |e| e.kind == "request.resolved")
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "request.resolved")
+        .last()
+        .unwrap();
+    let d2 = ev2.metadata["decision"].as_str().unwrap().to_owned();
+    let Err(PersonRequestError::ConfirmRequired { preview, .. }) = state
+        .run_write(async |w| {
+            not_me_request(w, &fixture.person, target, void(d2.clone(), None, None)).await
+        })
+        .await
+    else {
+        panic!("expected confirm preview");
+    };
+    state
+        .run_write(async |w| {
+            not_me_request(
+                w,
+                &fixture.person,
+                target,
+                void(d2, Some(true), Some(preview)),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (ev1, ev2)
+}

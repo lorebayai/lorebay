@@ -1676,6 +1676,7 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
             Some("approve_request" | "ok_agent") => "Approved".into(),
             Some("accept_task") => "Accepted".into(),
             Some("confirm_goal") => "Confirmed".into(),
+            Some("not_yet_goal") => "Not yet".into(),
             Some("return_task") => "Returned".into(),
             _ => "Declined".into(),
         })
