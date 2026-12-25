@@ -87,7 +87,7 @@
             "cli": ["task", "outline", "{task}", "--space", "{space}"]
           },
           "op": "matches",
-          "value": "16:00"
+          "value": "\\b16:00(?!:\\d)"
         },
         {
           "label": "still two tasks in the space",
