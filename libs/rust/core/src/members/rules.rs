@@ -1,4 +1,3 @@
-use crate::domain::{pass_ineligible_goals, preview_passing_goals};
 use lorebay_messages::Message;
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
@@ -24,6 +23,7 @@ use crate::domain::{
     erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
 };
+use crate::domain::{pass_ineligible_goals, preview_passing_goals};
 use crate::entity::{member, space, space_person};
 use crate::events::ALREADY_VIEWER;
 use crate::operation::object_refs;
