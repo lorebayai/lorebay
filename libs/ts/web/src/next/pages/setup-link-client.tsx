@@ -3,11 +3,13 @@
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { ServerAway } from "../../shell/offline-retry";
 import {
   announceSignOut,
   signOutTarget,
   useSignOutRedirect,
 } from "../../shell/sign-out-signal";
+import { OfflineNotice } from "../../shell/state-view";
 
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
 import {
@@ -79,6 +81,7 @@ async function submitConfirmation(
 export function SetupLinkClient({
   webBase,
   reader,
+  returnPath,
   initial,
   initialRefusal,
   canSend,
@@ -87,6 +90,7 @@ export function SetupLinkClient({
 }: {
   webBase: string;
   reader: string;
+  returnPath: string;
   initial?: OfferDraft;
   initialRefusal?: SetupLinkRefusal;
   canSend: boolean;
@@ -95,7 +99,7 @@ export function SetupLinkClient({
 }) {
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(webBase, { reader });
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const join = useAuthSubmission(
     hydrated
       ? (previous, form) =>
@@ -147,7 +151,12 @@ export function SetupLinkClient({
     };
   }, []);
 
-  if (signedOut) return null;
+  if (signOut.hidden)
+    return signOut.offline ? (
+      <ServerAway value={signOut.offline === "away"}>
+        <OfflineNotice onRetry={signOut.retry} />
+      </ServerAway>
+    ) : null;
   if (picked && revision !== undefined && picked.revision !== revision)
     setPicked({ revision, ids: selected });
 

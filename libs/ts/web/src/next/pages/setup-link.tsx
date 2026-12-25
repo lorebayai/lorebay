@@ -123,6 +123,7 @@ async function signedInSetupLink(code: string, viewer: SetupLinkViewer) {
     <SetupLinkClient
       webBase={host.bases.web}
       reader={viewer.viewerId}
+      returnPath={viewer.path}
       initial={link && offerDraft(locale, link, timeZone, [], email)}
       initialRefusal={refusal}
       canSend={discovery.capabilities.notifier_channels.includes("email")}

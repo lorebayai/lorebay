@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 
+import { ServerAway } from "../../shell/offline-retry";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
+import { OfflineNotice } from "../../shell/state-view";
 import {
   CliCodeLapsedView,
   CliCodeView,
@@ -81,7 +83,7 @@ function CliDecision({
   action,
 }: Request) {
   const hydrated = useHydrated();
-  const hidden = useSignOutRedirect(webBase, { reader, returnPath });
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: true,
   });
@@ -90,7 +92,12 @@ function CliDecision({
       namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
       (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
   );
-  if (hidden) return null;
+  if (signOut.hidden)
+    return signOut.offline ? (
+      <ServerAway value={signOut.offline === "away"}>
+        <OfflineNotice onRetry={signOut.retry} />
+      </ServerAway>
+    ) : null;
   if (result?.ok)
     return result.value === "confirm" ? (
       <CliSignedInView device={device} freshSignIn={step !== undefined} />

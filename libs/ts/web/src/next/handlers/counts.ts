@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-import { listNamespaces } from "../../api/namespaces";
-import { getNamespace } from "../../api/namespaces";
+import { getNamespace, listNamespaces } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
@@ -9,12 +8,7 @@ import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
 import { getViewer, sessionRefusalCodes } from "../../server/session";
 import { requestLocale } from "../../server/request-locale";
-import {
-  busyResponse,
-  emptyResponse,
-  privateHeaders,
-  readFailure,
-} from "./response";
+import { emptyResponse, privateHeaders, readFailure } from "./response";
 
 const switcherSpaces = z.array(z.uuid()).min(1).max(100);
 
@@ -69,8 +63,6 @@ export async function GET(request: Request): Promise<Response> {
   } catch (error) {
     if (error instanceof WebApiError && error.kind === "problem") {
       if (sessionRefusalCodes.has(error.code)) return emptyResponse(401);
-      const busy = busyResponse(error);
-      if (busy) return busy;
       if (error.status === 403) return emptyResponse(403);
     }
     return readFailure(error);

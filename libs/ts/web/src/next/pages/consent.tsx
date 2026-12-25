@@ -134,6 +134,7 @@ async function consentPageContent({ token }: { token?: string }) {
         <ConsentWrongAccount
           webBase={host.bases.web}
           reader={access.viewer.userId}
+          returnPath={path}
           message={error.detail}
           action={switchAccount}
         />
@@ -159,6 +160,7 @@ async function consentPageContent({ token }: { token?: string }) {
     <ConsentClient
       webBase={host.bases.web}
       reader={access.viewer.userId}
+      returnPath={path}
       request={prompt}
       tool={tool}
       namespaces={allowed.map((org) => ({

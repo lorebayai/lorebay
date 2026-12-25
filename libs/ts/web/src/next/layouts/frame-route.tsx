@@ -355,7 +355,9 @@ export default function FrameRoute({
   );
   const [registeredView, setRegisteredView] = useState<LiveOutlinePage>();
   const [endingSession, setEndingSession] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+  const [restoring, setRestoring] = useState(
+    () => latestNavigation().kept === true,
+  );
   const signingOut = useRef(false);
   const ownSignOutRedirected = useRef(false);
   const signInHref = base + routePath("sign_in");
@@ -505,7 +507,8 @@ export default function FrameRoute({
       void probe(isOffline);
     };
 
-    schedule();
+    if (restoring && !isOffline) void probe(false);
+    else schedule();
     window.addEventListener("focus", onLook);
     window.addEventListener("popstate", onLook);
     window.addEventListener("pagehide", onPageHide);
@@ -529,6 +532,7 @@ export default function FrameRoute({
     namespaceSlug,
     reader,
     reread,
+    restoring,
   ]);
   // Reload once Next navigates to sign-in so the in-memory router cache drops prior pages.
   useEffect(

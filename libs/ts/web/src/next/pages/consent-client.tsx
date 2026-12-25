@@ -3,11 +3,13 @@
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useId, useState } from "react";
 
+import { ServerAway } from "../../shell/offline-retry";
 import {
   announceSignOut,
   signOutTarget,
   useSignOutRedirect,
 } from "../../shell/sign-out-signal";
+import { OfflineNotice } from "../../shell/state-view";
 
 import {
   ConsentView,
@@ -46,18 +48,25 @@ function wrapSwitchAccount(
 export function ConsentWrongAccount({
   webBase,
   reader,
+  returnPath,
   message,
   action,
 }: {
   webBase: string;
   reader: string;
+  returnPath: string;
   message: string;
   action: (form: FormData) => Promise<void>;
 }) {
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(webBase, { reader });
-  if (signedOut) return null;
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
+  if (signOut.hidden)
+    return signOut.offline ? (
+      <ServerAway value={signOut.offline === "away"}>
+        <OfflineNotice onRetry={signOut.retry} />
+      </ServerAway>
+    ) : null;
   return (
     <ConsentView
       state="wrong_account"
@@ -70,6 +79,7 @@ export function ConsentWrongAccount({
 export function ConsentClient({
   webBase,
   reader,
+  returnPath,
   request,
   tool,
   namespaces,
@@ -80,6 +90,7 @@ export function ConsentClient({
 }: {
   webBase: string;
   reader: string;
+  returnPath: string;
   request: ConsentRequest;
   tool: ConsentTool;
   namespaces: readonly Namespace[];
@@ -94,7 +105,7 @@ export function ConsentClient({
   const id = useId();
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
-  const signedOut = useSignOutRedirect(webBase, { reader });
+  const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const [chosenNamespace, setNamespace] = useState<string>();
   const initialNamespace =
@@ -102,7 +113,12 @@ export function ConsentClient({
   const [posting, setPosting] = useState<ConsentPostDestination>(
     () => result?.draft?.posting ?? "private",
   );
-  if (signedOut) return null;
+  if (signOut.hidden)
+    return signOut.offline ? (
+      <ServerAway value={signOut.offline === "away"}>
+        <OfflineNotice onRetry={signOut.retry} />
+      </ServerAway>
+    ) : null;
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;

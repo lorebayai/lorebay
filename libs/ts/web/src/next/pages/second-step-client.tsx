@@ -8,6 +8,7 @@ import {
   type SubmitEvent,
 } from "react";
 
+import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import { AuthenticatorSetupView } from "../../views/account/accounts/sign-in-and-security/security-dialogs";
 import {
   SaveBackupCodesView,
@@ -24,6 +25,7 @@ import {
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
 type Props = {
+  webBase: string;
   action: (
     previous: SecondStepResult | null,
     form: FormData,
@@ -47,6 +49,7 @@ function subscribePhone(notify: () => void) {
 }
 
 export function SecondStepClient({
+  webBase,
   action,
   method,
   methodHref,
@@ -55,6 +58,7 @@ export function SecondStepClient({
   step,
   codeRules,
 }: Props) {
+  const { hidden } = useSignOutRedirect(webBase);
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   const hydrated = useHydrated();
   const phone = useSyncExternalStore(
@@ -179,6 +183,7 @@ export function SecondStepClient({
     );
   }
 
+  if (hidden) return null;
   return (
     <div ref={root}>
       <DocumentContinuation
