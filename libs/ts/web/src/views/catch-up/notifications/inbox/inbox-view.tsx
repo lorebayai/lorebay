@@ -20,6 +20,7 @@ import { CheckCheck } from "lucide-react";
 import {
   useCallback,
   useContext,
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
@@ -43,6 +44,7 @@ import {
   type AppFrameProps,
 } from "../../../../shell/app-frame";
 import { useBackStep } from "../../../../shell/back-step";
+import { HoldMove } from "../../../../shell/hold-move";
 import {
   ConfirmDialogPresence,
   fadesConfirmation,
@@ -417,6 +419,32 @@ function InboxContent(projection: InboxViewProps) {
     localRead,
   );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  const holdMove = useContext(HoldMove);
+  const hasWritten = Object.values(written).some((text) => text !== "");
+  const [expiredAt, setExpiredAt] = useState(0);
+  const nextHeldUntil = Object.values(heldPicks).reduce<number | undefined>(
+    (soonest, held) =>
+      held &&
+      held.until > expiredAt &&
+      (soonest === undefined || held.until < soonest)
+        ? held.until
+        : soonest,
+    undefined,
+  );
+  useEffect(() => {
+    if (nextHeldUntil === undefined) return;
+    const timer = setTimeout(
+      () => {
+        setExpiredAt(Math.max(Date.now(), nextHeldUntil));
+      },
+      Math.max(0, nextHeldUntil - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [nextHeldUntil]);
+  const holdDraft = hasWritten || nextHeldUntil !== undefined;
+  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
   // A recorded answer ends its draft, so a reversed one opens empty.
   const spent = Object.keys(written).filter(
     (id) => written[id] && outcomes[id] && !heldPicks[id],

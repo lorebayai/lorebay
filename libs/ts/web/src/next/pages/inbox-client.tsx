@@ -7,6 +7,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
 import { endOfDay, formats } from "@lorebay/ui/format";
 import {
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -79,6 +80,7 @@ import type {
   InboxPageData,
 } from "./inbox-data";
 import { ConnectAi } from "./connect-ai-client";
+import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you/goal-confirmation-view";
 import {
@@ -873,6 +875,15 @@ export function InboxClient({
     expiredReversal.deadline === timedReversal.deadline &&
     sameReversal(expiredReversal.target, timedReversal.target);
   const activeReversal = reversalExpired ? undefined : timedReversal;
+  const holdMove = useContext(HoldMove);
+  const keepingWork =
+    clockExpiry !== undefined ||
+    activeReversal !== undefined ||
+    failedWrites.length > 0;
+  useEffect(
+    () => (keepingWork ? holdMove() : undefined),
+    [keepingWork, holdMove],
+  );
 
   useEffect(() => {
     if (!activeReversal) return;
