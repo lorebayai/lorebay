@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { WebMessageKey } from "../../messages";
+import type { WebMessageKey } from "../../../messages";
 import { requestAddress } from "../../server/address";
 import { WebApiError, type WebApiFieldError } from "../../server/caller";
 import {

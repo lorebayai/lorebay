@@ -5,7 +5,7 @@ import { z } from "zod";
 import { changeProfile, deleteSession } from "../../api/accounts";
 import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
-import type { WebMessageKey } from "../../messages";
+import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";

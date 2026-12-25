@@ -1,4 +1,4 @@
-import type { WebMessageKey } from "../../../../messages";
+import type { WebMessageKey } from "../../../../../messages";
 import type { ActionResult } from "../../../../shell/action-result";
 
 export const personalContextLimit = 2000;

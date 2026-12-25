@@ -6,7 +6,7 @@ import type { Surface } from "../../api/discovery";
 import { createSpace, joinSpace, spaceVisibility } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
-import type { WebMessageKey } from "../../messages";
+import type { WebMessageKey } from "../../../messages";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
