@@ -204,20 +204,24 @@ pub(super) async fn require_state(
     {
         return Ok(());
     }
-    let owner = if row.state == "proposed" {
-        Some(
-            PersonRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
-                .await?
-                .ok_or(GoalError::NotFound)?
-                .name,
+    let key = goal_key(row);
+    let detail = if row.state == "proposed" {
+        let owner = PersonRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_id(&row.tenant_id.to_string(), &row.owner_person_id.to_string())
+            .await?
+            .ok_or(GoalError::NotFound)?
+            .name;
+        message!(
+            messages,
+            "goal-state-invalid-proposed",
+            goal = MessageValue::Text(key),
+            owner = MessageValue::Text(owner)
         )
     } else {
-        None
+        state_invalid_message(&key, &row.state, op)?
     };
-    let detail = state_invalid_message(&goal_key(row), &row.state, op, owner)?;
     Err(GoalError::StateInvalid(detail))
 }
 
@@ -225,20 +229,14 @@ fn state_invalid_message(
     key: &str,
     state: &str,
     op: Option<WriteOperation>,
-    owner: Option<String>,
 ) -> Result<Message, GoalError> {
     let goal = MessageValue::Text(key.to_owned());
-    let state_val = || MessageValue::Text(state.to_owned());
     Ok(match state {
-        "achieved" | "dropped" => ended_state_message(goal, state_val(), op),
+        "achieved" | "dropped" => {
+            ended_state_message(goal, MessageValue::Text(state.to_owned()), op)
+        }
         "declined" => declined_state_message(goal, op),
         "active" => message!(messages, "goal-state-invalid-active", goal = goal),
-        "proposed" => message!(
-            messages,
-            "goal-state-invalid-proposed",
-            goal = goal,
-            owner = MessageValue::Text(owner.ok_or_else(|| anyhow::anyhow!("Missing goal owner"))?)
-        ),
         _ => return Err(anyhow::anyhow!("Invalid goal state").into()),
     })
 }

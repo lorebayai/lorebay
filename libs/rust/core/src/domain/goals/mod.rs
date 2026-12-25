@@ -1250,11 +1250,12 @@ impl GoalError {
                 "core-validation-failed-goal-drop-preview",
                 goal = text(goal)
             ),
-            Self::NotFound => message!(messages, "core-not-found-generic-goal"),
+            Self::NotFound => message!(messages, "core-not-found-generic-record"),
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
             | Self::StateInvalid(detail)
             | Self::Validation { detail, .. } => detail.clone(),
+            // TODO(#1777): convert the remaining goal error variants to Message.
             Self::NotPursuer(_)
             | Self::NotReady(_)
             | Self::Pursued(_)
@@ -1284,44 +1285,6 @@ impl GoalError {
             } => version_changed_msg(goal, *current, *given),
         }
     }
-}
-
-fn not_target_msg(check: i64) -> Message {
-    message!(
-        messages,
-        "goal-not-target-check-reading",
-        check = MessageValue::Count(check)
-    )
-}
-
-fn reading_unit_msg(check: i64, given: &str, expected: &str) -> Message {
-    message!(
-        messages,
-        "goal-unit-mismatch-reading",
-        check = MessageValue::Count(check),
-        expected = MessageValue::Text(expected.to_owned()),
-        given = MessageValue::Text(given.to_owned())
-    )
-}
-
-fn unit_mismatch_msg(check: usize, given: &str, expected: &str) -> Message {
-    message!(
-        messages,
-        "goal-unit-mismatch-baseline",
-        check = MessageValue::Count(i64::try_from(check).unwrap_or(i64::MAX)),
-        given = MessageValue::Text(given.to_owned()),
-        expected = MessageValue::Text(expected.to_owned())
-    )
-}
-
-fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
-    message!(
-        messages,
-        "goal-version-changed-terms",
-        goal = MessageValue::Text(goal.to_owned()),
-        current = MessageValue::Count(current),
-        given = MessageValue::Count(given)
-    )
 }
 
 /// Why a named person cannot decide a check.
@@ -1431,4 +1394,42 @@ pub struct GoalDrop {
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,
+}
+
+fn not_target_msg(check: i64) -> Message {
+    message!(
+        messages,
+        "goal-not-target-check",
+        check = MessageValue::Count(check)
+    )
+}
+
+fn reading_unit_msg(check: i64, given: &str, expected: &str) -> Message {
+    message!(
+        messages,
+        "goal-unit-mismatch-reading",
+        check = MessageValue::Count(check),
+        expected = MessageValue::Text(expected.to_owned()),
+        given = MessageValue::Text(given.to_owned())
+    )
+}
+
+fn unit_mismatch_msg(check: usize, given: &str, expected: &str) -> Message {
+    message!(
+        messages,
+        "goal-unit-mismatch-baseline",
+        check = MessageValue::Count(i64::try_from(check).unwrap_or(i64::MAX)),
+        given = MessageValue::Text(given.to_owned()),
+        expected = MessageValue::Text(expected.to_owned())
+    )
+}
+
+fn version_changed_msg(goal: &str, current: i64, given: i64) -> Message {
+    message!(
+        messages,
+        "goal-version-changed",
+        goal = MessageValue::Text(goal.to_owned()),
+        current = MessageValue::Count(current),
+        given = MessageValue::Count(given)
+    )
 }

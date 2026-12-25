@@ -460,7 +460,7 @@ async fn require_role(
     }
     Err(GoalError::NotJoined(message!(
         messages,
-        "goal-not-joined-finding",
+        "goal-not-joined",
         goal = Value::Text(goal_key(row))
     )))
 }

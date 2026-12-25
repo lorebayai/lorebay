@@ -159,7 +159,7 @@ impl SpaceAccessError {
             Self::Tenant(error) => error.message(),
             Self::GoalEditOwnerRequired { goal, owner }
             | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
-            Self::GoalOwnerRequired => message!(messages, "goal-owner-required-leave"),
+            Self::GoalOwnerRequired => message!(messages, "goal-owner-required"),
             Self::GoalRoleRequired { space } => goal_role_required(text(space)),
             Self::AgentJoinWaiting { .. }
             | Self::CommentRemovalRoleRequired { .. }
