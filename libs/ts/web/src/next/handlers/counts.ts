@@ -6,7 +6,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { readNamespaces } from "../../server/namespace";
-import { getViewer, sessionRefusalCodes } from "../../server/session";
+import { getViewer, refusesSignIn } from "../../server/session";
 import { requestLocale } from "../../server/request-locale";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
@@ -62,7 +62,8 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
     if (error instanceof WebApiError && error.kind === "problem") {
-      if (sessionRefusalCodes.has(error.code)) return emptyResponse(401);
+      if (refusesSignIn(error) || error.code === "session.second_step_required")
+        return emptyResponse(401);
       if (error.status === 402 || error.status === 403)
         return emptyResponse(403);
     }

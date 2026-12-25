@@ -78,26 +78,24 @@ export function useSignOutListener(
 }
 
 export function useSessionWatch({
-  enabled = true,
+  enabled,
   watchPopstate = false,
   shouldRetry,
-  checkOnMount = false,
+  checkOnMount,
   stopped,
   onHide,
   onLook,
 }: {
-  enabled?: boolean;
+  enabled: boolean;
   watchPopstate?: boolean;
   shouldRetry: boolean;
-  checkOnMount?: boolean;
+  checkOnMount: boolean;
   stopped: () => boolean;
-  onHide?: () => void;
+  onHide: () => void;
   onLook: (signal: AbortSignal, fromRetry: boolean) => Promise<boolean>;
 }): () => void {
   const lookEvent = useEffectEvent(onLook);
-  const hideEvent = useEffectEvent(() => {
-    onHide?.();
-  });
+  const hideEvent = useEffectEvent(onHide);
   const stoppedEvent = useEffectEvent(stopped);
   const retryRef = useRef<() => void>(() => {});
   const retry = useCallback(() => {
@@ -205,11 +203,11 @@ export type SignOutState = {
 
 export function useSignOutRedirect(
   webBase: string,
-  options?: { reader?: string; returnPath?: string },
+  options: { reader?: string; returnPath: string },
 ): SignOutState {
-  const returnPath = options?.returnPath;
+  const { returnPath } = options;
   const { base, basePath, signInHref } = signOutTarget(webBase, returnPath);
-  const reader = options?.reader;
+  const reader = options.reader;
   const signedOutRef = useRef(false);
   const [signedOut, setSignedOut] = useState(false);
   const [restoring, setRestoring] = useState(
@@ -247,11 +245,7 @@ export function useSignOutRedirect(
         flushSync(() => {
           setSignedOut(true);
         });
-        if (returnPath !== undefined)
-          window.location.replace(
-            new URL(returnPath, new URL(base).origin).href,
-          );
-        else window.location.reload();
+        window.location.replace(new URL(returnPath, new URL(base).origin).href);
         return false;
       }
       if (response && !isUnansweredStatus(response.status)) {

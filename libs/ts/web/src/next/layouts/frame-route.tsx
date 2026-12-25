@@ -88,7 +88,7 @@ import {
   FrameOfflineRetry,
   ServerAway,
 } from "../../shell/offline-retry";
-import { OfflineNotice } from "../../shell/state-view";
+import { OfflineNotice, SignOutFailedNotice } from "../../shell/state-view";
 import { SignOutForm } from "../../shell/sign-out-form";
 import {
   announceSignOut,
@@ -186,6 +186,12 @@ function sameRouteMatch(
     leftKeys.length === rightKeys.length &&
     leftKeys.every((key) => left.params[key] === right.params[key])
   );
+}
+
+function sessionAddress(base: string, reader: string) {
+  const url = new URL(base + "/web/counts");
+  url.searchParams.set("reader", reader);
+  return url;
 }
 
 function countsAddress(
@@ -355,6 +361,7 @@ export default function FrameRoute({
   );
   const [registeredView, setRegisteredView] = useState<LiveOutlinePage>();
   const [endingSession, setEndingSession] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const [restoring, setRestoring] = useState(
     () => latestNavigation().kept === true,
   );
@@ -437,14 +444,10 @@ export default function FrameRoute({
     },
     onLook: async (signal, fromRetry) => {
       const change = noteChange();
-      const answer = await askServer(
-        countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
-        signal,
-      );
+      const answer = await askServer(sessionAddress(base, reader), signal);
       if (signal.aborted || signingOut.current) return false;
       if (answer) {
-        if (fromRetry || answer.status === 403 || answer.status === 404)
-          refreshPage(reread, change);
+        if (fromRetry) refreshPage(reread, change);
         return true;
       }
       return false;
@@ -998,6 +1001,30 @@ export default function FrameRoute({
     },
     [path],
   );
+  const runSignOut = () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    setSignOutFailed(false);
+    liveOutline.session?.stop();
+    setRegisteredView(undefined);
+    setEndingSession(true);
+    startTransition(async () => {
+      await pendingPost.current;
+      try {
+        await signOut();
+      } catch (error) {
+        if (isRedirectError(error)) {
+          ownSignOutRedirected.current = true;
+          announceSignOut(basePath);
+          throw error;
+        }
+        signingOut.current = false;
+        setEndingSession(false);
+        setSignOutFailed(true);
+        setOffline(isDroppedConnection(error) ? "offline" : "away");
+      }
+    });
+  };
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
@@ -1057,28 +1084,7 @@ export default function FrameRoute({
     phonePage: match?.id === "task" ? "full" : undefined,
     scrollPhoneWorkspace: true,
     onNavigate: navigate,
-    onSignOut: () => {
-      if (signingOut.current) return;
-      signingOut.current = true;
-      liveOutline.session?.stop();
-      setRegisteredView(undefined);
-      setEndingSession(true);
-      startTransition(async () => {
-        await pendingPost.current;
-        try {
-          await signOut();
-        } catch (error) {
-          if (isRedirectError(error)) {
-            ownSignOutRedirected.current = true;
-            announceSignOut(basePath);
-            throw error;
-          }
-          signingOut.current = false;
-          setEndingSession(false);
-          setOffline(isDroppedConnection(error) ? "offline" : "away");
-        }
-      });
-    },
+    onSignOut: runSignOut,
   };
   const leave = useCallback(() => {
     const id = drawnNamespace.current;
@@ -1090,6 +1096,14 @@ export default function FrameRoute({
   const scope = settingsRouteScope(entry);
   const pageBanner = (
     <>
+      {signOutFailed && (
+        <SignOutFailedNotice
+          onRetry={runSignOut}
+          onDismiss={() => {
+            setSignOutFailed(false);
+          }}
+        />
+      )}
       {offline && pageNotices === 0 && (
         <CountOfflineNotice value={null}>
           <OfflineNotice onRetry={refresh} />
