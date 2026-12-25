@@ -117,7 +117,7 @@ pub struct CommentVersion {
     pub is_latest: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRef {
     #[schema(value_type = String, format = "uuid")]

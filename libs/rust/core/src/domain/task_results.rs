@@ -26,8 +26,8 @@ use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_res
 use super::task_verified::{insert_verified_items, load_verified_for_results};
 use super::tasks::task_in_space;
 use super::{
-    Checkpoint, CheckpointResult, CheckpointResultAdded, KnowledgeProposalVendor, Page,
-    PageOptions, TaskError, TaskResult,
+    AgentMark, Checkpoint, CheckpointResult, CheckpointResultAdded, Page, PageOptions, TaskError,
+    TaskResult,
 };
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{
@@ -58,7 +58,7 @@ pub struct TaskResultVersion {
     pub agent_name: String,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub created_at: i64,
 }
 
@@ -811,7 +811,7 @@ pub(super) fn result_version(
         person,
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
-        agent_vendor: None,
+        agent_mark: None,
         created_at: wire_time(row.created_at),
     })
 }

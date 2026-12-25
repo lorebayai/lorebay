@@ -56,8 +56,8 @@ use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
-    AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
-    CheckpointHeadline, CheckpointSize, CheckpointSteps, KnowledgeProposalVendor, NewCheckpoint,
+    AgentCheckpointPreview, AgentFile, AgentMark, CHECKPOINT_MAX_CHARACTERS, CallerError,
+    CheckpointBody, CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint,
     TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
     TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
@@ -275,7 +275,7 @@ pub struct Checkpoint {
     pub agent: AgentIdentity,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -315,15 +315,15 @@ pub struct Task {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub state_changed_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub state_changed_agent_mark: Option<Box<AgentMark>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -816,11 +816,11 @@ pub struct TaskSummary {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -864,9 +864,9 @@ impl From<Task> for TaskSummary {
             parent: task.parent,
             goal: task.goal,
             agent_name: task.agent_name,
-            agent_vendor: task.agent_vendor,
+            agent_mark: task.agent_mark,
             planner_agent_name: task.planner_agent_name,
-            planner_agent_vendor: task.planner_agent_vendor,
+            planner_agent_mark: task.planner_agent_mark,
             key: task.key,
             task_id: task.task_id,
             title: task.title,

@@ -91,7 +91,7 @@ pub struct PersonalContextVendor {
     pub name: String,
 }
 
-/// Trusted vendor mark and weakest live sign-in strength for an agent.
+/// Trusted vendor mark, weakest live sign-in strength and person of an agent.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
@@ -99,6 +99,8 @@ pub struct AgentVendorMark {
     /// The code stored with the agent; `None` for a tool that matches no vendor.
     pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
+    /// The person the agent works for.
+    pub sponsor_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
