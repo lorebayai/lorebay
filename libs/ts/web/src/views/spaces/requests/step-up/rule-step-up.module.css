@@ -1,0 +1,32 @@
+.cards {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-md);
+}
+
+.card {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-md);
+  padding: var(--space-md);
+}
+
+.cardTitle {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.confirmForm {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+
+.refusalBody {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.refusalBody p {
+  margin: 0;
+}

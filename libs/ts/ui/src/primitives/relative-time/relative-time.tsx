@@ -153,7 +153,12 @@ export function RelativeTime({
         }
       />
       <TooltipContent align="center" sideOffset={6}>
-        {tooltipPrefix ? `${tooltipPrefix} ${exact}` : exact}
+        {tooltipPrefix
+          ? t("ui.primitives.relativeTime.prefixed", {
+              prefix: tooltipPrefix,
+              exact,
+            })
+          : exact}
       </TooltipContent>
     </Tooltip>
   );

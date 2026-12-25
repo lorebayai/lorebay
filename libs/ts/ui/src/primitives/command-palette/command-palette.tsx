@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Command,
   CommandEmpty,
@@ -31,6 +32,7 @@ import {
   type RefObject,
 } from "react";
 import { EmptyDrawing } from "../../brand/spots/empty";
+import { useFormats } from "../../format";
 import { Icon, type IconProps } from "../../icon";
 import { Button } from "../button";
 import { Kbd } from "../kbd";
@@ -86,18 +88,6 @@ export interface CommandPaletteLabels {
   close: string;
 }
 
-const defaultLabels: CommandPaletteLabels = {
-  cancel: "Cancel",
-  tryAgain: "Try again",
-  results: "Results",
-  resultCount: (count) =>
-    `${String(count)} ${count === 1 ? "result" : "results"}`,
-  archived: "Archived",
-  move: "move",
-  open: "open",
-  close: "close",
-};
-
 export type CommandPaletteProps = {
   open?: boolean;
   defaultOpen?: boolean;
@@ -150,9 +140,11 @@ export function CommandPalette({
   presentation = "auto",
   shortcuts = true,
   slashShortcut = true,
-  label = "Search",
+  label,
   ...body
 }: CommandPaletteProps) {
+  const t = useTranslations();
+  const resolvedLabel = label ?? t("ui.primitives.commandPalette.search");
   const [controller] = useState(() => createDialogController());
   const input = useRef<HTMLInputElement>(null);
   const phone = useSyncExternalStore(
@@ -249,10 +241,10 @@ export function CommandPalette({
           }
         }}
       >
-        <DialogTitle className={styles.title}>{label}</DialogTitle>
+        <DialogTitle className={styles.title}>{resolvedLabel}</DialogTitle>
         <PaletteBody
           {...body}
-          label={label}
+          label={resolvedLabel}
           mode={mode}
           phone={layout === "phone"}
           input={input}
@@ -269,7 +261,7 @@ function PaletteBody({
   placeholder,
   initialQuery = "",
   recent = [],
-  recentLabel = "Recently visited",
+  recentLabel,
   groups = [],
   found,
   pending = false,
@@ -289,6 +281,24 @@ function PaletteBody({
   input: RefObject<HTMLInputElement | null>;
   close: () => void;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
+  const resolvedRecentLabel =
+    recentLabel ?? t("ui.primitives.commandPalette.recentlyVisited");
+  const defaultLabels: CommandPaletteLabels = {
+    cancel: t("ui.primitives.commandPalette.cancel"),
+    tryAgain: t("ui.primitives.commandPalette.tryAgain"),
+    results: t("ui.primitives.commandPalette.results"),
+    resultCount: (count) =>
+      t("ui.primitives.commandPalette.resultCount", {
+        count,
+        formatted: formats.number(count),
+      }),
+    archived: t("ui.primitives.commandPalette.archived"),
+    move: t("ui.primitives.commandPalette.move"),
+    open: t("ui.primitives.commandPalette.open"),
+    close: t("ui.primitives.commandPalette.close"),
+  };
   const text = { ...defaultLabels, ...labels };
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState<CommandPalettePage>();
@@ -307,7 +317,7 @@ function PaletteBody({
       ? [...matched, ...(matches?.groups ?? searchNames(groups, query))]
       : [
           ...(recent.length
-            ? [{ id: "recent", label: recentLabel, items: recent }]
+            ? [{ id: "recent", label: resolvedRecentLabel, items: recent }]
             : []),
           ...(keyMode ? [] : groups.filter((group) => group.commands)),
         ];
@@ -406,7 +416,7 @@ function PaletteBody({
             }}
           />
           <Kbd className={styles.escape} aria-hidden="true">
-            esc
+            {t("ui.primitives.commandPalette.escapeKey")}
           </Kbd>
         </label>
         <DialogClose className={styles.cancel}>{text.cancel}</DialogClose>
@@ -468,13 +478,17 @@ function PaletteBody({
                   <>
                     <span aria-hidden="true">{group.label}</span>
                     <span className={styles.groupCount} aria-hidden="true">
-                      {group.items.filter((item) => !item.more).length}
-                    </span>
-                    <VisuallyHidden>
-                      {group.label},{" "}
-                      {text.resultCount(
+                      {formats.number(
                         group.items.filter((item) => !item.more).length,
                       )}
+                    </span>
+                    <VisuallyHidden>
+                      {t("ui.primitives.commandPalette.groupResults", {
+                        label: group.label,
+                        count: text.resultCount(
+                          group.items.filter((item) => !item.more).length,
+                        ),
+                      })}
                     </VisuallyHidden>
                   </>
                 ) : (
@@ -514,7 +528,7 @@ function PaletteBody({
           </span>
           ·
           <span>
-            <Kbd>esc</Kbd>
+            <Kbd>{t("ui.primitives.commandPalette.escapeKey")}</Kbd>
             {text.close}
           </span>
         </span>

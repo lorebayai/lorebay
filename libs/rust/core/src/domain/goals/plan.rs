@@ -965,7 +965,7 @@ async fn readable_tasks(
     }
     // A blocking request that ran out still reads as waiting until a write reconciles it.
     let db_now = live_database_now(tx).await?;
-    let lease = state.settings().core.task_timers.claim_lease;
+    let lease = state.settings().core.tasks.claim_lease;
     let snapshot = TaskSnapshot::for_tasks(tx, ids, db_now, lease).await?;
     let rows = TaskRepository::builder()
         .connection(tx)

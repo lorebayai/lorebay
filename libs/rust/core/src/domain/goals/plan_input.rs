@@ -85,9 +85,10 @@ pub(super) async fn clean_plan_input(
     }
     let milestones = clean_milestones((row, draft, identities), used_milestones, input.milestones)?;
     let (tasks, people) = resolve_references(reader, row, &input.items).await?;
+    let links_per_task = reader.1.settings().core.tasks.links_per_task;
     let (items, lock_task_ids) = clean_items(
         (row, draft, identities),
-        (&milestones, &tasks, &people),
+        (&milestones, &tasks, &people, links_per_task),
         input.items,
     )?;
     Ok(CleanedPlanRevision {
@@ -318,10 +319,11 @@ async fn resolve_active_people(
 
 fn clean_items(
     (row, draft, identities): (&space_goal::Model, &Draft, &[space_goal_check::Model]),
-    (milestones, tasks, people): (
+    (milestones, tasks, people, links_per_task): (
         &[CleanedMilestone],
         &HashMap<String, space_task::Model>,
         &HashMap<String, Uuid>,
+        usize,
     ),
     items: Vec<NewPlanItem>,
 ) -> Result<(Vec<CleanedItem>, Vec<Uuid>), GoalError> {
@@ -331,7 +333,7 @@ fn clean_items(
     for (idx, item) in items.into_iter().enumerate() {
         let item = clean_one_item(
             (row, draft, identities),
-            (milestones, tasks, people),
+            (milestones, tasks, people, links_per_task),
             (idx, &mut seen_tasks, &mut lock_ids),
             item,
         )?;
@@ -348,10 +350,11 @@ struct CleanedItemExtras {
 
 fn clean_one_item(
     (row, draft, identities): (&space_goal::Model, &Draft, &[space_goal_check::Model]),
-    (milestones, tasks, people): (
+    (milestones, tasks, people, links_per_task): (
         &[CleanedMilestone],
         &HashMap<String, space_task::Model>,
         &HashMap<String, Uuid>,
+        usize,
     ),
     (idx, seen_tasks, lock_ids): (usize, &mut HashSet<Uuid>, &mut Vec<Uuid>),
     mut item: NewPlanItem,
@@ -387,7 +390,7 @@ fn clean_one_item(
             (&task_ref, item, extras),
         );
     }
-    clean_new_item(tasks, (idx, lock_ids), (item, extras))
+    clean_new_item((tasks, links_per_task), (idx, lock_ids), (item, extras))
 }
 
 fn clean_existing_item(
@@ -450,7 +453,7 @@ fn clean_existing_item(
 }
 
 fn clean_new_item(
-    tasks: &HashMap<String, space_task::Model>,
+    (tasks, links_per_task): (&HashMap<String, space_task::Model>, usize),
     (idx, lock_ids): (usize, &mut Vec<Uuid>),
     (item, extras): (NewPlanItem, CleanedItemExtras),
 ) -> Result<CleanedItem, GoalError> {
@@ -470,7 +473,8 @@ fn clean_new_item(
         )
     })?;
     let brief = validate_brief_text(raw_brief, idx)?;
-    let blocked_by = clean_new_blockers(tasks, (idx, lock_ids), &item.blocked_by)?;
+    let blocked_by =
+        clean_new_blockers((tasks, links_per_task), (idx, lock_ids), &item.blocked_by)?;
     let follows_up_id = item
         .follows_up
         .as_deref()
@@ -498,11 +502,11 @@ fn clean_new_item(
 }
 
 fn clean_new_blockers(
-    tasks: &HashMap<String, space_task::Model>,
+    (tasks, links_per_task): (&HashMap<String, space_task::Model>, usize),
     (idx, lock_ids): (usize, &mut Vec<Uuid>),
     raw: &[String],
 ) -> Result<Vec<BlockerRef>, GoalError> {
-    check_link_counts(raw, &[])
+    check_link_counts(raw, &[], links_per_task)
         .map_err(|err| invalid(format!("items.{idx}.blocked_by"), err.message()))?;
     let mut blocked_by = Vec::with_capacity(raw.len());
     for blocker in raw {

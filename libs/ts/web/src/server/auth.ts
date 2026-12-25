@@ -35,6 +35,7 @@ export type SignInForm = (
       password: string;
       next: string;
       botCheck?: string;
+      requestLink?: string;
     }
   | { method: "email_link"; email: string; next: string; botCheck?: string }
   | { method: "oidc"; provider: string; next: string; botCheck?: string }
@@ -319,6 +320,7 @@ export const ossAuth: WebAuth = {
             password: form.password,
             fresh_challenge: form.freshChallenge,
             ...(form.botCheck ? { bot_check: form.botCheck } : {}),
+            ...(form.requestLink ? { request_link: form.requestLink } : {}),
           },
           { token: null, idempotencyKey: newIdempotencyKey() },
         );

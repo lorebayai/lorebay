@@ -424,13 +424,18 @@ async fn waiting_bands(
         (RequestProjectionMode::Summary, repository.now),
     )
     .await?;
+    let settings = &read.state.settings().core.requests;
     let cutoff = if total > 0 {
         local_day_start_millis(now, read.time_zone)?
     } else {
-        now - 90 * 86_400_000
+        (repository.now - settings.answered_shown_for).timestamp_millis()
     };
     let resolved_rows = repository
-        .resolved(selection, cutoff, (total == 0).then_some(5))
+        .resolved(
+            selection,
+            cutoff,
+            (total == 0).then_some(settings.answered_shown),
+        )
         .await?;
     let resolved =
         resolved_items((handle, read.state), caller, &resolved_rows, repository.now).await?;

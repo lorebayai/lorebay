@@ -205,11 +205,12 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
     let clock = Arc::new(StepClock(Mutex::new(SystemTime::now())));
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(lorebay_core::TaskTimers {
+        task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: Duration::from_secs(10),
             lapse: Duration::from_secs(30),
             quiet: Duration::from_secs(2),
             quiet_early: Duration::from_secs(2),
+            ..Default::default()
         }),
         records: Some(records.clone()),
         ..Gates::default()
@@ -765,7 +766,7 @@ async fn assert_lapsed_cascade(fixture: &Fixture) {
     fixture.space().await;
     let other = fixture.agent_named(&fixture.person, "Other worker").await;
     let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let timers = lorebay_core::TaskTimers::builder()
+    let timers = lorebay_core::TaskSettings::builder()
         .claim_lease(Duration::from_secs(10))
         .lapse(Duration::from_secs(86_400))
         .build();
@@ -836,7 +837,7 @@ async fn assert_waiting_pick_lapsed_cascade(fixture: &Fixture) {
     fixture.space().await;
     let other = fixture.agent_named(&fixture.person, "Other worker").await;
     let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let timers = lorebay_core::TaskTimers::builder()
+    let timers = lorebay_core::TaskSettings::builder()
         .claim_lease(Duration::from_secs(10))
         .lapse(Duration::from_secs(86_400))
         .build();
@@ -1709,7 +1710,7 @@ async fn waiting_silent_lifecycle(
 async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &Caller) {
     let state = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(lorebay_core::TaskTimers {
+        task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: Duration::from_secs(3600),
             quiet: Duration::from_secs(60),
             quiet_early: Duration::from_secs(30),
@@ -2040,7 +2041,7 @@ async fn read_at(
 async fn renewal_beats_lapse(fixture: &Fixture) {
     let task = fixture.task("Renewal race").await;
     let clock = Arc::new(StepClock(Mutex::new(SystemTime::now())));
-    let timers = lorebay_core::TaskTimers {
+    let timers = lorebay_core::TaskSettings {
         claim_lease: Duration::from_secs(1),
         ..Default::default()
     };
@@ -2098,7 +2099,7 @@ async fn lapse_beats_renewal(
     fixture: &Fixture,
     task: &CreatedTask,
     clock: Arc<StepClock>,
-    timers: lorebay_core::TaskTimers,
+    timers: lorebay_core::TaskSettings,
     state: &lorebay_core::LibraryState,
 ) {
     clock.advance(86_402);

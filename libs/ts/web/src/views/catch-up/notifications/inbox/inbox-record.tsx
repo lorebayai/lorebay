@@ -1,11 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import {
   RequestManagementForm,
   RequestManagementMenu,
@@ -27,6 +29,8 @@ import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
 import {
   requestWords,
+  verbLabel,
+  verbSelectKey,
   type InboxDecisionBinding,
   type InboxViewProps,
 } from "./inbox-model";
@@ -40,6 +44,7 @@ function bindingKey({ operation, targetId, version }: InboxDecisionBinding) {
 }
 
 export function receiptOf(
+  t: Translate,
   item: Activity,
   view: InboxViewProps,
   takeBack?: () => void,
@@ -50,31 +55,60 @@ export function receiptOf(
   const when = view.readTime(minutes).label;
   if (view.takenBack === id)
     return {
-      words: "Taken back",
+      words: t("web.catchUp.inbox.takenBack"),
       when,
-      action: undoTakeBack && { label: "Undo", run: undoTakeBack },
+      action: undoTakeBack && {
+        label: t("web.catchUp.inbox.undo"),
+        run: undoTakeBack,
+      },
     };
   const outcome = view.outcomes[id];
-  const actor = outcome?.actor ?? item.actor;
+  const actor =
+    outcome?.actor ??
+    (item.actorIsYou ? t("web.catchUp.inbox.you") : item.actor);
+  const channel =
+    receipt.channelCode === "web"
+      ? t("web.catchUp.inbox.onTheWebTitle")
+      : receipt.channel;
+  const act = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const txt = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return {
     words:
       outcome?.rich ??
       outcome?.message ??
       (actor
-        ? [actor, receipt.verb.toLowerCase(), receipt.text]
-            .filter(Boolean)
-            .join(" ")
-        : [receipt.verb, receipt.text].filter(Boolean).join(" · ")),
+        ? receipt.text
+          ? t.rich("web.catchUp.inbox.receiptByActor", {
+              actor,
+              verb: verbSelectKey(receipt.verb),
+              text: receipt.text,
+              act,
+              txt,
+            })
+          : t.rich("web.catchUp.inbox.receiptByActorNoText", {
+              actor,
+              verb: verbSelectKey(receipt.verb),
+              act,
+            })
+        : receipt.text
+          ? t("web.catchUp.inbox.receiptNoActor", {
+              verb: verbLabel(t, receipt.verb),
+              text: receipt.text,
+            })
+          : verbLabel(t, receipt.verb)),
     detail: [
-      receipt.channel,
+      channel,
       item.after,
-      receipt.reply && `you said “${receipt.reply}”`,
+      receipt.reply &&
+        t("web.catchUp.inbox.youSaid", {
+          reply: `\u2068${receipt.reply}\u2069`,
+        }),
     ]
       .filter(Boolean)
       .join(" · "),
     when,
     trail: view.receiptTrails?.[id],
-    action: takeBack && { label: "Not me", run: takeBack },
+    action: takeBack && { label: t("web.catchUp.inbox.notMe"), run: takeBack },
   };
 }
 
@@ -131,6 +165,7 @@ export function InboxRecord({
     details?: DecisionDetails,
   ) => void;
 }) {
+  const t = useTranslations();
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
@@ -163,7 +198,7 @@ export function InboxRecord({
         </Notice>
       )}
       <Button size="sm" onClick={retry.run}>
-        Try again
+        {t("web.catchUp.inbox.tryAgain")}
       </Button>
     </>
   );
@@ -190,6 +225,7 @@ export function InboxRecord({
   const receipt =
     activity &&
     receiptOf(
+      t,
       activity,
       view,
       takeBackAction &&
@@ -307,11 +343,11 @@ export function InboxRecord({
           words:
             outcome?.rich ??
             outcome?.message ??
-            "This request was answered elsewhere",
+            t("web.catchUp.inbox.answeredElsewhere"),
           detail: outcome?.answer,
           when: current.age,
           action: {
-            label: "Next request",
+            label: t("web.catchUp.inbox.nextRequest"),
             run: () => {
               next(id);
             },
@@ -319,22 +355,28 @@ export function InboxRecord({
         }
       : view.offline && held && outcome
         ? {
-            words: `${outcome.verb} ${outcome.answer}`,
-            detail: "Offline · Held until you’re back online.",
+            words: t("web.catchUp.inbox.outcomeSpaced", {
+              verb: verbLabel(t, outcome.verb),
+              answer: outcome.answer,
+            }),
+            detail: t("web.catchUp.inbox.offlineHeldDetail"),
             when: current.age,
-            action: undoHold && { label: "Undo", run: undoHold },
+            action: undoHold && {
+              label: t("web.catchUp.inbox.undo"),
+              run: undoHold,
+            },
           }
         : receipt || outcome
           ? undefined
           : (view.unavailable?.[id] ??
             (view.canDecide && !view.canDecide(current)
               ? {
-                  words: "You can read this request.",
+                  words: t("web.catchUp.inbox.readOnly"),
                   when: current.age,
                 }
               : view.offline && current.kind !== "Question"
                 ? {
-                    words: "Reconnect to decide this request.",
+                    words: t("web.catchUp.inbox.reconnectToDecide"),
                     when: current.age,
                   }
                 : undefined));
@@ -363,11 +405,14 @@ export function InboxRecord({
                 actor={requestActor(child, actors)}
                 phone={phone}
                 when={child.age}
-                words={requestWords(child)}
+                words={requestWords(t, child)}
                 detail={
                   error ??
                   (outcome ? (
-                    `${outcome.verb} ${outcome.answer}`
+                    t("web.catchUp.inbox.outcomeSpaced", {
+                      verb: verbLabel(t, outcome.verb),
+                      answer: outcome.answer,
+                    })
                   ) : (
                     <RequestByline request={child} />
                   ))
@@ -480,7 +525,7 @@ export function InboxRecord({
                 openFoldChild();
               }}
             >
-              Back to grouped requests
+              {t("web.catchUp.inbox.backToGrouped")}
             </Button>
           )
         }
@@ -520,18 +565,28 @@ export function InboxRecord({
                 return (
                   <OutcomeLine
                     key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
-                    words={[entry.actor, facts.verb, facts.text]
+                    words={[entry.actor, verbLabel(t, facts.verb), facts.text]
                       .filter(Boolean)
                       .join(" · ")}
                     detail={[
-                      facts.channel,
+                      facts.channelCode === "web"
+                        ? t("web.catchUp.inbox.onTheWebTitle")
+                        : facts.channel,
                       entry.after,
-                      facts.reply && `you said “${facts.reply}”`,
+                      facts.reply &&
+                        t("web.catchUp.inbox.youSaid", {
+                          reply: `\u2068${facts.reply}\u2069`,
+                        }),
                       readTime(entry.minutes).label,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
-                    action={reverse && { label: "Not me", run: reverse }}
+                    action={
+                      reverse && {
+                        label: t("web.catchUp.inbox.notMe"),
+                        run: reverse,
+                      }
+                    }
                   />
                 );
               })}
@@ -541,7 +596,9 @@ export function InboxRecord({
                   disabled={readAction.disabled}
                   onClick={readAction.toggle}
                 >
-                  {readAction.unread ? "Mark as read" : "Mark as unread"}
+                  {readAction.unread
+                    ? t("web.catchUp.inbox.markAsRead")
+                    : t("web.catchUp.inbox.markAsUnread")}
                 </Button>
               )}
             </>

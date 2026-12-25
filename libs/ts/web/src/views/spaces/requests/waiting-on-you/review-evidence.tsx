@@ -714,6 +714,7 @@ export function KnowledgeProposal({
   phone,
   approve,
   decline,
+  canDecline = false,
   takeBack,
   suspended,
   around,
@@ -727,6 +728,8 @@ export function KnowledgeProposal({
   phone: boolean;
   approve?: () => void;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
+  /** Tells the outdated notice that the parent offers Decline without rendering a button here. */
+  canDecline?: boolean;
   takeBack?: ReturnType<NonNullable<KnowledgeReviewActions["takeBack"]>>;
   suspended?: boolean;
 }) {
@@ -743,12 +746,16 @@ export function KnowledgeProposal({
   // Their own hand change is taken back, not declined, once it is out of date or someone else's to approve.
   const declines =
     byHand && open && (outdated || proposal.leftToAdmin) ? undefined : decline;
+  const declinable =
+    byHand && open && (outdated || proposal.leftToAdmin)
+      ? false
+      : Boolean(declines || canDecline);
   const line = !open
     ? undefined
     : proposal.unfit
       ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
       : proposal.out_of_date && proposer.kind !== "lorebay"
-        ? redoLine(proposal.mine, proposer.name, !!declines, !!takeBack)
+        ? redoLine(proposal.mine, proposer.name, declinable, !!takeBack)
         : proposal.leftToAdmin
           ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
           : proposal.unlisted === "rule"

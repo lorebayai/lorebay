@@ -39,6 +39,8 @@ pub enum KnowledgeInputError {
     #[error("{}", self.message().english())]
     PathChange,
     #[error("{}", self.message().english())]
+    ReservedName,
+    #[error("{}", self.message().english())]
     RollbackVersion,
     #[error("{}", self.message().english())]
     TooManyCharacters {
@@ -73,6 +75,9 @@ impl KnowledgeInputError {
             }
             Self::NulByte(_) => message!(messages, "core-validation-failed-nul-byte"),
             Self::PathChange => message!(messages, "core-validation-failed-knowledge-path-change"),
+            Self::ReservedName => {
+                message!(messages, "core-validation-failed-knowledge-reserved-name")
+            }
             Self::RollbackVersion => {
                 message!(
                     messages,
@@ -103,7 +108,7 @@ impl KnowledgeInputError {
             | Self::NulByte(field)
             | Self::TooManyCharacters { field, .. } => field,
             Self::InvalidTarget => "target",
-            Self::KeyShapedName | Self::Name | Self::PathChange => "path",
+            Self::KeyShapedName | Self::Name | Self::PathChange | Self::ReservedName => "path",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
         }
@@ -249,14 +254,16 @@ pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputEr
     }) {
         return Err(KnowledgeInputError::Name);
     }
-    if path.split('/').next().is_some_and(|level| {
-        is_key_shaped(KeyKind::Knowledge, level)
-            || matches!(
-                level.to_ascii_lowercase().as_str(),
-                "health" | "proposals" | "propose" | "rules"
-            )
-    }) {
-        return Err(KnowledgeInputError::KeyShapedName);
+    if let Some(level) = path.split('/').next() {
+        if matches!(
+            level.to_ascii_lowercase().as_str(),
+            "health" | "proposals" | "propose" | "rules"
+        ) {
+            return Err(KnowledgeInputError::ReservedName);
+        }
+        if is_key_shaped(KeyKind::Knowledge, level) {
+            return Err(KnowledgeInputError::KeyShapedName);
+        }
     }
     Ok(())
 }

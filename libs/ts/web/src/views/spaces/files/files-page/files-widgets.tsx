@@ -1,3 +1,7 @@
+"use client";
+
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Icon } from "@lorebay/ui/icon";
 import type { EvidenceForChecksProps } from "@lorebay/ui/evidence-for-checks";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
@@ -59,19 +63,48 @@ export type FileWidgetData = {
   largest?: readonly LargestFile[];
 };
 
-const galleryQuestions = {
-  Outcomes: "Are my goals getting done?",
-  "Catch-up": "What changed while I was away?",
-  Agents: "What are my agents doing?",
-  Shortcuts: "Where do I go next?",
-  Upkeep: "Is it sound and within its limits?",
+const galleryGroups = {
+  Outcomes: {
+    title: "web.files.filesWidgets.groupOutcomes",
+    question: "web.files.filesWidgets.groupOutcomesQuestion",
+  },
+  "Catch-up": {
+    title: "web.files.filesWidgets.groupCatchUp",
+    question: "web.files.filesWidgets.groupCatchUpQuestion",
+  },
+  Agents: {
+    title: "web.files.filesWidgets.groupAgents",
+    question: "web.files.filesWidgets.groupAgentsQuestion",
+  },
+  Shortcuts: {
+    title: "web.files.filesWidgets.groupShortcuts",
+    question: "web.files.filesWidgets.groupShortcutsQuestion",
+  },
+  Upkeep: {
+    title: "web.files.filesWidgets.groupUpkeep",
+    question: "web.files.filesWidgets.groupUpkeepQuestion",
+  },
 } as const;
 
 export type FurtherFileWidget = {
   id: string;
-  title: string;
-  group: keyof typeof galleryQuestions;
-  description: string;
+  group: keyof typeof galleryGroups;
+  titleKey:
+    | "web.files.filesWidgets.acceptedTitle"
+    | "web.files.filesWidgets.byGoalTitle"
+    | "web.files.filesWidgets.sinceTitle"
+    | "web.files.filesWidgets.draftsTitle"
+    | "web.files.filesWidgets.recentTitle"
+    | "web.files.filesWidgets.kindsTitle"
+    | "web.files.filesWidgets.largestTitle";
+  descriptionKey:
+    | "web.files.filesWidgets.acceptedDescription"
+    | "web.files.filesWidgets.byGoalDescription"
+    | "web.files.filesWidgets.sinceDescription"
+    | "web.files.filesWidgets.draftsDescription"
+    | "web.files.filesWidgets.recentDescription"
+    | "web.files.filesWidgets.kindsDescription"
+    | "web.files.filesWidgets.largestDescription";
   size: WidgetFrameDesktopSize;
   gate?: "seen_state" | "recent_files";
 };
@@ -79,53 +112,53 @@ export type FurtherFileWidget = {
 export const furtherFileWidgets: readonly FurtherFileWidget[] = [
   {
     id: "accepted-lately",
-    title: "Accepted lately",
     group: "Outcomes",
-    description: "Results accepted in the last 30 days.",
+    titleKey: "web.files.filesWidgets.acceptedTitle",
+    descriptionKey: "web.files.filesWidgets.acceptedDescription",
     size: "M",
   },
   {
     id: "by-goal",
-    title: "By goal",
     group: "Outcomes",
-    description: "Requested files and links by goal.",
+    titleKey: "web.files.filesWidgets.byGoalTitle",
+    descriptionKey: "web.files.filesWidgets.byGoalDescription",
     size: "M",
   },
   {
     id: "since-you-looked",
-    title: "Since you looked",
     group: "Catch-up",
-    description: "New files, versions and verdicts since you last looked.",
+    titleKey: "web.files.filesWidgets.sinceTitle",
+    descriptionKey: "web.files.filesWidgets.sinceDescription",
     size: "S",
     gate: "seen_state",
   },
   {
     id: "drafts",
-    title: "Drafts",
     group: "Agents",
-    description: "The latest drafts in working tasks.",
+    titleKey: "web.files.filesWidgets.draftsTitle",
+    descriptionKey: "web.files.filesWidgets.draftsDescription",
     size: "M",
   },
   {
     id: "recent-files",
-    title: "Your recent files",
     group: "Shortcuts",
-    description: "Files you opened and files your agents made.",
+    titleKey: "web.files.filesWidgets.recentTitle",
+    descriptionKey: "web.files.filesWidgets.recentDescription",
     size: "M",
     gate: "recent_files",
   },
   {
     id: "kinds",
-    title: "Kinds",
     group: "Shortcuts",
-    description: "Requested files and links by kind.",
+    titleKey: "web.files.filesWidgets.kindsTitle",
+    descriptionKey: "web.files.filesWidgets.kindsDescription",
     size: "S",
   },
   {
     id: "largest",
-    title: "Largest files",
     group: "Upkeep",
-    description: "Stored files by size, versions included.",
+    titleKey: "web.files.filesWidgets.largestTitle",
+    descriptionKey: "web.files.filesWidgets.largestDescription",
     size: "M",
   },
 ];
@@ -139,6 +172,7 @@ export type FileGalleryGroup = Omit<WidgetGalleryGroup, "widgets"> & {
 
 export function fileGalleryGroups(
   released: ReadonlySet<string>,
+  t: Translate,
 ): FileGalleryGroup[] {
   const groups = new Map<string, FileGalleryGroup["widgets"][number][]>();
   for (const entry of furtherFileWidgets) {
@@ -148,18 +182,21 @@ export function fileGalleryGroups(
       ...widgets,
       {
         id: entry.id,
-        title: entry.title,
-        description: entry.description,
+        title: t(entry.titleKey),
+        description: t(entry.descriptionKey),
         defaultSize: entry.size,
       },
     ]);
   }
-  return [...groups].map(([group, widgets]) => ({
-    id: group,
-    title: group,
-    question: galleryQuestions[group as keyof typeof galleryQuestions],
-    widgets,
-  }));
+  return [...groups].map(([group, widgets]) => {
+    const labels = galleryGroups[group as keyof typeof galleryGroups];
+    return {
+      id: group,
+      title: t(labels.title),
+      question: t(labels.question),
+      widgets,
+    };
+  });
 }
 export function FileWidgetBody({
   kind,
@@ -170,21 +207,22 @@ export function FileWidgetBody({
   content: FileWidgetData;
   spaceId: string;
 }) {
+  const t = useTranslations();
   switch (kind) {
     case "latest":
       return (
         <>
           <SampleRows
             variant="files"
-            labels={{ filesNote: "Your agents’ results show here." }}
+            labels={{ filesNote: t("web.files.filesWidgets.latestEmpty") }}
           />
           {content.prompt && (
             <PromptCopyAction
               text={content.prompt}
-              label="Copy a prompt for your agent"
+              label={t("web.files.filesWidgets.copyPrompt")}
               size="page-action"
               variant="primary"
-              fallbackLabel="File prompt"
+              fallbackLabel={t("web.files.filesWidgets.promptFallback")}
             />
           )}
         </>
@@ -199,13 +237,13 @@ export function FileWidgetBody({
           }))}
         />
       ) : (
-        <p>No links reported</p>
+        <p>{t("web.files.filesWidgets.noLinksReported")}</p>
       );
     case "pinned":
       return (
         <>
-          <p>Nothing pinned yet</p>
-          {content.isLead && <p>Owners and admins pin files here</p>}
+          <p>{t("web.files.filesWidgets.nothingPinned")}</p>
+          {content.isLead && <p>{t("web.files.filesWidgets.pinHint")}</p>}
         </>
       );
     case "accepted-lately":

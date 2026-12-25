@@ -18,18 +18,18 @@ export interface Mailbox {
   readonly url: string;
 }
 
-/** The Core timer keys in server config. */
+/** The Core timer keys in server config, each by its full path. */
 export const coreTimers = [
-  "claim_lease",
-  "quiet_early",
-  "quiet",
-  "request_reminder",
-  "lapse",
-  "digest",
-  "sign_in_unused",
-  "sign_in_disconnect",
-  "sign_in_retention",
-  "oauth_client_unused",
+  "tasks.claim_lease",
+  "tasks.advanced.quiet_early",
+  "tasks.quiet",
+  "requests.remind_after",
+  "tasks.lapse",
+  "timers.digest",
+  "timers.sign_in_unused",
+  "timers.sign_in_disconnect",
+  "timers.sign_in_retention",
+  "timers.oauth_client_unused",
 ] as const;
 
 export type CoreTimer = (typeof coreTimers)[number];
@@ -68,6 +68,8 @@ export interface Org {
 export interface OrgOptions {
   /** Puts the org on a server of its own, so `renameOrg` can rename it. */
   readonly own?: boolean;
+  /** Turns `release.step_up` on for this org's own server (implies `own`, always SQLite). */
+  readonly stepUp?: boolean;
 }
 
 /** What a journey needs from a server that discovery can't say. */

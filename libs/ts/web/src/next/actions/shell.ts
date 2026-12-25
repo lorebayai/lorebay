@@ -6,6 +6,11 @@ import { redirect, RedirectType } from "next/navigation";
 
 import { changeAppearance } from "../../api/accounts";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import {
+  clearDeletedNotice,
+  deletedCookie,
+  parseDeletedNotice,
+} from "../../server/deleted-notice";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { forgetRecovery } from "../../server/held-recovery";
 import {
@@ -31,6 +36,7 @@ export async function signOutAction(next?: unknown): Promise<never> {
   for (const change of [...changes.cookies, ...forgetRecovery(session)])
     store.set(change);
   store.set(clearFreshChallenge());
+  store.set(clearDeletedNotice());
   store.set(cookieChange(recoveryCookie, "", 0));
   store.set(tenantCookie, "", {
     maxAge: 0,
@@ -45,6 +51,15 @@ export async function signOutAction(next?: unknown): Promise<never> {
     ).href,
     RedirectType.replace,
   );
+}
+
+/** Clears the one-time deletion notice matching `id`. */
+export async function clearDeletedNoticeAction(id: string): Promise<void> {
+  if (typeof id !== "string" || id.length === 0) return;
+  const store = await cookies();
+  const current = parseDeletedNotice(store.get(deletedCookie)?.value);
+  if (!current || current.id !== id) return;
+  store.set(clearDeletedNotice());
 }
 
 export async function saveSingleKeyShortcutsAction(

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -142,6 +143,7 @@ export function FileTile({
   render,
   ...props
 }: FileTileProps) {
+  const t = useTranslations();
   const row = variant === "row";
   const preparing = preview.kind === "preparing";
   const status =
@@ -187,7 +189,11 @@ export function FileTile({
                   preview={preview}
                   size={row ? "xs" : undefined}
                   className={styles.preview}
-                  aria-label={preparing ? "Preparing preview" : undefined}
+                  aria-label={
+                    preparing
+                      ? t("ui.files.fileTile.preparingPreview")
+                      : undefined
+                  }
                 />
                 <span className={styles.caption}>
                   <FileName name={name} row={row} wrap={wrapName} />
@@ -241,12 +247,18 @@ export function FileTile({
         <div className={styles.pinned}>
           <Icon className={styles.pin} icon={Pin} />
           <span>
-            Pinned to <span className={styles.cue}>{pinned.at}</span>
+            {t.rich("ui.files.fileTile.pinnedTo", {
+              place: pinned.at,
+              cue: (chunks) => <span className={styles.cue}>{chunks}</span>,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
           {pinned.newer && (
             <Link className={styles.newer} href={pinned.newer.href}>
-              <span className={styles.cue}>{pinned.newer.version}</span> is
-              newer
+              {t.rich("ui.files.fileTile.newerVersion", {
+                version: pinned.newer.version,
+                cue: (chunks) => <span className={styles.cue}>{chunks}</span>,
+              })}
               <Icon icon={ChevronRight} />
             </Link>
           )}
@@ -259,9 +271,11 @@ export function FileTile({
           type="button"
           leadingIcon={Download}
           onClick={onDownload}
-          aria-label={`Download ${name}`}
+          aria-label={t("ui.files.fileTile.downloadFile", {
+            name: `\u2068${name}\u2069`,
+          })}
         >
-          Download
+          {t("ui.files.fileTile.download")}
         </Button>
       )}
       {!row && scanNotice}

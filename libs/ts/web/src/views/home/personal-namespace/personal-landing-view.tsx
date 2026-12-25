@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import { Notice } from "@lorebay/ui/notice";
@@ -24,18 +25,21 @@ import type {
 import css from "./personal-landing.module.css";
 
 function InboxUpdates({ updates }: { updates: readonly PersonalUpdate[] }) {
+  const t = useTranslations();
   return (
     <section
       className={css.inboxUpdates}
       aria-labelledby="personal-inbox-updates"
     >
-      <h2 id="personal-inbox-updates">Inbox updates</h2>
+      <h2 id="personal-inbox-updates">
+        {t("web.home.personalUpdates.heading")}
+      </h2>
       {updates.map(({ id, title, detail }) => (
         <Notice key={id} tone="info" title={title}>
           {detail}
         </Notice>
       ))}
-      {!updates.length && <p>No Inbox updates yet.</p>}
+      {!updates.length && <p>{t("web.home.personalUpdates.emptyTitle")}</p>}
     </section>
   );
 }

@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{DurationText, Group};
+use lorebay_config::{DURATION_RANGE, DurationText, Group};
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -31,7 +30,7 @@ impl DigestTimer {
     pub fn check(written: Option<&DurationText>, group: &mut Group<'_>) -> Self {
         Self(
             group
-                .duration("digest", written, DEFAULT_DIGEST_TIMER, TIMER_RANGE)
+                .duration("digest", written, DEFAULT_DIGEST_TIMER, DURATION_RANGE)
                 .value,
         )
     }
@@ -42,6 +41,3 @@ impl Default for DigestTimer {
         Self(DEFAULT_DIGEST_TIMER)
     }
 }
-
-const TIMER_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);

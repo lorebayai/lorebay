@@ -7,21 +7,6 @@ use typed_builder::TypedBuilder;
 #[serde(default)]
 #[builder(field_defaults(setter(into)))]
 pub struct Timers {
-    /// Claim renewal interval; `30m` by default.
-    #[builder(default = None)]
-    pub claim_lease: Option<DurationText>,
-    /// Delay before a task becomes quiet; `4h` by default.
-    #[builder(default = None)]
-    pub quiet: Option<DurationText>,
-    /// Early quiet interval; `30m` by default.
-    #[builder(default = None)]
-    pub quiet_early: Option<DurationText>,
-    /// Request reminder interval; `4h` by default.
-    #[builder(default = None)]
-    pub request_reminder: Option<DurationText>,
-    /// Delay before a task lapses; `24h` by default.
-    #[builder(default = None)]
-    pub lapse: Option<DurationText>,
     /// Digest interval; `24h` by default.
     #[builder(default = None)]
     pub digest: Option<DurationText>,
@@ -40,17 +25,6 @@ pub struct Timers {
 }
 
 impl Timers {
-    /// The keys Core reads.
-    pub(crate) fn core(&self) -> lorebay_core::TimersConfig {
-        lorebay_core::TimersConfig::builder()
-            .claim_lease(self.claim_lease.clone())
-            .lapse(self.lapse.clone())
-            .quiet(self.quiet.clone())
-            .quiet_early(self.quiet_early.clone())
-            .request_reminder(self.request_reminder.clone())
-            .build()
-    }
-
     /// The keys auth reads.
     pub(crate) fn auth(&self) -> lorebay_auth::TimersConfig {
         lorebay_auth::TimersConfig::builder()

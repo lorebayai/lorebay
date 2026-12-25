@@ -204,10 +204,13 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
         .map_err(|error| create_failure(state, lorebay_core::SpaceError::from(error).into()))?;
     let session = args.session_id.as_deref();
     let keyed = create_keyed(state, &caller, &args)?;
-    let suggests = (args.agent_name.is_some() || caller.agent.is_none())
-        && lorebay_auth::plugin_suggestion_due(state, &caller)
+    let suggestion_tool = if args.agent_name.is_some() || caller.agent.is_none() {
+        lorebay_auth::plugin_suggestion_due(state, &caller)
             .await
-            .map_err(|error| create_failure(state, error))?;
+            .map_err(|error| create_failure(state, error))?
+    } else {
+        None
+    };
     let created = match args.agent_name.as_deref() {
         Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
         None => create_default_space(state, caller, session, input, keyed).await,
@@ -225,9 +228,11 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     if let Some(notice) = notice {
         answer["notice"] = json!(notice);
     }
-    if suggests && space.first_agent {
+    if let Some(tool) = suggestion_tool
+        && space.first_agent
+    {
         let source_ref = &state.library.settings().source_ref;
-        let suggestion = lorebay_core::plugin_suggestion(source_ref, &space.space.name);
+        let suggestion = lorebay_core::plugin_suggestion(tool, source_ref, &space.space.name);
         answer["plugin_suggestion"] = json!(suggestion);
     }
     Ok(answer)

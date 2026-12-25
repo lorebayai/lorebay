@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   Pagination,
   PaginationItem,
@@ -15,6 +16,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
 import { cx } from "../../../styles/cx";
@@ -47,7 +49,6 @@ export type DocumentPreviewCopy = {
   nextPage?: string;
 };
 
-const number = new Intl.NumberFormat("en-US");
 const swipeDistance = 40;
 const railColumns = 2;
 
@@ -64,6 +65,7 @@ function Page({
   showHidden: boolean;
   copy: DocumentPreviewCopy;
 }) {
+  const format = useFormats();
   return (
     <div
       className={styles.page}
@@ -97,7 +99,7 @@ function Page({
           </p>
         ),
       )}
-      <p className={styles.pageNumber}>{number.format(page)}</p>
+      <p className={styles.pageNumber}>{format.number(page)}</p>
     </div>
   );
 }
@@ -113,6 +115,7 @@ function PageRail({
   markers: readonly number[];
   railPage: DocumentPreviewCopy["railPage"];
 }) {
+  const format = useFormats();
   const rail = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ before: false, after: false });
 
@@ -188,7 +191,7 @@ function PageRail({
                 <span />
                 <span />
               </span>
-              {number.format(item)}
+              {format.number(item)}
             </PaginationLink>
           </PaginationItem>
         );
@@ -200,18 +203,23 @@ function PageRail({
 function PagerControls({
   page,
   count,
-  copy: { pageOf, previousPage = "Previous page", nextPage = "Next page" },
+  copy: { pageOf, previousPage, nextPage },
 }: {
   page: number;
   count: number;
   copy: DocumentPreviewCopy;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <PaginationList className={styles.turn}>
       <PaginationItem>
         <PaginationPrevious
           render={
-            <IconButton icon={ChevronLeft} label={previousPage}>
+            <IconButton
+              icon={ChevronLeft}
+              label={previousPage ?? t("ui.files.documentPreview.previousPage")}
+            >
               <Icon className={styles.pagerChevron} icon={ChevronLeft} />
             </IconButton>
           }
@@ -220,15 +228,18 @@ function PagerControls({
       <PaginationItem>
         <output aria-live="polite">
           {pageOf(
-            <span>{number.format(page)}</span>,
-            <span>{number.format(count)}</span>,
+            <span>{format.number(page)}</span>,
+            <span>{format.number(count)}</span>,
           )}
         </output>
       </PaginationItem>
       <PaginationItem>
         <PaginationNext
           render={
-            <IconButton icon={ChevronRight} label={nextPage}>
+            <IconButton
+              icon={ChevronRight}
+              label={nextPage ?? t("ui.files.documentPreview.nextPage")}
+            >
               <Icon className={styles.pagerChevron} icon={ChevronRight} />
             </IconButton>
           }
@@ -255,6 +266,7 @@ export function DocumentPreview({
   hiddenPages: readonly number[];
   copy: DocumentPreviewCopy;
 }) {
+  const t = useTranslations();
   const view = useRef<HTMLDivElement>(null);
   const gesture = useRef<{ id: number; x: number; y: number } | null>(null);
   const count = pages.length;
@@ -364,7 +376,7 @@ export function DocumentPreview({
         className={styles.pager}
         tabIndex={0}
         role="group"
-        aria-roledescription="pager"
+        aria-roledescription={t("ui.files.documentPreview.pagerRole")}
         aria-label={copy.pagerLabel(name)}
         data-pager-focus=""
         onKeyDown={handleKeys}
