@@ -4,6 +4,7 @@ use std::iter;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -30,6 +31,7 @@ use crate::domain::task_list;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
 };
+use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,
@@ -40,8 +42,6 @@ use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
     SpaceRole, TargetKind, person_by_username, short_link_address,
 };
-
-const GOAL_WORK_ITEM_LIMIT: u64 = 20;
 
 /// Reads one goal by its space-local key or ID, optionally at earlier terms.
 pub async fn get_goal(
@@ -276,7 +276,7 @@ async fn goal_work(
     let tx = handle.transaction();
     let now = state.now_millis()?;
     let db_now = live_database_now(tx).await?;
-    let timers = &state.settings().core.task_timers;
+    let timers = &state.settings().core.tasks;
     let snapshot =
         TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()
@@ -284,7 +284,8 @@ async fn goal_work(
         .snapshot(Some(snapshot))
         .build();
     let counts = goal_work_counts(&tasks, goal.id).await?;
-    let done = tasks.done_under_goal(goal.id, GOAL_WORK_ITEM_LIMIT).await?;
+    let shown = timers.goal_items_shown;
+    let done = tasks.done_under_goal(goal.id, shown).await?;
     let results = task_list::summaries(handle, (state, caller), done, (now, db_now, timers))
         .await
         .map_err(|error| anyhow::anyhow!("{error}"))?
@@ -299,7 +300,7 @@ async fn goal_work(
     let questions = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .open_questions_for_goal(goal.id, db_now, GOAL_WORK_ITEM_LIMIT)
+        .open_questions_for_goal(goal.id, db_now, shown)
         .await?
         .into_iter()
         .map(|request| GoalWorkQuestion {
@@ -486,7 +487,7 @@ async fn no_agent(
 
 fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
     page.validate()
-        .map_err(|error| invalid("limit", error.to_string()))?;
+        .map_err(|error| invalid("limit", error.message()))?;
     for (field, value, allowed) in [
         (
             "view",
@@ -513,7 +514,10 @@ fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError
         ("order", query.order.as_deref(), &["health", "deadline"][..]),
     ] {
         if value.is_some_and(|value| !allowed.contains(&value)) {
-            return Err(invalid(field, "Choose a supported value."));
+            return Err(invalid(
+                field,
+                message!(messages, "core-validation-failed-goal-supported-value"),
+            ));
         }
     }
     Ok(())
@@ -553,7 +557,8 @@ async fn list_in_spaces(
             deadline: query.order.as_deref() == Some("deadline"),
             after,
             limit: page.page_size + 1,
-            finished_since: (state.read_time() - chrono::Duration::days(30)).fixed_offset(),
+            finished_since: (state.read_time() - state.settings().core.tasks.goals_done_shown_for)
+                .fixed_offset(),
         })
         .await?;
     let more = rows.len() as u64 > page.page_size;
@@ -650,7 +655,12 @@ async fn pursuer_filter(
             .join(", ");
         return Err(GoalError::Validation {
             field: "pursuer".into(),
-            detail: format!("Several agents match {pursuer}: {list}. Use the agent's ID."),
+            detail: message!(
+                messages,
+                "core-validation-failed-goal-pursuer-ambiguous",
+                pursuer = MessageValue::Text(pursuer.to_owned()),
+                list = MessageValue::Text(list)
+            ),
         });
     }
     Ok(Some(matches.into_iter().map(|(id, _)| id).collect()))
@@ -859,14 +869,21 @@ fn position(
     decode_keyset(
         binding,
         cursor,
-        invalid("cursor", "Send a cursor this list returned."),
+        invalid("cursor", message!(lorebay_http, "validation-failed-cursor")),
     )?
     .map(|position| {
         let SortKey::Text(value) = position.sort_key else {
-            return Err(invalid("cursor", "Invalid goal cursor."));
+            return Err(invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            ));
         };
-        let (sort, number): (String, i64) =
-            serde_json::from_str(&value).map_err(|_| invalid("cursor", "Invalid goal cursor."))?;
+        let (sort, number): (String, i64) = serde_json::from_str(&value).map_err(|_| {
+            invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            )
+        })?;
         Ok((sort, number, position.id))
     })
     .transpose()

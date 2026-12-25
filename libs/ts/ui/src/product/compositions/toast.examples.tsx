@@ -31,7 +31,7 @@ export function PhoneToastShell({
     if (CSS.supports("bottom", "anchor(top)")) return;
     const container = frame.current;
     if (!container) return;
-    const dock = container.querySelector('nav[aria-label="Sections"]');
+    const dock = container.querySelector('nav[data-shell-nav="sections"]');
     if (!dock) return;
 
     const measure = () => {

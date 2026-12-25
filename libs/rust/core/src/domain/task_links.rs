@@ -20,9 +20,7 @@ use super::request_arrivals::NewArrival;
 use super::space_access::{SpaceAccessError, tenant_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_input::validate_one_line;
-use super::{
-    KnowledgeProposalVendor, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState,
-};
+use super::{AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind, TaskState};
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
@@ -31,7 +29,8 @@ use crate::repository::{
 use crate::{Caller, LibraryState, TextSanitizer, Write, messages};
 
 pub const BRIEF_MAX_CHARACTERS: usize = 4_000;
-pub const TASK_LINKS_MAX: usize = 100;
+// The task contract names a person at most 100 sub-tasks, so another number would break it.
+pub(crate) const PERSON_SUBTASKS_MAX: usize = 100;
 
 /// A task on either end of a block, or a sub-task.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -48,7 +47,7 @@ pub struct TaskLink {
     pub agent_id: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -125,7 +124,7 @@ async fn add_subtasks(
     let named = if caller.is_agent() {
         state.settings().core.subtasks_named.get()
     } else {
-        TASK_LINKS_MAX
+        PERSON_SUBTASKS_MAX
     };
     let more = children.len().saturating_sub(named);
     task.more_subtasks = (more > 0).then(|| format!("and {} more", super::format_count(more)));
@@ -179,7 +178,7 @@ pub(super) async fn load_task_links(
     blocked.retain(|row| {
         let count = kept.entry(row.blocked_by_id).or_default();
         *count += 1;
-        *count <= TASK_LINKS_MAX
+        *count <= state.settings().core.tasks.links_per_task
     });
     for row in &blocked {
         if let Some((_, link)) = references.get(&row.task_id) {
@@ -245,19 +244,20 @@ pub(super) async fn blocked_flags(
 pub(super) fn check_link_counts(
     blocked_by: &[String],
     knowledge: &[String],
+    most: usize,
 ) -> Result<(), TaskError> {
     for (field, given, kind) in [
         ("blocked_by", blocked_by, "tasks"),
         ("knowledge", knowledge, "paths"),
     ] {
-        if given.len() > TASK_LINKS_MAX {
+        if given.len() > most {
             return Err(TaskError::Validation {
                 field,
                 code: "too_long",
                 detail: message!(
                     messages,
                     "core-validation-failed-too-many-links",
-                    max = Value::Count(TASK_LINKS_MAX as i64),
+                    max = Value::Count(most as i64),
                     kind = Value::Text(kind.to_owned())
                 ),
             });

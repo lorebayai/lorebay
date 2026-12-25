@@ -642,6 +642,7 @@ fn owner_membership(
     let mut model = member::ActiveModel {
         agent_id: Set(None),
         agent_name: Set(None),
+        agent_name_folded: Set(None),
         state: Set("active".to_owned()),
         id: Set(Uuid::now_v7()),
         tenant_id: Set(tenant),

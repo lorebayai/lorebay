@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use rmcp::model::Tool;
 
+use lorebay_core::{LibrarySettings, TenantKind};
 use lorebay_types::{Released, Surface};
 
 use crate::McpTool;
@@ -18,6 +19,7 @@ pub(crate) enum ToolHandler {
 #[derive(Clone, Debug)]
 pub(crate) struct RegisteredTool {
     pub definition: Tool,
+    pub personal_definition: Option<Tool>,
     pub handler: ToolHandler,
 }
 
@@ -39,14 +41,15 @@ pub(crate) struct ToolRegistry {
 }
 
 impl ToolRegistry {
-    pub(crate) fn new(host_tools: Vec<McpTool>) -> Result<Self> {
+    pub(crate) fn new(host_tools: Vec<McpTool>, settings: &LibrarySettings) -> Result<Self> {
         let mut names = HashSet::new();
         let mut tools = Vec::new();
-        for (name, mut definition) in core_tools() {
+        for (name, mut definition) in core_tools(settings) {
             selectors(&mut definition);
             names.insert(definition.name.to_string());
             tools.push(RegisteredTool {
                 definition,
+                personal_definition: None,
                 handler: ToolHandler::Core(name),
             });
         }
@@ -65,13 +68,23 @@ impl ToolRegistry {
                 tool.description.clone(),
                 Arc::new(tool.input_schema.clone()),
             );
+            let personal_definition =
+                tool.personal_listing
+                    .clone()
+                    .map(|(description, input_schema)| {
+                        Tool::new(tool.name.clone(), description, Arc::new(input_schema))
+                    });
             tools.push(RegisteredTool {
                 definition,
+                personal_definition,
                 handler: ToolHandler::Host(tool),
             });
         }
         for tool in &mut tools {
             selectors(&mut tool.definition);
+            if let Some(definition) = &mut tool.personal_definition {
+                selectors(definition);
+            }
         }
         Ok(Self { tools })
     }
@@ -80,14 +93,21 @@ impl ToolRegistry {
         self.tools.iter().find(|tool| tool.definition.name == name)
     }
 
-    pub(crate) fn listed(&self, released: &Released) -> Vec<Tool> {
+    pub(crate) fn listed(&self, released: &Released, tenant_kind: Option<TenantKind>) -> Vec<Tool> {
         self.tools
             .iter()
             .filter(|tool| {
                 tool.surface()
                     .is_none_or(|surface| released.contains(surface))
             })
-            .map(|tool| tool.definition.clone())
+            .map(|tool| match tenant_kind {
+                Some(TenantKind::Personal) => tool
+                    .personal_definition
+                    .as_ref()
+                    .unwrap_or(&tool.definition)
+                    .clone(),
+                _ => tool.definition.clone(),
+            })
             .collect()
     }
 }

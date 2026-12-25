@@ -1,5 +1,6 @@
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
+import { formats } from "../../../format";
 import {
   TimelineChart,
   TimelineChartDraft,
@@ -129,11 +130,14 @@ function deadlineStatus(deadline: ThisWeekDeadline, viewerId?: string) {
 
 function describeDeadline(
   { deadline, day }: ScheduledDeadline,
-  viewerId?: string,
+  viewerId: string | undefined,
+  locale: string,
 ) {
   const when = [
     fullDate.format(dayDate(day)),
-    deadline.kind === "request" ? deadline.time : undefined,
+    deadline.kind === "request" && deadline.time
+      ? formats(locale).clockTime(deadline.time)
+      : undefined,
   ]
     .filter(Boolean)
     .join(" by ");
@@ -195,9 +199,12 @@ function WeekStrip({
   deadlines: readonly ScheduledDeadline[];
   viewerId?: string;
 }) {
+  const locale = useLocale();
   const description = [
     `Today is ${fullDate.format(dayDate(today))}.`,
-    ...deadlines.map((deadline) => describeDeadline(deadline, viewerId)),
+    ...deadlines.map((deadline) =>
+      describeDeadline(deadline, viewerId, locale),
+    ),
   ].join(" · ");
 
   return (
@@ -246,6 +253,7 @@ function WeekLead({
   today: number;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const first = deadlines[0];
   if (!first) return <p className={styles.lead}>No deadlines this week.</p>;
 
@@ -253,7 +261,10 @@ function WeekLead({
     first.deadline.kind === "request" ? first.deadline.time : undefined;
   const when =
     first.day === today
-      ? [relativeDue(t, first.day, today), time && `by ${time}`]
+      ? [
+          relativeDue(t, first.day, today),
+          time && `by ${formats(locale).clockTime(time)}`,
+        ]
           .filter(Boolean)
           .join(", ")
       : longWeekday.format(dayDate(first.day));
@@ -270,6 +281,7 @@ function limitNote(
   deadlines: readonly ScheduledDeadline[],
   limit: number,
   viewerId: string | undefined,
+  locale: string,
 ) {
   if (deadlines.length <= limit) return null;
   return (
@@ -277,7 +289,7 @@ function limitNote(
       Also due:{" "}
       {deadlines
         .slice(limit)
-        .map((deadline) => describeDeadline(deadline, viewerId))
+        .map((deadline) => describeDeadline(deadline, viewerId, locale))
         .join(" · ")}
     </VisuallyHidden>
   );
@@ -295,6 +307,7 @@ export function ThisWeek({
   menu,
   ...frameProps
 }: ThisWeekProps) {
+  const locale = useLocale();
   const day = isoCalendarDay(today);
   const scheduled = deadlines
     .filter(({ space }) => !scopeIds?.length || scopeIds.includes(space.id))
@@ -347,7 +360,7 @@ export function ThisWeek({
           variant="agenda"
           agendaLimit={limit}
         />
-        {!showStrip && limitNote(week, limit, viewerId)}
+        {!showStrip && limitNote(week, limit, viewerId, locale)}
       </>
     );
     body =
@@ -369,7 +382,7 @@ export function ThisWeek({
             ) : (
               <p className={styles.pastEmpty}>No goal is past its deadline.</p>
             )}
-            {limitNote(past, limit, viewerId)}
+            {limitNote(past, limit, viewerId, locale)}
           </div>
         </div>
       ) : (

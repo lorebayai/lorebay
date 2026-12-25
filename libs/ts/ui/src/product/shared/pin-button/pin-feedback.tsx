@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   createContext,
   useContext,
@@ -29,14 +30,14 @@ type UndoFocus = {
 
 interface PinFeedback {
   restoredPin: RefObject<string | undefined>;
-  announce: (message: string) => void;
+  announce: (message: ReactNode) => void;
   unpinned: (
     key: string,
-    message: string,
+    message: ReactNode,
     restore: () => PinMutationResult,
     focus?: UndoFocus,
   ) => void;
-  pinned: (key: string, message: string) => void;
+  pinned: (key: string, message: ReactNode) => void;
 }
 
 const FeedbackContext = createContext<PinFeedback | null>(null);
@@ -51,8 +52,12 @@ export interface PinUndoRegionProps {
 
 /** Place once around the pin controls that share an Undo notice. */
 export function PinUndoRegion({ children }: PinUndoRegionProps) {
+  const t = useTranslations();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
-  const [announcement, setAnnouncement] = useState({ text: "", version: 0 });
+  const [announcement, setAnnouncement] = useState<{
+    text: ReactNode;
+    version: number;
+  }>({ text: "", version: 0 });
   const toastRef = useRef<HTMLLIElement>(null);
   const focusUndo = useRef(false);
   const restoredPin = useRef<string | undefined>(undefined);
@@ -64,13 +69,13 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
     };
   }, [toaster]);
 
-  function announce(text: string) {
+  function announce(text: ReactNode) {
     setAnnouncement(({ version }) => ({ text, version: version + 1 }));
   }
 
   function unpinned(
     key: string,
-    message: string,
+    message: ReactNode,
     restore: () => PinMutationResult,
     focus?: UndoFocus,
   ) {
@@ -79,7 +84,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
     focusUndo.current = Boolean(focus?.keyboard);
     const id = toaster(message, {
       action: {
-        label: "Undo",
+        label: "",
         dismiss: false,
         onAction: () => {
           if (current.current?.id !== id) return;
@@ -97,7 +102,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
     current.current = { key, id };
   }
 
-  function pinned(key: string, message: string) {
+  function pinned(key: string, message: ReactNode) {
     if (current.current?.key === key) toaster.dismiss(current.current.id);
     announce(message);
   }
@@ -111,7 +116,7 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
         <span key={announcement.version}>{announcement.text}</span>
       </VisuallyHidden>
       <ToastRegion
-        aria-label="Pin notifications"
+        aria-label={t("ui.shared.pinFeedback.notifications")}
         className={styles.undoRegion}
         maxVisible={1}
         toaster={toaster}
@@ -126,7 +131,9 @@ export function PinUndoRegion({ children }: PinUndoRegionProps) {
                   button.focus({ preventScroll: true });
                 }
               }}
-            />
+            >
+              {t("ui.shared.pinFeedback.undo")}
+            </ToastAction>
             <UndoTimer />
           </Toast>
         )}

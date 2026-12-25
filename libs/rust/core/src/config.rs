@@ -2,19 +2,25 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{DurationText, Group};
+use lorebay_config::{DURATION_RANGE, DurationText, Group};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-use crate::TaskTimers;
-use crate::domain::TASK_LINKS_MAX;
+use crate::domain::PERSON_SUBTASKS_MAX;
+
+pub use requests::*;
+pub use tasks::*;
+
+mod requests;
+mod tasks;
 
 /// The server config's `core` section, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(default)]
 pub struct Config {
-    /// Least time between saves of an agent's last call, `1s` to `1h`; `1m` by default.
+    /// Least time between saves of an agent's last call, `1s` to `1h`; `1m` by default,
+    /// and never used above half of `tasks.advanced.stalled_after`.
     #[builder(default = None)]
     pub agent_activity_saved_every: Option<DurationText>,
     /// The finding entries a goal check shows, a run of failures counting as one; positive, 20 by default.
@@ -83,31 +89,15 @@ pub struct Settings {
     pub news_at_start_covers: Duration,
     pub news_after_pause: Duration,
     pub news_tasks_read: NonZeroUsize,
-    /// From `timers`: `TimersConfig::check` sets it.
-    pub request_reminder: Duration,
-    /// From `timers`: `TimersConfig::check` sets it.
-    pub task_timers: TaskTimers,
+    /// From `requests`: `RequestsConfig::check` sets it.
+    pub requests: RequestSettings,
+    /// From `tasks`: `TasksConfig::check` sets it.
+    pub tasks: TaskSettings,
     pub upload_store_lifetime: Duration,
 }
 
-/// The `timers` keys Core reads, as written; each `1s` to `3650d`.
-#[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct TimersConfig {
-    #[builder(default = None)]
-    pub claim_lease: Option<DurationText>,
-    #[builder(default = None)]
-    pub lapse: Option<DurationText>,
-    #[builder(default = None)]
-    pub quiet: Option<DurationText>,
-    #[builder(default = None)]
-    pub quiet_early: Option<DurationText>,
-    #[builder(default = None)]
-    pub request_reminder: Option<DurationText>,
-}
-
 impl Config {
-    /// Checks core settings through `group` and builds the numbers, with the default timers.
+    /// Checks core settings through `group` and builds the numbers, with the default task and request settings.
     pub fn check(&self, group: &mut Group<'_>) -> Settings {
         let defaults = Settings::default();
         let every = group.duration(
@@ -214,7 +204,7 @@ impl Config {
             "export_record_kept",
             self.export_record_kept.as_ref(),
             defaults.export_record_kept,
-            TIMER_RANGE,
+            DURATION_RANGE,
         );
         (
             NonZeroUsize::new(at_once.value).unwrap_or(defaults.exports_at_once),
@@ -231,7 +221,7 @@ impl Config {
             "subtasks_named",
             self.subtasks_named,
             defaults.subtasks_named.get(),
-            1..=TASK_LINKS_MAX,
+            1..=PERSON_SUBTASKS_MAX,
         );
         let passage_lines = group.count(
             "passage_lines_named",
@@ -301,48 +291,15 @@ impl Default for Settings {
             news_at_start_covers: DEFAULT_NEWS_AT_START_COVERS,
             news_after_pause: DEFAULT_NEWS_AFTER_PAUSE,
             news_tasks_read: DEFAULT_NEWS_TASKS_READ,
-            request_reminder: DEFAULT_REQUEST_REMINDER,
-            task_timers: TaskTimers::default(),
+            requests: RequestSettings::default(),
+            tasks: TaskSettings::default(),
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
         }
     }
 }
 
-impl TimersConfig {
-    /// Checks Core's timers through the `timers` group and sets them in `settings`.
-    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) {
-        let defaults = TaskTimers::default();
-        let [claim_lease, quiet, quiet_early, request_reminder, lapse] = [
-            ("claim_lease", &self.claim_lease, defaults.claim_lease),
-            ("quiet", &self.quiet, defaults.quiet),
-            ("quiet_early", &self.quiet_early, defaults.quiet_early),
-            (
-                "request_reminder",
-                &self.request_reminder,
-                DEFAULT_REQUEST_REMINDER,
-            ),
-            ("lapse", &self.lapse, defaults.lapse),
-        ]
-        .map(|(key, written, default)| {
-            group
-                .duration(key, written.as_ref(), default, TIMER_RANGE)
-                .value
-        });
-        settings.request_reminder = request_reminder;
-        settings.task_timers = TaskTimers {
-            claim_lease,
-            lapse,
-            quiet,
-            quiet_early,
-        };
-    }
-}
-
-// Readers of the saved time only ask about 24 h of silence, which an hour stays far inside.
 const AGENT_ACTIVITY_SAVED_EVERY_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(3600);
-const TIMER_RANGE: RangeInclusive<Duration> =
-    Duration::from_secs(1)..=Duration::from_secs(3650 * 86_400);
 const DEFAULT_AGENT_ACTIVITY_SAVED_EVERY: Duration = Duration::from_secs(60);
 const DEFAULT_CHECK_FINDINGS_SHOWN: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 const DEFAULT_EXPORT_RECORD_KEPT: Duration = Duration::from_secs(30 * 86_400);
@@ -371,7 +328,6 @@ const NEWS_AFTER_PAUSE_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
 const DEFAULT_NEWS_TASKS_READ: NonZeroUsize = NonZeroUsize::MIN.saturating_add(199);
 const NEWS_TASKS_READ_RANGE: RangeInclusive<usize> = 10..=1_000;
-const DEFAULT_REQUEST_REMINDER: Duration = Duration::from_secs(4 * 3600);
 // A multipart write must finish before the one-day lifecycle and local orphan cleanup.
 const UPLOAD_STORE_LIFETIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(1)..=Duration::from_secs(24 * 3600);

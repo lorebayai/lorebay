@@ -38,7 +38,11 @@ export function AgentFace({
       />
       {agent.harness && size !== "compact" && (
         <span className={styles.harness}>
-          <HarnessLogo harness={agent.harness} presentation="nested" />
+          <HarnessLogo
+            harness={agent.harness}
+            namedBy={agent.name}
+            presentation="nested"
+          />
         </span>
       )}
     </span>

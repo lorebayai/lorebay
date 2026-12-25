@@ -3,11 +3,13 @@ use std::ops::Range;
 use std::str;
 
 use lopdf::{Document, Error, LoadOptions, ObjectId};
+use lorebay_messages::{Value, message};
 use lorebay_storage::StorageError;
 use lorebay_types::{TextHiddenRun, character_hidden_runs};
 use typed_builder::TypedBuilder;
 
 use super::AgentFileError;
+use crate::messages;
 use crate::text_safety::find_first_secret;
 
 pub(crate) const AGENT_TEXT_LIMIT: usize = 1_000_000;
@@ -73,29 +75,35 @@ impl Verdict {
         match self {
             Self::Clean => None,
             Self::Secret(place) => {
-                let place = match place {
-                    Place::Line(n) => format!("line {n}"),
-                    Place::Page(n) => format!("page {n}"),
+                let (place, number) = match place {
+                    Place::Line(n) => ("line", *n),
+                    Place::Page(n) => ("page", *n),
                 };
                 Some(AgentFileError::SecretFound {
-                    detail: format!(
-                        "{file_name} holds a secret on {place}; remove it and store again."
+                    detail: message!(
+                        messages,
+                        "file-secret-found",
+                        place = Value::Text(place.to_owned()),
+                        file = Value::Text(file_name.to_owned()),
+                        number = Value::Count(i64::try_from(number).unwrap_or(i64::MAX)),
                     ),
                 })
             }
-            Self::CannotScan(reason) => Some(AgentFileError::ScanUnfinished {
-                detail: match reason {
-                    Reason::Encrypted => format!(
-                        "{file_name} is encrypted, so Lorebay can't check it for secrets; store it unencrypted or record a link."
+            Self::CannotScan(reason) => {
+                let why = match reason {
+                    Reason::Encrypted => "encrypted",
+                    Reason::NotUtf8 => "not_utf8",
+                    Reason::TextLayerUnreadable => "text_layer",
+                };
+                Some(AgentFileError::ScanUnfinished {
+                    detail: message!(
+                        messages,
+                        "file-scan-unfinished",
+                        why = Value::Text(why.to_owned()),
+                        file = Value::Text(file_name.to_owned()),
                     ),
-                    Reason::NotUtf8 => format!(
-                        "{file_name} isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link."
-                    ),
-                    Reason::TextLayerUnreadable => format!(
-                        "Lorebay couldn't read {file_name}'s text layer to check it for secrets; store it again or record a link."
-                    ),
-                },
-            }),
+                })
+            }
         }
     }
 }

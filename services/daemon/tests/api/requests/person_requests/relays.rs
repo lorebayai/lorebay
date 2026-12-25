@@ -57,15 +57,15 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     .await;
     assert_eq!(first["items"].as_array().unwrap().len(), 1);
     let item = &first["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(item["kind"], "answer");
     assert_eq!(item["key"], pending["key"]);
     assert_eq!(
         item["words"],
         format!(
-            "{} declined by alice at {hhmm}",
+            "{} declined by alice at {clock}",
             pending["key"].as_str().unwrap()
         )
     );
@@ -79,14 +79,14 @@ async fn asking_agent_hears_original_decline_after_not_me() {
     .await;
     assert_eq!(second["items"].as_array().unwrap().len(), 1);
     let next = &second["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(next["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_ne!(next["id"], item["id"]);
     assert_eq!(
         next["words"],
         format!(
-            "{} declined by alice at {hhmm}: 'Superseded'",
+            "{} declined by alice at {clock}: 'Superseded'",
             pending["key"].as_str().unwrap()
         )
     );
@@ -848,13 +848,13 @@ async fn answer_request_records_sams_answer_when_juno_relays_his_words() {
     assert_eq!(resolution["not_me"]["mode"], "hold");
     let arrived = call(&server, &harbor, "list_arrivals", session).await;
     let item = &arrived["items"][0];
-    let hhmm = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
+    let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
-        .format("%H:%M");
+        .format("%-I:%M %p");
     assert_eq!(
         item["words"],
         format!(
-            "{} answered by alice in chat, relayed by Juno (Claude) at {hhmm}: 'Coast'",
+            "{} answered by alice in chat, relayed by Juno (Claude) at {clock}: 'Coast'",
             question["key"].as_str().unwrap()
         )
     );
@@ -1197,6 +1197,33 @@ async fn audit_kinds_through_void(server: &Server, sam: &Value) -> Vec<String> {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn held_answer_can_be_undone_for_the_configured_time() {
+    let server = Server::configured(|config| config["requests"]["undo"] = json!("20s")).await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let question = ask(&server, &juno, &sponsor_id(&server, &juno).await, None).await;
+    let path = format!("{}/answer", by_key(question["id"].as_str().unwrap()));
+    let option = &question["words"]["options"][0]["id"];
+
+    let key = uuid::Uuid::now_v7().to_string();
+    let input = json!({"option":option,"hold":true});
+    let response = send(&server, &web, (Method::POST, &path, &key), input).await;
+    let held = body(response, StatusCode::OK).await;
+    let key = uuid::Uuid::now_v7().to_string();
+    let input = json!({"undo":true});
+    let response = send(&server, &web, (Method::POST, &path, &key), input).await;
+    let undone = body(response, StatusCode::OK).await;
+
+    let at =
+        |field: &str| DateTime::parse_from_rfc3339(held["hold"][field].as_str().unwrap()).unwrap();
+    let left = (at("deadline") - at("server_time")).num_milliseconds();
+    assert!(left > 10_000 && left <= 20_000, "{held}");
+    assert_eq!(undone["hold"]["state"], "taken_back", "{undone}");
 }
 
 #[tokio::test]

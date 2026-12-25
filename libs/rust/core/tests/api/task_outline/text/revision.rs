@@ -7,7 +7,7 @@ use lorebay_core::{
     TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_FINISHED,
     TASK_ITEM_VERIFIED, TASK_UNCLAIMED, TaskCancelCode, TaskCancelReason, TaskEnding, TaskError,
     TaskFinishInput, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskTimers, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
+    TaskResultInput, TaskReturnTag, TaskSettings, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
     VerifyTaskInput, accept_task, add_checkpoint, answer_request, cancel_task,
     change_lapsed_claims, claim_task, finish_task, link_agent_file, read_task_outline_text,
     return_task, verify_task,
@@ -131,7 +131,7 @@ async fn assert_live_chapter_of_lapsed_claim(fixture: &Fixture) {
     let parent = create_claimed_task(fixture, &fixture.agent, "Parent").await;
     let child = plan_child_task(fixture, &parent, "Planned then claimed").await;
     let clock = Arc::new(StepClock::at(SystemTime::now()));
-    let timers = TaskTimers::builder()
+    let timers = TaskSettings::builder()
         .claim_lease(Duration::from_secs(10))
         .lapse(Duration::from_secs(86_400))
         .build();

@@ -1,6 +1,6 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
-use super::task_leases::{TaskTimers, task_claim, task_episodes};
+use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use std::time::SystemTime;
 
 use std::collections::{HashMap, HashSet};
@@ -56,8 +56,8 @@ use super::task_state::change_state;
 use super::task_verdicts::{TaskReturnTag, TaskVerdict, VerdictResultMeta, build_task_verdicts};
 use super::turned_down::TurnedDown;
 use super::{
-    AgentCheckpointPreview, AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody,
-    CheckpointHeadline, CheckpointSize, CheckpointSteps, KnowledgeProposalVendor, NewCheckpoint,
+    AgentCheckpointPreview, AgentFile, AgentMark, CHECKPOINT_MAX_CHARACTERS, CallerError,
+    CheckpointBody, CheckpointHeadline, CheckpointSize, CheckpointSteps, NewCheckpoint,
     TaskCancelCode, TaskCancellation, TaskFailure, TaskFailureSource, TaskFilterError, TaskFilters,
     TaskGroup, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskPassageError, TaskResult,
     TaskResultInput, TaskResultVersion, TaskState, TaskTextError, TaskTitle, VerifiedAgentOutcome,
@@ -67,8 +67,7 @@ use crate::entity::{
     space, space_agent_file as agent_file, space_checkpoint as checkpoint, space_goal,
     space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
-use crate::operation::OperationAccess;
-use crate::operation::{object_ref, object_refs};
+use crate::operation::{OperationAccess, boxed, object_ref, object_refs};
 use crate::repository::PinRepository;
 use crate::repository::{
     AgentArrivalRepository, AgentFileRepository, AgentFileVersionRepository, CheckpointRepository,
@@ -78,7 +77,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation, messages,
+    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -275,7 +274,7 @@ pub struct Checkpoint {
     pub agent: AgentIdentity,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub headline: String,
     pub body: Option<String>,
     pub steps: Option<CheckpointSteps>,
@@ -315,15 +314,15 @@ pub struct Task {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub state_changed_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub state_changed_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub state_changed_agent_mark: Option<Box<AgentMark>>,
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
@@ -333,7 +332,7 @@ pub struct Task {
     /// The tasks this one is blocked by that its reader can read; loaded for single-task reads and exports.
     #[builder(default = Vec::new())]
     pub blocked_by: Vec<TaskLink>,
-    /// The tasks this one blocks, under the same rules; at most 100, lowest ID first.
+    /// The tasks this one blocks, under the same rules; at most 100 unless the server sets another number, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
     /// The tasks planned under this one that its reader can read, open ones first; loaded for single-task reads.
@@ -467,12 +466,17 @@ impl TaskInclude {
 }
 
 #[derive(Debug, Error)]
-#[error("Provide a title, state or result.")]
+#[error("{}", self.message().english())]
 pub struct TaskChangeError;
 
 impl TaskChangeError {
     pub const FIELD: &str = "body";
     pub const FIELD_CODE: &str = "required";
+
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-task-change-required")
+    }
 }
 
 impl TaskChanges {
@@ -747,10 +751,10 @@ impl TaskError {
                 limit = number(*limit)
             ),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::Filter(error) => error.to_string().into(),
+            Self::Filter(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
             Self::InvalidPageSize(error) => error.message(),
-            Self::NoChanges(error) => error.to_string().into(),
+            Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
             Self::Passage(error) => error.to_string().into(),
             Self::ResultChanged { key, latest, given } => message!(
@@ -773,7 +777,7 @@ impl TaskError {
                 actual = number(*actual),
                 limit = number(*limit)
             ),
-            Self::Text { error, .. } => error.to_string().into(),
+            Self::Text { error, .. } => error.message(),
             Self::VerifiedItemNotFound => message!(messages, "verified-item-not-found"),
         }
     }
@@ -811,11 +815,11 @@ pub struct TaskSummary {
     pub agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub agent_mark: Option<Box<AgentMark>>,
     pub planner_agent_name: Option<String>,
     #[builder(default = None)]
     #[serde(skip)]
-    pub planner_agent_vendor: Option<Box<KnowledgeProposalVendor>>,
+    pub planner_agent_mark: Option<Box<AgentMark>>,
     pub key: String,
     pub task_id: Secret<String>,
     pub title: String,
@@ -859,9 +863,9 @@ impl From<Task> for TaskSummary {
             parent: task.parent,
             goal: task.goal,
             agent_name: task.agent_name,
-            agent_vendor: task.agent_vendor,
+            agent_mark: task.agent_mark,
             planner_agent_name: task.planner_agent_name,
-            planner_agent_vendor: task.planner_agent_vendor,
+            planner_agent_mark: task.planner_agent_mark,
             key: task.key,
             task_id: task.task_id,
             title: task.title,
@@ -977,7 +981,8 @@ pub async fn plan_task(
             detail: message!(messages, "core-validation-failed-parent-goal"),
         });
     }
-    check_link_counts(&task.blocked_by, &task.knowledge)?;
+    let most = write.task_settings().links_per_task;
+    check_link_counts(&task.blocked_by, &task.knowledge, most)?;
     let blockers = resolve_blockers(write.transaction(), caller, space, &task.blocked_by).await?;
     // The parent and its child's blockers lock together, in ID order.
     let blocker_ids: Vec<_> = blockers.iter().flatten().copied().collect();
@@ -1186,8 +1191,7 @@ pub(super) async fn task_write_response(
     removed: Vec<String>,
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
-        // Boxed: inline, the read overflows a debug worker's stack under a write.
-        read: Box::pin(full_task(
+        read: full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),
             task,
@@ -1195,9 +1199,9 @@ pub(super) async fn task_write_response(
             (
                 write.now_millis()?,
                 write.pick_now().await?,
-                write.task_timers(),
+                write.task_settings(),
             ),
-        ))
+        )
         .await?,
         removed,
         say: None,
@@ -1409,7 +1413,7 @@ pub async fn list_namespace_tasks(
                 &query,
                 &spaces,
                 db_now,
-                state.settings().core.task_timers.claim_lease,
+                state.settings().core.tasks.claim_lease,
             )
             .await?;
             let mut records = TaskRepository::builder()
@@ -1431,7 +1435,7 @@ pub async fn list_namespace_tasks(
                 handle,
                 (state, caller),
                 records,
-                (now, db_now, &state.settings().core.task_timers),
+                (now, db_now, &state.settings().core.tasks),
             )
             .await?;
             let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
@@ -1819,7 +1823,7 @@ async fn create_new_task(
     if matches!(creation, TaskCreation::Started(_)) {
         model.claim_lease_started_at = Set(Some(stored_time(now)?));
         model.claim_lapses_at = Set(Some(stored_time(
-            now + i64::try_from(write.task_timers().claim_lease.as_millis())
+            now + i64::try_from(write.task_settings().claim_lease.as_millis())
                 .map_err(anyhow::Error::from)?,
         )?));
     }
@@ -2030,7 +2034,7 @@ fn related_goal(
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
-    (now, episodes, timers): (i64, &HoldEpisodes, &TaskTimers),
+    (now, episodes, timers): (i64, &HoldEpisodes, &TaskSettings),
     grouped: bool,
     (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
 ) -> Result<Task, TaskError> {
@@ -2052,7 +2056,7 @@ pub(super) fn named_task(
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let goal = related_goal(task.goal_id, goals)?;
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
-    let task_flags = super::task_leases::flags(&task, now, episodes, claim);
+    let task_flags = super::task_leases::flags(&task, (now, timers.stalled_after), episodes, claim);
     let quiet = task.quiet && task.state == "working";
     let mut result = Task::try_from((task, name, parent, cancel_of, goal))?;
     result.flags = task_flags;
@@ -2061,7 +2065,10 @@ pub(super) fn named_task(
         lapsed: claim.is_lapsed,
     });
     result.group = grouped
-        .then(|| TaskGroup::of(result.state, result.state_changed_at, now))
+        .then(|| {
+            let shown = timers.done_shown_for;
+            TaskGroup::of(result.state, result.state_changed_at, now, shown)
+        })
         .flatten();
     if quiet && grouped {
         result.group = Some(TaskGroup::FailedOrQuiet);
@@ -2093,12 +2100,22 @@ pub(super) enum ToolMarks {
     Skip,
 }
 
-pub(super) async fn full_task(
+pub(super) fn full_task(
+    reader: (&LibraryState, &Caller, ToolMarks),
+    handle: OperationHandle<'_>,
+    task: task::Model,
+    checkpoints: Option<Page<Checkpoint>>,
+    time: (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
+) -> impl Future<Output = Result<TaskRead, TaskError>> {
+    boxed(move || read_full_task(reader, handle, task, checkpoints, time))
+}
+
+async fn read_full_task(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
-    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<TaskRead, TaskError> {
     let tenant = &caller.tenant_id;
     let tx = handle.transaction();
@@ -2129,9 +2146,8 @@ pub(super) async fn full_task(
     let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), caller, &task).await?;
-    let silent_flag =
-        super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
-    let result = load_single_task_result(handle.transaction(), caller, &task).await?;
+    let silent_flag = waiting_silent_flag(tx, tenant, &task, (now, timers.stalled_after)).await?;
+    let result = boxed(|| load_single_task_result(handle.transaction(), caller, &task)).await?;
     let task_id = task.id;
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
@@ -2148,13 +2164,9 @@ pub(super) async fn full_task(
     task.flags.extend(silent_flag);
     let timing = (db_now, timers.claim_lease);
     add_task_links((state, caller), tx, (task_id, &mut task), timing).await?;
-    populate_full_task_review(
-        ((state, caller), task_id),
-        handle,
-        &mut task,
-        (open_result, &space.name, &names),
-    )
-    .await?;
+    let viewer = ((state, caller), task_id);
+    let review = (open_result, space.name.as_str(), &names);
+    boxed(|| populate_full_task_review(viewer, handle, &mut task, review)).await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
@@ -2773,11 +2785,7 @@ async fn task_with(
         handle,
         task,
         outline,
-        (
-            state.now_millis()?,
-            db_now,
-            &state.settings().core.task_timers,
-        ),
+        (state.now_millis()?, db_now, &state.settings().core.tasks),
     )
     .await?;
     read.preview = preview;
@@ -2890,7 +2898,7 @@ pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
-    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
     if records.is_empty() {
         return Ok(Vec::new());

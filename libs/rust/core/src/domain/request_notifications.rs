@@ -222,7 +222,7 @@ async fn load_open_context<'a>(
     let goals = load_goal_targets(c, open).await?;
     let assignments = load_assignments(c, tenant_id, person_id, open).await?;
     let space_slugs = load_space_slugs(c, tenant_id, open).await?;
-    let (space_names, agent_names) = load_join_names(c, tenant_id, open).await?;
+    let (space_names, agent_names) = load_join_names(c, (tenant_id, person_id), open).await?;
     let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
@@ -326,7 +326,7 @@ async fn load_space_slugs(
 
 async fn load_join_names(
     c: &impl ConnectionTrait,
-    tenant_id: Uuid,
+    (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
 ) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, String>), DbErr> {
     let space_ids: Vec<Uuid> = open
@@ -346,7 +346,9 @@ async fn load_join_names(
             .all(c)
             .await?;
         spaces.extend(rows);
-        agents.extend(super::agent_names::agent_names(c, chunk).await?);
+        let tenant = tenant_id.to_string();
+        let reader = person_id.to_string();
+        agents.extend(super::agent_names::agent_names_for(c, &tenant, chunk, &reader).await?);
     }
     Ok((spaces, agents))
 }

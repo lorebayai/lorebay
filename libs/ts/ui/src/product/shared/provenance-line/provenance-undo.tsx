@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Check } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, type Ref } from "react";
 import { Icon } from "../../../icon";
@@ -19,6 +20,7 @@ export function ProvenanceUndo({
   onUndo,
   onCommit,
 }: ProvenanceUndoProps) {
+  const t = useTranslations();
   const activeHold = useRef<{ deadline: number; settled: boolean }>(undefined);
 
   function resolve(undoRequested: boolean) {
@@ -58,7 +60,7 @@ export function ProvenanceUndo({
       <span className={styles.undoMark}>
         <Icon icon={Check} />
       </span>
-      <strong>Taken back</strong>
+      <strong>{t("ui.shared.provenanceUndo.takenBack")}</strong>
       <Button
         className={styles.undoButton}
         ref={undoRef}
@@ -69,7 +71,7 @@ export function ProvenanceUndo({
           resolve(true);
         }}
       >
-        Undo
+        {t("ui.shared.provenanceUndo.undo")}
       </Button>
       <span className={styles.timer} aria-hidden="true">
         <span />

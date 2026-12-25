@@ -23,8 +23,6 @@ use crate::events::{
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
 
-pub(super) const EVENT_LIMIT: u64 = 500;
-const TOMBSTONE_LIMIT: u64 = 500;
 pub(super) const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
     "request.reminder_due",
@@ -256,17 +254,18 @@ pub(super) async fn load_outline_events(
     through: Option<Position>,
     field: &'static str,
 ) -> Result<Vec<Event>, TaskError> {
-    let mut events = read_events(read.handle.transaction(), after, EVENT_LIMIT + 1)
+    let limit = read.state.settings().core.tasks.outline_changes;
+    let mut events = read_events(read.handle.transaction(), after, limit + 1)
         .await
         .map_err(anyhow::Error::from)?;
     if let Some(through) = through {
         events.retain(|event| event.position <= through);
-        if events.len() as u64 > EVENT_LIMIT
+        if events.len() as u64 > limit
             || events.last().is_none_or(|event| event.position != through)
         {
             return Err(reset_for(field));
         }
-    } else if events.len() as u64 > EVENT_LIMIT {
+    } else if events.len() as u64 > limit {
         return Err(reset_for(field));
     }
     // A held Not me is its holder's alone: nothing in the outline changes until it settles.
@@ -435,8 +434,9 @@ pub(super) async fn erasure_fingerprint(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     from: Option<DateTimeWithTimeZone>,
+    limit: u64,
 ) -> Result<[u8; 32], TaskError> {
-    let window = read_tombstone_window(tx, tenant_id, from, TOMBSTONE_LIMIT)
+    let window = read_tombstone_window(tx, tenant_id, from, limit)
         .await
         .map_err(anyhow::Error::from)?;
     let mut context = Context::new(&SHA256);
@@ -463,8 +463,13 @@ impl Guard {
         read: &OutlineRead<'_>,
         from: Option<DateTimeWithTimeZone>,
     ) -> Result<Self, TaskError> {
-        let digest =
-            erasure_fingerprint(read.handle.transaction(), read.task.tenant_id, from).await?;
+        let digest = erasure_fingerprint(
+            read.handle.transaction(),
+            read.task.tenant_id,
+            from,
+            read.state.settings().core.tasks.outline_changes,
+        )
+        .await?;
         let fingerprint = digest
             .iter()
             .map(|byte| format!("{byte:02x}"))

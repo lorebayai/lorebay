@@ -89,7 +89,7 @@ const entries = new Map<
   ["asked-by-you", ["Asked by you", Send, "6 wait on others."]],
   [
     "this-week",
-    ["This week", CalendarDays, "4 deadlines. The first is today, by 17:00."],
+    ["This week", CalendarDays, "4 deadlines. The first is today, by 5:00 PM."],
   ],
   [
     "waiting-on-people",
@@ -97,7 +97,7 @@ const entries = new Map<
   ],
   [
     "deadlines",
-    ["Deadlines", Hourglass, "4 deadlines. The first is today, by 17:00."],
+    ["Deadlines", Hourglass, "4 deadlines. The first is today, by 5:00 PM."],
   ],
   ["to-review", ["To review", Eye, "6 to review. Two wait on you."]],
   ["my-goals", ["My goals", Target, "1 of 2 on track. One is off track."]],

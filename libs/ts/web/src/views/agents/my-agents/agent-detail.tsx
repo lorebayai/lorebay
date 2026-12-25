@@ -218,7 +218,7 @@ export type AgentViewRecord = {
 function AgentToolName({ tool, harness }: { tool: string; harness?: string }) {
   return (
     <span className={layout.line}>
-      <HarnessLogo harness={harness} presentation="nested" />
+      <HarnessLogo harness={harness} namedBy={tool} presentation="nested" />
       {tool}
     </span>
   );
@@ -713,7 +713,11 @@ function AgentRecordCards({
               label: "Vendor",
               value: (
                 <span className={layout.line}>
-                  <HarnessLogo harness={identity.harness} presentation="icon" />
+                  <HarnessLogo
+                    harness={identity.harness}
+                    namedBy={identity.vendor}
+                    presentation="icon"
+                  />
                   {identity.vendor}
                 </span>
               ),

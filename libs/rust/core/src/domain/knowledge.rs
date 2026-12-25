@@ -18,8 +18,8 @@ use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
     DisplayNameChange, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeProvenance,
-    KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, SubmittedPersonRequest,
-    VersionedKnowledgeTarget,
+    KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent, PersonRequestPerson,
+    SubmittedPersonRequest, VersionedKnowledgeTarget,
 };
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
@@ -28,11 +28,11 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
     PersonRequestRepository, RequestHoldRepository, SpaceRepository, TaskRepository,
-    TenantRepository,
+    TenantRepository, folded_entry_name,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
-    Write, WriteOperation,
+    Write, WriteOperation, fold_letters,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -40,6 +40,15 @@ use crate::{
 pub enum KnowledgeVersionKind {
     Content,
     Deletion,
+}
+
+/// Who removed an entry and when.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeRemoval {
+    pub by: PersonRequestPerson,
+    /// When the entry was removed, in milliseconds since the epoch.
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -61,6 +70,8 @@ pub struct KnowledgeEntry {
     pub content: Option<String>,
     /// None for a proposed entry, which has no version in force.
     pub provenance: Option<KnowledgeProvenance>,
+    /// None while the entry is in the tree.
+    pub removed: Option<KnowledgeRemoval>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,6 +86,7 @@ pub enum KnowledgeEntryState {
     ChangeWaiting,
     InForce,
     Proposed,
+    Removed,
 }
 
 #[derive(Clone, Debug)]
@@ -489,15 +501,25 @@ pub(super) async fn named_entry(
         None
     };
     let audience = read_audience(state, handle, caller).await?;
-    let source = ProvenanceSource::from(&version);
-    let provenance = read_provenance(
+    let mut sources = vec![ProvenanceSource::from(&version)];
+    if entry.deleted_at.is_some() && entry.latest_version != Some(version.version) {
+        let removal = latest(handle.transaction(), &entry).await?;
+        sources.push(ProvenanceSource::from(&removal));
+    }
+    let mut provenances = read_provenance(
         (state, handle),
         caller,
         (entry.space_id, audience),
-        &[source],
+        &sources,
     )
     .await?
-    .pop();
+    .into_iter();
+    let provenance = provenances.next();
+    let removal_provenance = provenances.next();
+    let removed = entry
+        .deleted_at
+        .and(removal_provenance.as_ref().or(provenance.as_ref()))
+        .and_then(removal_from_provenance);
     Ok(KnowledgeEntry {
         space: Some(space),
         rule: version.rule,
@@ -512,6 +534,20 @@ pub(super) async fn named_entry(
         summary: version.summary,
         content: version.content,
         provenance,
+        removed,
+    })
+}
+
+fn removal_from_provenance(provenance: &KnowledgeProvenance) -> Option<KnowledgeRemoval> {
+    let by = provenance.approved_by.clone().or_else(|| {
+        provenance
+            .written_by
+            .as_ref()
+            .map(|writer| writer.person.clone())
+    })?;
+    Some(KnowledgeRemoval {
+        by,
+        at: provenance.at,
     })
 }
 
@@ -520,7 +556,10 @@ async fn entry_state(
     entry: &entry::Model,
     version: &version::Model,
 ) -> Result<KnowledgeEntryState, KnowledgeError> {
-    if entry.deleted_at.is_some() || entry.latest_version != Some(version.version) {
+    if entry.deleted_at.is_some() {
+        return Ok(KnowledgeEntryState::Removed);
+    }
+    if entry.latest_version != Some(version.version) {
         return Ok(KnowledgeEntryState::InForce);
     }
     let waiting = KnowledgeProposalRepository::builder()
@@ -576,7 +615,10 @@ pub(super) async fn insert_entry(
         .take_number(space_id, space::Column::NextKnowledgeNumber)
         .await?;
     let now = now_millis()?;
+    let name_folded = folded_entry_name(path, display_name.as_deref());
     let model = entry::Model {
+        name_folded,
+        text_folded: None,
         id: primary_key(),
         tenant_id,
         space_id: require_stored_id(space_id)?,
@@ -664,6 +706,14 @@ pub(super) async fn append_version(
     content: Option<(String, String)>,
     (person_request_id, takes_back): (Option<&str>, Option<i64>),
 ) -> Result<version::Model, KnowledgeError> {
+    let text_folded = content
+        .as_ref()
+        .map(|(summary, content)| fold_letters(&format!("{summary}\n{content}")));
+    KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .set_text_folded(entry.id, text_folded)
+        .await?;
     let (kind, summary, content) = match content {
         Some((summary, content)) => ("content", Some(summary), Some(content)),
         None => ("deletion", None, None),
@@ -1023,6 +1073,7 @@ async fn entry_in_space(
             summary: None,
             content: None,
             provenance: None,
+            removed: None,
         });
     }
     let version = latest(handle.transaction(), &entry).await?;

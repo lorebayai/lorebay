@@ -280,7 +280,7 @@ async fn assert_ended_write_refusals(
     let key = task["key"].as_str().unwrap();
     let at = DateTime::parse_from_rfc3339(ended["ended_at"].as_str().unwrap())
         .unwrap()
-        .format("%b %-d, %H:%M UTC");
+        .format("%b %-d, %-I:%M %p UTC");
     let expected = |who: &str| {
         if state == "failed" {
             format!(

@@ -29,6 +29,7 @@ use super::{
     TaskResultInput, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
 };
 use crate::entity::space_task as task;
+use crate::operation::boxed;
 use crate::repository::TaskRepository;
 use crate::{Caller, TextSanitizer, Write, WriteOperation, messages};
 
@@ -166,7 +167,7 @@ pub async fn finish_task(
     if !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
-    finish_active_task(write, caller, task, input).await
+    boxed(|| finish_active_task(write, caller, task, input)).await
 }
 
 impl TaskFinishInput {
@@ -241,13 +242,15 @@ async fn finish_active_task(
         .update(task.into_active_model().reset_all())
         .await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
-    finish_review_and_events(
-        write,
-        caller,
-        task,
-        (before_state, now, sanitizer),
-        (version, review_asked, input.reviewer),
-    )
+    boxed(|| {
+        finish_review_and_events(
+            write,
+            caller,
+            task,
+            (before_state, now, sanitizer),
+            (version, review_asked, input.reviewer),
+        )
+    })
     .await
 }
 

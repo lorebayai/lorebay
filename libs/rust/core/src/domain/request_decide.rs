@@ -1,10 +1,10 @@
 use lorebay_http::ApiTime;
-use lorebay_messages::{Value, message};
+use lorebay_messages::{TimeStyle, Value, english_clock, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbBackend, IntoActiveModel, Set,
@@ -51,7 +51,7 @@ use crate::events::{
     REQUEST_WITHDRAWN,
 };
 use crate::messages;
-use crate::operation::object_refs;
+use crate::operation::{boxed, object_refs};
 use crate::repository::sync_request_attachments;
 use crate::repository::{
     AgentApprovalRepository, AgentDepartureNoticeRepository, GoalRepository, KnowledgeRepository,
@@ -514,9 +514,7 @@ async fn closed_join_message(
         },
         decision_name(write, row).await?,
         decision_channel(row),
-        row.decided_at
-            .map(|at| at.format("%H:%M").to_string())
-            .unwrap_or_default(),
+        row.decided_at.map(english_clock).unwrap_or_default(),
         decision_outcome(row)
     ))
 }
@@ -698,7 +696,7 @@ pub(super) async fn settle_or_take_back(
         return Ok(None);
     };
     Ok(Some(
-        settle_or_take_back_hold(write, row, now, action, hold).await?,
+        boxed(|| settle_or_take_back_hold(write, row, now, action, hold)).await?,
     ))
 }
 
@@ -792,7 +790,7 @@ pub(super) async fn settle_held_voids(
     holds.retain(|_, hold| hold.kind == "not_me");
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         let action = action_for(row, &hold);
-        let hold = settle_or_take_back_hold(write, row, now, action, hold).await?;
+        let hold = boxed(|| settle_or_take_back_hold(write, row, now, action, hold)).await?;
         settled |= hold.state == "settled";
     }
     Ok(settled)
@@ -874,7 +872,7 @@ async fn take_back_task_request_holds(
         .await?;
     for (row, hold) in holds_by_deadline(rows, &mut holds) {
         if let Some(now) = time_of(row) {
-            settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold).await?;
+            boxed(|| settle_or_take_back_hold(write, row, now, HoldAction::TakeBack, hold)).await?;
         }
     }
     Ok(())
@@ -1280,7 +1278,7 @@ async fn decide(
     }
     let call = (operation, &mut input);
     let (relay, removed) = Box::pin(decision_words(write, caller, &row, call)).await?;
-    let repeated = check_state(write, caller, &row, operation, &input).await?;
+    let repeated = boxed(|| check_state(write, caller, &row, operation, &input)).await?;
     if !repeated {
         validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
@@ -1629,9 +1627,7 @@ async fn check_state(
             },
             decision_name(write, row).await?,
             decided_channel_words(write, row).await?,
-            row.decided_at
-                .map(|at| at.format("%H:%M").to_string())
-                .unwrap_or_default(),
+            row.decided_at.map(english_clock).unwrap_or_default(),
             decision_outcome(row)
         )));
     }
@@ -1641,15 +1637,19 @@ async fn check_state(
 /// A server's approval has no person or channel to name.
 fn server_approved_words(row: &space_person_request::Model) -> String {
     let name = quoted_name(row).unwrap_or_else(|| "The request".to_owned());
-    let time = row
-        .decided_at
-        .map(|at| at.format("%H:%M").to_string())
-        .unwrap_or_default();
+    let time = row.decided_at.map_or_else(
+        || Value::Text(String::new()),
+        |at| Value::Time {
+            at: at.with_timezone(&Utc),
+            zone: None,
+            style: TimeStyle::Time,
+        },
+    );
     message!(
         messages,
         "core-request-approved-without-decider",
         request = Value::Text(name),
-        time = Value::Text(time),
+        time = time,
         words = Value::Text(decision_outcome(row))
     )
     .english()
@@ -2210,7 +2210,7 @@ async fn hold_pick(
     Ok(())
 }
 
-/// Starts the caller's ten-second hold on a request that has none.
+/// Starts the caller's hold on a request that has none, for as long as it can be undone.
 pub(super) async fn insert_hold(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -2233,14 +2233,14 @@ pub(super) async fn insert_hold(
         option_id,
         decision_id,
         channel: "web".into(),
-        deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
+        deadline_at: (db_now + write.request_settings().undo).fixed_offset(),
         state: "held".into(),
         beaten_by: None,
         beaten_channel: None,
         beaten_at: None,
         created_at: db_now.fixed_offset(),
         app_created_at: stored_time(app_now)?,
-        resume_lease_ms: i64::try_from(write.task_timers().claim_lease.as_millis())
+        resume_lease_ms: i64::try_from(write.task_settings().claim_lease.as_millis())
             .map_err(anyhow::Error::from)?,
         updated_at: now,
     };

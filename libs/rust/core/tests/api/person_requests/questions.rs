@@ -1510,7 +1510,7 @@ async fn assert_expired_answers(
             .as_ref()
             .unwrap()
             .name,
-        deadline.format("%H:%M")
+        deadline.format("%-I:%M %p")
     );
     for input in [json!({"undo":true}), json!({"text":"Late answer"})] {
         let error = answer(fixture, holder, id, input).await.unwrap_err();
@@ -2195,7 +2195,7 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let delayed = fixture.state_with(Gates {
         records: Some(reads.clone()),
         clock: Some(hold_clock.clone()),
-        task_timers: Some(lorebay_core::TaskTimers {
+        task_timers: Some(lorebay_core::TaskSettings {
             claim_lease: StdDuration::from_secs(5),
             quiet: StdDuration::from_secs(2),
             quiet_early: StdDuration::from_secs(2),

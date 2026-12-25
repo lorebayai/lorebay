@@ -25,7 +25,9 @@ use crate::writes::WriteKey;
 use super::context::confirm_or_preview;
 use super::records::{self, RecordKind};
 use super::space_members;
-use super::{Listing, api_path, content, display_value, page_outcome, read_page, spaces};
+use super::{
+    Listing, api_path, content, display_time, display_value, page_outcome, read_page, spaces,
+};
 
 pub(super) async fn run(
     command: GoalCommand,
@@ -808,7 +810,7 @@ fn terms_line(body: &Value, attribution: Option<&str>) -> String {
         line.push_str(&format!(
             " · {attribution} by {} · {}",
             display_value(&terms["made"]["by"]["name"]),
-            display_value(&terms["made"]["at"])
+            display_time(&terms["made"]["at"])
         ));
     }
     line
@@ -1263,7 +1265,7 @@ fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(format!(
             "Finished by {} · {}",
             display_value(&finished["by"]["name"]),
-            display_value(&finished["at"])
+            display_time(&finished["at"])
         ));
         if let Some(reason) = finished["reason"].as_str() {
             lines.push(reason.to_owned());

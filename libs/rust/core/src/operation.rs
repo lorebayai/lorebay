@@ -3,11 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
 use std::num::NonZeroU32;
+use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -91,7 +91,7 @@ pub struct PersonalContextVendor {
     pub name: String,
 }
 
-/// Trusted vendor mark and weakest live sign-in strength for an agent.
+/// Trusted vendor mark, weakest live sign-in strength and person of an agent.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentVendorMark {
@@ -99,6 +99,8 @@ pub struct AgentVendorMark {
     /// The code stored with the agent; `None` for a tool that matches no vendor.
     pub vendor_code: Option<String>,
     pub strength: Option<VendorStrength>,
+    /// The person the agent works for.
+    pub sponsor_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -877,18 +879,16 @@ impl LibraryState {
         // Transaction state and commit futures must not inflate every caller's stack across awaits.
         Box::pin(async move {
             let transaction = self.database.begin_write().await?;
-            let result = self
-                .run_write_in_transaction(&transaction, async |context| {
-                    let value = write(context).await?;
-                    if context.operations != 1 {
-                        return Err(anyhow::anyhow!(
-                            "A write must run exactly one library operation"
-                        )
-                        .into());
-                    }
-                    Ok(value)
-                })
-                .await;
+            let once = async |context: &mut Write<'_>| -> Result<T, E> {
+                let value = boxed(|| write(context)).await?;
+                if context.operations != 1 {
+                    return Err(
+                        anyhow::anyhow!("A write must run exactly one library operation").into(),
+                    );
+                }
+                Ok(value)
+            };
+            let result = boxed(|| self.run_write_in_transaction(&transaction, once)).await;
             let outcome = match result {
                 Ok(outcome) => outcome,
                 Err(error) => {
@@ -898,12 +898,14 @@ impl LibraryState {
                     return Err(error);
                 }
             };
-            self.finish_write_with_erasures(
-                transaction,
-                &outcome.records,
-                &outcome.erasure_records,
-                outcome.rate_limit_reservation,
-            )
+            boxed(|| {
+                self.finish_write_with_erasures(
+                    transaction,
+                    &outcome.records,
+                    &outcome.erasure_records,
+                    outcome.rate_limit_reservation,
+                )
+            })
             .await?;
             Ok(outcome.value)
         })
@@ -1074,7 +1076,7 @@ impl LibraryState {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
-        if let Err(error) = flush_pending_arrivals(&mut context).await {
+        if let Err(error) = boxed(|| flush_pending_arrivals(&mut context)).await {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
@@ -1131,12 +1133,14 @@ impl LibraryState {
         target: CallTarget<'_>,
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.run_read_after(
-            caller,
-            (operation, target),
-            async |_| Ok(()),
-            async |handle, ()| read(handle).await,
-        )
+        boxed(|| {
+            self.run_read_after(
+                caller,
+                (operation, target),
+                async |_| Ok(()),
+                async |handle, ()| read(handle).await,
+            )
+        })
         .await
     }
 
@@ -1510,7 +1514,8 @@ pub struct MembershipPosition<'a> {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    /// Memberships after this one, ordered by `space.name` (byte order) then `space.id`.
+    /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
+    /// by space ID.
     pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
     #[builder(default = None)]
@@ -1724,11 +1729,11 @@ impl<'a> Write<'a> {
     pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
         Ok(self.pick_clock().await?.0)
     }
-    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.core.task_timers
+    pub(crate) fn task_settings(&self) -> &crate::TaskSettings {
+        &self.state.settings.core.tasks
     }
-    pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.core.request_reminder
+    pub(crate) fn request_settings(&self) -> &crate::RequestSettings {
+        &self.state.settings.core.requests
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation
@@ -1847,8 +1852,7 @@ impl<'a> Write<'a> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        self.begin_operation_with_space(caller, operation, (target, None), subject)
-            .await
+        boxed(|| self.begin_operation_with_space(caller, operation, (target, None), subject)).await
     }
 
     pub(crate) async fn begin_add_member(
@@ -3394,6 +3398,12 @@ fn person_add_origin(
         )
         | None => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
     }
+}
+
+/// Builds and boxes a large future in a frame that returns before the first poll.
+/// A debug build would keep several copies of it in an awaiting caller's frame, even under `Box::pin`.
+pub(crate) fn boxed<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::pin(make())
 }
 
 pub(crate) fn object_refs(kind: &str, id: Uuid, space_id: Option<Uuid>) -> Refs {

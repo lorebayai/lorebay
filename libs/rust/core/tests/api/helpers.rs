@@ -515,7 +515,7 @@ pub struct Gates {
     pub request_kinds: lorebay_core::RequestKinds,
     pub decision_pages: lorebay_core::DecisionPages,
     pub clock: Option<Arc<dyn lorebay_types::Clock>>,
-    pub task_timers: Option<lorebay_core::TaskTimers>,
+    pub task_timers: Option<lorebay_core::TaskSettings>,
     pub request_reminder: Option<Duration>,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
@@ -1482,9 +1482,9 @@ pub fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
 fn test_settings(gates: &mut Gates) -> LibrarySettings {
     let request_kinds = take(&mut gates.request_kinds);
     let mut core = lorebay_core::Settings::default();
-    core.task_timers = gates.task_timers.take().unwrap_or_default();
+    core.tasks = gates.task_timers.take().unwrap_or_default();
     if let Some(reminder) = gates.request_reminder.take() {
-        core.request_reminder = reminder;
+        core.requests.remind_after = reminder;
     }
     let mut surfaces = HashSet::from([
         lorebay_core::SHORT_LINKS_SURFACE,

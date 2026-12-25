@@ -1,3 +1,4 @@
+import { useLocale } from "#translator";
 import { isReleased } from "../../../../capabilities";
 import {
   allowedRouteHref,
@@ -19,12 +20,15 @@ import {
 } from "./model";
 import styles from "./notification-settings-view.module.css";
 
-function digestScheduleSummary(preferences: NotificationPreferences): string {
+function digestScheduleSummary(
+  preferences: NotificationPreferences,
+  locale: string,
+): string {
   const { digest } = preferences;
   if (!digest.enabled) return "Digest: Off";
   const cadence = digest.frequency === "weekly" ? "Weekly on Monday" : "Daily";
   const quiet = digest.skipQuiet ? " · skips quiet days" : "";
-  return `Digest: ${cadence} at ${digestTime(digest.time)} (${digest.timeZone})${quiet}`;
+  return `Digest: ${cadence} at ${digestTime(digest.time, locale)} (${digest.timeZone})${quiet}`;
 }
 
 function EmailSender({ recipient }: { recipient: string }) {
@@ -133,7 +137,8 @@ function IllustrativeEmailPreview({
     !preferences.requestEmails &&
     preferences.digest.enabled;
   const showsMail = sends || showDigestFallback;
-  const scheduleSummary = digestScheduleSummary(preferences);
+  const locale = useLocale();
+  const scheduleSummary = digestScheduleSummary(preferences, locale);
   const recipientLabel = recipient || "you";
   return (
     <figure

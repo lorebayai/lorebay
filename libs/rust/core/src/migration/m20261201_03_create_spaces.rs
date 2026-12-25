@@ -96,6 +96,7 @@ fn space() -> TableCreateStatement {
             "space_name_check",
             length(Space::Name).between(1, INDEXED_LINE_CEILING),
         ))
+        .col(text(Space::NameFolded).default(""))
         .col(text_null(Space::About))
         .check(("space_about_check", length(Space::About).lte(LINE_CEILING)))
         .col(text_uniq(Space::LinkToken))
@@ -281,6 +282,7 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::AccountId))
         .col(uuid_null(Member::AgentId))
         .col(text_null(Member::AgentName))
+        .col(text_null(Member::AgentNameFolded))
         .col(uuid_null(Member::AgentAdmission))
         .col(boolean(Member::SessionStartDue).default(false))
         .col(text(Member::State))

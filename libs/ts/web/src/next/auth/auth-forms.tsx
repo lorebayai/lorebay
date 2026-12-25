@@ -8,6 +8,7 @@ import {
   type SubmitEvent,
 } from "react";
 
+import { signInNotice } from "../../views/account/accounts/sign-in/sign-in-view";
 import type {
   AccountBusy,
   AccountNotice,
@@ -54,12 +55,33 @@ export function refusalOutdated(
   );
 }
 
+export const utcTime = (at: string | number) =>
+  new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: "UTC" }).format(
+    new Date(at),
+  ) + " UTC";
+
+export function lockedNotice({
+  detail,
+  retryAt,
+}: {
+  detail?: string;
+  retryAt?: string;
+}): AccountNotice {
+  return retryAt
+    ? signInNotice({
+        kind: "locked",
+        retryTime: utcTime(Math.ceil(Date.parse(retryAt) / 60_000) * 60_000),
+      })
+    : { tone: "warning" as const, message: detail };
+}
+
 export function refusalNotice(
   result: AuthState<unknown, unknown> | null,
   outdated?: unknown,
 ): AccountNotice | undefined {
   if (!result || result.ok || result.fields) return undefined;
   if (refusalOutdated(result, outdated)) return undefined;
+  if (result.code === "sign_in.locked") return lockedNotice(result);
   return {
     message:
       result.detail ??

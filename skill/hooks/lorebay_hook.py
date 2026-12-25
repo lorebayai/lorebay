@@ -84,6 +84,8 @@ CODEX_APPROX_BYTES_PER_TOKEN = 4
 SESSION_START_AGENT_PART_LIMIT = 1_000
 # Tasks and waiting requests each stay under 2,000.
 SESSION_START_LIST_PART_LIMIT = 1_999
+OTHERS_WORK_PART_LIMIT = 2_000
+OTHERS_WORK_CUT_LINE = "Others worked on more tasks · list_tasks"
 SESSION_START_TOO_LONG_LINE = (
     "This briefing is longer than this tool shows at once. If it was saved to a file, "
     "read the whole file before you work; otherwise call get_session_start."
@@ -535,7 +537,11 @@ def _extract_client_id(entry: dict[str, Any]) -> str | None:
     # Claude Code saves a registration before its sign-in finishes; only a signed-in entry counts.
     if not _extract_token_from_entry(entry):
         return None
-    return _nonempty_str(entry.get("clientId")) or _nonempty_str(entry.get("client_id"))
+    for key in ("clientId", "client_id"):
+        val = entry.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return None
 
 
 def read_access_token(harness: str, mcp_url: str) -> str | None:
@@ -1214,6 +1220,10 @@ def _clean_line(value: str) -> str:
     return CONTROL_RUN_RE.sub(" ", TEXT_DIRECTION_RE.sub("", value)).strip()
 
 
+def _has_control_or_space(value: str) -> bool:
+    return _clean_line(value) != value or any(ch.isspace() for ch in value)
+
+
 def _clean_response(value: Any, path: tuple[str, ...] = ()) -> Any:
     if isinstance(value, dict):
         return {key: _clean_response(item, (*path, key)) for key, item in value.items() if item is not None}
@@ -1365,6 +1375,21 @@ def _render_part4_requests(data: dict[str, Any], harness: str) -> str:
     return _shorten_list(lines, SESSION_START_LIST_PART_LIMIT, harness, render)
 
 
+def _render_others_work(news: Any, harness: str) -> str:
+    if not news:
+        return ""
+    heading, server_more = news["heading"], news.get("more_line")
+    lines = [item["line"] + " (task_id: " + item["task_id"] + ")" for item in news["items"]]
+    if not heading or not (lines or server_more):
+        return ""
+
+    def render(kept: list[str], dropped: int) -> str:
+        more = OTHERS_WORK_CUT_LINE if dropped else server_more
+        return "\n".join([heading, *kept, *([more] if more else [])])
+
+    return _shorten_list(lines, OTHERS_WORK_PART_LIMIT, harness, render)
+
+
 def _render_part5(data: dict[str, Any]) -> str:
     sections = [data.get("space_instruction")]
     for rule in data.get("rules") or []:
@@ -1392,6 +1417,7 @@ def _render_session_start_output(session_id: str, data: dict[str, Any], namespac
         "" if named else "Your spaces couldn't be read here · call list_spaces",
         _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
         _safe_text(_render_part4_requests, data, harness, unread="The requests waiting on you couldn't be read here · ask for your requests"),
+        _safe_text(_render_others_work, data.get("news"), harness),
         _render_part5({"space_instruction": _nonempty_str(data.get("space_instruction")), "rules": readable}),
         "" if readable == rules else "Some Rules couldn't be read here · call get_session_start",
         *(_safe_text(_render_part5, {key: data.get(key)}) for key in ("personal_context", "map")),
@@ -1711,6 +1737,8 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         params["agent_id"] = agent_id
     if isinstance(space, str) and space:
         params["space"] = space
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -1899,14 +1927,15 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
 def _arrival_text_line(item: dict[str, Any], agent_name: str) -> str:
     words = item.get("words")
-    if isinstance(words, str) and words:
-        return words
+    if isinstance(words, str) and (cleaned := _clean_line(words)):
+        return cleaned
     count = item.get("count")
     if isinstance(count, int) and not isinstance(count, bool):
+        safe_agent = _clean_line(agent_name) or "this agent"
         if count == 1:
-            return f"1 request waits on you in a space {agent_name} hasn't joined."
-        return f"{count} requests wait on you in spaces {agent_name} hasn't joined."
-    return _nonempty_str(item.get("kind")) or "arrival"
+            return f"1 request waits on you in a space {safe_agent} hasn't joined."
+        return f"{count} requests wait on you in spaces {safe_agent} hasn't joined."
+    return _clean_line(_nonempty_str(item.get("kind")) or "") or "arrival"
 
 
 def _format_arrivals(data: dict[str, Any], items: list[dict[str, Any]], agent_name: str) -> str:
@@ -1998,8 +2027,15 @@ def _emit_command_result(command: str, line: str) -> int:
 
 
 def _describe_choice(entry: dict[str, Any]) -> str:
-    agent = _nonempty_str(entry.get("agent_name")) or _nonempty_str(entry.get("agent_id")) or "unselected agent"
-    space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+    agent = (
+        _clean_line(_nonempty_str(entry.get("agent_name")) or "")
+        or _clean_line(_nonempty_str(entry.get("agent_id")) or "")
+        or "unselected agent"
+    )
+    space = (
+        _clean_line(_nonempty_str(entry.get("space_slug")) or "")
+        or _clean_line(_nonempty_str(entry.get("space_id")) or "")
+    )
     return f"{agent} in {space}" if space else agent
 
 
@@ -2127,13 +2163,14 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     agent_obj = body.get("agent") if isinstance(body.get("agent"), dict) else None
     if agent_obj is None:
         if "connection" in body:
-            msg = _nonempty_str(body.get("next_step")) or "No agent is connected on this sign-in yet."
+            msg = _clean_line(_nonempty_str(body.get("next_step")) or "") or "No agent is connected on this sign-in yet."
             return _emit_command_result("choose", msg)
         if isinstance(body.get("agents"), list):
             names = [
-                a["name"]
+                cleaned
                 for a in body["agents"]
-                if isinstance(a, dict) and isinstance(a.get("name"), str) and a["name"].strip()
+                if isinstance(a, dict) and isinstance(a.get("name"), str)
+                if (cleaned := _clean_line(a["name"]))
             ]
             listed = ", ".join(names) if names else "multiple agents"
             return _emit_command_result(
@@ -2141,7 +2178,7 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
                 f"This sign-in carries {listed}; pass --agent <name>. Saved choices were not changed.",
             )
         if "joins" in body:
-            msg = _nonempty_str(body.get("status")) or "Space join is still pending approval."
+            msg = _clean_line(_nonempty_str(body.get("status")) or "") or "Space join is still pending approval."
             return _emit_command_result("choose", msg)
         return _emit_command_result("choose", "Could not verify the choice; saved choices were not changed.")
 
@@ -2313,6 +2350,12 @@ def _format_display_path(raw_key: str) -> str:
     return raw_key
 
 
+def _format_clock(when: time.struct_time) -> str:
+    hour = when.tm_hour % 12 or 12
+    period = "AM" if when.tm_hour < 12 else "PM"
+    return f"{hour}:{when.tm_min:02d} {period}"
+
+
 def _format_last_reached(reached_ts: float | None) -> str:
     if reached_ts is None:
         return "has not reached Lorebay yet"
@@ -2326,8 +2369,8 @@ def _format_last_reached(reached_ts: float | None) -> str:
         today_local.tm_mon,
         today_local.tm_mday,
     ):
-        return f"reached Lorebay at {time.strftime('%H:%M', reached_local)}"
-    return f"reached Lorebay {time.strftime('%Y-%m-%d %H:%M', reached_local)}"
+        return f"reached Lorebay at {_format_clock(reached_local)}"
+    return f"reached Lorebay {time.strftime('%Y-%m-%d', reached_local)} {_format_clock(reached_local)}"
 
 
 def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int:
@@ -2356,25 +2399,28 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     )
 
     agent = (
-        (_nonempty_str(session_rec.get("agent_name")) or _nonempty_str(session_rec.get("agent_id")))
+        (
+            _clean_line(_nonempty_str(session_rec.get("agent_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("agent_id")) or "")
+        )
         if session_rec
-        else None
+        else ""
     ) or "no agent"
     space = (
         (
-            _nonempty_str(session_rec.get("space_name"))
-            or _nonempty_str(session_rec.get("space_slug"))
-            or _nonempty_str(session_rec.get("space_id"))
+            _clean_line(_nonempty_str(session_rec.get("space_name")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_slug")) or "")
+            or _clean_line(_nonempty_str(session_rec.get("space_id")) or "")
         )
         if session_rec
-        else None
+        else ""
     ) or "no space"
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     org = (
-        (_nonempty_str(session_rec.get("org_name")) if session_rec else None)
-        or _nonempty_str(org_names.get(mcp_url))
-        or (_nonempty_str(session_rec.get("tenant")) if session_rec else None)
-        or namespace
+        _clean_line((_nonempty_str(session_rec.get("org_name")) if session_rec else None) or "")
+        or _clean_line(_nonempty_str(org_names.get(mcp_url)) or "")
+        or _clean_line((_nonempty_str(session_rec.get("tenant")) if session_rec else None) or "")
+        or _clean_line(namespace)
     )
 
     matched = None
@@ -2390,7 +2436,7 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
 
     last_reached = sessions_doc.get("last_reached") if isinstance(sessions_doc.get("last_reached"), dict) else {}
     reached_part = _format_last_reached(_parse_timestamp(last_reached.get(mcp_url)))
-    line = " · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part))
+    line = _clean_line(" · ".join((agent, space, org, _server_display(mcp_url), saved_part, reached_part)))
     return _emit_command_result("status", line)
 
 
@@ -2420,8 +2466,12 @@ def _exchange_run_code(harness: str, code: str) -> str:
             client_id = _read_sign_in(harness, mcp_url, _extract_client_id)
             if not client_id:
                 return "The plugin can't read this tool's Lorebay sign-in, so the code is still unused."
+            if _has_control_or_space(client_id):
+                return "This tool's Lorebay sign-in client ID is unusable, so the code is still unused."
             ssl_ctx = build_ssl_context()
             api_base, _ = discover_api_base(mcp_url, state_paths(harness)["discovery"], deadline, ssl_ctx)
+            if api_base and _has_control_or_space(api_base):
+                return "Lorebay returned an unusable server address, so the code is still unused."
             endpoint = _token_endpoint(api_base, deadline - time.monotonic(), ssl_ctx) if api_base else None
             if not endpoint:
                 return RUN_NOT_SENT_LINE
@@ -2432,12 +2482,14 @@ def _exchange_run_code(harness: str, code: str) -> str:
     except Exception:
         return RUN_NO_ANSWER_LINE if sent else RUN_NOT_SENT_LINE
 
-    credential = _nonempty_str(body.get("refresh_token")) if status == 200 and body else None
-    if not credential:
+    raw_credential = body.get("refresh_token") if status == 200 and body else None
+    if not isinstance(raw_credential, str) or not raw_credential.strip():
         refusal = _nonempty_str(body.get("error_description")) if body else None
         return _clean_line(refusal or _problem_detail(status, body))
+    if _has_control_or_space(raw_credential):
+        return "Lorebay returned an unusable run credential, so the code may be used up. Disconnect that unattended run and add another."
     lines = [
-        f"LOREBAY_RUN_CREDENTIAL={client_id}.{credential}",
+        f"LOREBAY_RUN_CREDENTIAL={client_id}.{raw_credential}",
         f"LOREBAY_SERVER={api_base}",
         "Store this as the run's secret LOREBAY_RUN_CREDENTIAL. It won't show again.",
     ]
@@ -2551,6 +2603,8 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
+    if harness != "antigravity":
+        params["news"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -2575,14 +2629,19 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     if status != 200 or not isinstance(body, dict):
         return 0
 
+    news = body.pop("news", None)
+    others_work = _safe_text(_render_others_work, _clean_response(news), harness)
     raw_items = body.get("items")
     dict_items = [item for item in raw_items if isinstance(item, dict)] if isinstance(raw_items, list) else []
-    if not dict_items:
+    if not dict_items and not others_work:
         return 0
 
     agent_name = _nonempty_str(session_rec.get("agent_name")) or "this agent"
+    blocks = [_format_arrivals(body, dict_items, agent_name)] if dict_items else []
+    if others_work:
+        blocks.append(others_work)
     # Flush stdout before updating last_seen_arrival_id so a timeout kill replays rather than loses items.
-    _emit_hook_context("UserPromptSubmit", _format_arrivals(body, dict_items, agent_name))
+    _emit_hook_context("UserPromptSubmit", "\n\n".join(blocks))
     newest_id = _newest_arrival_id(dict_items)
     resumed_refs = _resumed_task_refs_from_arrivals(dict_items)
     if (newest_id or resumed_refs[0] or resumed_refs[1]) and (deadline - time.monotonic()) >= 0.2:
@@ -4014,7 +4073,7 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
 
 
 _STATUS_REACHED_RE = re.compile(
-    r"has not reached Lorebay yet|reached Lorebay (?:at \d{2}:\d{2}|\d{4}-\d{2}-\d{2} \d{2}:\d{2})"
+    r"has not reached Lorebay yet|reached Lorebay (?:at \d{1,2}:\d{2} [AP]M|\d{4}-\d{2}-\d{2} \d{1,2}:\d{2} [AP]M)"
 )
 _CLAUDE_COMMAND_NAME_RE = re.compile(r"<command-name>\s*([^<\s]+)\s*</command-name>", re.IGNORECASE)
 _CODEX_TOOL_RESPONSE_TYPES = frozenset(
@@ -4228,14 +4287,14 @@ def handle_stop(payload: dict[str, Any]) -> int:
             and now - float(last_reminded) < STOP_REMINDER_COOLDOWN_SECONDS
         ):
             continue
-        key = _nonempty_str(rec.get("key"))
+        key = _clean_line(_nonempty_str(rec.get("key")) or "")
         if not key:
             continue
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
         if not isinstance(since_ts, (int, float)) or isinstance(since_ts, bool):
             since_ts = now
-        hh_mm = time.strftime("%H:%M", time.localtime(float(since_ts)))
-        reminded.append((tid, f"{key} has no checkpoint since {hh_mm}."))
+        clock = _format_clock(time.localtime(float(since_ts)))
+        reminded.append((tid, f"{key} has no checkpoint since {clock}."))
 
     if not reminded:
         return 0

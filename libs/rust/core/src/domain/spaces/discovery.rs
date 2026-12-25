@@ -240,7 +240,7 @@ async fn found_space_page(
     let next_cursor = has_more.then(|| {
         let (key, id) = found.last().map_or_else(
             || (SortKey::Integer(0), Uuid::nil()),
-            |row| (SortKey::Text(row.name.clone()), row.id),
+            |row| (SortKey::Text(row.name_folded.clone()), row.id),
         );
         encode_keyset(binding, key, id)
     });

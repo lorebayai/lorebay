@@ -21,6 +21,10 @@ pub struct Model {
     pub path: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub display_name: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub name_folded: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text_folded: Option<String>,
     #[sea_orm(
         column_type = "Text",
         nullable,

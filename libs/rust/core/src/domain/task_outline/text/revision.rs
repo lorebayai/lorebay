@@ -59,13 +59,14 @@ pub(super) async fn issue_revision(read: &OutlineRead<'_>) -> Result<String, Tas
     let floor = lorebay_storage::tombstone_window_start(tx)
         .await
         .map_err(anyhow::Error::from)?;
+    let limit = read.state.settings().core.tasks.outline_changes;
     let token = RevisionToken {
         event_id: head.map_or_else(Uuid::nil, |(_, id)| id),
         floor: floor.map(|at| {
             let utc = at.with_timezone(&Utc);
             (utc.timestamp(), utc.timestamp_subsec_nanos())
         }),
-        fingerprint: erasure_fingerprint(tx, read.task.tenant_id, floor).await?,
+        fingerprint: erasure_fingerprint(tx, read.task.tenant_id, floor, limit).await?,
         uncommitted: has_uncommitted_space_event(tx, read.task.tenant_id, read.task.space_id)
             .await?,
     };
@@ -93,8 +94,10 @@ pub(super) async fn open_and_read_changes(
     let token_floor = token
         .floor
         .and_then(|(s, n)| DateTime::from_timestamp(s, n).map(|dt| dt.fixed_offset()));
+    let limit = read.state.settings().core.tasks.outline_changes;
     if current_floor < token.floor
-        || erasure_fingerprint(tx, read.task.tenant_id, token_floor).await? != token.fingerprint
+        || erasure_fingerprint(tx, read.task.tenant_id, token_floor, limit).await?
+            != token.fingerprint
     {
         return Err(reset_revision());
     }
