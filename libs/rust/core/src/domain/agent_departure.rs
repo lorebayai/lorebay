@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::AgentMembershipError;
-use super::goals::end_departed_pursuits;
+use super::goals::{current_plan_pursuers, end_departed_pursuits};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::request_arrivals::{NewArrival, queue_withdrawal};
@@ -479,6 +479,7 @@ async fn apply_departure_with_reasons(
     if input.cause != "space_archived" {
         queue_departure_cancellations(write, tenant, &rows, input)?;
         queue_upstream_canceled(write, tenant, &canceled, &[]).await?;
+        queue_pursuer_departure_cancellations(write, tenant, &rows.tasks, &canceled, input).await?;
     }
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
@@ -1737,6 +1738,45 @@ fn queue_departure_cancellations(
         let arrival =
             NewArrival::cancellation((task.space_id, agent), task.id, actor, session, now);
         write.queue_arrival(tenant, arrival);
+    }
+    Ok(())
+}
+
+async fn queue_pursuer_departure_cancellations(
+    write: &mut Write<'_>,
+    tenant: &str,
+    tasks: &[space_task::Model],
+    canceled: &[Uuid],
+    input: &AgentDepartureInput,
+) -> Result<(), AgentMembershipError> {
+    let canceled_set: HashSet<Uuid> = canceled.iter().copied().collect();
+    let canceled_tasks: Vec<_> = tasks
+        .iter()
+        .filter(|task| canceled_set.contains(&task.id))
+        .cloned()
+        .collect();
+    let pursuers = current_plan_pursuers(write.transaction(), &canceled_tasks).await?;
+    if pursuers.is_empty() {
+        return Ok(());
+    }
+    let tenant = require_stored_id(tenant)?;
+    let actor = input
+        .actor_id
+        .as_deref()
+        .map(require_stored_id)
+        .transpose()?;
+    let now = stored_time(input.now)?;
+    for task in &canceled_tasks {
+        if let Some(pursuit) = pursuers.get(&task.id) {
+            let arrival = NewArrival::cancellation(
+                (task.space_id, pursuit.agent_id),
+                task.id,
+                actor,
+                None,
+                now,
+            );
+            write.queue_arrival(tenant, arrival);
+        }
     }
     Ok(())
 }

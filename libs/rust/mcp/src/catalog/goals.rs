@@ -1,8 +1,23 @@
-use lorebay_core::TASK_REASON_MAX_CHARACTERS;
+use lorebay_core::{TASK_REASON_MAX_CHARACTERS, TaskSettings};
 use rmcp::model::Tool;
 use serde_json::json;
 
 use super::{ToolName, paged, tool};
+
+pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
+    vec![
+        get_goal(),
+        list_goals(),
+        pursue_goal(),
+        join_goal(),
+        release_goal(),
+        add_finding(),
+        add_round(),
+        revise_plan(limits),
+        confirm_goal(),
+        not_yet_goal(),
+    ]
+}
 
 pub(super) fn list_goals() -> (ToolName, Tool) {
     tool(
@@ -34,7 +49,7 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
 pub(super) fn pursue_goal() -> (ToolName, Tool) {
     tool(
         ToolName::PursueGoal,
-        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done and the goal with its pursuer.",
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, and say, a handover read-back instruction when taking over with a plan, or null.",
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         false,
@@ -82,16 +97,59 @@ pub(super) fn add_round() -> (ToolName, Tool) {
     let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
     tool(
         ToolName::AddRound,
-        "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions, found facts, check findings (using check_id) and used task results (using task_id and version). Returns outcome done with the round id, number and recorded findings.",
+        "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions, found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
             "headline":{"type":"string","minLength":1,"maxLength":200},
             "decisions":{"type":"array","items":{"type":"object","properties":{"choice":{"type":"string"},"reason":{"type":"string"},"alternatives_ruled_out":{"type":"string"},"dead_ends":{"type":"string"}},"required":["choice"],"additionalProperties":false}},
             "found":{"type":"array","items":{"type":"object","properties":{"words":{"type":"string"},"evidence_link":{"type":"string"}},"required":["words"],"additionalProperties":false}},
             "findings":{"type":"array","items":{"type":"object","properties":{"check_id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail"]},"reading":reading,"evidence":{"type":"string"},"wording_version":{"type":"integer","minimum":1}},"required":["check_id"],"additionalProperties":false}},
-            "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}}
+            "used":{"type":"array","items":{"type":"object","properties":{"task_id":{"type":"string"},"version":{"type":"integer","minimum":1}},"required":["task_id","version"],"additionalProperties":false}},
+            "plan_read_back":{"type":"string","minLength":1,"maxLength":20000}
         }),
         &["goal_id", "headline"],
+        false,
+    )
+}
+
+pub(super) fn revise_plan(limits: &TaskSettings) -> (ToolName, Tool) {
+    let ids = json!({"type":"array","items":{"type":"string"}});
+    let milestone = json!({
+        "type":"object",
+        "properties":{"key":{"type":"string"}, "name":{"type":"string"}, "serves":ids},
+        "required":["name"],
+        "additionalProperties":false
+    });
+    let item = json!({
+        "type":"object",
+        "properties":{
+            "task_id":{"type":"string"},
+            "title":{"type":"string"},
+            "brief":{"type":"string"},
+            "blocked_by":ids,
+            "serves":ids,
+            "verifies":ids,
+            "follows_up":{"type":"string"},
+            "for":{"type":"string"},
+            "milestone":{"type":"string"}
+        },
+        "additionalProperties":false
+    });
+    let (milestones_max, items_max) = (limits.goal_plan_milestones, limits.goal_plan_items);
+    tool(
+        ToolName::RevisePlan,
+        format!(
+            "Submit a full revised plan for a goal you pursue by goal_id against its base revision, with a one-line reason, optional round_cap, milestones (key M<n> or omitted for new, name, serves check IDs), and items (existing task_id or new title and brief, blocked_by task IDs or #<n>, serves/verifies check IDs, follows_up task ID, for person ID, milestone M<n> or #<n>). All references besides M<n> and #<n> take IDs alone. base is the number of the plan pursue_goal returns, or 0 while it has none; get_goal returns no plan. The items are the whole plan: leaving out a task of the base plan drops it, canceling it while planned and flagging it while working or waiting. An existing task takes no title, blocked_by or follows_up, and takes a brief only if neither it nor the base plan has one; give its milestone, serves and verifies again. #<n> counts from 1, and in blocked_by names an earlier item. At most {milestones_max} milestones, {items_max} items and 4,000 characters in a brief. On goal.plan_changed, read the plan with pursue_goal and revise from it. Returns outcome done with the recorded plan revision, created/canceled/flagged tasks, diff and say."
+        ),
+        json!({
+            "goal_id":{"type":"string"},
+            "base":{"type":"integer","minimum":0},
+            "reason":{"type":"string","minLength":1,"maxLength":TASK_REASON_MAX_CHARACTERS},
+            "round_cap":{"type":"integer","minimum":1},
+            "milestones":{"type":"array","items":milestone},
+            "items":{"type":"array","items":item}
+        }),
+        &["goal_id", "base", "reason"],
         false,
     )
 }

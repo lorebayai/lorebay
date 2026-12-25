@@ -40,6 +40,10 @@ pub struct AdvancedTasksConfig {
     pub goal_items_shown: Option<i64>,
     /// The tasks a plan is blocked by, the entries it links, and the tasks a read says it blocks: 1 to 1,000, 100 by default.
     pub links_per_task: Option<i64>,
+    /// The items one plan revision of a goal takes: 1 to 200, 200 by default.
+    pub goal_plan_items: Option<i64>,
+    /// The milestones one plan revision of a goal takes: 1 to 50, 50 by default.
+    pub goal_plan_milestones: Option<i64>,
     /// The changes a task's outline follows before its reader starts again: 10 to 5,000, 500 by default.
     pub outline_changes: Option<i64>,
 }
@@ -70,6 +74,10 @@ pub struct TaskSettings {
     pub goal_items_shown: u64,
     #[builder(default = 100_usize)]
     pub links_per_task: usize,
+    #[builder(default = 200_usize)]
+    pub goal_plan_items: usize,
+    #[builder(default = 50_usize)]
+    pub goal_plan_milestones: usize,
     #[builder(default = 500_u64)]
     pub outline_changes: u64,
 }
@@ -197,6 +205,26 @@ impl AdvancedTasksConfig {
                 OUTLINE_CHANGES_RANGE,
             )
             .value;
+        self.check_plan_counts(group, settings);
+    }
+
+    fn check_plan_counts(&self, group: &mut Group<'_>, settings: &mut TaskSettings) {
+        settings.goal_plan_items = group
+            .count(
+                "goal_plan_items",
+                self.goal_plan_items,
+                settings.goal_plan_items,
+                GOAL_PLAN_ITEMS_RANGE,
+            )
+            .value;
+        settings.goal_plan_milestones = group
+            .count(
+                "goal_plan_milestones",
+                self.goal_plan_milestones,
+                settings.goal_plan_milestones,
+                GOAL_PLAN_MILESTONES_RANGE,
+            )
+            .value;
     }
 }
 
@@ -209,3 +237,5 @@ const QUIET_SAMPLES_RANGE: RangeInclusive<u32> = 1..=100;
 const GOAL_ITEMS_SHOWN_RANGE: RangeInclusive<u64> = 1..=100;
 const LINKS_PER_TASK_RANGE: RangeInclusive<usize> = 1..=1_000;
 const OUTLINE_CHANGES_RANGE: RangeInclusive<u64> = 10..=5_000;
+const GOAL_PLAN_ITEMS_RANGE: RangeInclusive<usize> = 1..=200;
+const GOAL_PLAN_MILESTONES_RANGE: RangeInclusive<usize> = 1..=50;

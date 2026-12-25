@@ -249,6 +249,7 @@ async fn refused_mcp(
         ("change_task", "ChangeTask"),
         ("add_finding", "AddFinding"),
         ("add_round", "AddRound"),
+        ("revise_plan", "RevisePlan"),
         ("confirm_goal", "ConfirmGoal"),
         ("join_goal", "JoinGoal"),
         ("not_yet_goal", "NotYetGoal"),
