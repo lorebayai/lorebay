@@ -63,119 +63,46 @@ Stories in Storybook
 - Loading on a phone · Offline on a phone · Read-only hold on a phone
 - Viewer on a phone · Contributor on a phone · Deleted on a phone
 
-## Export a space
+## Export · none running
 
 Only a space's Owners see the Export row in the Danger zone, above Archive
 and Delete. Admins, Contributors and Viewers see no Export row. Exporting is
 allowed on active, archived and read-only held spaces.
 
-Four states share the same row. Starting an export opens a confirmation
-dialog (`Export <space>?`) explaining that a fresh sign-in may be asked for,
-progress shows here, and Download asks for a fresh sign-in when needed. If
-the server refuses because a fresh sign-in is required, the person goes to
-Sign in (`Sign in again to export`) and returns to this space's settings.
-
-### None running
-
-Computer:
-
-```text
-Danger zone
-┌──────────────────────────────────────────────────────────────────────┐
-│ Export   One ZIP file of this space's Knowledge,      [ Export… ]    │
-│          goals, tasks and files.                                     │
-├──────────────────────────────────────────────────────────────────────┤
-│ Delete   Only an archived space can be deleted.                      │
-└──────────────────────────────────────────────────────────────────────┘
-```
-
-Phone (inside the Danger zone section):
-
-```text
-┌───────────────────────────────────────┐
-│ Export                    [ Export… ] │
-│ One ZIP file of this space's          │
-│ Knowledge, goals, tasks and files.    │
-├───────────────────────────────────────┤
-│ Delete   Only an archived space can   │
-│          be deleted.                  │
-└───────────────────────────────────────┘
-```
+Starting an export opens a confirmation dialog (`Export <space>?`) explaining
+that a fresh sign-in may be asked for, progress shows here, and Download asks
+for a fresh sign-in when needed. If the server refuses because a fresh sign-in
+is required, the tab saves the pending export (action, space and namespace IDs,
+idempotency key, user ID, timestamp) in session storage, sends the person to
+Sign in (`Sign in again to export`) with `resume=<key>` in `next`, and resends
+that export once with the same key when they return. On a phone, the Export
+row keeps its label and action on the first line and places its value full
+width below (`stackValue`).
 
 If an earlier export failed, expired, or was voided because content was
 removed, its short note replaces the idle description while keeping
-`[ Export… ]` so an Owner can start a fresh one.
+`Export…` so an Owner can start a fresh one.
 
-### Running
+## Export · running
 
-Shows a compact progress bar and item counts (`done of total`) when the
-total is known, or a spinner and `Preparing the export…` while counting. No
-start button is shown while it runs. The row refreshes while open and notes
-that the person can leave the page and come back when it is ready.
+Shows a compact progress bar and item counts (`done of total`) when the total
+is known, or a spinner and `Preparing the export…` while counting. No start
+button is shown while it runs. The row refreshes while open and notes that the
+person can leave the page and come back when it is ready. If a refresh fails,
+the row keeps retrying every 5 seconds and notes that it is trying again.
 
-Computer:
-
-```text
-│ Export   Preparing the export… 12 of 40               ▓▓▓░░░░░       │
-│          You can leave this page and come back when it's ready.      │
-```
-
-Phone:
-
-```text
-│ Export                                │
-│ Preparing the export… 12 of 40        │
-│ ▓▓▓░░░░░░░░░░░░░░░░░░░                │
-│ You can leave this page and come back │
-│ when it's ready.                      │
-```
-
-### Ready
+## Export · ready
 
 Shows the file size (when known) and when it lapses, with a Download link to
-`/web/exports/<export>?namespace=<namespace>&space=<space>`. The browser
+`/web/exports/<export>?namespace=<namespaceId>&space=<spaceId>`. The browser
 follows a fresh sign-in challenge or refusal notice from the download route.
 
-Computer:
+## Export · started by someone else
 
-```text
-│ Export   Ready · 14.2 MB · Until Dec 3, 2:15 PM       [ Download ]   │
-│          You may be asked to sign in again to download it.           │
-```
-
-Phone:
-
-```text
-│ Export                   [ Download ] │
-│ Ready · 14.2 MB · Until Dec 3, 2:15 PM│
-│ You may be asked to sign in again to  │
-│ download it.                          │
-```
-
-### Started by someone else
-
-When starting an export is refused because another Owner already has one
-running, the row shows the server's message naming who started it and when
-(or a former member). `[ Export… ]` stays available to try again once it
-finishes.
-
-Computer:
-
-```text
-│ Export   An export of Crew launch is already          [ Export… ]    │
-│          running, started by Elena Ortiz at 10:42 AM.                │
-│          Try again once it finishes.                                 │
-```
-
-Phone:
-
-```text
-│ Export                    [ Export… ] │
-│ An export of Crew launch is already   │
-│ running, started by Elena Ortiz at    │
-│ 10:42 AM.                             │
-│ Try again once it finishes.           │
-```
+When starting an export returns `export.running` and reading the caller's own
+export by scope shows none running or ready, the row displays the server's
+message naming who started it and when (or a former member). `Export…` stays
+available to try again once it finishes.
 
 Stories in Storybook
 
