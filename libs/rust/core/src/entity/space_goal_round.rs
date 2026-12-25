@@ -22,6 +22,8 @@ pub struct Model {
     pub person_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub headline: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub plan_read_back: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 

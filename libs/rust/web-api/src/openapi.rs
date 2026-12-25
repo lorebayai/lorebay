@@ -38,6 +38,7 @@ use crate::{
     goals::writes::join,
     goals::writes::release,
     goals::findings::add,
+    goals::plans::revise,
     goals::rounds::add,
     goals::set,
     goals::list,

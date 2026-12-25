@@ -861,7 +861,7 @@ async fn assert_waiting_pick_lapsed_cascade(fixture: &Fixture) {
         .run_write(async |w| cancel_task(w, &fixture.agent, target(&parent), cancel).await)
         .await
         .unwrap();
-    seed_expired_pick_wait(&state, fixture, &other, &orphaned).await;
+    seed_expired_pick_wait(&state, fixture, &other, orphaned.task_id.expose()).await;
     clock.advance(86_402);
     let mut after = None;
     while let Some(next) = state
@@ -885,15 +885,15 @@ async fn assert_waiting_pick_lapsed_cascade(fixture: &Fixture) {
     clippy::unwrap_used,
     reason = "waiting-pick setup panics on unexpected request or hold failure"
 )]
-async fn seed_expired_pick_wait(
+pub(crate) async fn seed_expired_pick_wait(
     state: &lorebay_core::LibraryState,
     fixture: &Fixture,
     worker: &Caller,
-    task: &CreatedTask,
+    task_id: &str,
 ) {
     let q_body = serde_json::json!({
         "to": fixture.person.person_id,
-        "task_id": task.task_id,
+        "task_id": task_id,
         "question": "Continue?",
         "options": [{"label": "Yes"}],
         "wait": true

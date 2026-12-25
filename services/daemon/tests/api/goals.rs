@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    create_space, list_page, login, request,
+    create_space, join_agent_in_space, list_page, login, request,
 };
 use crate::idempotency::send;
 use crate::tasks::helpers::{setup, setup_on, space_member};
@@ -927,4 +927,157 @@ async fn assert_web_round_parity(server: &Server, person: &Value, agent: &Value,
     let mcp_goal = call(server, agent, "get_goal", json!({"goal_id":goal_id})).await;
     assert_eq!(web_goal["doing_now"]["headline"], "Web round");
     assert_eq!(web_goal["doing_now"], mcp_goal["doing_now"]);
+}
+
+#[tokio::test]
+async fn revise_plan_takes_full_plan_in_chinese() {
+    let (server, person, agent) = setup().await;
+    request(&server, &person, Method::POST, GOALS, input()).await;
+    let pursue = format!("{GOALS}/G-1/pursue");
+    request(&server, &agent, Method::POST, &pursue, json!(null)).await;
+    let text = |characters| "\u{8BA1}".repeat(characters);
+    let milestones = vec![json!({"name": text(200)}); 50];
+    let items = vec![json!({"title": text(200), "brief": text(4_000)}); 200];
+    let body = json!({"base": 0, "reason": text(2_000), "milestones": milestones, "items": items});
+    let path = format!("{GOALS}/G-1/plan/revisions");
+
+    let response = request(&server, &agent, Method::POST, &path, body).await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn plans_answer_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second = server.authorize_agent("Ledger").await;
+    let space_id = goal["space"]["id"].as_str().unwrap();
+    join_agent_in_space(&server, &person, &second.tokens, space_id, "Ledger").await;
+    let web_rev = assert_web_plan_and_repeat(&server, &agent).await;
+    let goal_id = goal["id"].as_str().unwrap();
+    let pursued = pursue_on_both(&server, &agent, goal_id).await;
+    assert_eq!(pursued["plan"], web_rev["plan"]);
+    assert_eq!(
+        web_rev["plan"]["items"][0]["planned_by_sponsor"],
+        pursued["pursuer"]["sponsor"]
+    );
+    let check_id = goal["terms"]["checks"][0]["id"].as_str().unwrap();
+    assert_mcp_plan_and_takeover(
+        &server,
+        (&agent, &second.tokens),
+        (goal_id, check_id),
+        &web_rev,
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_web_plan_and_repeat(server: &Server, agent: &Value) -> Value {
+    let pursue_key = Uuid::now_v7().to_string();
+    let first_pursue = send(
+        server,
+        agent,
+        (Method::POST, &format!("{GOALS}/G-1/pursue"), &pursue_key),
+        json!(null),
+    )
+    .await;
+    assert_eq!(first_pursue.status(), StatusCode::OK);
+    let p1: Value = first_pursue.json().await.unwrap();
+    assert_eq!(p1["plan"], Value::Null);
+    let web_key = Uuid::now_v7().to_string();
+    let plan_path = format!("{GOALS}/G-1/plan/revisions");
+    let web_body = json!({
+        "base": 0,
+        "reason": "Initial web plan",
+        "milestones": [{"name": "Launch", "serves": ["C-1"]}],
+        "items": [{"title": "Draft", "brief": "Draft copy.", "milestone": "#1", "verifies": ["C-1"]}]
+    });
+    let r1 = send(
+        server,
+        agent,
+        (Method::POST, &plan_path, &web_key),
+        web_body.clone(),
+    )
+    .await;
+    assert_eq!(r1.status(), StatusCode::CREATED);
+    let web_rev: Value = r1.json().await.unwrap();
+    assert_eq!(
+        send(
+            server,
+            agent,
+            (Method::POST, &plan_path, &web_key),
+            web_body
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap(),
+        web_rev
+    );
+    web_rev
+}
+
+/// The goal and its plan, asserted to read the same on the Web API and MCP.
+async fn pursue_on_both(server: &Server, agent: &Value, goal_id: &str) -> Value {
+    let path = format!("{GOALS}/G-1/pursue");
+    let web: Value = request(server, agent, Method::POST, &path, json!(null))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let mcp = call(server, agent, "pursue_goal", json!({"goal_id": goal_id})).await;
+    assert_eq!(web, mcp);
+    web
+}
+
+async fn assert_mcp_plan_and_takeover(
+    server: &Server,
+    (agent, agent2): (&Value, &Value),
+    (goal_id, check_id): (&str, &str),
+    web_rev: &Value,
+) {
+    let bad = call_error(
+        server,
+        agent,
+        "revise_plan",
+        json!({"goal_id": goal_id, "base": 1, "reason": "Bad", "items": [{"task_id": "T-1"}]}),
+    )
+    .await;
+    assert_eq!(bad["code"], "validation.failed", "{bad}");
+    let mcp_key = Uuid::now_v7().to_string();
+    let args = json!({
+        "goal_id": goal_id,
+        "base": 1,
+        "reason": "MCP update",
+        "items": [{"task_id": web_rev["created"][0]["task_id"], "verifies": [check_id]}],
+        "idempotency_key": mcp_key
+    });
+    let m1 = call(server, agent, "revise_plan", args.clone()).await;
+    assert_eq!(m1["plan"]["number"], 2);
+    assert_eq!(call(server, agent, "revise_plan", args).await, m1);
+    let pursued = pursue_on_both(server, agent, goal_id).await;
+    assert_eq!(pursued["plan"], m1["plan"]);
+    let release_path = format!("{GOALS}/G-1/release");
+    request(
+        server,
+        agent,
+        Method::POST,
+        &release_path,
+        json!({"reason": "Hand off"}),
+    )
+    .await;
+    let take_args = json!({"goal_id": goal_id, "idempotency_key": Uuid::now_v7()});
+    let taken = call(server, agent2, "pursue_goal", take_args.clone()).await;
+    assert_eq!(taken["plan"]["number"], 2);
+    assert!(
+        taken["say"]
+            .as_str()
+            .is_some_and(|s| s.contains("Read back its plan"))
+    );
+    assert_eq!(call(server, agent2, "pursue_goal", take_args).await, taken);
 }

@@ -313,20 +313,25 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     }
 
     pub async fn take_number(&self, id: &str, counter: Column) -> Result<i64, DbErr> {
+        self.take_numbers(id, counter, 1).await
+    }
+
+    /// Reserves `count` consecutive numbers and returns the first.
+    pub async fn take_numbers(&self, id: &str, counter: Column, count: i64) -> Result<i64, DbErr> {
         let row = self
             .connection
             .query_one(
                 Query::update()
                     .table(Entity)
-                    .value(counter, Expr::col(counter).add(1))
+                    .value(counter, Expr::col(counter).add(count))
                     .and_where(Column::Id.eq(stored_id(id)))
-                    .and_where(counter.lt(i64::MAX))
+                    .and_where(counter.lte(i64::MAX - count))
                     .returning_col(counter),
             )
             .await?
             .ok_or_else(|| DbErr::Type("Space counter exhausted or missing".into()))?;
         let next: i64 = row.try_get_by_index(0)?;
-        next.checked_sub(1)
+        next.checked_sub(count)
             .ok_or_else(|| DbErr::Type("Invalid space counter".into()))
     }
 

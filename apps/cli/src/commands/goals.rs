@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, resolve_sign_in};
 use crate::args::{
-    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalReference, GoalRound, GoalSet,
-    OutputMode, Page,
+    GoalChange, GoalCheck, GoalCommand, GoalFilters, GoalGate, GoalPlan, GoalReference, GoalRound,
+    GoalSet, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, VALIDATION_FAILED,
@@ -64,6 +64,7 @@ pub(super) async fn run(
             change_gates(store, options, goal_matches(matches, "gate")?).await
         }
         GoalCommand::Join(target) => pursuit_write(store, &target, "join", None).await,
+        GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
             let body = json!({"reason": reason});
@@ -704,6 +705,14 @@ async fn pursuit_write(
     if verb == "join" {
         lines.extend(verifier_lines(&body));
     }
+    if verb == "pursue" {
+        if let Some(progress) = body["plan"]["progress_words"].as_str() {
+            lines.push(progress.to_owned());
+        }
+        if let Some(say) = body["say"].as_str() {
+            lines.push(say.to_owned());
+        }
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -760,6 +769,37 @@ async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
     let mut lines = vec![format!("Round {}", display_value(&body["number"]))];
     for item in body["findings"].as_array().into_iter().flatten() {
         lines.push(display_value(&item["say"]));
+    }
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(lines).build(),
+    ))
+}
+
+async fn plan(store: &Store, options: GoalPlan) -> Result<Outcome> {
+    let text = content::read_source(&options.body_file)?;
+    let mut request = serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+        .map_err(|_| usage("Give the plan body as a JSON object."))?;
+    request.insert("reason".to_owned(), json!(options.reason));
+    let (space, goal) = goal_named(store, &options.target).await?;
+    let path = space.path(&[GOALS, &goal, "plan", "revisions"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&Value::Object(request)),
+        )
+        .await?;
+    let mut lines = vec![display_value(&body["say"])];
+    if let Some(words) = body["diff"]["words"]
+        .as_str()
+        .filter(|words| !words.is_empty())
+    {
+        lines.push(words.to_owned());
+    }
+    if let Some(progress) = body["plan"]["progress_words"].as_str() {
+        lines.push(progress.to_owned());
     }
     Ok(Outcome::new(
         body,

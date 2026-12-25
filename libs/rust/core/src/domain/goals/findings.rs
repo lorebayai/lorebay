@@ -31,8 +31,9 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalPursuitRepository, GoalRepository,
-    GoalTermCheckRepository, GoalTermsRepository, GoalVerifierRepository, unique_uuids,
+    GoalCheckRepository, GoalFindingRepository, GoalPlanRepository, GoalPursuitRepository,
+    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, GoalVerifierRepository,
+    unique_uuids,
 };
 use crate::{
     CallTarget, Caller, FINDING_ADDED, LibraryState, OperationAccess, OperationHandle, TargetKind,
@@ -212,7 +213,8 @@ fn validate_finding<'a>(
 struct FindingWriteContext {
     person_id: Uuid,
     now: chrono::DateTime<chrono::FixedOffset>,
-    independent: bool,
+    pursuit_independent: bool,
+    served_checks: HashSet<Uuid>,
     absent: HashMap<Uuid, super::check_state::Absence>,
     latest_by_check: HashMap<Uuid, space_goal_finding::Model>,
 }
@@ -225,7 +227,23 @@ async fn load_write_context(
 ) -> Result<FindingWriteContext, GoalError> {
     let person_id = require_stored_id(caller.person_id())?;
     let now = health::now(write)?.fixed_offset();
-    let is_independent = independent(write, caller, row.id).await?;
+    let pursuit_independent = independent(write, caller, row.id).await?;
+    let served_checks = if pursuit_independent && let Some(agent) = caller.agent_id() {
+        let pairs: Vec<_> = validated
+            .iter()
+            .map(|item| (agent, item.check.check_id))
+            .collect();
+        GoalPlanRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .claim_serving_tasks(row.id, &pairs)
+            .await?
+            .into_keys()
+            .map(|(_, check_id)| check_id)
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let decider_checks: Vec<_> = validated
         .iter()
         .filter_map(|item| item.check.decider_person_id.map(|_| item.check.clone()))
@@ -255,7 +273,8 @@ async fn load_write_context(
     Ok(FindingWriteContext {
         person_id,
         now,
-        independent: is_independent,
+        pursuit_independent,
+        served_checks,
         absent,
         latest_by_check,
     })
@@ -285,7 +304,8 @@ fn build_finding_row(
         wording_version: item.check.wording_version,
         person_id: context.person_id,
         agent_id: caller.agent_id(),
-        independent: context.independent,
+        independent: context.pursuit_independent
+            && !context.served_checks.contains(&item.check.check_id),
         sets_state,
         verdict: item.verdict.into(),
         reading_value,
@@ -794,7 +814,7 @@ pub(super) async fn recorded_many(
                 .get(&(finding.check_id, term_check.version))
                 .cloned()
                 .ok_or(GoalError::NotFound)?;
-            let reason = claim_reason(&claims, &row, &finding, (&board, &names))?;
+            let reason = claim_reason(&claims, &row, &finding, (&board, &names), number)?;
             Ok(RecordedFinding {
                 finding: board.finding(&finding, &names)?,
                 check,
@@ -861,6 +881,7 @@ struct ClaimContext {
     verifiers: HashMap<Uuid, space_goal_verifier::Model>,
     pursuits: Vec<space_goal_pursuit::Model>,
     agents: HashMap<Uuid, GoalAgent>,
+    served_tasks: HashMap<(Uuid, Uuid), i64>,
 }
 
 async fn load_claim_context(
@@ -869,17 +890,8 @@ async fn load_claim_context(
     findings: &[space_goal_finding::Model],
     board: &Board,
 ) -> Result<ClaimContext, GoalError> {
-    let mut pass_agents = Vec::new();
-    for finding in findings {
-        let pass_claim = !finding.independent
-            && finding.verdict != FAILED
-            && has_evidence(finding)
-            && board.worded(finding)?.kind != "judgment";
-        if let Some(agent) = finding.agent_id.filter(|_| pass_claim) {
-            pass_agents.push(agent);
-        }
-    }
-    if pass_agents.is_empty() {
+    let claim_pairs = pass_claim_pairs(findings, board)?;
+    if claim_pairs.is_empty() {
         return Ok(ClaimContext::default());
     }
     let verifiers: HashMap<_, _> = GoalVerifierRepository::builder()
@@ -890,15 +902,8 @@ async fn load_claim_context(
         .into_iter()
         .map(|row| (row.agent_id, row))
         .collect();
-    let has_joined = findings.iter().any(|finding| {
-        finding.agent_id.is_some_and(|agent| {
-            pass_agents.contains(&agent)
-                && verifiers
-                    .get(&agent)
-                    .is_some_and(|row| row.created_at <= finding.created_at)
-        })
-    });
-    if !has_joined {
+    let joined_pairs = joined_claim_pairs(findings, &verifiers, &claim_pairs);
+    if joined_pairs.is_empty() {
         return Ok(ClaimContext {
             verifiers,
             ..ClaimContext::default()
@@ -919,11 +924,52 @@ async fn load_claim_context(
         Some(caller),
     )
     .await?;
+    let served_tasks = GoalPlanRepository::builder()
+        .connection(tx)
+        .build()
+        .claim_serving_tasks(goal.id, &joined_pairs)
+        .await?;
     Ok(ClaimContext {
         verifiers,
         pursuits,
         agents,
+        served_tasks,
     })
+}
+
+fn pass_claim_pairs(
+    findings: &[space_goal_finding::Model],
+    board: &Board,
+) -> Result<Vec<(Uuid, Uuid)>, GoalError> {
+    let mut pairs = Vec::new();
+    for finding in findings {
+        let pass_claim = !finding.independent
+            && finding.verdict != FAILED
+            && has_evidence(finding)
+            && board.worded(finding)?.kind != "judgment";
+        if let Some(agent) = finding.agent_id.filter(|_| pass_claim) {
+            pairs.push((agent, finding.check_id));
+        }
+    }
+    Ok(pairs)
+}
+
+fn joined_claim_pairs(
+    findings: &[space_goal_finding::Model],
+    verifiers: &HashMap<Uuid, space_goal_verifier::Model>,
+    claim_pairs: &[(Uuid, Uuid)],
+) -> Vec<(Uuid, Uuid)> {
+    findings
+        .iter()
+        .filter_map(|finding| {
+            let agent = finding.agent_id?;
+            let joined = verifiers
+                .get(&agent)
+                .is_some_and(|row| row.created_at <= finding.created_at);
+            (joined && claim_pairs.contains(&(agent, finding.check_id)))
+                .then_some((agent, finding.check_id))
+        })
+        .collect()
 }
 
 /// Why a verifying agent's pass is only a claim; the pursuing agent's needs no reason.
@@ -932,6 +978,7 @@ fn claim_reason(
     goal: &space_goal::Model,
     finding: &space_goal_finding::Model,
     (board, names): (&Board, &Names),
+    check_number: i64,
 ) -> Result<Option<String>, GoalError> {
     // Only an evidenced pass on a check an agent can set says why it is a claim.
     let pass_claim = !finding.independent
@@ -960,22 +1007,33 @@ fn claim_reason(
             goal_key(goal)
         )));
     }
-    let shared = claims
+    if let Some(shared) = claims
         .pursuits
         .iter()
         .filter(|pursuit| pursuit.sponsor_person_id == finding.person_id)
         .max_by_key(|pursuit| (pursuit.ended_at.is_none(), pursuit.started_at))
-        .ok_or_else(|| anyhow::anyhow!("Missing the pursuit behind a claim"))?
-        .agent_id;
-    let pursuer = claims
-        .agents
-        .get(&shared)
-        .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
-    Ok(Some(format!(
-        "{} runs {author} and {}",
-        words::person(names, finding.person_id)?.name,
-        pursuer.name
-    )))
+        .map(|pursuit| pursuit.agent_id)
+    {
+        let pursuer = claims
+            .agents
+            .get(&shared)
+            .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+        return Ok(Some(format!(
+            "{} runs {author} and {}",
+            words::person(names, finding.person_id)?.name,
+            pursuer.name
+        )));
+    }
+    Ok(claims
+        .served_tasks
+        .get(&(agent, finding.check_id))
+        .map(|&task_number| {
+            format!(
+                "{author} worked {}, which serves {}",
+                format_key(KeyKind::Task, task_number),
+                format_key(KeyKind::Check, check_number)
+            )
+        }))
 }
 
 /// What a finding means to the one who recorded it.

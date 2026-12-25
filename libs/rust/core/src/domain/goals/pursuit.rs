@@ -9,12 +9,14 @@ use uuid::Uuid;
 
 use super::change::{goal_key, require_state};
 use super::confirmation::waiting_goals;
+use super::findings::readable_goal;
 use super::health;
 use super::input::invalid;
+use super::plan::pursuit_plan_and_say;
 use super::read::render;
 use super::verifying::verifies;
 use super::words::api_time;
-use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite};
+use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite, PursuedGoal};
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
@@ -145,8 +147,21 @@ async fn latest_pursuits(
         .build()
         .latest_for(goals)
         .await?;
+    let pursuits = with_names((tx, state), caller, rows).await?;
+    Ok(pursuits
+        .into_iter()
+        .map(|pursuit| (pursuit.row.goal_id, pursuit))
+        .collect())
+}
+
+/// Names each row's agent and sponsor, keeping the rows' order.
+async fn with_names(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    rows: Vec<space_goal_pursuit::Model>,
+) -> Result<Vec<Pursuit>, GoalError> {
     if rows.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     }
     let tenant = &caller.tenant_id;
     let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
@@ -183,7 +198,7 @@ async fn latest_pursuits(
                 sponsor,
                 row,
             };
-            Ok((pursuit.row.goal_id, pursuit))
+            Ok(pursuit)
         })
         .collect()
 }
@@ -196,14 +211,45 @@ pub(in crate::domain) async fn named_agents(
     agents: &[Uuid],
     reader: Option<&Caller>,
 ) -> Result<HashMap<Uuid, GoalAgent>, GoalError> {
+    Ok(
+        named_agents_and_sponsors((tx, state), tenant, spaces, agents, reader)
+            .await?
+            .0,
+    )
+}
+
+/// Each agent's name and vendor alongside its sponsor person ID when known.
+pub(super) async fn named_agents_and_sponsors(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    tenant: &str,
+    spaces: &[Uuid],
+    agents: &[Uuid],
+    reader: Option<&Caller>,
+) -> Result<(HashMap<Uuid, GoalAgent>, HashMap<Uuid, Uuid>), GoalError> {
     if agents.is_empty() {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     }
     let names = agent_names_for_reader(tx, spaces, reader).await?;
     let marks = state
         .agent_vendor_marks(tx, require_stored_id(tenant)?, agents, state.read_time())
         .await?;
-    agents
+    let mut sponsors: HashMap<Uuid, Uuid> = marks
+        .iter()
+        .map(|(&id, mark)| (id, mark.sponsor_id))
+        .collect();
+    if agents.iter().any(|id| !sponsors.contains_key(id)) {
+        for member in MemberRepository::builder()
+            .connection(tx)
+            .build()
+            .agents_in_spaces(spaces)
+            .await?
+        {
+            if let Some(id) = member.agent_id {
+                sponsors.entry(id).or_insert(member.account_id);
+            }
+        }
+    }
+    let agents = agents
         .iter()
         .map(|&id| {
             let agent = GoalAgent {
@@ -216,7 +262,8 @@ pub(in crate::domain) async fn named_agents(
             };
             Ok((id, agent))
         })
-        .collect()
+        .collect::<Result<_, GoalError>>()?;
+    Ok((agents, sponsors))
 }
 
 pub(super) async fn latest_pursuit(
@@ -234,7 +281,7 @@ pub async fn pursue_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
-) -> Result<GoalWrite, GoalError> {
+) -> Result<PursuedGoal, GoalError> {
     let (space, row) = enter(write, caller, target, WriteOperation::PursueGoal).await?;
     require_state(write, &row).await?;
     let agent = require_stored_id(caller.agent()?)?;
@@ -250,13 +297,7 @@ pub async fn pursue_goal(
             return Err(already_pursued(write, caller, &row).await?);
         }
         write.finish_without_record();
-        return render(
-            (write.transaction(), write.state(), caller),
-            row,
-            &space,
-            None,
-        )
-        .await;
+        return render_pursued(write, caller, row, &space).await;
     }
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
@@ -271,13 +312,71 @@ pub async fn pursue_goal(
         vec![object_refs("goal", row.id, Some(row.space_id))],
         metadata,
     );
-    render(
-        (write.transaction(), write.state(), caller),
-        updated,
-        &space,
-        None,
-    )
-    .await
+    render_pursued(write, caller, updated, &space).await
+}
+
+/// Reads the goal with its plan and handover instruction, as a repeated `pursue_goal` answers.
+pub async fn read_pursuit(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &str,
+) -> Result<PursuedGoal, GoalError> {
+    state
+        .run_read(
+            caller,
+            "get_goal",
+            CallTarget::Object(TargetKind::Goal, goal),
+            async |handle| {
+                let tx = handle.transaction();
+                let (row, space) = readable_goal(handle, caller, goal).await?;
+                build_pursued_goal((tx, state, caller), row, &space).await
+            },
+        )
+        .await
+}
+
+async fn render_pursued(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<PursuedGoal, GoalError> {
+    build_pursued_goal((write.transaction(), write.state(), caller), row, space).await
+}
+
+async fn build_pursued_goal(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: space_goal::Model,
+    space: &AuthorizedSpace,
+) -> Result<PursuedGoal, GoalError> {
+    let goal = render((tx, state, caller), row.clone(), space, None).await?;
+    let (current, previous) = latest_two_pursuits((tx, state), caller, row.id).await?;
+    let (plan, say) = match current.filter(|c| c.row.ended_at.is_none()) {
+        Some(current) => {
+            let reader = (tx, state, caller);
+            pursuit_plan_and_say(reader, &row, (&current, previous.as_ref())).await?
+        }
+        None => (None, None),
+    };
+    Ok(PursuedGoal { goal, plan, say })
+}
+
+async fn latest_two_pursuits(
+    (tx, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    goal_id: Uuid,
+) -> Result<(Option<Pursuit>, Option<Pursuit>), GoalError> {
+    let mut rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal_id)
+        .await?;
+    rows.sort_by(|a, b| {
+        (b.ended_at.is_none(), b.started_at, b.id).cmp(&(a.ended_at.is_none(), a.started_at, a.id))
+    });
+    rows.truncate(2);
+    let mut latest = with_names((tx, state), caller, rows).await?.into_iter();
+    Ok((latest.next(), latest.next()))
 }
 
 /// Ends a goal's pursuit, for its pursuing agent, the goal's owner or the agent's sponsor.

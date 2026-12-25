@@ -743,7 +743,7 @@ async fn lock_task(
     {
         // Lock open descendants and root together in ID order before any request lock.
         let mut ids =
-            super::task_leases::open_descendant_ids(handle.transaction(), task.id).await?;
+            super::task_leases::open_descendant_ids(handle.transaction(), &[task.id]).await?;
         ids.push(task.id);
         let mut rows = TaskRepository::builder()
             .connection(handle.transaction())
