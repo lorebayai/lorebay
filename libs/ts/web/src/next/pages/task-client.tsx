@@ -602,8 +602,8 @@ export function TaskClient({
       {(layout === "page" || panelOpen) && (
         <>
           <Opening
-            namespace={scene.namespace}
-            space={scene.spaceSlug}
+            namespace={namespaceId}
+            space={scene.spaceId}
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??

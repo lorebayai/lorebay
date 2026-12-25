@@ -583,7 +583,7 @@ export default function FrameRoute({
       const withinNamespace =
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
-        (slug === null || slug === namespace.slug);
+        (slug === null || slug === namespace.slug || slug === namespaceId);
       // Next.js also intercepts a push from another space's page, and draws the record as missing.
       const opensAlone =
         (destination?.id === "task" || destination?.id === "file") &&

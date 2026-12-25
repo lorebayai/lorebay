@@ -1584,8 +1584,8 @@ function KnowledgeWorkspace({
     <>
       {currentEntry && (
         <Opening
-          namespace={scene.namespace}
-          space={scene.spaceSlug}
+          namespace={scene.namespaceId}
+          space={scene.spaceId}
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />

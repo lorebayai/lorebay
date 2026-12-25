@@ -213,7 +213,6 @@ export function FilesClient({
   url.search = new URLSearchParams({
     namespace: scene.navigation.namespaceId ?? scene.namespace,
     space: scene.spaceId,
-    space_id: scene.spaceId,
     ...(query.task && { task: query.task }),
     ...(query.name && { name: query.name }),
     ...(!query.all && { latest: "1" }),

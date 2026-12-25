@@ -797,8 +797,8 @@ export function SpaceMembersClient({
   return (
     <>
       <Opening
-        namespace={namespace.slug}
-        space={space.slug}
+        namespace={namespace.id}
+        space={space.id}
         object={{ kind: "space", id: space.id }}
       />
       {view}

@@ -40,7 +40,7 @@ export async function GET(request: Request): Promise<Response> {
       (await requestLocale(request.headers)) ?? "en",
     );
     const counts = await readFrameCounts(
-      record.slug,
+      record.id,
       availability,
       checked?.data,
     );

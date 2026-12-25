@@ -70,7 +70,7 @@ function version({ card, markId }: Pick<Row, "card" | "markId">) {
 
 function markFor(row: Row, asOf: string) {
   return {
-    space: row.card.space.slug,
+    space: row.card.space.id,
     mark: {
       kind: "card" as const,
       card: row.markId ?? row.card.id,
@@ -999,6 +999,13 @@ export function FeedClient({
       optimistic.has("all")
     )
       return;
+    const spaceId =
+      space?.id ??
+      data.spaceId ??
+      (scope.space
+        ? spaces.find(({ slug }) => slug === scope.space)?.id
+        : undefined);
+    if (scope.space && !spaceId) return;
     cancelLoad();
     setOptimistic((before) => new Set([...before, "all"]));
     setReceipt(undefined);
@@ -1014,11 +1021,11 @@ export function FeedClient({
           ]
         : [],
     );
-    const { agent, person, kind, space } = scope;
+    const { agent, person, kind } = scope;
     const result = await sender.enqueue(
       "all",
       {
-        space,
+        space: spaceId,
         mark: {
           kind: "all",
           as_of: position,

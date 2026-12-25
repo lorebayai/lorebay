@@ -124,8 +124,8 @@ export function useRecordSearch(
       url.searchParams.set("q", q);
       try {
         const response = await fetch(url, { signal });
-        // A renamed or lost namespace or space, or an ended session.
-        if ([204, 401, 404].includes(response.status)) onRefused(signal);
+        // A lost namespace or space, or an ended session.
+        if ([401, 404].includes(response.status)) onRefused(signal);
         if (response.status !== 200) return failure;
         const { groups } = searchResults.parse(await response.json());
         return [{ ...asked, failed: false, groups }];

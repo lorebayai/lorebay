@@ -298,12 +298,12 @@ function readFreshResume(
 
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
@@ -313,7 +313,7 @@ function joinPromptEndpoint(
 
 async function fetchJoinPrompt(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): Promise<
@@ -322,7 +322,7 @@ async function fetchJoinPrompt(
 > {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) {

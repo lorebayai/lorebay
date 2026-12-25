@@ -467,12 +467,14 @@ export function allowedFileContentHref(
   )
     return;
   const query = parsed.target.searchParams;
-  if (
-    query.get("namespace") !== namespace ||
-    query.get("space") !== spaceSlug ||
-    !query.get("file")
-  )
-    return;
+  const queryNamespace = query.get("namespace");
+  const querySpace = query.get("space");
+  const namespaceMatches =
+    queryNamespace === namespace ||
+    (navigation.namespaceId !== undefined &&
+      queryNamespace === navigation.namespaceId);
+  const spaceMatches = querySpace === spaceSlug || querySpace === spaceId;
+  if (!namespaceMatches || !spaceMatches || !query.get("file")) return;
   return parsed.resolvedHref;
 }
 
