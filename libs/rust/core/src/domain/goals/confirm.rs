@@ -29,7 +29,7 @@ use crate::domain::request_relays::{
 };
 use crate::domain::short_links::request_short_link;
 use crate::domain::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership,
+    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership, tenant_space,
 };
 use crate::domain::space_state::{SpaceEntry, open_space};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -329,7 +329,7 @@ pub(crate) async fn authorize_decision_repeat(
     Ok(())
 }
 
-/// Locks the caller's role, then the goal, for a decision only its owner takes.
+/// Locks the space's member rows in `id` order, then the goal, for a decision only its owner takes.
 async fn lock_decided_goal(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -351,18 +351,17 @@ async fn lock_decided_goal(
             .space_id
             .to_string(),
     };
-    let mut authorized =
-        check_space_membership(write.access(), caller, &space, READ_ROLES, true).await?;
-    // A person's role must outlast the goal lock, so their member row locks before the goal.
-    let member = MemberRepository::builder()
+    write.handle().check_live_tenant(&caller.tenant_id).await?;
+    let (observed, _) = tenant_space(write.transaction(), caller, &space).await?;
+    let space_id = observed.id.to_string();
+    // Lock member rows in `id` order before reading either sponsor or agent role.
+    MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .share_person(authorized.space.id, caller.person_id())
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    if !caller.is_agent() {
-        authorized.role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
-    }
+        .share_space(&space_id)
+        .await?;
+    let mut authorized =
+        check_space_membership(write.access(), caller, &space_id, READ_ROLES, false).await?;
     let row = GoalRepository::builder()
         .connection(write.transaction())
         .build()

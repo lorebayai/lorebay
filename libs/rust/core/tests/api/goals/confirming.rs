@@ -27,7 +27,7 @@ use super::pursuit::{arrivals, assert_refused, at, disconnect, pursue, read, rel
 use super::tasks::{start as start_task, try_plan};
 use super::*;
 use crate::filters;
-use crate::helpers::{Gates, TestCallerResolver, wait_for_events};
+use crate::helpers::{Gates, TestCallerResolver, next_pid, wait_for_events};
 use crate::isolation::other_tenant;
 use crate::person_requests::{backdate, settlement_job_with};
 use crate::task_claims::StepClock;
@@ -1050,6 +1050,55 @@ async fn taken_back_not_yet_clears_the_no_agent_rule() {
         let status = read_req(&r.state, &r.sam, &req_key).await["status"].take();
         assert_eq!(status, "pending");
         assert_eq!(read(&r.state, &r.sam, "G-1").await.health.health, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn confirm_goal_shares_member_lock_order() {
+    with_postgres(async |f| {
+        let r = relay_setup(f, vec![pass_fail("The release is usable")], (false, true)).await;
+        let space_id = read(&r.state, &r.sam, "G-1").await.space.id;
+        let holder = f.database.begin().await.unwrap();
+        let lock_member = |agent: Option<Uuid>| {
+            let mut query = Query::select();
+            query
+                .column(Alias::new("id"))
+                .from(Alias::new("member"))
+                .and_where(Expr::col(Alias::new("space_id")).eq(space_id))
+                .and_where(Expr::col(Alias::new("account_id")).eq(uid(r.sam.person_id())));
+            match agent {
+                Some(id) => query.and_where(Expr::col(Alias::new("agent_id")).eq(id)),
+                None => query.and_where(Expr::col(Alias::new("agent_id")).is_null()),
+            };
+            query.lock(LockType::Update);
+            query
+        };
+        holder.query_one(&lock_member(None)).await.unwrap();
+        let (report_pid, mut pid) = tokio::sync::mpsc::unbounded_channel();
+        let second = f.state_with(Gates {
+            caller: Some(r.resolver.clone()),
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
+        let juno = r.juno.clone();
+        let calling = tokio::spawn(async move {
+            second
+                .run_write(async |w| {
+                    confirm_goal(w, &juno, at("G-1"), GoalConfirm::default()).await
+                })
+                .await
+        });
+        f.wait_for_lock(next_pid(&mut pid).await).await;
+        holder
+            .query_one(&lock_member(Some(r.juno.agent_id().unwrap())))
+            .await
+            .unwrap();
+        holder.rollback().await.unwrap();
+        assert!(matches!(
+            calling.await.unwrap(),
+            Err(GoalError::ConfirmPreview { .. })
+        ));
     })
     .await;
 }
