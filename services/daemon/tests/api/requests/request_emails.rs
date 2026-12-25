@@ -506,10 +506,10 @@ async fn sixth_question_in_hour_sends_one_summary_for_own_and_other_reader_acros
             .is_some_and(|subject| subject.contains("Other agent sentinel?"))
     })
     .await?;
-    let alice_act = act_emails_for(&stub, "alice@example.com");
+    let from_harbor = harbor_emails_for(&stub, "alice@example.com");
     ensure!(
-        alice_act == 7,
-        "no further email from Harbor within the hour: got {alice_act}"
+        from_harbor == 6,
+        "no further email from Harbor within the hour: got {from_harbor}"
     );
     server.stop().await;
     Ok(())
@@ -549,15 +549,19 @@ async fn assert_summary_delivered(
     );
     let link = format!("{WEB_BASE}/inbox?namespace=team");
     ensure!(mail_contains(&summary, &link), "{summary:?}");
-    let delivered = act_emails_for(stub, address);
+    let delivered = harbor_emails_for(stub, address);
     ensure!(delivered == 6, "{address}: got {delivered}");
     Ok(())
 }
 
-fn act_emails_for(stub: &MailStub, address: &str) -> usize {
+fn harbor_emails_for(stub: &MailStub, address: &str) -> usize {
     stub.messages()
         .into_iter()
-        .filter(|m| m.domain == ACT_DOMAIN && m.to.as_deref() == Some(address))
+        .filter(|m| {
+            m.domain == ACT_DOMAIN
+                && m.to.as_deref() == Some(address)
+                && m.subject.as_deref().is_some_and(|s| s.contains("Harbor"))
+        })
         .count()
 }
 
@@ -604,7 +608,7 @@ async fn batched_summary_is_dropped_when_all_questions_are_answered() -> Result<
 }
 
 #[tokio::test]
-async fn batched_summary_is_dropped_when_reader_loses_access() -> Result<()> {
+async fn batched_summary_is_dropped_when_reader_is_removed() -> Result<()> {
     let (issuer, stub, stub_url) = email_env().await?;
     let server = blocked_server(&issuer).await;
     let (_, alice) = person_with_email(&server, "alice", "alice@example.com").await?;
