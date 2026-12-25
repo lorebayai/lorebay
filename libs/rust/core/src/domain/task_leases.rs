@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
@@ -34,7 +35,7 @@ use crate::repository::{
     app_hold_episodes,
 };
 use crate::{
-    Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation,
+    Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, Write, WriteOperation, messages,
 };
 
 pub const TASK_FLAGS_CHANGED: EventKind = EventKind {
@@ -448,9 +449,10 @@ async fn require_live_claim(
         })
     {
         return Err(if row.planner_person_id.is_some() && caller.is_agent() {
-            super::TaskAccessError::ClaimLapsed(format!(
-                "T-{}'s claim lapsed; its overdue return must be applied.",
-                row.number
+            super::TaskAccessError::ClaimLapsed(message!(
+                messages,
+                "core-task-claim-lapsed-overdue",
+                task = Value::Text(format_key(KeyKind::Task, row.number))
             ))
         } else {
             super::TaskAccessError::StateInvalid(
@@ -1246,17 +1248,17 @@ async fn confirm_abandoned(
         }
         _ => false,
     };
-    if !abandoned {
-        return Err(TaskError::NotAbandoned(format!(
-            "T-{} isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
-            row.number
-        )));
-    }
-    if !confirm {
-        return Err(TaskError::CancelPreview(format!(
-            "Cancel T-{}? This closes its record but cannot stop its agent. The person it acts for is told why.",
-            row.number
-        )));
+    if !abandoned || !confirm {
+        let task = Value::Text(format_key(KeyKind::Task, row.number));
+        return Err(if !abandoned {
+            TaskError::NotAbandoned(message!(messages, "task-not-abandoned", task = task))
+        } else {
+            TaskError::CancelPreview(message!(
+                messages,
+                "core-validation-failed-cancel-preview",
+                task = task
+            ))
+        });
     }
     Ok(())
 }
@@ -1312,8 +1314,12 @@ async fn lapse_outcome(
                 row.state_reason = Some(format!(
                     "{} recorded nothing for {}",
                     super::agent_names::agent_name(
-                        &super::agent_names::agent_names(write.transaction(), &[row.space_id])
-                            .await?,
+                        &super::agent_names::stored_agent_names(
+                            write.transaction(),
+                            tenant,
+                            &[row.space_id],
+                        )
+                        .await?,
                         row.agent_id.context("Missing previous agent")?
                     )?,
                     lapse_words(lapse)

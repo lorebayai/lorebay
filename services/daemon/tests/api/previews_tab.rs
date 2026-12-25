@@ -369,7 +369,9 @@ fn assert_tab_headers(headers: &HeaderMap, token: &str) {
     assert_eq!(headers["referrer-policy"], "no-referrer");
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(headers["cross-origin-opener-policy"], "same-origin");
-    assert_eq!(headers["vary"], "Sec-CH-UA, Sec-CH-UA-Platform");
+    let vary: Vec<_> = headers.get_all("vary").iter().collect();
+    assert_eq!(vary, ["Sec-CH-UA, Sec-CH-UA-Platform", "Accept-Language"]);
+    assert_eq!(headers["content-language"], "en");
     let csp = headers["content-security-policy"].to_str().unwrap();
     assert!(csp.starts_with("default-src 'none';"), "{csp}");
     assert!(

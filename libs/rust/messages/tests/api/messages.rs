@@ -1,4 +1,5 @@
 use lorebay_messages::{Catalogs, Locale, Message, Value, message};
+use serde_json::{Map, json};
 
 mod words {
     use lorebay_messages::{Catalog, File};
@@ -7,7 +8,7 @@ mod words {
         File::new(
             "en",
             "words",
-            "broken = See { absent }.\nchosen = { $kind ->\n        [org] An org\n       *[other] A space\n    }: { $kind }.\ngreeting = Hello.\nnamed = the { $name }\nshared = { $owner } isn't <here> & { $kind ->\n        [org] an org\n       *[other] a space\n    } is.\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\nwrapped = { { $kind ->\n        [org] An org.\n       *[other] A space.\n    } }\n",
+            "broken = See { absent }.\nchosen = { $kind ->\n        [org] An org\n       *[other] A space\n    }: { $kind }.\ngreeting = Hello.\nnamed = the { $name }\nshared = { $owner } isn't <here> & { $kind ->\n        [org] an org\n       *[other] a space\n    } is.\nother-branch = { $kind ->\n       *[plain] Plain.\n        [named] Named { $name }.\n    }\nunfinished = Only in English.\nuploads = { $owner } has { $count ->\n        [one] one upload\n       *[other] { $count } uploads\n    } open.\nwrapped = { { $kind ->\n        [org] An org.\n       *[other] A space.\n    } }\n",
         ),
         File::new("qaa", "words", "greeting = [qaa] Hello.\n"),
     ];
@@ -81,4 +82,42 @@ fn html_escapes_words_and_isolates_values() {
             Some("An org."),
         ]
     );
+}
+
+#[test]
+fn stored_words_read_back_by_code() {
+    let catalogs = Catalogs::new(&[&words::MESSAGES]);
+    let uploads = |count| {
+        message!(
+            words,
+            "uploads",
+            owner = Value::Text("Ana".to_owned()),
+            count = Value::Count(count)
+        )
+    };
+    let one = uploads(1).values().unwrap();
+    let mut many = uploads(3).values().unwrap();
+    many.insert("obsolete".to_owned(), json!("ignored"));
+    assert_eq!(catalogs.stored("uploads", &one), "Ana has one upload open.");
+    assert_eq!(catalogs.stored("uploads", &many), "Ana has 3 uploads open.");
+}
+
+#[test]
+fn stored_words_need_every_value() {
+    let catalogs = Catalogs::new(&[&words::MESSAGES]);
+    let unknown = "The reason is recorded as missing.code.";
+    assert_eq!(catalogs.stored("missing.code", &Map::new()), unknown);
+    let mut kind_only = Map::from_iter([("kind".to_owned(), json!("plain"))]);
+    let branch = "The reason is recorded as other_branch.";
+    assert_eq!(catalogs.stored("other_branch", &kind_only), branch);
+    kind_only.insert("name".to_owned(), json!(1.5));
+    assert_eq!(catalogs.stored("other_branch", &kind_only), branch);
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "verifies verbatim is refused")]
+fn values_refuse_other_kinds() {
+    let sized = message!(words, "named", name = Value::Size(1024));
+    assert_eq!(sized.values(), None);
+    assert_eq!(Message::verbatim("Ana").values(), None);
 }

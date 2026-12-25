@@ -20,6 +20,10 @@
   font: var(--type-body-sm);
 }
 
+.blocked {
+  margin-block-end: var(--space-sm);
+}
+
 /* Paints over the shadow under a proposal's held actions. */
 .chat {
   position: relative;

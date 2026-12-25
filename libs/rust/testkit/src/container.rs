@@ -161,6 +161,8 @@ async fn start() -> Result<Running> {
             "max_connections=500",
             "-c",
             "autovacuum=off",
+            "-c",
+            "track_activity_query_size=4096",
         ])
         .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
         .with_label(CONTAINER_LABEL, "postgres")

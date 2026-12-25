@@ -6,7 +6,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Logo } from "../../brand/logo";
 import { Seal } from "../../brand/seal";
 import { Icon } from "../../icon";
-import { FocusedPage, FocusedPageFacts } from "../../patterns/focused-page";
+import {
+  FocusedPage,
+  FocusedPageFacts,
+  FocusedPageLead,
+} from "../../patterns/focused-page";
 import styles from "../../patterns/focused-page/focused-page-stories.module.css";
 import { Button } from "../../primitives/button";
 import {
@@ -81,6 +85,9 @@ function ConsentParties() {
 function ConsentDetails({ expanded }: { expanded?: boolean }) {
   return (
     <>
+      <FocusedPageLead variant="aside">
+        Sign-in returns to this computer.
+      </FocusedPageLead>
       <ul className={styles.permissions} role="list">
         <li>
           <Icon icon={ShieldCheck} />
@@ -110,7 +117,6 @@ function ConsentDetails({ expanded }: { expanded?: boolean }) {
           <FocusedPageFacts
             className={styles.facts}
             rows={[
-              ["Returns to", "this computer"],
               ["Works in", "Rowanfield only"],
               ["Posts", "only to you"],
               [

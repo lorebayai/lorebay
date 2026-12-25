@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind, WidgetKindEntry};
 use lorebay_jobs::{Job, ProcessRole, RunnerError, check_jobs};
-use lorebay_messages::{Catalogs, Locale};
+use lorebay_messages::{Catalogs, Locale, message_id};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
 use lorebay_storage::{ErasureCause, ScopeKind};
@@ -196,11 +196,6 @@ pub(crate) fn check_catalogs(catalogs: &Catalogs) -> Result<(), ServerError> {
         return Err(ServerError::MessageCatalog { faults });
     }
     Ok(())
-}
-
-// Must match the ID lorebay-problem looks a code's title up by.
-fn message_id(code: &str) -> String {
-    code.replace(['.', '_'], "-")
 }
 
 // Core answers every code under these categories, so a Host's codes carry its own prefix.

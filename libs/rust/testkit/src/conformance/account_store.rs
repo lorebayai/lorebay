@@ -888,6 +888,7 @@ macro_rules! __account_hosted_scenarios {
                     SessionsEnd::PasskeyRemoved,
                     SessionsEnd::PasswordChanged,
                     SessionsEnd::PasswordRecovered,
+                    SessionsEnd::SetupLinkReset,
                     SessionsEnd::SignedOutElsewhere,
                 ] {
                     check_session_end(driver, reason).await?;
@@ -1051,7 +1052,9 @@ macro_rules! __account_hosted_scenarios {
                 Uuid::parse_str(sessions.browser.summary["id"].as_str().context("session")?)?;
             let except = matches!(reason, SessionsEnd::PasswordChanged).then_some(keep);
             let event = session_end_event(&reason);
-            let ends_cli = event.as_ref().is_some_and(|(_, _, ends_cli)| *ends_cli);
+            // A setup link's reset records no event of its own.
+            let ends_cli = matches!(reason, SessionsEnd::SetupLinkReset)
+                || event.as_ref().is_some_and(|(_, _, ends_cli)| *ends_cli);
             driver.take_events();
             driver.set_seconds(driver.now().timestamp() + 1)?;
             let ended = driver
@@ -1068,6 +1071,7 @@ macro_rules! __account_hosted_scenarios {
                     SessionsEnd::PasswordChanged => session.summary["id"] != keep.to_string(),
                     SessionsEnd::PasswordRecovered
                     | SessionsEnd::SecondStepSetUp
+                    | SessionsEnd::SetupLinkReset
                     | SessionsEnd::SignedOutElsewhere => true,
                 };
                 if should_end {
@@ -1092,6 +1096,7 @@ macro_rules! __account_hosted_scenarios {
                 SessionsEnd::SignedOutElsewhere => {
                     Some(CliSignInEndReason::SignedOutElsewhere)
                 }
+                SessionsEnd::SetupLinkReset => Some(CliSignInEndReason::Reset),
                 SessionsEnd::IdentityUnlinked { .. }
                 | SessionsEnd::PasskeyRemoved
                 | SessionsEnd::PasswordChanged
@@ -1124,7 +1129,7 @@ macro_rules! __account_hosted_scenarios {
                 SessionsEnd::PasswordRecovered => {
                     ("account.password_changed", json!({"via": "recovery", "ended": ["browsers", "cli_sign_ins"]}), true)
                 }
-                SessionsEnd::SecondStepSetUp => return None,
+                SessionsEnd::SecondStepSetUp | SessionsEnd::SetupLinkReset => return None,
                 SessionsEnd::SignedOutElsewhere => {
                     ("account.signed_out_elsewhere", json!({"ended": ["browsers", "cli_sign_ins"]}), true)
                 }
@@ -2059,7 +2064,9 @@ macro_rules! __identity_account_support {
                     value,
                     json!({"outcome": "done", "person": {"id": person.id, "username": person.username,
             "name": person.name, "role": role, "removed_at": null, "left": null},
-            "message": format!("{} is in {OFFERED_ORG}.", person.name)})
+            "message": format!("{} is in {OFFERED_ORG}.", person.name),
+            "message_code": "person.joined",
+            "message_values": {"name": person.name, "org": OFFERED_ORG}})
                 );
                 assert_eq!(profile["id"], session.account.to_string());
                 let roster = response_json(

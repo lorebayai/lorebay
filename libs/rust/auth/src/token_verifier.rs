@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
 use crate::domain::access::{AgentVerifyContext, PersonSignIn, save_use, verify_agent};
-use crate::domain::account_deletion::{refuse_deleted_account, refuse_deleted_identity};
+use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
 use crate::domain::stored::{stored_id, stored_time, truncate_hour, wire_time};
@@ -147,7 +147,7 @@ async fn verify_outside_session(
         return Ok(None);
     };
     let account = identity.account_id;
-    if let Err(error) = refuse_deleted_account(&transaction, account).await {
+    if let Err(error) = refuse_inactive_account(&transaction, account).await {
         return map_verification_refusal(error);
     }
     let Some(session) = SessionRepository::builder()
@@ -258,7 +258,7 @@ async fn verify_browser_session(
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     let cutoff = session_idle_cutoff(now)?;
     let transaction = connection.begin().await?;
-    refuse_deleted_account(&transaction, account_id).await?;
+    refuse_inactive_account(&transaction, account_id).await?;
     let repository = SessionRepository::builder()
         .connection(&transaction)
         .build();

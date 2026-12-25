@@ -14,6 +14,7 @@ pub use messages::*;
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
+    account_stop::{change_account_stop, org_person_account},
     agent_notices::event_kinds,
     agent_session_start::{
         check_session_start, get_session_start, get_space_session_start, join_space_as_caller,
@@ -24,15 +25,17 @@ pub use domain::{
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     named_agents::{
         AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session,
-        create_space_as_named, create_space_for_agent, create_space_key, decide_hand_off,
-        disconnect_agent, disconnect_agent_for_sponsor, disconnect_sign_in, join_space,
-        join_space_key, named_space_key, sole_carried_caller,
+        create_space_as_named, create_space_for_agent, create_space_key,
+        create_space_without_agent_name, decide_hand_off, disconnect_agent,
+        disconnect_agent_for_sponsor, disconnect_sign_in, join_space, join_space_key,
+        named_space_key,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
     plugin_offer::{plugin_suggested, plugin_suggestion_due},
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
+    server_admins::{give_server_admin_link, join_server_admins},
     session::parse_client_agent,
     tenant_deletion::{
         DeletionCounts, OrgDeletion, TenantDeletionError, TenantDeletionPreview, delete_org_tenant,

@@ -1,3 +1,4 @@
+pub(crate) const ACCESS_DENIED: &str = "access_denied";
 pub(crate) const AGENTS_DIR: &str = "agents";
 pub(crate) const AGENTS_FILE: &str = "agents.json";
 pub(crate) const AGENTS_LOCK: &str = "agents.lock";
@@ -7,6 +8,7 @@ pub(crate) const AGENT_NO_SPACE: &str = "agent.no_space";
 pub(crate) const AGENT_SHELLS_DIR: &str = "agent-shells";
 pub(crate) const AGENT_SHELL_ENV: &str = "LOREBAY_AGENT_SHELL";
 pub(crate) const AMBIGUOUS_RECORD: &str = "More than one record matches. Use its key or ID.";
+pub(crate) const ANTIGRAVITY_SESSION_ENV: &str = "ANTIGRAVITY_ROOT_CONVERSATION_ID";
 pub(crate) const AUDIT_GROUP: &str = "audit";
 pub(crate) const AUDIT_LOG_SURFACE: &str = "audit_log";
 pub(crate) const AUTH_UNAUTHORIZED: &str = "auth.unauthorized";

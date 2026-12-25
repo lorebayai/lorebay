@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value, message};
 use lorebay_types::Secret;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, DbErr, IntoActiveModel};
@@ -9,7 +10,7 @@ use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names};
+use super::agent_names::{agent_name, agent_names, agent_names_for_reader, qualifies_for_caller};
 use super::id::{encode_task_id, primary_key};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -38,7 +39,7 @@ use crate::repository::{
 };
 use crate::{
     Caller, EventKind, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
-    lock_tenant_for_write, read_role,
+    lock_tenant_for_write, messages, read_role,
 };
 
 pub const TASK_ACCEPTED: EventKind = EventKind {
@@ -85,7 +86,7 @@ impl TryFrom<&str> for TaskReturnTag {
             _ => Err(TaskError::Validation {
                 field: "tag",
                 code: "invalid",
-                detail: "Choose incomplete, needs_evidence or has_errors.".into(),
+                detail: message!(messages, "core-validation-failed-return-tag"),
             }),
         }
     }
@@ -120,7 +121,7 @@ impl TryFrom<&str> for TaskDeclineReason {
             _ => Err(TaskError::Validation {
                 field: "reason",
                 code: "invalid",
-                detail: "Choose duplicate, not_needed or wrong_approach.".into(),
+                detail: message!(messages, "core-validation-failed-decline-reason"),
             }),
         }
     }
@@ -389,14 +390,14 @@ fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result
         return Err(TaskError::Validation {
             field: "version",
             code: "invalid",
-            detail: "Provide a positive version.".into(),
+            detail: message!(messages, "core-validation-failed-positive-version"),
         });
     }
     if request.review_revision() < 0 {
         return Err(TaskError::Validation {
             field: "review_revision",
             code: "invalid",
-            detail: "Provide a non-negative review revision.".into(),
+            detail: message!(messages, "core-validation-failed-non-negative-revision"),
         });
     }
     if let VerdictRequest::Decline(input) = request {
@@ -406,14 +407,14 @@ fn validate_verdict_request(caller: &Caller, request: &VerdictRequest) -> Result
             return Err(TaskError::Validation {
                 field: "of",
                 code: "required",
-                detail: "Name another task in this space.".into(),
+                detail: message!(messages, "core-validation-failed-other-task"),
             });
         }
         if input.reason != TaskDeclineReason::Duplicate && input.of.is_some() {
             return Err(TaskError::Validation {
                 field: "of",
                 code: "invalid",
-                detail: "Send of only when reason is duplicate.".into(),
+                detail: message!(messages, "core-validation-failed-decline-duplicate-only"),
             });
         }
     }
@@ -651,13 +652,17 @@ async fn check_latest_version(
     if given_version == task.result_version {
         return Ok(());
     }
-    let key = format_key(KeyKind::Task, task.number);
-    let base = format!(
-        "Nothing was recorded. {key}'s result is at v{}; the answer was for v{given_version}.",
-        task.result_version
-    );
+    let key = Value::Text(format_key(KeyKind::Task, task.number));
+    let latest = Value::Count(task.result_version);
+    let given = Value::Count(given_version);
     if !caller.is_agent() {
-        return Err(TaskError::VersionChanged(base));
+        return Err(TaskError::VersionChanged(message!(
+            messages,
+            "task-result-changed",
+            task = key,
+            latest = latest,
+            given = given
+        )));
     }
     let target = RelayTarget::Result {
         task,
@@ -667,12 +672,27 @@ async fn check_latest_version(
     let words = refusal_words(write, caller, target, request.relay_act())
         .await
         .map_err(task_relay_error)?;
-    Err(TaskError::VersionChanged(format!(
-        "{base} {} reviews v{}{}.",
-        words.person,
-        task.result_version,
-        words.at()
-    )))
+    let person = Value::Text(words.person);
+    let detail = match words.link {
+        Some(link) => message!(
+            messages,
+            "request-version-changed-agent-at",
+            task = key,
+            latest = latest,
+            given = given,
+            person = person,
+            link = Value::Text(link)
+        ),
+        None => message!(
+            messages,
+            "request-version-changed-agent",
+            task = key,
+            latest = latest,
+            given = given,
+            person = person
+        ),
+    };
+    Err(TaskError::VersionChanged(detail))
 }
 
 async fn check_accept_party(
@@ -716,14 +736,39 @@ async fn check_accept_party(
         let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
             .await
             .map_err(task_relay_error)?;
-        words.at()
+        words.link
     } else {
-        String::new()
+        None
     };
-    Err(TaskError::OwnPartyAccept(format!(
-        "{key}'s result isn't accepted yet. {person}'s own agent made it, so an owner or admin of {} accepts it{link}.",
-        space.name
+    Err(TaskError::OwnPartyAccept(own_party_accept_message(
+        key, person, space.name, link,
     )))
+}
+
+fn own_party_accept_message(
+    key: String,
+    person: String,
+    space: String,
+    link: Option<String>,
+) -> Message {
+    let (task, person, space) = (Value::Text(key), Value::Text(person), Value::Text(space));
+    match link {
+        Some(link) => message!(
+            messages,
+            "core-access-role-not-allowed-own-party-accept-at",
+            task = task,
+            person = person,
+            space = space,
+            link = Value::Text(link)
+        ),
+        None => message!(
+            messages,
+            "core-access-role-not-allowed-own-party-accept",
+            task = task,
+            person = person,
+            space = space
+        ),
+    }
 }
 
 async fn check_making_agent_accept(
@@ -750,13 +795,30 @@ async fn check_making_agent_accept(
     let words = refusal_words(write, caller, target, RelayAct::AcceptTask)
         .await
         .map_err(task_relay_error)?;
-    Err(TaskError::RelayNotAllowed(format!(
-        "{} {} made it, so {} accepts it{} or through another of their agents.",
-        words.prefix,
-        words.agent,
-        words.person,
-        words.at()
-    )))
+    let task_key = Value::Text(format_key(KeyKind::Task, task.number));
+    let version = Value::Count(result_row.version);
+    let agent = Value::Text(words.agent);
+    let person = Value::Text(words.person);
+    let detail = match words.link {
+        Some(link) => message!(
+            messages,
+            "request-relay-not-allowed-accept-at",
+            task = task_key,
+            version = version,
+            agent = agent,
+            person = person,
+            link = Value::Text(link)
+        ),
+        None => message!(
+            messages,
+            "request-relay-not-allowed-accept",
+            task = task_key,
+            version = version,
+            agent = agent,
+            person = person
+        ),
+    };
+    Err(TaskError::RelayNotAllowed(detail))
 }
 
 fn task_relay_error(error: PersonRequestError) -> TaskError {
@@ -764,16 +826,16 @@ fn task_relay_error(error: PersonRequestError) -> TaskError {
         PersonRequestError::Caller(error) => TaskError::Caller(error),
         PersonRequestError::Database(error) => TaskError::Database(error),
         PersonRequestError::NotFound => TaskError::NotFound,
-        PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail),
+        PersonRequestError::RelayNotAllowed(detail) => TaskError::RelayNotAllowed(detail.into()),
         PersonRequestError::TooManyCharacters { field, .. } => TaskError::Validation {
             field,
             code: "too_long",
-            detail: error.to_string(),
+            detail: error.to_string().into(),
         },
         PersonRequestError::Validation { field, detail } => TaskError::Validation {
             field,
             code: "invalid",
-            detail,
+            detail: detail.into(),
         },
         other => TaskError::Internal(anyhow::anyhow!(other)),
     }
@@ -897,21 +959,22 @@ pub(super) async fn already_decided_error(
     ),
 ) -> Result<TaskError, DbErr> {
     let Some(standing) = latest_verdict else {
-        let key = format_key(KeyKind::Task, task.number);
-        return Ok(TaskError::AlreadyDecided(format!(
-            "Nothing new was recorded. {key}'s result v{} changed before your verdict.",
-            result_row.version
+        return Ok(TaskError::AlreadyDecided(message!(
+            messages,
+            "request-already-decided-changed",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            version = Value::Count(result_row.version)
         )));
     };
     let mut names = people_names(transaction, tenant, &[standing.decided_by.to_string()]).await?;
     let decider = names
         .remove(&standing.decided_by.to_string())
-        .unwrap_or_else(|| "Someone".to_owned());
-    let verb = match standing.verdict.as_str() {
-        "accepted" => "accepted",
-        "changes_requested" => "returned",
-        _ => "declined",
-    };
+        .map(Value::Text);
+    let verdict = Value::Text(match standing.verdict.as_str() {
+        "accepted" => "accepted".to_owned(),
+        "changes_requested" => "returned".to_owned(),
+        _ => "declined".to_owned(),
+    });
     let request_row = match open_request {
         Some(row) => Some(row.clone()),
         None => {
@@ -922,17 +985,37 @@ pub(super) async fn already_decided_error(
                 .await?
         }
     };
-    let subject = match request_row.and_then(|row| row.number) {
-        Some(number) => format_key(KeyKind::Request, number),
-        None => format!(
-            "{}'s result v{}",
-            format_key(KeyKind::Task, task.number),
-            result_row.version
+    let detail = match (request_row.and_then(|row| row.number), decider) {
+        (Some(number), Some(decider)) => message!(
+            messages,
+            "request-already-decided-request",
+            request = Value::Text(format_key(KeyKind::Request, number)),
+            verdict = verdict,
+            decider = decider
+        ),
+        (Some(number), None) => message!(
+            messages,
+            "request-already-decided-request-former",
+            request = Value::Text(format_key(KeyKind::Request, number)),
+            verdict = verdict
+        ),
+        (None, Some(decider)) => message!(
+            messages,
+            "request-already-decided-result",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            version = Value::Count(result_row.version),
+            verdict = verdict,
+            decider = decider
+        ),
+        (None, None) => message!(
+            messages,
+            "request-already-decided-result-former",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            version = Value::Count(result_row.version),
+            verdict = verdict
         ),
     };
-    Ok(TaskError::AlreadyDecided(format!(
-        "Nothing new was recorded. {subject} was already {verb} by {decider}."
-    )))
+    Ok(TaskError::AlreadyDecided(detail))
 }
 
 async fn persist_verdict(
@@ -1216,6 +1299,7 @@ pub(super) struct VerdictResultMeta {
 pub(super) struct VerdictRelayContext<'a> {
     pub row: &'a space_request_relay::Model,
     pub built: RequestRelay,
+    pub bare_name: String,
 }
 
 pub(super) async fn readable_duplicates(
@@ -1287,7 +1371,12 @@ pub(super) async fn build_verdicts_by_result(
     let agents = if space_ids.is_empty() {
         HashMap::new()
     } else {
+        agent_names_for_reader(transaction, &space_ids, caller).await?
+    };
+    let bare_agents = if caller.is_some_and(qualifies_for_caller) && !space_ids.is_empty() {
         agent_names(transaction, &space_ids).await?
+    } else {
+        agents.clone()
     };
     let names = verdict_people_names(transaction, tenant, rows, &relays).await?;
     let tasks = readable_duplicates(state, transaction, caller, rows).await?;
@@ -1298,7 +1387,7 @@ pub(super) async fn build_verdicts_by_result(
             .ok_or_else(|| anyhow::anyhow!("Missing result metadata for verdict"))?;
         let relay = relays
             .get(&row.id)
-            .map(|relay| build_verdict_relay(relay, meta, &names, &agents))
+            .map(|relay| build_verdict_relay(relay, meta, &names, (&agents, &bare_agents)))
             .transpose()?;
         let result_id = row.task_result_id;
         let built = verdict_from_row(row, meta.version, &names, &tasks, relay)?;
@@ -1333,16 +1422,17 @@ fn build_verdict_relay<'a>(
     relay: &'a space_request_relay::Model,
     meta: &VerdictResultMeta,
     names: &HashMap<String, String>,
-    agents: &HashMap<Uuid, String>,
+    (agents, bare_agents): (&HashMap<Uuid, String>, &HashMap<Uuid, String>),
 ) -> Result<VerdictRelayContext<'a>, DbErr> {
     let name = agent_name(agents, relay.agent_id)?;
+    let bare_name = agent_name(bare_agents, relay.agent_id)?;
     let sponsor_id = relay.person_id.to_string();
     let sponsor_name = names
         .get(&sponsor_id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing relay sponsor name".into()))?;
     let attribution = (meta.agent_id == relay.agent_id)
-        .then(|| format!("relayed by {name}, which made {}", meta.task_key));
+        .then(|| format!("relayed by {bare_name}, which made {}", meta.task_key));
     let built = build_request_relay(
         relay,
         name,
@@ -1353,7 +1443,11 @@ fn build_verdict_relay<'a>(
         None,
         attribution,
     );
-    Ok(VerdictRelayContext { row: relay, built })
+    Ok(VerdictRelayContext {
+        row: relay,
+        built,
+        bare_name,
+    })
 }
 
 fn verdict_person(
@@ -1401,7 +1495,7 @@ pub(super) fn verdict_from_row(
                 None,
             )
         },
-        |relay| relay_channel(relay.row, &relay.built.agent.name),
+        |relay| relay_channel(relay.row, &relay.bare_name),
     );
     let voided_by = relay
         .as_ref()

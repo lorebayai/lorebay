@@ -52,6 +52,9 @@ accept, above its actions.
   stated”, and the preview as approved. A difference too large to show gives
   its size, the most one read shows, the new text and, open under it, the
   version in force.
+- A Rule change the reader can't decide still shows its why and its text, and
+  says who decides it, with no decision. Whoever wrote it can take it back.
+  A Viewer reads any other change the same way.
 - One Knowledge change doesn't repeat the space, title, asker or why the pane
   already gives. Several each fold under their title, with their own actions.
   A long change keeps its actions in reach: at the foot of the pane, or of the
@@ -66,6 +69,8 @@ accept, above its actions.
 Stories in Storybook, under Full review
 
 - A long Rule change
+- Your own Rule change
+- Someone else’s Rule change
 - Several Knowledge changes
 - A goal’s terms
 - A goal change
@@ -131,11 +136,13 @@ Stories in Storybook
 ## Connect your AI
 
 Where Home isn't released, a person with nothing to decide and no tool signed
-in gets the Connect your AI card in place of "Nothing is waiting on you". Where
-Home is released, a person in no space gets it on
-[Home](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet). It
-shows with no filter set, nothing waiting and nothing resolved today, to
-someone who may write in a space or create one. A banner the server shows
+in gets the Connect your AI card in place of "Nothing is waiting on you". In the
+Inbox it shows with no filter set, nothing waiting and nothing resolved today, to
+someone who may write in a space or create one. Where Home is released, the card
+stands on Home instead, for a person
+[in no space](../../../catch-up/catch-up/home/wireframes.md#in-no-space-yet) and
+for one
+[with a space and no tool](../../../catch-up/catch-up/home/wireframes.md#with-a-space-and-no-tool). A banner the server shows
 above the Inbox, such as an invitation, stands above the card, and the card's
 main button is secondary while it shows. The Inbox then never says "Nothing is
 waiting on you": with no card or next step, nothing stands under the banner.
@@ -145,7 +152,8 @@ one line under the card, in its `inboxEmpty` place.
 The card offers Claude, Claude Code and Codex, with the rest under More. A
 choice opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
 over the page. On a phone the card first says to set this up on the computer,
-with this page's address to copy.
+with an address short enough to type there, and to copy. It shows no
+`https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next

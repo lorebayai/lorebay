@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
+import { formats } from "@lorebay/ui/format";
 import {
   useEffect,
   useEffectEvent,
@@ -45,6 +46,7 @@ import type {
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../../views/catch-up/notifications/inbox/take-back-dialog";
+import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import {
   type DecisionDetails,
   type HeldPick,
@@ -54,6 +56,7 @@ import type {
   focusInbox,
   olderInbox,
   refreshInbox,
+  takeBackKnowledge,
   InboxDetail,
   InboxFocus,
   InboxIntent,
@@ -62,6 +65,8 @@ import type {
   InboxSubmission,
   PrepareInboxSubmission,
 } from "../actions/inbox";
+import type { KnowledgeReview } from "../../api/decision-review";
+import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type {
   InboxCursor,
   InboxData,
@@ -353,6 +358,7 @@ type Preview = {
 
 export function InboxClient({
   scope,
+  reader,
   data,
   frame,
   spacesComplete,
@@ -369,6 +375,8 @@ export function InboxClient({
   notificationGroups,
 }: {
   scope: InboxScope;
+  /** The reader's person ID in this namespace, which a resolution names. */
+  reader?: string;
   data: InboxData;
   frame: FrameData;
   spacesComplete: boolean;
@@ -387,12 +395,14 @@ export function InboxClient({
     focusInbox: typeof focusInbox;
     olderInbox: typeof olderInbox;
     refreshInbox: typeof refreshInbox;
+    takeBackKnowledge: typeof takeBackKnowledge;
     prepare: PrepareInboxSubmission;
   };
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
+  const { focusInbox, olderInbox, refreshInbox, takeBackKnowledge, prepare } =
+    actions;
   const refreshPage = useAppRefresh();
   const navigate = useAppNavigate();
   const pageRoutes = usePageRoutes();
@@ -1258,10 +1268,17 @@ export function InboxClient({
       }
       const hold = value.hold;
       const verb = operationVerb(intent.operation) ?? "Recorded";
-      const outcome: Outcome = {
-        verb,
-        answer: hold?.kind === "pick" ? hold.option.label : answer,
-      };
+      const outcome: Outcome =
+        intent.operation === "not_yet_goal"
+          ? goalOutcome(t, intent.operation, {
+              you: true,
+              channel: "web",
+              reason: raw,
+            })
+          : {
+              verb,
+              answer: hold?.kind === "pick" ? hold.option.label : answer,
+            };
       if (hold?.kind === "pick") {
         const held = {
           outcome,
@@ -1271,7 +1288,9 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
-        const terminal = { outcome: { ...outcome, message: value.detail } };
+        const terminal = {
+          outcome: { ...outcome, message: outcome.message ?? value.detail },
+        };
         if (
           intent.operation === "approve_knowledge" ||
           intent.operation === "decline_knowledge" ||
@@ -1492,11 +1511,13 @@ export function InboxClient({
   const viewRow = (raw: InboxRequest) =>
     requestView(
       t,
+      locale,
       focusedRequest?.row.id === raw.id ? focusedRequest.row : raw,
       scope,
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
     );
+  const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>
     focusedRequest?.row.id === raw.id ? focusedRequest.row : raw;
   const outcomes: Record<string, Outcome | undefined> = {};
@@ -1587,7 +1608,13 @@ export function InboxClient({
     const canReverse =
       focusedRequest?.row.id === row.id && focusedRequest.canDecide;
     return withReversal(
-      requestRowActivity(actual, viewRow(row), time, canReverse),
+      requestRowActivity(
+        actual,
+        viewRow(row),
+        time,
+        canReverse,
+        outcomeOf(actual),
+      ),
       actual.resolution?.not_me,
       canReverse,
     );
@@ -1616,12 +1643,12 @@ export function InboxClient({
   );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
-    outcomes[row.id] = resolutionOutcome(actual);
+    outcomes[row.id] = outcomeOf(actual);
     return showRequest(row);
   });
   for (const item of allRows)
     if ("row" in item && item.row.state === "resolved")
-      outcomes[item.row.id] = resolutionOutcome(actualRow(item.row));
+      outcomes[item.row.id] = outcomeOf(actualRow(item.row));
   const focusedRow = focusedRequest?.row;
   const history =
     focusedRow &&
@@ -1684,12 +1711,7 @@ export function InboxClient({
   const eligible = focusedRow?.deciders ?? [];
   const days = timeZone
     ? Array.from({ length: 7 }, (_, index) => {
-        const currentDay = new Intl.DateTimeFormat("sv-SE", {
-          timeZone,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).format(new Date(time));
+        const currentDay = formats(locale, timeZone).isoDay(time);
         return new Date(
           Date.parse(currentDay + "T00:00:00Z") + index * 86_400_000,
         )
@@ -1750,7 +1772,7 @@ export function InboxClient({
   )
     unread.add(focusedActivity.id);
   if (focusedRequest?.row.state === "resolved")
-    outcomes[focusedRequest.row.id] = resolutionOutcome(focusedRequest.row);
+    outcomes[focusedRequest.row.id] = outcomeOf(focusedRequest.row);
   const receiptTrails = Object.fromEntries(
     [
       ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
@@ -1923,7 +1945,39 @@ export function InboxClient({
     () => ({ [frame.namespace.name]: orgActor }),
     [frame.namespace.name, orgActor],
   );
-  return (
+  // A repeat of one take back is the same write.
+  const takeBackKeys = useRef(new Map<string, string>());
+  async function takeBack(
+    change: KnowledgeReview,
+  ): Promise<GoalDecisionResult> {
+    if (!selectedSpace) return;
+    const attempt = `${change.request.id}|${change.id}`;
+    const idempotencyKey =
+      takeBackKeys.current.get(attempt) ?? newIdempotencyKey();
+    takeBackKeys.current.set(attempt, idempotencyKey);
+    const result = await takeBackKnowledge(scope, {
+      space: selectedSpace.id,
+      request: change.request.id,
+      proposal: change.id,
+      idempotencyKey,
+    });
+    if (!result.ok && result.code === "unavailable")
+      return { kind: "unknown", message: result.detail };
+    takeBackKeys.current.delete(attempt);
+    // A withdrawn request answers only as a link, so the record closes and the list says what happened.
+    changeFilters(latest.current.filters);
+    setReceipt({
+      row: change.request.id,
+      message: result.ok
+        ? "You took this change back."
+        : (result.detail ?? "Lorebay couldn’t take this change back."),
+      refused: !result.ok,
+      closed: true,
+    });
+    return undefined;
+  }
+
+  const view = (
     <InboxView
       namespaceId={scope.namespaceId}
       navigation={nav}
@@ -1946,6 +2000,7 @@ export function InboxClient({
             data={connect}
             webBase={webBase}
             released={frame.released}
+            restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
             line={inboxEmpty}
@@ -2091,15 +2146,17 @@ export function InboxClient({
         const source = rows.find((item) => itemId(item) === next.id);
         if (!source) return;
         select({ position: next, source });
+        // A record that closed with a message may be picked again.
+        if (selectedId !== next.id || receipt?.closed) setReceipt(undefined);
         if (selectedId !== next.id) {
           focusSequence.current++;
           setFocus(undefined);
           setFocusError(undefined);
-          setReceipt(undefined);
         }
       }}
       onDecision={decide}
       onUndo={undo}
+      onWithdrawChange={takeBack}
       onTakeBack={async (subject, binding) => {
         await reversal(subject, binding, false);
       }}
@@ -2130,4 +2187,5 @@ export function InboxClient({
       }}
     />
   );
+  return view;
 }

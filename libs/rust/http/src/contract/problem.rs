@@ -13,8 +13,8 @@ use lorebay_problem::{
     ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ReservedProblemMember,
 };
 use lorebay_types::{
-    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+    SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE,
 };
 use typed_builder::TypedBuilder;
 
@@ -32,6 +32,13 @@ pub const CALLER_ACCOUNT_DELETED: ErrorCode = ErrorCode {
     code: CALLER_ACCOUNT_DELETED_CODE,
     status: 401,
     title: "Account deleted",
+    exit_code: 3,
+};
+/// The caller's account was stopped.
+pub const CALLER_ACCOUNT_STOPPED: ErrorCode = ErrorCode {
+    code: CALLER_ACCOUNT_STOPPED_CODE,
+    status: 401,
+    title: "Account stopped",
     exit_code: 3,
 };
 /// The CLI sign-in ended.

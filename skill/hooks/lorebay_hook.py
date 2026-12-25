@@ -310,7 +310,7 @@ def _classify_plugin_path(path: Path, codex_dir: Path, claude_dir: Path) -> str 
 
 
 def _antigravity_plugin_data() -> Path | None:
-    """`~/.gemini/<app>/plugin_data/<plugin>`, the only data folder an Antigravity hook uses."""
+    """`~/.gemini/antigravity-cli/plugin_data/<plugin>`, the only data folder an Antigravity hook uses."""
     raw = os.environ.get("PLUGIN_DATA", "").strip()
     if not raw:
         return None
@@ -498,6 +498,9 @@ def _read_mac_keychain_json(service: str) -> dict[str, Any] | None:
 
 
 def _read_antigravity_token(mcp_url: str) -> str | None:
+    # A shell's pointer or an earlier worker can still name an organization agy has left.
+    if _read_antigravity_mcp_url() != mcp_url:
+        return None
     sign_ins = read_json(_antigravity_plugin_data().parents[1] / ANTIGRAVITY_SIGN_INS)
     for address, entry in sign_ins.items():
         token = entry.get("token") if isinstance(entry, dict) else None
@@ -1276,7 +1279,7 @@ def _request_line(item: dict[str, Any]) -> str:
     if not request:
         return f"- A request is waiting · open in Lorebay: {address}"
     agent, person = request.get("requester_agent_name"), request.get("requested_by", "")
-    asker = f"{agent} for {person}" if agent else person
+    asker = agent or person
     blocking = ["blocking"] if request.get("blocking") else []
     words = [request.get("verb", ""), f"asked by {asker}", *blocking, address]
     space_name, key = (request.get("space") or {}).get("name"), request.get("key")
@@ -1399,8 +1402,8 @@ def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
         return
 
 
-def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
-    # Codex hooks can't set a shell variable, so the CLI finds this file by the shell's CODEX_SESSION_ID.
+def _write_agent_shell_file(harness: str, mcp_url: str, session_id: str) -> None:
+    # Codex and Antigravity hooks can't set a shell variable, so the CLI finds this file by the shell's session ID.
     try:
         # The ID becomes a file name.
         if str(uuid.UUID(session_id)) != session_id:
@@ -1417,11 +1420,17 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
             os.fchmod(fd, 0o700)
         finally:
             os.close(fd)
-        codex = os.environ.get("CODEX_HOME", "").strip()
-        env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
-        pointer = _agent_shell_pointer("codex", "codex", env, mcp_url, session_id)
+        if harness == "codex":
+            codex = os.environ.get("CODEX_HOME", "").strip()
+            env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
+        else:
+            # agy's shells don't get the variable its hooks find their data by.
+            env = [f"PLUGIN_DATA={_antigravity_plugin_data()}"]
+        pointer = _agent_shell_pointer(harness, harness, env, mcp_url, session_id)
         _replace_json_file(shells / f"{session_id}.json", pointer)
     except (OSError, ValueError):
+        return
+    if harness != "codex":
         return
     folders = [root / "agents"]
     if _nonempty_str(os.environ.get("LOREBAY_HOME")):
@@ -1436,7 +1445,7 @@ def _write_codex_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
 
 
 def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
-    if harness not in {"claude", "codex"} or not _nonempty_str(session_id):
+    if not _runs_workers(harness) or not _nonempty_str(session_id):
         return 0
     mcp_url = _normalize_url(server)
     if not mcp_url:
@@ -1500,11 +1509,11 @@ def _no_server_line(harness: str) -> str:
 def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
     if harness == "claude":
         _write_agent_shell_pointer(mcp_url, session_id)
-    elif harness == "codex":
-        _write_codex_agent_shell_pointer(mcp_url, session_id)
+    else:
+        _write_agent_shell_file(harness, mcp_url, session_id)
 
 
-def handle_session_start(payload: dict[str, Any]) -> int:
+def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) -> int:
     ctx = _session_hook_context(payload)
     if ctx is None:
         harness = detect_harness()
@@ -1690,7 +1699,8 @@ def handle_session_start(payload: dict[str, Any]) -> int:
             updated = dict(entry)
             raw_count = updated.get("prompt_count")
             base_count = raw_count if isinstance(raw_count, int) and not isinstance(raw_count, bool) else 0
-            updated["awaiting_agent_prompt"] = base_count + 2
+            # A start at a prompt waits for the next one; any other also has the first prompt still to come.
+            updated["awaiting_agent_prompt"] = base_count + (1 if at_prompt else 2)
             updated["user_answered_agent_prompt"] = False
             updated["server"] = mcp_url
             updated["tenant"] = updated.get("tenant") or namespace
@@ -2375,7 +2385,10 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     session_rec = sessions.get(session_id)
     if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
         # agy runs SessionStart only for a new conversation.
-        return handle_session_start(payload) if harness == "antigravity" else 0
+        return handle_session_start(payload, at_prompt=True) if harness == "antigravity" else 0
+    if harness == "antigravity":
+        # Connecting and joining mid-conversation starts no session, so only a turn can write the file.
+        _write_shell_pointer(harness, mcp_url, session_id)
     awaiting = session_rec.get("awaiting_agent_prompt")
     if isinstance(awaiting, int) and not isinstance(awaiting, bool):
         def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:
@@ -4161,6 +4174,11 @@ def _read_saved_result(conversation_id: str | None, step_idx: Any) -> str | None
 
 def _swap_prompt_note(session_id: str | None, note: str | None) -> str | None:
     """Sets the session record's hash of a prompt agy may repeat, and returns the one it replaces."""
+    sessions_path = state_paths("antigravity")["sessions"]
+    sessions = read_json(sessions_path).get("sessions")
+    seen = sessions.get(session_id) if isinstance(sessions, dict) else None
+    if not isinstance(seen, dict) or seen.get("repeatable_prompt") == note:
+        return None
     replaced: list[str] = []
 
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
@@ -4177,7 +4195,7 @@ def _swap_prompt_note(session_id: str | None, note: str | None) -> str | None:
         current[session_id] = updated
         return _sessions_doc(doc, current)
 
-    update_json_file(state_paths("antigravity")["sessions"], mutate)
+    update_json_file(sessions_path, mutate)
     return replaced[0] if replaced else None
 
 

@@ -4,8 +4,12 @@ import { useTranslations } from "#translator";
 import { ActorMark } from "@lorebay/ui/actor-mark";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import type { Ref } from "react";
+import { useState, type Ref } from "react";
+import { thrownWrite } from "../../../../shell/action-result";
+import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import {
   declineKnowledge,
   emptyReason,
@@ -15,12 +19,14 @@ import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
 import {
   changeStatus,
   folderLabel,
+  redoLine,
   type Decision,
   type Decisions,
   type ReviewChange,
   type ReviewContext,
   type ReviewDrafts,
   type ReviewEdits,
+  type ReviewProposal,
 } from "./review-model";
 import css from "./focused-review.module.css";
 import { WithdrawnOutcome } from "./review-withdrawn";
@@ -43,12 +49,57 @@ export function UnapprovableRule() {
   );
 }
 
+export type TakeBackChange = (
+  proposal: ReviewProposal,
+  changeId: string,
+) => Promise<GoalDecisionResult>;
+
+export function TakeBack({
+  phone,
+  size,
+  disabled,
+  onTakeBack,
+}: {
+  phone: boolean;
+  size: "touch" | "lg" | "sm";
+  disabled?: boolean;
+  onTakeBack: () => Promise<GoalDecisionResult>;
+}) {
+  const [outcome, setOutcome] = useState<WriteOutcome>();
+  return (
+    <ConfirmDialog
+      presentation={phone ? "sheet" : "dialog"}
+      trigger={
+        <Button size={size} disabled={disabled}>
+          Take back
+        </Button>
+      }
+      title="Take back this change?"
+      confirmLabel="Take back"
+      cancelLabel="Keep it"
+      onOpenChange={() => {
+        setOutcome(undefined);
+      }}
+      onConfirm={async () => {
+        const refused = await onTakeBack().catch(thrownWrite);
+        if (!refused) return;
+        setOutcome(refused);
+        // A rejected action keeps the dialog open over its outcome.
+        throw new Error(refused.message);
+      }}
+    >
+      <OutcomeLine outcome={outcome} />
+    </ConfirmDialog>
+  );
+}
+
 export function ReviewChangeActions({
   change,
   decisions,
   phone,
   single,
   ownParty,
+  mine,
   decidedElsewhere,
   form,
   draft,
@@ -69,12 +120,14 @@ export function ReviewChangeActions({
   onMarkViewed,
   editOnApprove = true,
   approveAll,
+  onTakeBack,
 }: {
   change: ReviewChange;
   decisions: Decisions;
   phone: boolean;
   single: boolean;
   ownParty: boolean;
+  mine?: ReviewProposal["mine"];
   decidedElsewhere: boolean;
   form: FormMode | null;
   draft: FormDraft;
@@ -95,10 +148,13 @@ export function ReviewChangeActions({
   onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
   approveAll: boolean;
+  /** Takes back a change the reader wrote, before anyone decides it. */
+  onTakeBack?: (changeId: string) => Promise<GoalDecisionResult>;
 }) {
   const t = useTranslations();
-  const { id, kind, stale, staleRevision, withdrawn } = change;
+  const { id, kind, stale, withdrawn } = change;
   const decision = decisions[id];
+  const actionSize = phone ? "touch" : "lg";
   if (decidedElsewhere) return null;
   if (withdrawn) {
     return (
@@ -108,16 +164,6 @@ export function ReviewChangeActions({
           fallbackSubject="this change"
           prefix="Withdrawn · "
         />
-      </p>
-    );
-  }
-  if (stale) {
-    if (change.staleReason === "removed")
-      return <p className={css.outcome}>Entry was removed</p>;
-    return (
-      <p className={css.outcome}>
-        Needs redoing · the entry changed since this was written
-        {staleRevision && ` for version ${staleRevision}`}.
       </p>
     );
   }
@@ -136,7 +182,6 @@ export function ReviewChangeActions({
     );
   }
 
-  const actionSize = phone ? "touch" : "lg";
   const rule = ruleIds.has(id);
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
@@ -183,6 +228,48 @@ export function ReviewChangeActions({
     );
   }
 
+  const takeBack = change.mayTakeBack && onTakeBack && (
+    <TakeBack
+      phone={phone}
+      size={actionSize}
+      onTakeBack={() => onTakeBack(id)}
+    />
+  );
+  const declines =
+    !change.noDeclineDecision && !(mine === "person" && ownParty);
+  const decline = (
+    <Button
+      ref={declineTrigger}
+      variant={ownParty ? "ghost" : "secondary"}
+      size={actionSize}
+      onClick={() => {
+        onOpenForm("decline");
+      }}
+    >
+      Decline…
+    </Button>
+  );
+
+  if (stale) {
+    if (change.staleReason === "removed")
+      return <p className={css.outcome}>Entry was removed</p>;
+    // An out-of-date change of the reader's own by hand is taken back, not declined.
+    const declinable = declines && mine !== "person";
+    return (
+      <div className={css.outcomes}>
+        <p className={css.outcome}>
+          {redoLine(mine, agent, declinable, Boolean(takeBack))}
+        </p>
+        {(takeBack || declinable) && (
+          <div className={css.actions}>
+            {takeBack}
+            {declinable && decline}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (form === "edit" && canEdit && !mustView) {
     return (
       <ReviewEdit
@@ -207,7 +294,7 @@ export function ReviewChangeActions({
 
   return (
     <div className={css.actions}>
-      {change.unapprovable && <UnapprovableRule />}
+      {!(ownParty && mine) && change.unapprovable && <UnapprovableRule />}
       {!ownParty && !change.unapprovable && (
         <Button
           size={actionSize}
@@ -233,16 +320,8 @@ export function ReviewChangeActions({
           Edit
         </Button>
       )}
-      <Button
-        ref={declineTrigger}
-        variant={ownParty ? "ghost" : "secondary"}
-        size={actionSize}
-        onClick={() => {
-          onOpenForm("decline");
-        }}
-      >
-        Decline…
-      </Button>
+      {takeBack}
+      {declines && decline}
       {approveAll && !phone && !ownParty && !single && !viewed && (
         <Button
           size={actionSize}

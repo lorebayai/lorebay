@@ -8,26 +8,28 @@ use lorebay_http::ApiTime;
 use lorebay_types::Secret;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
+use super::control_operations::{self, ControlOperation, ResolveAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
-use super::person_requests::person_request_result;
+use super::person_requests::{is_asking_agent, person_request_result};
 use super::request_decide::{is_task_holding_caller, live_database_now, request_event};
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
-use super::short_links::{LinkKind, reserve_link_token};
-use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
+use super::short_links::{LinkKind, request_short_link, reserve_link_token};
+use super::space_access::{AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError, TITLE_MAX_CHARACTERS,
+    PersonRequestError, StepUpWait, TITLE_MAX_CHARACTERS,
 };
 use crate::entity::{space, space_person_request, space_task};
 use crate::repository::{
@@ -36,7 +38,7 @@ use crate::repository::{
 use crate::{
     ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestAudience,
     RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer,
-    Write, WriteOperation, lock_tenant_for_write,
+    Write, WriteOperation, WriteSubject, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -69,7 +71,9 @@ pub struct ApprovalValue {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskQuestion {
-    pub to: String,
+    #[serde(default, deserialize_with = "non_null_string")]
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub question: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -91,7 +95,9 @@ pub struct AskQuestion {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskApproval {
-    pub to: String,
+    #[serde(default, deserialize_with = "non_null_string")]
+    #[builder(default = None, setter(strip_option))]
+    pub to: Option<String>,
     pub action: String,
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -100,6 +106,18 @@ pub struct AskApproval {
     pub meanwhile: Option<String>,
     #[builder(default = None)]
     pub task_id: Option<Secret<String>>,
+}
+
+/// An agent's ask for a change only its person makes, such as `change_space`; their approval makes it.
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskControlOperation {
+    pub operation: String,
+    /// The operation's own inputs, without the space.
+    #[serde(default)]
+    #[builder(default = Map::new())]
+    pub arguments: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -184,7 +202,7 @@ pub async fn ask_request(
                 write,
                 caller,
                 space,
-                (&input.to, input.task_id.as_ref()),
+                (Some(input.to.as_str()), input.task_id.as_ref()),
                 kind.form().as_str(),
             )
             .await?
@@ -233,7 +251,7 @@ pub async fn ask_question(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "question",
     )
     .await?;
@@ -262,7 +280,7 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (&input.to, input.task_id.as_ref()),
+        (input.to.as_deref(), input.task_id.as_ref()),
         "approval",
     )
     .await?;
@@ -271,6 +289,86 @@ pub async fn ask_approval(
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+/// Raises the Approval that makes the change once the agent's person approves it; changes nothing.
+///
+/// Refuses an operation that person may not make themselves.
+pub async fn ask_control_operation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: AskControlOperation,
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.agent()?;
+    let control = control_operations::asked(&input.operation)?;
+    // Entitlements answers once, after the arguments are resolved.
+    let unresolved = WriteSubject::ControlOperation {
+        operation: control.operation(),
+        subject: None,
+    };
+    write
+        .begin_operation_on(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+            Some(unresolved),
+        )
+        .await??;
+    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
+    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+async fn control_approval(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (control, authorized): (&dyn ControlOperation, &AuthorizedSpace),
+    input: AskControlOperation,
+) -> Result<(space_person_request::Model, TextSanitizer), PersonRequestError> {
+    let space_id = authorized.space.id;
+    // The right is the person's, who makes the change by approving in a browser.
+    let person = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        channel: Some(ActorChannel::Web),
+        ..caller.clone()
+    };
+    control_operations::authorize(write, control, &person, space_id).await?;
+    let resolved = control.resolve(
+        ResolveAsk::builder()
+            .tenant_kind(caller.tenant_kind)
+            .space_name(authorized.space.name.as_str())
+            .arguments(input.arguments)
+            .build(),
+    )?;
+    let subject = WriteSubject::ControlOperation {
+        operation: control.operation(),
+        subject: resolved.subject.as_ref(),
+    };
+    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
+    let space = space_id.to_string();
+    write
+        .allow_write(
+            caller,
+            WriteOperation::AskApproval,
+            Some(&space),
+            Some(subject),
+        )
+        .await??;
+    let (number, link_token) = next_identifiers(write.transaction(), &space).await?;
+    let mut row = new_request(
+        caller,
+        (Some(space_id), Some(number), link_token),
+        ("approval", None),
+        require_stored_id(caller.person_id())?,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
+    )?;
+    row.operation = Some(control.name().into());
+    row.arguments = Some(resolved.arguments);
+    row.prompt = Some(resolved.prompt);
+    row.values = Some(serde_json::to_value(resolved.values).map_err(anyhow::Error::from)?);
+    Ok((row, resolved.removed))
 }
 
 /// Returns the canonical Inbox destination for a namespace.
@@ -466,6 +564,51 @@ async fn read_approval_words(
         .await
 }
 
+/// The waiting answer to an agent's ask for a control operation, as its Approval reads now.
+pub async fn control_wait(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+) -> Result<StepUpWait, PersonRequestError> {
+    let id = request.details.id.as_str();
+    state
+        .run_read(
+            caller,
+            "get_request",
+            CallTarget::Object(TargetKind::Request, id),
+            async |handle| {
+                let row = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .read_in_tenant(&caller.tenant_id, id)
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?;
+                let audience = state
+                    .request_audience(handle.transaction(), caller)
+                    .await
+                    .map_err(audience_refusal)?;
+                let at = (handle.transaction(), state);
+                let detail = if audience == RequestAudience::SharedChannel {
+                    unnamed_control_words(&row)
+                } else {
+                    waiting_approval_words(at, caller, &row, Answering::Ask)
+                        .await?
+                        .ok_or(PersonRequestError::NotFound)?
+                };
+                // A control operation's approver is always the person its agent asked for.
+                let person = approver_name(handle.transaction(), caller, row.requested_by).await?;
+                Ok(StepUpWait::builder()
+                    .waiting_on(person)
+                    .request_id(id)
+                    .short_link(request_short_link(state.settings(), &row.link_token))
+                    .detail(detail)
+                    .destination(approval_page(at, &caller.tenant_id, &row).await?)
+                    .build())
+            },
+        )
+        .await
+}
+
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
     PersonRequestError::Validation {
         field,
@@ -614,6 +757,11 @@ async fn waiting_approval_words(
     row: &space_person_request::Model,
     answering: Answering,
 ) -> Result<Option<String>, PersonRequestError> {
+    if let Some(control) = control_operations::of(row)?
+        && is_asking_agent(caller, row)
+    {
+        return control_words((transaction, state), caller, row, control).await;
+    }
     let told = caller.is_agent() || person_in_cli(caller);
     let waiting = told && row.kind == "approval" && row.status == "pending";
     let Some(to) = row.waits_on.filter(|_| waiting) else {
@@ -654,6 +802,55 @@ async fn waiting_approval_words(
         ),
         (false, None) => format!("Only {person}'s click on Approve{at_link} counts."),
     }))
+}
+
+/// What the asking agent reads about its control Approval, which it never acts on itself.
+async fn control_words(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    row: &space_person_request::Model,
+    control: &dyn ControlOperation,
+) -> Result<Option<String>, PersonRequestError> {
+    let Some(((space_id, number), agent)) = row.space_id.zip(row.number).zip(caller.agent.as_ref())
+    else {
+        return Ok(None);
+    };
+    let key = format_key(KeyKind::Request, number);
+    let Some(to) = row.waits_on.filter(|_| row.status == "pending") else {
+        let ended = match (row.status.as_str(), row.resolution_decision.as_deref()) {
+            ("resolved", Some("approve_request")) => "approved",
+            ("resolved", _) => "declined",
+            _ => "withdrawn",
+        };
+        return Ok(Some(format!("{key} no longer waits: it was {ended}.")));
+    };
+    let Some(page) = approval_page((transaction, state), &caller.tenant_id, row).await? else {
+        return Ok(Some(unapprovable(row)));
+    };
+    let link = request_short_link(state.settings(), &row.link_token).unwrap_or(page);
+    let person = approver_name(transaction, caller, to).await?;
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .identities(&caller.tenant_id, &[space_id])
+        .await?
+        .remove(&space_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(Some(format!(
+        "Raised {key}: {} asks {person} to approve {}. Nothing changes until {person} approves it: {link}",
+        agent.name,
+        control.asks(&space.name)
+    )))
+}
+
+/// A team bot may post these words where others read them: no key, person or link.
+fn unnamed_control_words(row: &space_person_request::Model) -> String {
+    let words = if row.status == "pending" {
+        "This change waits for approval. Nothing changes until it is approved."
+    } else {
+        "This ask no longer waits."
+    };
+    words.to_owned()
 }
 
 async fn approver_name(
@@ -716,27 +913,12 @@ async fn opening(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    (to, task): (&str, Option<&Secret<String>>),
+    (to, task): (Option<&str>, Option<&Secret<String>>),
     kind: &str,
 ) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let members = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_in_space(&caller.tenant_id, &space_id)
-        .await?;
-    let recipient = stored_id(to).filter(|to| {
-        members.iter().any(|member| {
-            member.account_id == *to && member.agent_id.is_none() && member.role != "viewer"
-        })
-    });
-    let recipient = recipient.ok_or_else(|| {
-        invalid(
-            "to",
-            "Ask an active Owner, Admin, or Contributor in this space.",
-        )
-    })?;
+    let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let mut task = if let Some(task) = task {
         let task = resolve_task(
             write.transaction(),
@@ -773,6 +955,76 @@ async fn opening(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
+}
+
+fn non_null_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+const MAX_LISTED_PEOPLE: usize = 10;
+
+async fn resolve_recipient(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+    to: Option<&str>,
+) -> Result<Uuid, PersonRequestError> {
+    let members = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, space_id)
+        .await?;
+    let eligible: Vec<_> = members
+        .iter()
+        .filter(|member| member.agent_id.is_none() && member.role != "viewer")
+        .map(|member| member.account_id)
+        .collect();
+    let candidate = match to {
+        Some(raw) => stored_id(raw),
+        None if caller.is_agent() => stored_id(caller.person_id()),
+        None => return Err(invalid("to", "Name who to ask.")),
+    };
+    if let Some(id) = candidate.filter(|id| eligible.contains(id)) {
+        return Ok(id);
+    }
+    let detail = eligible_people_detail(transaction, &caller.tenant_id, &eligible).await?;
+    Err(invalid("to", &detail))
+}
+
+async fn eligible_people_detail(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    eligible: &[Uuid],
+) -> Result<String, PersonRequestError> {
+    const PREFIX: &str = "Ask an active Owner, Admin, or Contributor in this space.";
+    if eligible.is_empty() {
+        return Ok(PREFIX.to_owned());
+    }
+    let ids: Vec<String> = eligible.iter().map(ToString::to_string).collect();
+    let names = people_names(transaction, tenant_id, &ids).await?;
+    let mut entries: Vec<(String, String)> = ids
+        .into_iter()
+        .filter_map(|id| names.get(&id).cloned().map(|name| (name, id)))
+        .collect();
+    if entries.is_empty() {
+        return Ok(PREFIX.to_owned());
+    }
+    entries.sort_unstable();
+    let total = entries.len();
+    let mut formatted: Vec<String> = entries
+        .into_iter()
+        .take(MAX_LISTED_PEOPLE)
+        .map(|(name, id)| format!("{name} ({id})"))
+        .collect();
+    if total > MAX_LISTED_PEOPLE {
+        formatted.push(format!("and {} more", total - MAX_LISTED_PEOPLE));
+    }
+    Ok(format!(
+        "{PREFIX} Eligible people: {}.",
+        formatted.join(", ")
+    ))
 }
 
 /// Takes the space's next request number and a new request's link token.
@@ -895,6 +1147,8 @@ fn new_request(
         host_kind: None,
         host_target: None,
         host_target_kind: None,
+        operation: None,
+        arguments: None,
     })
 }
 
@@ -1079,7 +1333,7 @@ fn prepare_host_words(
         } => prepare_question(
             row,
             AskQuestion {
-                to: String::new(),
+                to: None,
                 question,
                 options,
                 why,
@@ -1096,7 +1350,7 @@ fn prepare_host_words(
         } => prepare_approval(
             row,
             AskApproval {
-                to: String::new(),
+                to: None,
                 action,
                 values,
                 meanwhile,

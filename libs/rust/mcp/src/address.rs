@@ -12,8 +12,8 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, ProblemResponse, TargetNamespace,
-    mark_target_namespace, server_internal,
+    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, ProblemResponse,
+    TargetNamespace, mark_target_namespace, server_internal,
 };
 use lorebay_problem::{ErrorCode, Problem};
 
@@ -85,6 +85,13 @@ fn refusal(library: &LibraryState, slug: &str, error: &anyhow::Error) -> Respons
     ) {
         let detail = CallerError::AccountDeleted.to_string();
         return challenged(library, slug, problem(CALLER_ACCOUNT_DELETED, detail));
+    }
+    if matches!(
+        error.downcast_ref::<CallerError>(),
+        Some(CallerError::AccountStopped)
+    ) {
+        let detail = CallerError::AccountStopped.to_string();
+        return challenged(library, slug, problem(CALLER_ACCOUNT_STOPPED, detail));
     }
     if let Some(
         ended @ (CallerError::AgentSignInEnded { .. } | CallerError::AgentSponsorDeparted(_)),

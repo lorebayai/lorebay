@@ -2,6 +2,42 @@ import { defineConfig } from "eslint/config";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { typescriptConfig } from "../../../eslint.base.js";
+import { interfaceText } from "./eslint.interface-text.js";
+
+// TODO(#1424): each screen conversion deletes its lines; remove this list when empty.
+const unconverted = [
+  "src/blocks/**",
+  //
+  "src/brand/**",
+  //
+  "src/patterns/**",
+  //
+  "src/primitives/**",
+  //
+  "src/product/shared/**",
+  //
+  "src/product/widgets/**",
+  //
+  "src/product/comments/**",
+  //
+  "src/product/tasks/**",
+  //
+  "src/product/goals/**",
+  //
+  "src/product/knowledge/**",
+  //
+  "src/product/requests/**",
+  //
+  "src/product/files/**",
+  //
+  "src/product/spaces/**",
+  //
+  "src/product/account/**",
+  //
+  "src/product/agents/**",
+  //
+  "src/product/people/**",
+];
 
 // `#translator` picks next-intl or use-intl by where the component renders.
 const noIntl = {
@@ -41,7 +77,7 @@ export default defineConfig([
   typescriptConfig(import.meta.dirname),
   reactHooks.configs.flat.recommended,
   {
-    files: ["stylelint.config.js"],
+    files: ["stylelint.config.js", "eslint.interface-text.js"],
     extends: [tseslint.configs.disableTypeChecked],
   },
   { rules: { "no-restricted-imports": restrictedImports() } },
@@ -52,7 +88,7 @@ export default defineConfig([
   },
   ...[
     {
-      files: ["src/styles/**", "src/icon/**"],
+      files: ["src/styles/**", "src/icon/**", "src/format/**"],
       layers: [
         "brand",
         "primitives",
@@ -80,4 +116,5 @@ export default defineConfig([
     files,
     rules: { "no-restricted-imports": restrictedImports(layers) },
   })),
+  ...interfaceText({ unconverted, formatModule: ["src/format/**"] }),
 ]);

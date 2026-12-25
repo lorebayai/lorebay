@@ -1,4 +1,5 @@
 import { englishTranslator } from "./translator";
+import { goalOutcome } from "../views/spaces/requests/goal-outcome";
 import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { InboxUpdate } from "../api/notifications";
 import type {
@@ -14,9 +15,9 @@ import {
 } from "../views/catch-up/notifications/inbox/activity";
 import type { ActivityKind } from "@lorebay/ui/kind-mark";
 import { agent, world } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { knowledgeLinks } from "../views/spaces/knowledge/library/model";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Request,
@@ -28,6 +29,7 @@ import {
   type OwnAgentApproval,
 } from "../views/spaces/requests/own-agent-approval/model";
 import { knowledgeSample } from "./knowledge";
+import { quotedWords } from "./goal-words";
 
 function required<T>(value: T | undefined, label: string): T {
   if (value === undefined)
@@ -467,11 +469,11 @@ export const storyGoalConfirmation = {
       revision: 1,
       checks: storyGoalEvidence.checks.map((check) => ({
         key: check.key,
-        wording: check.text,
+        wording: quotedWords(check.text, storyGoal.owner),
         state: "passed",
         state_line: check.when,
         source: check.by,
-        evidence: [{ label: check.proof, href: check.href, attached: null }],
+        evidence: [{ label: check.proof, url: check.href, attached: null }],
       })),
       effects: [storyGoalEvidence.effect],
       spend: [storyGoalEvidence.spend],
@@ -589,7 +591,7 @@ export function stateRequests(
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
-          age: ageText(englishTranslator, minutes),
+          age: formats("en").age(minutes),
         };
       }),
     ];
@@ -1306,7 +1308,7 @@ export function activityTime(minutes: number) {
   return {
     day:
       day === 25 ? "Today" : day === 24 ? "Yesterday" : dayFormat.format(date),
-    label: ageText(englishTranslator, minutes),
+    label: formats("en").age(minutes),
     clock: timeFormat.format(date),
     dateTime: date.toISOString(),
   };
@@ -1610,15 +1612,18 @@ const decisionStories = {
   "keeping-goal-open": { base: "goal-achieved", reason: 0 },
   "goal-confirmed": {
     base: "goal-achieved",
-    outcome: decisionFixture("Confirmed", "Achieved"),
+    outcome: goalOutcome(englishTranslator, "confirm_goal", {
+      name: "Dana Brooks",
+      channel: "web",
+    }),
   },
   "goal-not-yet": {
     base: "goal-achieved",
-    outcome: decisionFixture(
-      "Not yet",
-      "Achieved",
-      "Not yet · Northlight still needs a release.",
-    ),
+    outcome: goalOutcome(englishTranslator, "not_yet_goal", {
+      you: true,
+      channel: "web",
+      reason: "Northlight still needs a release.",
+    }),
   },
   "ownership-accepted": {
     base: "goal-offered",
@@ -1807,6 +1812,10 @@ export function ownAgentOutcome(
 }
 
 export function decisionActions(request: Request) {
+  // The server offers nothing on a change it keeps from the reader's list.
+  const readOnly =
+    request.review?.kind === "knowledge" &&
+    request.review.proposals.every(({ unlisted }) => unlisted);
   const commands: Readonly<Record<string, string>> =
     request.kind === "Approval" || request.ownAgentApproval
       ? { Approved: "approve_request", Declined: "decline_request" }
@@ -1831,7 +1840,7 @@ export function decisionActions(request: Request) {
   });
   return {
     inline: Object.fromEntries(
-      Object.entries(commands).map(([verb, operation]) => [
+      Object.entries(readOnly ? {} : commands).map(([verb, operation]) => [
         verb,
         action(operation),
       ]),
@@ -1840,11 +1849,14 @@ export function decisionActions(request: Request) {
       request.review?.kind === "knowledge"
         ? Object.fromEntries(
             request.review.proposals
-              .filter(({ state }) => state === "open")
-              .map(({ id }) => [
+              .filter(({ state, unlisted }) => state === "open" && !unlisted)
+              .map(({ id, out_of_date }) => [
                 id,
                 {
-                  approve: action("approve_knowledge"),
+                  // The server offers no approval for an out-of-date change.
+                  approve: out_of_date
+                    ? undefined
+                    : action("approve_knowledge"),
                   decline: action("decline_knowledge"),
                 },
               ]),

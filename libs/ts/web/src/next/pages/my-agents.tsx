@@ -15,7 +15,7 @@ import {
 } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace, readNamespaces } from "../../server/namespace";
-import { readJoinPrompt } from "../../server/join-prompt";
+import { readInitialJoin } from "../../server/join-prompt";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { slotContext } from "../../slots";
 import { namespaceName } from "../../shell/namespace-name";
@@ -53,20 +53,7 @@ async function readJoinControl(
     writable[0] ??
     memberSpaces[0];
   if (!presetSpace) return undefined;
-  try {
-    const answer = await readJoinPrompt(namespace, presetSpace.id);
-    if (answer.space.id !== presetSpace.id) return undefined;
-    return {
-      spaceId: presetSpace.id,
-      prompt: answer.prompt,
-      mcpAddress: answer.mcp_address,
-      connectedTool: answer.connected_tool,
-      pluginRequest: answer.plugin_request,
-    };
-  } catch (error) {
-    endSessionOnRefusal(error, address);
-    return undefined;
-  }
+  return readInitialJoin(address, namespace, presetSpace.id);
 }
 
 async function readMyAgents(

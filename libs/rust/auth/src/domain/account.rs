@@ -8,7 +8,7 @@ use lorebay_core::{
     RoleChange, TenantDetails, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
     add_person, add_person_for, add_person_from_setup_link, change_person_with_role, create_tenant,
     lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
-    tenant_slug_availability,
+    taken_tenant_slugs,
 };
 use lorebay_database::Database;
 use lorebay_messages::Locale;
@@ -84,16 +84,19 @@ impl UsersFileAccounts {
         }
         let transaction = begin_org_write(&state.database).await?;
         let current_mapped = self.map.all(&transaction).await?;
-        // Core's `tenant_slug_availability` checks one slug at a time, including retained slugs.
-        for (username, name) in &self.admins {
-            if current_mapped.contains_key(username) {
-                continue;
-            }
-            let slug = TenantSlug::try_from(username.clone())?;
-            let availability =
-                tenant_slug_availability(&transaction, &slug, TenantKind::Personal).await?;
+        let unmapped: Vec<_> = self
+            .admins
+            .iter()
+            .filter(|(username, _)| !current_mapped.contains_key(*username))
+            .collect();
+        let slugs = unmapped
+            .iter()
+            .map(|(username, _)| TenantSlug::try_from((*username).clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let taken = taken_tenant_slugs(&transaction, &slugs).await?;
+        for (username, name) in unmapped {
             ensure!(
-                availability.available,
+                !taken.contains(username),
                 "Server admin {name} ({username}): another account holds this username"
             );
         }
@@ -110,15 +113,12 @@ impl UsersFileAccounts {
     ) -> Result<Uuid> {
         let account = match snapshot.mapped.get(username) {
             Some(id) => *id,
-            None => provision_account(state, username, self.map.as_ref())
+            None => provision_account(state, username, username, self.map.as_ref())
                 .await
                 .with_context(|| format!("could not provision account for username {username}"))?,
         };
         let named = self.admins.contains_key(username);
-        let active = snapshot
-            .linked
-            .get(&account)
-            .filter(|link| snapshot.people.contains_key(&link.person_id.to_string()));
+        let active = snapshot.active(account);
         if active.is_none() {
             let role = if named {
                 OrgRole::Admin
@@ -325,13 +325,27 @@ pub(crate) async fn add_linked_person(
     Ok(person)
 }
 
-struct SyncSnapshot {
+pub(super) struct SyncSnapshot {
     people: BTreeMap<String, Person>,
     linked: BTreeMap<Uuid, account_person::Model>,
     mapped: BTreeMap<String, Uuid>,
 }
 
-async fn read_sync_state(
+impl SyncSnapshot {
+    /// The account's link, if its person is in the org now.
+    fn active(&self, account: Uuid) -> Option<&account_person::Model> {
+        self.linked
+            .get(&account)
+            .filter(|link| self.people.contains_key(&link.person_id.to_string()))
+    }
+
+    pub(super) fn is_active_admin(&self, account: Uuid) -> bool {
+        self.active(account)
+            .is_some_and(|link| link.role.as_deref() == Some(OrgRole::Admin.as_str()))
+    }
+}
+
+pub(super) async fn read_sync_state(
     database: &Database,
     org_tenant_id: &str,
     map: &dyn UsersFileAccountMap,
@@ -361,9 +375,10 @@ async fn read_sync_state(
     })
 }
 
-async fn provision_account(
+pub(super) async fn provision_account(
     state: &AuthState,
     username: &str,
+    name: &str,
     map: &dyn UsersFileAccountMap,
 ) -> Result<Uuid> {
     let slug = TenantSlug::try_from(username.to_owned())?;
@@ -382,7 +397,7 @@ async fn provision_account(
             .library
             .run_write_in_transaction(&transaction, async |write| {
                 let row = NewAccountRow::builder()
-                    .name(username)
+                    .name(name)
                     .time_zone("UTC")
                     .username_confirmed(true)
                     .created_at(stored_time(unix_millis(state.clock.now())?)?)
@@ -456,6 +471,7 @@ async fn insert_account(
                 photo_object_id: None,
                 signed_in_before: false,
                 signed_out_before: None,
+                stopped_at: None,
                 display_revision: 0,
                 created_at: now,
                 updated_at: now,
@@ -479,7 +495,7 @@ async fn insert_account(
     Ok(now)
 }
 
-async fn join_org(
+pub(super) async fn join_org(
     state: &LibraryState,
     database: &Database,
     org_tenant_id: &str,
@@ -542,7 +558,7 @@ async fn join_org(
     finish_write(state, transaction, result, "org join").await
 }
 
-async fn promote_configured_admin(
+pub(super) async fn promote_configured_admin(
     state: &LibraryState,
     database: &Database,
     org_tenant_id: &str,
@@ -613,7 +629,7 @@ async fn remove_member(
         AccountRepository::builder()
             .connection(&transaction)
             .build()
-            .lock_key_share(account_id)
+            .lock_for_no_key_update(account_id)
             .await?
             .context("missing account")?;
         lock_tenant_for_person_change(&transaction, org_tenant_id).await?;

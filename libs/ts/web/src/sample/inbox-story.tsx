@@ -41,6 +41,8 @@ import type {
   Settled,
 } from "../views/spaces/requests/request";
 import { GoalConfirmationView } from "../views/spaces/requests/waiting-on-you/goal-confirmation-view";
+import { goalOutcome } from "../views/spaces/requests/goal-outcome";
+import { englishTranslator } from "./translator";
 import {
   PeoplePanel,
   type PeopleMode,
@@ -410,6 +412,7 @@ export function InboxStory({
       preset.all || openAll ? "all" : preset.receipt ? "resolved" : "queue",
   });
   const [filters, setFilters] = useState(() => filtersFor(state));
+  const [tookBack, setTookBack] = useState<string>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
     stateRequests(baseState, state === "worst-case", true).map((request) =>
@@ -1224,6 +1227,20 @@ export function InboxStory({
         onFiltersChange={setFilters}
         onOrderChange={setOrder}
         onSelect={setSelected}
+        receipt={
+          tookBack
+            ? {
+                row: tookBack,
+                message: "You took this change back.",
+                refused: false,
+                closed: true,
+              }
+            : undefined
+        }
+        onWithdrawChange={() => {
+          setTookBack(selected.id);
+          return Promise.resolve(undefined);
+        }}
         onDecision={(subject, binding, answer, details) => {
           onDecisionAttempt?.(subject, binding, answer, details);
           if (linkedQueue)
@@ -1247,6 +1264,14 @@ export function InboxStory({
               typeof binding.version !== "number"
             )
               return;
+            const closed =
+              verb === "Not yet"
+                ? goalOutcome(englishTranslator, "not_yet_goal", {
+                    you: true,
+                    channel: "web",
+                    reason: details?.reason,
+                  })
+                : undefined;
             const result = writeSpaceAnswer(
               recordSession,
               request,
@@ -1255,7 +1280,9 @@ export function InboxStory({
               {
                 verb,
                 answer,
-                message: details?.reason ?? details?.message,
+                message: closed?.message ?? details?.reason ?? details?.message,
+                channel: closed?.channel,
+                rich: closed?.rich,
               },
               {
                 version: details?.version ?? binding.version,

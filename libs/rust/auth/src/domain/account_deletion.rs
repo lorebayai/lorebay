@@ -37,6 +37,7 @@ use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
+use crate::repository::setup_link::SetupLinkRepository;
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AuthState, OutsideIdentity};
 
@@ -58,7 +59,7 @@ impl From<DbErr> for AccountDeletionError {
     }
 }
 
-/// Starts deleting an account, ending its sessions and refusing its sign-ins at once.
+/// Starts deleting an account, ending its sessions and setup links and refusing its sign-ins at once.
 pub async fn delete_account(
     state: &AuthState,
     account_id: Uuid,
@@ -98,11 +99,28 @@ pub(crate) async fn account_is_live_in(
     if account.is_none() {
         return Ok(false);
     }
-    match refuse_deleted_account(transaction, account_id).await {
+    match refuse_inactive_account(transaction, account_id).await {
         Ok(()) => Ok(true),
-        Err(AccessError::AccountDeleted) => Ok(false),
+        Err(AccessError::AccountDeleted | AccessError::AccountStopped) => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+pub(crate) async fn refuse_inactive_account<C: ConnectionTrait>(
+    connection: &C,
+    account_id: Uuid,
+) -> Result<(), AccessError> {
+    refuse_deleted_account(connection, account_id).await?;
+    if AccountRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(account_id)
+        .await?
+        .is_some_and(|account| account.stopped_at.is_some())
+    {
+        return Err(AccessError::AccountStopped);
+    }
+    Ok(())
 }
 
 pub(crate) async fn refuse_deleted_account<C: ConnectionTrait>(
@@ -293,6 +311,11 @@ async fn record_deletion_start(
             }
             .into_active_model(),
         )
+        .await?;
+    SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_for_account(account_id, now)
         .await?;
     copy_and_delete_identities(transaction, change_id, account_id, now).await?;
     AccountPasswordRepository::builder()
@@ -567,6 +590,11 @@ async fn delete_account_rows(
         connection: transaction,
     }
     .delete_by_account(account_id)
+    .await?;
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .delete_for_account(account_id)
     .await?;
     accounts.delete(account_id).await
 }

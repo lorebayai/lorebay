@@ -44,7 +44,8 @@ configuration, evidence and person's verdict.
 - A scenario passes only when all automated checks pass and the person
   confirms every question. Pending human answers must never count as a pass.
 - Run the suite at milestone acceptance, before each release and before a
-  pull request changing `skill/lorebay/SKILL.md` lands. The suite task must
-  set `runInCI: false`; its syntax and scenario `check` task must run in CI.
+  pull request changing `skill/skills/lorebay/SKILL.md` lands. The suite task
+  must set `runInCI: false`; its syntax and scenario `check` task must run in
+  CI.
 - Newcomer installation using only `skill/README.md` must stay by hand,
   outside this suite.

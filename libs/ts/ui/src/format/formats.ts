@@ -1,0 +1,166 @@
+import { firstDayOfWeek } from "@ui-sdk/core/date";
+import {
+  createFormatter,
+  type DateTimeFormatOptions,
+  type NumberFormatOptions,
+} from "use-intl/core";
+
+type DateInput = string | number | Date;
+
+const unitLength = { minute: 60_000, hour: 3_600_000, day: 86_400_000 };
+const kilobyte = 1024;
+const megabyte = 1024 * kilobyte;
+const gigabyte = 1024 * megabyte;
+const listStyles = {
+  and: { type: "conjunction" },
+  or: { type: "disjunction" },
+  comma: { type: "conjunction", style: "narrow" },
+} as const;
+
+const isCalendarDay = (at: DateInput) =>
+  typeof at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(at);
+
+/** Whether `value` is an IANA time zone this runtime knows. */
+export function isTimeZone(value: string) {
+  if (!value) return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The browser's current IANA time zone. */
+export const browserTimeZone = () =>
+  Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function largestUnit(minutes: number) {
+  const total = Math.max(1, Math.floor(minutes));
+  if (total >= 1440) return [Math.floor(total / 1440), "day"] as const;
+  if (total >= 60) return [Math.floor(total / 60), "hour"] as const;
+  return [total, "minute"] as const;
+}
+
+function create(tag: string, zone: string) {
+  // For a tag it doesn't know, each machine would take its own language.
+  const [locale = "en"] = Intl.DateTimeFormat.supportedLocalesOf([tag, "en"]);
+  const english = new Intl.Locale(locale).language === "en";
+  const timeZone = isTimeZone(zone) ? zone : "UTC";
+  const intl = createFormatter({ locale, timeZone });
+  const collator = new Intl.Collator(locale);
+  const dayParts = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    timeZone,
+  });
+
+  const dateTime = (at: DateInput, options: DateTimeFormatOptions) =>
+    intl
+      // A calendar day, YYYY-MM-DD, has no zone and prints as itself.
+      .dateTime(
+        new Date(at),
+        isCalendarDay(at) ? { ...options, timeZone: "UTC" } : options,
+      )
+      // Engines disagree on the narrow spaces they print.
+      .replace(/[\u2009\u202f]/g, " ");
+
+  function isoDay(at: DateInput) {
+    if (isCalendarDay(at)) return String(at);
+    const parts = dayParts.formatToParts(new Date(at));
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((found) => found.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  }
+
+  const number = (value: number, options?: NumberFormatOptions) =>
+    intl.number(value, options);
+
+  function age(minutes: number, style?: "words") {
+    const [count, unit] = largestUnit(minutes);
+    if (english && !style && unit !== "minute")
+      return `${String(count)} ${unit === "hour" ? "h" : "d"}`;
+    return number(count, {
+      style: "unit",
+      unit,
+      // Spelled out, a wait still reads "5 min".
+      unitDisplay: style && unit !== "minute" ? "long" : "short",
+      useGrouping: false,
+    });
+  }
+
+  function ago(minutes: number) {
+    if (minutes < 1) return intl.relativeTime(0, { now: 0, unit: "second" });
+    if (english) return `${age(minutes)} ago`;
+    const [count, unit] = largestUnit(minutes);
+    return intl.relativeTime(-count * unitLength[unit], { now: 0, unit });
+  }
+
+  function size(bytes: number) {
+    if (bytes < kilobyte) return `${String(bytes)} B`;
+    // The last half unit before the next one rounds up to 1024.
+    const [value, unit] =
+      bytes < megabyte - kilobyte / 2
+        ? [bytes / kilobyte, "KB"]
+        : bytes < gigabyte - megabyte / 2
+          ? [bytes / megabyte, "MB"]
+          : [bytes / gigabyte, "GB"];
+    const amount = Number(value.toFixed(value >= 10 ? 0 : 1));
+    return `${number(amount, { useGrouping: false })} ${unit}`;
+  }
+
+  return {
+    locale,
+    timeZone,
+    firstWeekday: firstDayOfWeek(locale),
+    date: (at: DateInput, now: DateInput) =>
+      dateTime(at, {
+        month: "short",
+        day: "numeric",
+        year:
+          isoDay(at).slice(0, 4) === isoDay(now).slice(0, 4)
+            ? undefined
+            : "numeric",
+      }),
+    monthDay: (at: DateInput) =>
+      dateTime(at, { month: "short", day: "numeric" }),
+    time: (at: DateInput) => dateTime(at, { timeStyle: "short" }),
+    clock: (at: DateInput) =>
+      dateTime(at, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    dateTime,
+    isoDay,
+    age,
+    ago,
+    number,
+    // Matches `${Math.round(ratio * 100)}%`: Intl alone rounds 0.145 up, prints
+    // "-0%" for a small negative and groups "1,000%".
+    percent: (ratio: number) =>
+      number((Math.round(ratio * 100) || 0) / 100, {
+        style: "percent",
+        useGrouping: false,
+      }),
+    money: (amount: number, options?: NumberFormatOptions) =>
+      number(amount, { style: "currency", currency: "USD", ...options }),
+    size,
+    list: (items: readonly string[], type: keyof typeof listStyles) =>
+      intl.list(items, listStyles[type]),
+    compare: (a: string, b: string) => collator.compare(a, b),
+  };
+}
+
+export type Formats = ReturnType<typeof create>;
+
+const kept = new Map<string, Formats>();
+
+/** Prints for one reader; the same on the server and in the browser. An unknown zone prints in UTC. */
+export function formats(locale: string, timeZone = "UTC"): Formats {
+  const key = `${locale} ${timeZone}`;
+  let made = kept.get(key);
+  if (!made) {
+    // A server meets many zones, and each holds about ten formatters of 26 KB.
+    if (kept.size >= 50) kept.delete(kept.keys().next().value ?? "");
+    kept.set(key, (made = create(locale, timeZone)));
+  }
+  return made;
+}

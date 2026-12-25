@@ -24,7 +24,10 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import { countPeopleRequestVerbs } from "../../views/spaces/requests/waiting-on-people/waiting-on-people-view";
+import {
+  countPeopleRequestVerbs,
+  peopleRequestHref,
+} from "../../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import {
   SpaceOverviewView,
   type OverviewWidget,
@@ -35,8 +38,10 @@ import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
 import { UnpinList } from "./unpin-list";
+import type { ConnectCheck, InitialJoin } from "./use-join-control";
 import { useLayoutEditor } from "./use-layout-editor";
 import { usePhone } from "./use-phone";
+import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
 
 const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
@@ -46,6 +51,12 @@ const nobody = "nobody yet";
 
 export type OverviewClientProps = {
   namespaceId: string;
+  namespaceName: string;
+  personalNamespace: boolean;
+  connectCheck: ConnectCheck;
+  /** What the card's connect steps start from; read only while the card is due. */
+  initialJoin?: InitialJoin;
+  setupCardLine?: ReactNode;
   navigation: {
     namespace: string;
     released: readonly string[];
@@ -243,8 +254,8 @@ export function OverviewClient(props: OverviewClientProps) {
     },
   };
   const { namespace } = props.navigation;
+  const getStarted = useSetupCard(props, navigation, phone);
   const params = { namespace, space: space.slug };
-  const lead = space.role === "owner" || space.role === "admin";
   const editor = useLayoutEditor({
     layout: props.layout,
     namespace: props.namespaceId,
@@ -258,6 +269,8 @@ export function OverviewClient(props: OverviewClientProps) {
   const read = editor.editing
     ? Object.keys(overviewWidgets)
     : editor.saved.widgets.map(({ kind }) => kind);
+  // The card's waiting line and its panel need requests, whatever the layout holds.
+  if (getStarted.setup || panel === "waiting") read.push("waiting_on_people");
   const readAt = new URL(
     "web/overview-data",
     new URL(webBase.replace(/\/?$/u, "/")),
@@ -298,6 +311,20 @@ export function OverviewClient(props: OverviewClientProps) {
   }
 
   const waiting = answers.waiting ?? [];
+  const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
+  const only = own.length === 1 ? own[0] : undefined;
+  const onlyHref =
+    only && peopleRequestHref(webBase, navigation, only.request, only.href);
+  const waitingLine: SpaceOverviewViewProps["waitingLine"] = own.length
+    ? onlyHref
+      ? { count: 1, href: onlyHref }
+      : {
+          count: own.length,
+          onOpen: () => {
+            setPanel("waiting");
+          },
+        }
+    : undefined;
   const deadlines = deadlinesBody(waiting, props);
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
@@ -458,8 +485,8 @@ export function OverviewClient(props: OverviewClientProps) {
           : undefined,
     });
 
+  // Drawn only in Edit layout, and kept for someone who loses the role there, to say why.
   const unpinList =
-    lead &&
     navigation.released.has("pins") &&
     (answers.pins ? (
       <UnpinList
@@ -467,6 +494,8 @@ export function OverviewClient(props: OverviewClientProps) {
         space={space}
         pins={answers.pins}
         phone={phone}
+        say={getStarted.say}
+        reread={getStarted.reread}
       />
     ) : (
       unanswered.pins === "failed" && (
@@ -475,43 +504,50 @@ export function OverviewClient(props: OverviewClientProps) {
     ));
 
   return (
-    <SpaceOverviewView
-      navigation={navigation}
-      webBase={webBase}
-      namespace={namespace}
-      spaceId={space.id}
-      spaceSlug={space.slug}
-      spaceRole={space.role}
-      phone={phone}
-      state="ready"
-      title={space.name}
-      mark={{ icon: Tag, tone: "tint-1" }}
-      counts={
-        <span>
-          {members ? (
-            <Link
-              href={members}
-              onClick={(event) => {
-                followRouteLink(event, members, navigation.onNavigate);
-              }}
-            >
-              {people}
-            </Link>
-          ) : (
-            people
-          )}{" "}
-          · {count(space.counts.agents, "agent", "agents")}
-        </span>
-      }
-      headline={props.headline}
-      spaceBanner={props.spaceBanner}
-      layout={editor.layout(unpinList)}
-      controls={overviewControls}
-      widgets={widgets}
-      record={record}
-      onCloseRecord={() => {
-        setPanel(undefined);
-      }}
-    />
+    <>
+      <SpaceOverviewView
+        navigation={navigation}
+        setup={getStarted.setup}
+        onDismissSetup={getStarted.dismiss}
+        webBase={webBase}
+        namespace={namespace}
+        spaceId={space.id}
+        spaceSlug={space.slug}
+        spaceRole={space.role}
+        phone={phone}
+        state="ready"
+        title={space.name}
+        mark={{ icon: Tag, tone: "tint-1" }}
+        counts={
+          <span>
+            {members ? (
+              <Link
+                href={members}
+                onClick={(event) => {
+                  followRouteLink(event, members, navigation.onNavigate);
+                }}
+              >
+                {people}
+              </Link>
+            ) : (
+              people
+            )}{" "}
+            · {count(space.counts.agents, "agent", "agents")}
+          </span>
+        }
+        headline={props.headline}
+        spaceBanner={props.spaceBanner}
+        setupCardLine={props.setupCardLine}
+        waitingLine={waitingLine}
+        layout={editor.layout(unpinList)}
+        controls={overviewControls}
+        widgets={widgets}
+        record={record}
+        onCloseRecord={() => {
+          setPanel(undefined);
+        }}
+      />
+      {getStarted.aside}
+    </>
   );
 }

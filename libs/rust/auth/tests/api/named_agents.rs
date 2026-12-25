@@ -44,11 +44,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, OAUTH_REDIRECT, TestDatabase, UNVERIFIED, aligned_now, assert_agent_ended_detail,
-    assert_personal_access, auth_json, auth_request, auth_request_with_headers,
-    change_space_member_role, cli_sign_in, create_browser_session, hold_row, join_agent_setup,
-    past_org_id, register_and_authorize, register_and_authorize_with, resolve_agent, response_json,
-    token, token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
+    AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, UNVERIFIED,
+    aligned_now, assert_agent_ended_detail, assert_personal_access, auth_json, auth_request,
+    auth_request_with_headers, authorize_registered_client, change_space_member_role, cli_sign_in,
+    create_browser_session, hold_row, join_agent_setup, past_org_id, read_sign_in_request,
+    register_and_authorize, register_and_authorize_with, resolve_agent, response_json, token,
+    token_sid, verify_token, wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -130,6 +131,45 @@ async fn second_sign_in_requires_sponsor_consent_for_existing_identity() -> Resu
         let browser = create_browser_session(&auth, "alice").await?;
         confirm(&auth, token(&browser)?, &pending, "connect").await?;
         assert_eq!(start(&auth, bearer, "").await?["agent"]["id"], alpha);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_in_requests_give_the_redirect_address_in_the_servers_form() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (redirect, shown) = (
+            "https://bücher.example/cb",
+            "https://xn--bcher-kva.example/cb",
+        );
+        let metadata = json!({"client_name": "Workbench", "redirect_uris": [redirect],
+            "token_endpoint_auth_method": "none"});
+        let register = (Method::POST, "/oauth/register");
+        let client = auth_json(&auth, register, metadata, None, StatusCode::CREATED).await?;
+        let client = client["client_id"].as_str().context("client id")?;
+        let input = json!({"client_id": client, "redirect_uri": redirect, "response_type": "code",
+            "code_challenge": PKCE_CHALLENGE, "code_challenge_method": "S256",
+            "resource": format!("{}/org-a", auth.bases.mcp.as_str().trim_end_matches('/'))});
+        let first = read_sign_in_request(&auth, token(&browser)?, &input).await?;
+        assert_eq!(first["tool"]["redirect_uri"], shown);
+        let name = json!("Workbench");
+        let code =
+            authorize_registered_client(&auth, token(&alice)?, client, &name, redirect).await?;
+        let grant = json!({"grant_type": "authorization_code", "client_id": client, "code": code,
+            "redirect_uri": redirect, "code_verifier": PKCE_VERIFIER});
+        let exchange = (Method::POST, "/oauth/token");
+        let tool = auth_json(&auth, exchange, grant, None, StatusCode::OK).await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let bearer = token(&tool)?;
+        let pending = join_new_agent(&auth, bearer, target, "Beta", StatusCode::ACCEPTED).await?;
+        let (_, _, details) = read_hand_off(&auth, token(&browser)?, &pending).await?;
+        assert_eq!(details["tool"]["redirect_uri"], shown);
         Ok(())
     })
     .await
@@ -1472,6 +1512,94 @@ async fn create_space_as_named_answers_its_key_again() -> Result<()> {
         let (first, ..) = create_named(&auth, &unnamed, input.clone(), Some(key.clone())).await?;
         let (again, ..) = create_named(&auth, &unnamed, input, Some(key)).await?;
         assert_eq!((again.space.id, again.existing), (first.space.id, false));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_replay_with_different_agent_refuses_key_reused() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let base = verified(&auth, token(&tool)?).await?.library_caller();
+        let alpha_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha,
+                name: "Alpha".into(),
+            }),
+            ..base.clone()
+        };
+        let beta_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: beta,
+                name: "Beta".into(),
+            }),
+            ..base.clone()
+        };
+        let key = lorebay_auth::named_space_key(
+            &base,
+            &json!({"name":"Campaign"}),
+            lorebay_http::IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("UUIDv7")?,
+            lorebay_http::RouteCall::builder()
+                .method("tools/call")
+                .route("create_space")
+                .tenant_id(Some(Uuid::parse_str(&base.tenant_id)?))
+                .build(),
+            auth.clock.now(),
+        )?;
+        let input = NewSpace::new("Campaign".into(), None)?;
+        lorebay_auth::create_space_without_agent_name(
+            &auth,
+            &alpha_caller,
+            input.clone(),
+            Some(key.clone()),
+        )
+        .await?;
+        let refused =
+            lorebay_auth::create_space_without_agent_name(&auth, &beta_caller, input, Some(key))
+                .await;
+        assert!(matches!(
+            refused,
+            Err(NamedAgentError::Idempotency(
+                lorebay_http::IdempotencyError::KeyReused
+            ))
+        ));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_space_without_agent_name_refuses_disconnected_selected_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Creator").await?;
+        let (alpha, _) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let sponsor = verified(&auth, token(&alice)?).await?;
+        lorebay_auth::disconnect_agent(&auth, &sponsor, &alpha, true).await?;
+        let alpha_caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: alpha,
+                name: "Alpha".into(),
+            }),
+            ..verified(&auth, token(&tool)?).await?.library_caller()
+        };
+        let input = NewSpace::new("Campaign".into(), None)?;
+        let refused =
+            lorebay_auth::create_space_without_agent_name(&auth, &alpha_caller, input, None).await;
+        assert!(
+            matches!(
+                refused,
+                Err(NamedAgentError::Caller(CallerError::AgentDisconnected(_)))
+            ),
+            "{refused:?}"
+        );
         Ok(())
     })
     .await

@@ -61,7 +61,11 @@ export function coreConfig({ core, host, specs }: CoreConfigOptions) {
       ["list"],
       [fileURLToPath(new URL("reporter.ts", import.meta.url))],
     ],
-    use: { ...devices["Desktop Chrome"], trace: "retain-on-failure" },
+    use: {
+      ...devices["Desktop Chrome"],
+      locale: "en-US",
+      trace: "retain-on-failure",
+    },
     projects: [
       {
         name: "core",

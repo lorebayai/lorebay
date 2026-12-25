@@ -6,11 +6,13 @@ use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemResponse, malformed, method_not_allowed as method_problem,
     payload_too_large,
 };
+use lorebay_messages::message;
 use lorebay_problem::{ErrorCode, Problem};
+
+use crate::messages;
 
 // Keep the unknown-path fallback coupled to Axum's 2 MiB default Bytes limit.
 const FALLBACK_BODY_LIMIT: usize = 2 * 1024 * 1024;
-const SERVER_NOT_READY_DETAIL: &str = "This Lorebay server isn't ready. Try again in a moment.";
 const SERVER_NOT_READY: ErrorCode = ErrorCode {
     code: "server.not_ready",
     status: 503,
@@ -24,7 +26,7 @@ pub(crate) async fn not_found(mut request: Request) -> Response {
         Ok(_) => ProblemResponse::from(
             Problem::builder()
                 .code(NOT_FOUND_GENERIC)
-                .detail("The path doesn't exist or you don't have access.")
+                .detail(message!(messages, "server-not-found-path"))
                 .build(),
         )
         .into_response(),
@@ -45,7 +47,7 @@ pub(crate) async fn method_not_allowed(
 pub(crate) fn unavailable() -> ProblemResponse {
     Problem::builder()
         .code(SERVER_NOT_READY)
-        .detail(SERVER_NOT_READY_DETAIL)
+        .detail(message!(messages, "server-not-ready"))
         .build()
         .into()
 }

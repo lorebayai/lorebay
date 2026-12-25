@@ -435,10 +435,9 @@ fn version_field(body: &Value, field: &str) -> String {
     match field {
         "written_by" => {
             let writer = &provenance["written_by"];
-            let person = display_value(&writer["person"]["name"]);
             match writer["agent"]["name"].as_str() {
-                Some(agent) => format!("{agent} for {person}"),
-                None => person,
+                Some(agent) => agent.to_owned(),
+                None => display_value(&writer["person"]["name"]),
             }
         }
         "approved_by" => {

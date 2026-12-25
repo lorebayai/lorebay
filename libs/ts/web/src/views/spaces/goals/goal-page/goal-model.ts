@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import type { CheckPipState } from "@lorebay/ui/check-pips";
 import type { TargetReadings } from "@lorebay/ui/target-readings";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { formats } from "@lorebay/ui/format";
 import type { Request } from "../../requests/request";
 
 export type GoalTab = "checks" | "updates" | "work" | "details";
@@ -145,23 +146,14 @@ export function utcDay(value: string | number) {
   return Math.floor(new Date(value).getTime() / dayMilliseconds);
 }
 
-export function dateLabel(locale: string, date: string) {
-  return new Intl.DateTimeFormat([locale, "en"], {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(date));
-}
-
 export function elapsedDays(start: string | number, end: string | number) {
   return utcDay(end) - utcDay(start);
 }
 
 export function money(locale: string, amount: number, currency = "USD") {
-  return new Intl.NumberFormat([locale, "en"], {
-    style: "currency",
+  return formats(locale).money(amount, {
     currency,
     maximumFractionDigits: 2,
     minimumFractionDigits: 0,
-  }).format(amount);
+  });
 }

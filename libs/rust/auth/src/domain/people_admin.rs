@@ -14,6 +14,7 @@ use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall, claim_write, find_outcome,
 };
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::unix_millis;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -22,9 +23,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{PersonCaller, active_linked_person, link_org_role, tenant_kind};
+use super::account_deletion::refuse_inactive_account;
 use super::stored::require_stored_id;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use crate::entity::account_person;
+use crate::problem::{confirm_removal_message, name_or_role_message};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
@@ -32,7 +35,7 @@ use crate::repository::agent::AgentRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::{
     AuthState, ChangedOrgPerson, CheckedOrgPerson, HeldOrgPerson, OrgPersonCheck, OrgPersonError,
-    OrgPersonTarget, PeopleSource, VerifiedCaller,
+    OrgPersonTarget, PeopleSource, VerifiedCaller, messages,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -80,7 +83,7 @@ pub async fn change_org_person_checked_in(
     if change.name.is_none() && change.role.is_none() {
         return Err(OrgPersonError::InvalidChange {
             field: "body",
-            detail: "Send `name` or `role`.",
+            detail: name_or_role_message(),
         });
     }
     if let Some(name) = &change.name {
@@ -102,7 +105,7 @@ pub(crate) fn validate_person_name(name: &str) -> Result<(), OrgPersonError> {
     if name.is_empty() || name.trim() != name || name.contains('\0') {
         return Err(OrgPersonError::InvalidChange {
             field: "name",
-            detail: "Name must be nonempty without NUL bytes or leading or trailing whitespace.",
+            detail: message!(messages, "auth-validation-failed-person-name"),
         });
     }
     Ok(())
@@ -130,7 +133,7 @@ pub(crate) enum PeopleError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Change(#[from] OrgPersonError),
-    #[error("Confirm the removal.")]
+    #[error("{}", self.message().english())]
     ConfirmPreview(Box<PersonRemovalPreview>),
     #[error(transparent)]
     Database(#[from] DbErr),
@@ -142,10 +145,33 @@ pub(crate) enum PeopleError {
     NotFound,
     #[error(transparent)]
     Person(#[from] PersonError),
-    #[error("{name}'s org is only for {name}, so no one can be removed from it.")]
+    #[error("{}", self.message().english())]
     PersonalNamespace { name: String },
-    #[error("{name}'s people come from its Users file, so remove them there.")]
+    #[error("{}", self.message().english())]
     UsersFile { name: String },
+}
+
+impl PeopleError {
+    pub(crate) fn message(&self) -> Message {
+        match self {
+            Self::Caller(error) => error.message(),
+            Self::Change(error) => error.message(),
+            Self::ConfirmPreview(_) => confirm_removal_message(),
+            Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
+            Self::Idempotency(error) => error.message(),
+            Self::Person(error) => error.message(),
+            Self::PersonalNamespace { name } => message!(
+                messages,
+                "auth-tenant-personal-namespace-remove",
+                name = MessageValue::Text(name.clone())
+            ),
+            Self::UsersFile { name } => message!(
+                messages,
+                "person-users-file-remove",
+                name = MessageValue::Text(name.clone())
+            ),
+        }
+    }
 }
 
 impl From<TenantError> for PeopleError {
@@ -375,7 +401,7 @@ async fn merge_sponsored_agents(
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people/{person}";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 enum WriteMode {
     Change,
     Remove,
@@ -724,7 +750,7 @@ async fn acquire_locks(
     target_account_id: Option<Uuid>,
     mode: WriteMode,
 ) -> Result<LockedTarget, OrgPersonError> {
-    lock_accounts(tx, context.actor_account_id, target_account_id).await?;
+    lock_accounts(tx, context.actor_account_id, target_account_id, mode).await?;
     lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
     check_locked_state(tx, context).await?;
     let links = AccountPersonRepository { connection: tx };
@@ -771,14 +797,7 @@ async fn check_locked_state(
     if kind != context.namespace.kind {
         return Err(OrgPersonError::NotFound);
     }
-    let changes = AccountChangeRepository { connection: tx };
-    if changes
-        .deletion_by_account(context.actor_account_id)
-        .await?
-        .is_some()
-    {
-        return Err(OrgPersonError::AccountDeleted);
-    }
+    refuse_inactive_account(tx, context.actor_account_id).await?;
     Ok(())
 }
 
@@ -786,21 +805,37 @@ async fn lock_accounts(
     tx: &DatabaseTransaction,
     actor_account_id: Uuid,
     target_account_id: Option<Uuid>,
+    mode: WriteMode,
 ) -> Result<(), DbErr> {
     let accounts = AccountRepository { connection: tx };
     match target_account_id {
+        Some(other) if other == actor_account_id && mode == WriteMode::Remove => {
+            accounts.lock_for_no_key_update(other).await?;
+        }
         Some(other) if other < actor_account_id => {
-            accounts.lock_key_share(other).await?;
+            lock_target_account(&accounts, other, mode).await?;
             accounts.lock_key_share(actor_account_id).await?;
         }
         Some(other) if other > actor_account_id => {
             accounts.lock_key_share(actor_account_id).await?;
-            accounts.lock_key_share(other).await?;
+            lock_target_account(&accounts, other, mode).await?;
         }
         _ => {
             accounts.lock_key_share(actor_account_id).await?;
         }
     }
+    Ok(())
+}
+
+async fn lock_target_account(
+    accounts: &AccountRepository<'_, DatabaseTransaction>,
+    account_id: Uuid,
+    mode: WriteMode,
+) -> Result<(), DbErr> {
+    match mode {
+        WriteMode::Change => accounts.lock_key_share(account_id).await?,
+        WriteMode::Remove => accounts.lock_for_no_key_update(account_id).await?,
+    };
     Ok(())
 }
 

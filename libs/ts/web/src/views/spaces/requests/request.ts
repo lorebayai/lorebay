@@ -1,9 +1,10 @@
+import type { ReactNode } from "react";
 import type { Translate } from "@lorebay/ui/messages";
 import { requestAddress } from "@lorebay/ui/request-address";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";
-import type { DecisionReview } from "../../../api/decision-review";
+import type { DecisionReview, GoalText } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
 type Section = "goals" | "tasks" | "knowledge";
@@ -36,20 +37,6 @@ export function spaceOnlyTarget(
 
 export function shownTarget(target: Target): Target | undefined {
   return target.spaceOnly ? undefined : target;
-}
-
-export function ageText(t: Translate, minutes: number) {
-  if (minutes >= 1440)
-    return t("web.requests.age.days", {
-      count: String(Math.floor(minutes / 1440)),
-    });
-  if (minutes >= 60)
-    return t("web.requests.age.hours", {
-      count: String(Math.floor(minutes / 60)),
-    });
-  return t("web.requests.age.minutes", {
-    count: String(Math.max(1, minutes)),
-  });
 }
 
 export type Option = { id: string; label: string; recommended?: boolean };
@@ -126,7 +113,7 @@ export type Request = {
   goalAction?: "confirm" | "ownership" | "provide" | "proposal";
   achievementChecks?: readonly {
     key: string;
-    wording: string;
+    wording: GoalText;
     evidence: readonly string[];
     source: string;
   }[];
@@ -178,12 +165,14 @@ export type Outcome = {
   actor?: string;
   channel?: string;
   message?: string;
+  /** `message` with its quoted values isolated, for drawing. */
+  rich?: ReactNode;
 };
 
 export type HeldPick = { until: number };
 
 export type Receipt = {
-  words: string;
+  words: ReactNode;
   detail?: string;
   when: string;
   trail?: {

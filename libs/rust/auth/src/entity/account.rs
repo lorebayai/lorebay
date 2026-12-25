@@ -29,6 +29,7 @@ pub struct Model {
     pub photo_object_id: Option<Uuid>,
     pub signed_in_before: bool,
     pub signed_out_before: Option<DateTimeWithTimeZone>,
+    pub stopped_at: Option<DateTimeWithTimeZone>,
     pub display_revision: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
@@ -56,6 +57,8 @@ pub enum Relation {
     PersonSignIn,
     #[sea_orm(has_many = "super::session::Entity")]
     Session,
+    #[sea_orm(has_many = "super::setup_link::Entity")]
+    SetupLink,
     #[sea_orm(has_many = "super::setup_link_confirm::Entity")]
     SetupLinkConfirm,
 }
@@ -111,6 +114,12 @@ impl Related<super::oauth_code::Entity> for Entity {
 impl Related<super::session::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Session.def()
+    }
+}
+
+impl Related<super::setup_link::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SetupLink.def()
     }
 }
 

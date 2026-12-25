@@ -1,4 +1,3 @@
-import { englishTranslator } from "./translator";
 import { routePath } from "../routes";
 import type { HomeKnowledgeReview } from "../views/home/home-page/knowledge-focus";
 import type { HomeContributor } from "../views/home/home-page/model";
@@ -11,7 +10,6 @@ import {
   knowledgeFolderOptions,
 } from "../views/spaces/knowledge/library/model";
 import type { Request } from "../views/spaces/requests/request";
-import { ageText } from "../views/spaces/requests/request";
 import { sampleNavigation, sharedFrame } from "./frame";
 import { askedByYou, requests as inboxRequests, updates } from "./inbox";
 import {
@@ -28,6 +26,7 @@ import {
   storyPinnedInput,
   storyStorageInput,
 } from "@lorebay/ui/story-data";
+import { formats } from "@lorebay/ui/format";
 import { stressAgents, stressNames } from "./people";
 import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
 
@@ -79,6 +78,7 @@ export const states = {
   "personal-empty": "Personal namespace · No space",
   "connect-ai": "No space yet · Connect your AI",
   "connect-ai-org": "No space yet · Connect your AI to an organization",
+  "connect-ai-space": "Connect your AI with a space",
   invited: "Invitation waiting",
   "invited-personal": "No space yet · Invitation waiting",
   "invited-connected": "No space yet · Codex connected, invitation waiting",
@@ -197,7 +197,7 @@ export const stressRequests: readonly Request[] = [
         title: stressNames[index % stressNames.length] ?? stressNames[0],
       },
       minutes: 1610 + index * 30,
-      age: ageText(englishTranslator, 1610 + index * 30),
+      age: formats("en").age(1610 + index * 30),
       due: source.due === undefined ? undefined : source.due + index + 1,
     };
   }),
@@ -309,6 +309,9 @@ export function startLayout(state: string) {
       widget("changes", "M"),
       widget("results", "S"),
     ];
+  } else if (state === "connect-ai-space") {
+    // The card takes this widget's place.
+    items = [widget("start", "M"), ...items];
   } else if (state === "limit") {
     items = [
       ...items,
@@ -484,11 +487,14 @@ export function sampleHomeData(state: keyof typeof states) {
     knowledgeBatches,
     widgets: knowledgeBatches ? sameSpaceKnowledgeWidgets : homeWidgets,
     agents:
-      state === "worst-case"
-        ? stressAgents
-        : state === "run" || state === "agent-answer"
-          ? waitingLark
-          : myAgents,
+      // No tool is connected, so none of theirs works.
+      state === "connect-ai-space"
+        ? []
+        : state === "worst-case"
+          ? stressAgents
+          : state === "run" || state === "agent-answer"
+            ? waitingLark
+            : myAgents,
   };
 }
 
@@ -572,7 +578,7 @@ const recentResults: readonly ResultCard[] = [
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
     state: "to-review",
-    age: ageText(englishTranslator, delivery.minutes),
+    age: formats("en").age(delivery.minutes),
     ageMinutes: 0,
     reviewer: true,
     goal: "Crew launch",
@@ -621,10 +627,7 @@ export const homeWidgets: HomeSecondaryData = {
             spaceId: launchRun.spaceId,
             agent: launchRun.agent.name,
             headline: launchRun.headline,
-            age: ageText(
-              englishTranslator,
-              (asOf - launchRun.reportedAt) / 60_000,
-            ),
+            age: formats("en").age((asOf - launchRun.reportedAt) / 60_000),
             sponsor: launchRun.agent.sponsor?.name,
             viewers: launchRun.viewers?.map(({ name }) => name) ?? [],
             chapters: launchRun.tally?.chapters.length,

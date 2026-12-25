@@ -1,5 +1,6 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 
 import {
@@ -28,13 +29,13 @@ import type {
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Receipt,
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
+import { goalOutcome } from "../../views/spaces/requests/goal-outcome";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
 import type {
   InboxFilters,
@@ -216,6 +217,7 @@ function shownTitle(t: Translate, row: InboxRequest) {
 
 export function requestView(
   t: Translate,
+  locale: string,
   row: InboxRequest,
   scope: InboxScope,
   now: number,
@@ -258,8 +260,13 @@ export function requestView(
       : row.target?.kind === "entry"
         ? "knowledge"
         : "tasks";
+  // Only a reader who may decide here is held to a step-up; "Not yet…" never is.
   const requiresStepUp =
-    focus?.canRead && row.decisions.some(requiresInboxHandoff);
+    focus?.canDecide &&
+    row.decisions.some(
+      (decision) =>
+        decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
+    );
   const askingPerson = row.asker.kind === "person";
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
@@ -280,7 +287,7 @@ export function requestView(
     askerHarness:
       row.asker.kind === "agent" ? row.asker.vendor?.name : undefined,
     assignedTo: row.waits_on?.name ?? "",
-    age: ageText(t, Math.floor(minutes)),
+    age: formats(locale).age(minutes),
     minutes,
     question,
     target,
@@ -334,9 +341,21 @@ export function requestView(
   };
 }
 
-export function resolutionOutcome(row: InboxRequest): Outcome | undefined {
+export function resolutionOutcome(
+  t: Translate,
+  row: InboxRequest,
+  reader: string | undefined,
+): Outcome | undefined {
   const resolution = row.resolution;
   if (!resolution) return;
+  const { decision, by, channel, outcome } = resolution;
+  if (decision === "confirm_goal" || decision === "not_yet_goal")
+    return goalOutcome(t, decision, {
+      you: Boolean(reader) && by?.id === reader,
+      name: by?.name,
+      channel,
+      reason: outcome,
+    });
   return {
     verb: operationVerb(resolution.decision) ?? "Resolved",
     actor: resolution.by?.name,
@@ -413,8 +432,8 @@ export function requestRowActivity(
   request: Request,
   now: number,
   canReverse: boolean,
+  outcome: Outcome | undefined,
 ): Activity {
-  const outcome = resolutionOutcome(row);
   const item = requestActivity(request, outcome);
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;

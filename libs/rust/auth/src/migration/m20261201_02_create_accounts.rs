@@ -194,7 +194,7 @@ async fn create_email_change_table(manager: &SchemaManager<'_>) -> Result<(), Db
         .await
 }
 
-const PERSON_SIGN_IN_END_REASONS: [&str; 7] = [
+const PERSON_SIGN_IN_END_REASONS: [&str; 8] = [
     "signed_out",
     "signed_out_elsewhere",
     "recovered",
@@ -202,6 +202,7 @@ const PERSON_SIGN_IN_END_REASONS: [&str; 7] = [
     "unused",
     "removed",
     "expired",
+    "reset",
 ];
 
 fn person_sign_in() -> TableCreateStatement {
@@ -341,6 +342,7 @@ fn account() -> TableCreateStatement {
         .col(uuid_null(Account::PhotoObjectId))
         .col(boolean(Account::SignedInBefore))
         .col(timestamp_with_time_zone_null(Account::SignedOutBefore))
+        .col(timestamp_with_time_zone_null(Account::StoppedAt))
         .col(big_integer(Account::DisplayRevision).default(0))
         .col(timestamp_with_time_zone(Account::CreatedAt))
         .col(timestamp_with_time_zone(Account::UpdatedAt))

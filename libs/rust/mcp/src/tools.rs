@@ -6,8 +6,8 @@ use lorebay_core::{
     change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
     finish_task, list_arrivals, list_directory_people, list_space_members, list_spaces_filtered,
     list_task_groups, plan_task, read_checkpoint, read_review_outcome, read_space, read_task_by_id,
-    read_task_history, read_task_verdict, read_verified_item, return_task, review_task,
-    verify_task,
+    read_task_history, read_task_verdict, read_verified_item, resolve_result_passages, return_task,
+    review_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -19,7 +19,9 @@ use uuid::Uuid;
 use super::arguments::Arguments;
 use super::catalog::ToolName;
 use super::error::ToolError;
-use super::idempotency::{Written, first_id, record_id, recorded, recorded_ids, write_once};
+use super::idempotency::{
+    Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
+};
 
 mod files;
 mod goals;
@@ -54,8 +56,8 @@ pub(super) async fn call(
         }
         ToolName::StartTask => start(state, caller, &arguments).await,
         ToolName::CreateTask => create(state, caller, &arguments).await,
-        ToolName::ChangeTask => change(state, caller, &arguments).await,
-        ToolName::FinishTask => finish(state, caller, &arguments).await,
+        ToolName::ChangeTask => change(state, streams, caller, &arguments).await,
+        ToolName::FinishTask => finish(state, streams, caller, &arguments).await,
         ToolName::CancelTask => cancel(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::ReviewTask => review(state, caller, &arguments).await,
@@ -201,7 +203,7 @@ async fn members(
         list_space_members(
             state,
             caller,
-            &arguments.id("space_id")?,
+            &arguments.space_id()?,
             arguments.page()?,
             arguments.member_filters()?,
         )
@@ -214,7 +216,7 @@ async fn space(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let mut result = value(read_space(state, caller, &arguments.id("space_id")?).await?)?;
+    let mut result = value(read_space(state, caller, &arguments.space_id()?).await?)?;
     result["caller_person_id"] = json!(caller.person_id());
     Ok(result)
 }
@@ -244,7 +246,7 @@ async fn start_or_plan(
 ) -> Result<Value, ToolError> {
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
-    let space = arguments.id("space_id")?;
+    let space = arguments.space_id()?;
     let goal = if parent.is_none() {
         arguments.optional_goal_id(false)?
     } else {
@@ -297,12 +299,40 @@ async fn start_or_plan(
     task_write_response(task)
 }
 
+async fn resolve_if_fresh(
+    (state, streams): (&LibraryState, &FileStreams),
+    caller: &Caller,
+    (arguments, operation): (&Arguments, WriteOperation),
+    result: Option<&mut lorebay_core::TaskResultInput>,
+) -> Result<(), ToolError> {
+    let Some(result) = result.filter(|result| result.needs_passage_lookup()) else {
+        return Ok(());
+    };
+    let task_id = arguments.string("task_id")?;
+    let call = arguments.write_call(caller, operation, target(&task_id));
+    if find_repeat::<ToolError>(state, &call).await?.is_none() {
+        resolve_result_passages(
+            (state, streams),
+            caller,
+            operation,
+            target(&task_id),
+            result,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn change(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let changes = arguments.change_task()?;
+    let mut changes = arguments.change_task()?;
+    changes.validate()?;
+    let call = (arguments, WriteOperation::ChangeTask);
+    resolve_if_fresh((state, streams), caller, call, changes.result.as_mut()).await?;
     let read = write_task(
         state,
         caller,
@@ -318,10 +348,14 @@ async fn change(
 
 async fn finish(
     state: &LibraryState,
+    streams: &FileStreams,
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let input = arguments.finish_task()?;
+    let mut input = arguments.finish_task()?;
+    input.validate()?;
+    let call = (arguments, WriteOperation::FinishTask);
+    resolve_if_fresh((state, streams), caller, call, input.result.as_mut()).await?;
     let read = write_task(
         state,
         caller,
@@ -361,9 +395,7 @@ async fn tasks(
 ) -> Result<Value, ToolError> {
     let query = arguments.tasks()?;
     let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
-    groups_response(
-        list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
-    )
+    groups_response(list_task_groups(state, caller, &arguments.space_id()?, options, query).await?)
 }
 
 async fn task(

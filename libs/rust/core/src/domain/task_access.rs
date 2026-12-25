@@ -1,5 +1,6 @@
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 use uuid::Uuid;
@@ -16,41 +17,44 @@ use crate::entity::space_goal;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
-use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, open_space};
+use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum TaskStateHint {
+    ClaimFirst,
+    CreateNew,
+    EndInstead,
+    FinishedNotCancelable,
+    WaitingDerived,
+}
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TaskAccessError {
-    #[error("{0}")]
-    Canceled(String),
-    #[error("{0}")]
-    ClaimLapsed(String),
+    Canceled(Message),
+    ClaimLapsed(Message),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("{0}")]
-    Failed(String),
-    #[error("{0}")]
-    Held(String),
-    #[error("{0}")]
-    HeldByAnotherParty(String),
+    Failed(Message),
+    Held(Message),
+    HeldByAnotherParty(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Task not found")]
     NotFound,
-    #[error("{0}. Record your work on your own task.")]
-    NotHolder(String),
-    #[error("The space role does not allow this operation")]
+    NotHolder(Message),
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
-    #[error("Operation is not allowed while the task is {0}; {hint}", hint = invalid_state_hint(.0))]
     StateInvalid(String),
-    #[error("Operation is not allowed while the task is {state}; {hint}")]
-    StateOperationInvalid { state: String, hint: &'static str },
-    #[error(
-        "Operation is not allowed while the task is waiting on {requests}; it resumes when they are answered or withdrawn"
-    )]
-    Waiting { requests: String },
+    StateOperationInvalid {
+        state: String,
+        hint: TaskStateHint,
+    },
+    Waiting {
+        requests: String,
+    },
 }
 
 impl TaskAccessError {
@@ -71,7 +75,26 @@ impl TaskAccessError {
         }
     }
 
-    pub(super) fn invalid_state(state: impl Into<String>, hint: &'static str) -> Self {
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Canceled(detail)
+            | Self::ClaimLapsed(detail)
+            | Self::Failed(detail)
+            | Self::Held(detail)
+            | Self::HeldByAnotherParty(detail)
+            | Self::NotHolder(detail) => detail.clone(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::NotFound => message!(messages, "task-not-found"),
+            Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::Space(error) => error.message(),
+            Self::StateInvalid(state) => invalid_state_message(state, invalid_state_hint(state)),
+            Self::StateOperationInvalid { state, hint } => invalid_state_message(state, *hint),
+            Self::Waiting { requests } => waiting_message(requests),
+        }
+    }
+
+    pub(super) fn invalid_state(state: impl Into<String>, hint: TaskStateHint) -> Self {
         let state = state.into();
         if hint == invalid_state_hint(&state) {
             Self::StateInvalid(state)
@@ -154,7 +177,7 @@ async fn checked_task(
         }
     }
     if let Err(error) = check_task_state(&task, caller, check.action) {
-        return Err(display_error(access.handle().transaction(), &task, error).await?);
+        return Err(display_error(access.handle().transaction(), caller, &task, error).await?);
     }
     Ok((task, goal, descendants))
 }
@@ -253,39 +276,41 @@ async fn check_named_party(
 ) -> Result<(), TaskAccessError> {
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, task, error).await?),
+        Err(error) => Err(display_error(connection, caller, task, error).await?),
     }
+}
+
+async fn waiting_error(
+    connection: &DatabaseTransaction,
+    task: &Model,
+) -> Result<TaskAccessError, TaskAccessError> {
+    let rows = PersonRequestRepository::builder()
+        .connection(connection)
+        .build()
+        .effective_holding(
+            &[task.id],
+            super::request_decide::live_database_now(connection).await?,
+        )
+        .await?;
+    let requests = rows
+        .iter()
+        .filter_map(|row| {
+            row.number
+                .map(|number| format_key(KeyKind::Request, number))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(TaskAccessError::Waiting { requests })
 }
 
 pub(super) async fn display_error(
     connection: &DatabaseTransaction,
+    caller: &Caller,
     task: &Model,
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
     if matches!(error, TaskAccessError::Waiting { .. }) {
-        let rows = PersonRequestRepository::builder()
-            .connection(connection)
-            .build()
-            .effective_holding(
-                &[task.id],
-                super::request_decide::live_database_now(connection).await?,
-            )
-            .await?;
-        let requests = rows
-            .iter()
-            .filter_map(|row| {
-                row.number
-                    .map(|number| format_key(KeyKind::Request, number))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Ok(TaskAccessError::Waiting {
-            requests: if requests.is_empty() {
-                "an open request".into()
-            } else {
-                requests
-            },
-        });
+        return waiting_error(connection, task).await;
     }
     if !matches!(
         error,
@@ -295,27 +320,29 @@ pub(super) async fn display_error(
     ) {
         return Ok(error);
     }
-    let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+    let names = super::agent_names::agent_names_for(
+        connection,
+        &caller.tenant_id,
+        &[task.space_id],
+        caller.person_id(),
+    )
+    .await?;
     let name = task
         .holder
         .map(|id| super::agent_names::agent_name(&names, id))
         .transpose()?
         .unwrap_or_default();
     let key = format_key(KeyKind::Task, task.number);
-    let since = task
-        .claimed_at
-        .map(|time| format!(" since {}", time.format("%H:%M UTC")))
-        .unwrap_or_default();
+    let since = task.claimed_at.map(|time| Value::Time {
+        at: time.to_utc(),
+        zone: None,
+        style: TimeStyle::Clock,
+    });
+    let detail = held_message(&error, key, name, since);
     Ok(match error {
-        TaskAccessError::Held(_) => {
-            TaskAccessError::Held(format!("{key} is already claimed by {name}{since}."))
-        }
-        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(format!(
-            "{key} is already claimed by {name}{since}."
-        )),
-        TaskAccessError::NotHolder(_) => {
-            TaskAccessError::NotHolder(format!("{key} is claimed by {name}{since}"))
-        }
+        TaskAccessError::Held(_) => TaskAccessError::Held(detail),
+        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(detail),
+        TaskAccessError::NotHolder(_) => TaskAccessError::NotHolder(detail),
         error => error,
     })
 }
@@ -385,13 +412,15 @@ fn check_party(
         && task.lapsed_holder.is_some()
         && task.lapsed_holder == caller.agent_id()
     {
-        return Err(TaskAccessError::ClaimLapsed(format!(
-            "Your claim on T-{} lapsed at {}; T-{} is Planned again.",
-            task.number,
-            task.claim_lapsed_at
-                .map(|at| at.format("%H:%M").to_string())
-                .unwrap_or_default(),
-            task.number
+        return Err(TaskAccessError::ClaimLapsed(message!(
+            messages,
+            "core-task-claim-lapsed",
+            task = Value::Text(format_key(KeyKind::Task, task.number)),
+            at = Value::Text(
+                task.claim_lapsed_at
+                    .map(|at| at.format("%H:%M").to_string())
+                    .unwrap_or_default()
+            )
         )));
     }
     if role == SpaceRole::Viewer {
@@ -464,17 +493,14 @@ fn check_task_state(
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
     if action == TaskAction::Claim && held && task.holder != caller.agent_id() {
-        let holder = task.holder.map(|id| id.to_string()).unwrap_or_default();
         return Err(if Some(task.person_id) == stored_id(caller.person_id()) {
-            TaskAccessError::Held(holder)
+            TaskAccessError::Held(Message::default())
         } else {
-            TaskAccessError::HeldByAnotherParty(holder)
+            TaskAccessError::HeldByAnotherParty(Message::default())
         });
     }
     if held && needs_holder(caller, action) && task.holder != caller.agent_id() {
-        return Err(TaskAccessError::NotHolder(
-            task.holder.map(|id| id.to_string()).unwrap_or_default(),
-        ));
+        return Err(TaskAccessError::NotHolder(Message::default()));
     }
     let valid = match action {
         TaskAction::AppendCheckpoint | TaskAction::RegisterAgentFile => held,
@@ -533,25 +559,47 @@ pub(super) async fn ended_refusal(
     if !readable.contains(&task.id) {
         return Ok(otherwise);
     }
-    let key = format_key(KeyKind::Task, task.number);
-    let at = task
-        .ended_at
-        .unwrap_or(task.state_changed_at)
-        .to_utc()
-        .format("%b %-d, %H:%M UTC");
+    let key = Value::Text(format_key(KeyKind::Task, task.number));
+    let at = Value::Time {
+        at: task.ended_at.unwrap_or(task.state_changed_at).to_utc(),
+        zone: None,
+        style: TimeStyle::DateClock,
+    };
     let reason = super::tasks::readable_state_reason((state, caller), handle, task)
         .await?
-        .map(|reason| format!(": {}", reason.trim_end_matches('.')))
-        .unwrap_or_default();
+        .map(|reason| Value::Text(reason.trim_end_matches('.').to_owned()));
     Ok(if task.state == "failed" {
-        TaskAccessError::Failed(format!(
-            "{key} failed at {at}{reason}. Retry it by starting a new task linked to {key}."
-        ))
+        let detail = match reason {
+            Some(reason) => message!(
+                messages,
+                "core-task-failed-reason",
+                task = key,
+                at = at,
+                reason = reason
+            ),
+            None => message!(messages, "core-task-failed", task = key, at = at),
+        };
+        TaskAccessError::Failed(detail)
     } else {
-        let who = ended_by(connection, caller, task).await?;
-        TaskAccessError::Canceled(format!(
-            "{key} was canceled by {who} at {at}{reason}. Record follow-up work by starting a new task."
-        ))
+        let who = Value::Text(ended_by(connection, caller, task).await?);
+        let detail = match reason {
+            Some(reason) => message!(
+                messages,
+                "core-task-canceled-reason",
+                task = key,
+                who = who,
+                at = at,
+                reason = reason
+            ),
+            None => message!(
+                messages,
+                "core-task-canceled",
+                task = key,
+                who = who,
+                at = at
+            ),
+        };
+        TaskAccessError::Canceled(detail)
     })
 }
 
@@ -561,7 +609,13 @@ async fn ended_by(
     task: &Model,
 ) -> Result<String, DbErr> {
     if let Some(agent) = task.state_changed_agent_id {
-        let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+        let names = super::agent_names::agent_names_for(
+            connection,
+            &caller.tenant_id,
+            &[task.space_id],
+            caller.person_id(),
+        )
+        .await?;
         return super::agent_names::agent_name(&names, agent);
     }
     let Some(person) = task.state_changed_by else {
@@ -586,24 +640,93 @@ pub(super) async fn check_file_report(
     }
     match check_task_state(task, caller, TaskAction::RegisterAgentFile) {
         Ok(()) => Ok(()),
-        Err(error) => Err(display_error(connection, task, error).await?),
+        Err(error) => Err(display_error(connection, caller, task, error).await?),
     }
 }
 
 pub(super) fn claim_state_error(task: &Model, caller: &Caller) -> TaskAccessError {
     let hint = if task.state == "done" && Some(task.person_id) != stored_id(caller.person_id()) {
-        "create a new task"
+        TaskStateHint::CreateNew
     } else {
         invalid_state_hint(&task.state)
     };
     TaskAccessError::invalid_state(task.state.clone(), hint)
 }
 
-pub(super) fn invalid_state_hint(state: &str) -> &'static str {
+pub(super) fn invalid_state_hint(state: &str) -> TaskStateHint {
     match state {
-        "planned" => "claim it first",
-        "done" => "create a new task",
-        _ => "create a new task",
+        "planned" => TaskStateHint::ClaimFirst,
+        "done" => TaskStateHint::CreateNew,
+        _ => TaskStateHint::CreateNew,
+    }
+}
+
+fn held_message(
+    error: &TaskAccessError,
+    key: String,
+    name: String,
+    since: Option<Value>,
+) -> Message {
+    let task = Value::Text(key);
+    let name = Value::Text(name);
+    match (error, since) {
+        (TaskAccessError::NotHolder(_), Some(since)) => message!(
+            messages,
+            "core-task-not-holder-since",
+            task = task,
+            name = name,
+            since = since
+        ),
+        (TaskAccessError::NotHolder(_), None) => {
+            message!(messages, "core-task-not-holder", task = task, name = name)
+        }
+        (_, Some(since)) => message!(
+            messages,
+            "core-task-held-since",
+            task = task,
+            name = name,
+            since = since
+        ),
+        (_, None) => message!(messages, "core-task-held", task = task, name = name),
+    }
+}
+
+fn invalid_state_message(state: &str, hint: TaskStateHint) -> Message {
+    let state = Value::Text(state.to_owned());
+    match hint {
+        TaskStateHint::ClaimFirst => {
+            message!(messages, "core-task-state-invalid-planned", state = state)
+        }
+        TaskStateHint::CreateNew => {
+            message!(messages, "core-task-state-invalid-other", state = state)
+        }
+        TaskStateHint::WaitingDerived => message!(
+            messages,
+            "core-task-state-invalid-waiting-derived",
+            state = state
+        ),
+        TaskStateHint::FinishedNotCancelable => message!(
+            messages,
+            "core-task-state-invalid-done-cancel",
+            state = state
+        ),
+        TaskStateHint::EndInstead => message!(
+            messages,
+            "core-task-state-invalid-working-planned",
+            state = state
+        ),
+    }
+}
+
+fn waiting_message(requests: &str) -> Message {
+    if requests.is_empty() {
+        message!(messages, "core-task-state-invalid-waiting-generic")
+    } else {
+        message!(
+            messages,
+            "core-task-state-invalid-waiting",
+            requests = Value::Text(requests.to_owned())
+        )
     }
 }
 

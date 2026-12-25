@@ -3,10 +3,12 @@
 import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
+import { formats } from "@lorebay/ui/format";
 import {
   approveKnowledge,
   declineKnowledge,
   dismissKnowledge,
+  withdrawKnowledgeProposal,
   editKnowledge,
   moveKnowledge,
   proposeKnowledge,
@@ -25,7 +27,6 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
-import { noticeDate } from "../../tables/notice-change";
 import { answerAction } from "./answer-action";
 
 const positive = z.number().int().positive();
@@ -83,6 +84,7 @@ const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
+const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
 const declineSchema = z.strictObject({
   ...proposalTarget,
   // The request page declines without one.
@@ -192,6 +194,7 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
     ok: false,
     code: result.code,
     detail: details?.length ? details.join(" ") : result.detail,
+    messageKey: result.messageKey,
   };
 }
 
@@ -217,7 +220,7 @@ async function readConflict(
       rule: latest.rule,
       who: writer?.agent?.name ?? writer?.person.name,
       date: latest.provenance
-        ? noticeDate(locale, latest.provenance.at, timeZone)
+        ? formats(locale, timeZone).date(latest.provenance.at, Date.now())
         : "",
     },
   };
@@ -503,6 +506,20 @@ export async function dismissProposalAction(
     "Lorebay couldn’t dismiss this proposal. Try again.",
     async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
       await call(dismissKnowledge, body, { idempotencyKey });
+      return { kind: "done" };
+    },
+  );
+}
+
+export async function withdrawProposalAction(
+  input: z.input<typeof withdrawSchema>,
+) {
+  return runWritableAction(
+    withdrawSchema,
+    input,
+    "Lorebay couldn’t take this change back. Try again.",
+    async ({ idempotencyKey, ...body }): Promise<KnowledgeProposalOutcome> => {
+      await call(withdrawKnowledgeProposal, body, { idempotencyKey });
       return { kind: "done" };
     },
   );

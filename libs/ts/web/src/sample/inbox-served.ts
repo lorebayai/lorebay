@@ -5,6 +5,7 @@ import { getInboxRequest, listInboxRequests } from "../api/requests";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import {
   requestRowActivity,
+  resolutionOutcome,
   requestView,
 } from "../next/pages/inbox-projection";
 
@@ -107,8 +108,14 @@ export function relayedAnswerActivity() {
     namespaceId: "019ba8d1-c480-7c12-82c9-001970990008",
     viewer: reader.id,
   };
-  const view = requestView(englishTranslator, row, scope, now);
+  const view = requestView(englishTranslator, "en", row, scope, now);
   // The story frame keys its spaces by slug.
   const target = { ...view.target, spaceId: "crew" };
-  return requestRowActivity(row, { ...view, target }, now, true);
+  return requestRowActivity(
+    row,
+    { ...view, target },
+    now,
+    true,
+    resolutionOutcome(englishTranslator, row, reader.id),
+  );
 }

@@ -133,7 +133,7 @@ export function ActivityRow({
       {item.title && item.text && `${item.title} · `}
       <Sentence item={item} />
       {otherSpace && ` · ${otherSpace}`}
-      {item.state && ` · ${item.state}`}
+      {item.state && <> · {item.state}</>}
       {unread && " · Unread"} · {time.label}
     </VisuallyHidden>
   );

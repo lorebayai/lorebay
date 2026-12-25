@@ -243,7 +243,7 @@ impl Server {
         DeviceSigningIn::start(child).await
     }
 
-    async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
+    pub async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
         let mut command = self.cli(&[
             "login",
             "--server",
@@ -695,7 +695,6 @@ impl Server {
         let path = self.directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         config.as_object_mut().unwrap().remove("users_file");
-        config["server_admins"] = json!([]);
         fs::write(&path, config.to_string()).unwrap();
         self.process = Daemon::start(&self.directory);
         assert!(
@@ -881,7 +880,8 @@ async fn migrate_daemon(url: &str) -> Result<()> {
         json!({
             "data_directory": directory.path().join("data"),
             "database_url": url,
-            "identity": {"hash_key": TEST_HASH_KEY}
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "org": {"bootstrap": false}
         })
         .to_string(),
     )?;

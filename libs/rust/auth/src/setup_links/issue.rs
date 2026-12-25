@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::spaces::{check_offers, offers, stored_offers};
 use super::{NewSetupLink, SETUP_LINK_MAX_LIFETIME, SetupLinkError, SetupLinkGiven};
-use crate::domain::access::tenant_kind;
-use crate::domain::account_deletion::account_is_live_in;
+use crate::domain::access::{AccessError, tenant_kind};
+use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
@@ -101,6 +101,39 @@ fn checked_link(
     Ok((link, email_key))
 }
 
+/// Ends the account's live link and gives one that names it. The caller holds the account's row lock.
+pub(crate) async fn give_account_link(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: NewSetupLink,
+    account_id: Uuid,
+) -> Result<(Uuid, Secret<String>), SetupLinkError> {
+    lock_offering_org(state, transaction, link.tenant_id).await?;
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let links = SetupLinkRepository::builder()
+        .connection(transaction)
+        .build();
+    links
+        .end_for_account(account_id, now.fixed_offset())
+        .await
+        .map_err(anyhow::Error::from)?;
+    let (code, code_hash) = new_code(state)?;
+    let expires_at = now + link.lifetime;
+    let mut new = new_link(link, None, code_hash, now, expires_at)?;
+    new.account_id = Set(Some(account_id));
+    let row = links.insert(new).await.map_err(anyhow::Error::from)?;
+    Ok((row.id, code))
+}
+
+/// A new link's code and the hash that stores it.
+fn new_code(state: &AuthState) -> anyhow::Result<(Secret<String>, String)> {
+    let mut bytes = [0; SETUP_LINK_CODE_BYTES];
+    fill(&mut bytes).map_err(|_| anyhow::anyhow!("generate setup-link code"))?;
+    let code = URL_SAFE_NO_PAD.encode(bytes);
+    let code_hash = state.identity.hash_key.keyed_hash(CODE_LABEL, &code);
+    Ok((Secret::from(code), code_hash))
+}
+
 async fn give_link_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -140,14 +173,11 @@ async fn give_link_in(
             if let Some(row) = ended {
                 retire_link(transaction, row, now).await?;
             }
-            let mut bytes = [0; SETUP_LINK_CODE_BYTES];
-            fill(&mut bytes).map_err(|_| anyhow::anyhow!("generate setup-link code"))?;
-            let code = URL_SAFE_NO_PAD.encode(bytes);
-            let code_hash = state.identity.hash_key.keyed_hash(CODE_LABEL, &code);
+            let (code, code_hash) = new_code(state)?;
             let new = new_link(link, email_key, code_hash, now, expires_at)?;
             (
                 links.insert(new).await.map_err(anyhow::Error::from)?,
-                Some(Secret::from(code)),
+                Some(code),
                 false,
             )
         }
@@ -197,7 +227,11 @@ async fn bound_account_is_live(
     row: &Model,
 ) -> anyhow::Result<bool> {
     match row.signed_up_account_id {
-        Some(account_id) => account_is_live_in(transaction, account_id).await,
+        Some(account_id) => match refuse_deleted_account(transaction, account_id).await {
+            Ok(()) => Ok(true),
+            Err(AccessError::AccountDeleted) => Ok(false),
+            Err(error) => Err(error.into()),
+        },
         None => Ok(true),
     }
 }
@@ -276,6 +310,7 @@ fn new_link(
         expires_at: Set(expires_at.fixed_offset()),
         used_at: Set(None),
         signed_up_account_id: Set(None),
+        account_id: Set(None),
         created_at: Set(now.fixed_offset()),
         updated_at: Set(now.fixed_offset()),
     })

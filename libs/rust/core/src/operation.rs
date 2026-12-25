@@ -1,7 +1,7 @@
 use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::mem::take;
+use std::mem::{replace, take};
 use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
@@ -18,6 +18,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
+use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -487,6 +488,8 @@ pub struct LibrarySettings {
     pub render_source_url: Option<Url>,
     #[builder(default = crate::Settings::default())]
     pub core: crate::Settings,
+    #[builder(default = Arc::new(Catalogs::new(&[&lorebay_problem::MESSAGES, &lorebay_http::MESSAGES, &crate::MESSAGES])))]
+    pub catalogs: Arc<Catalogs>,
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = RequestKinds::default())]
@@ -980,8 +983,25 @@ impl LibraryState {
         }
     }
 
+    /// Runs an in-transaction consumer write, appends its events, and leaves commit to the caller.
+    pub async fn run_consumer_write<T, E: From<anyhow::Error>>(
+        &self,
+        transaction: &DatabaseTransaction,
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let outcome = self.run_write_in_transaction(transaction, write).await?;
+        if outcome.rate_limit_reservation.is_some() || !outcome.erasure_records.is_empty() {
+            return Err(anyhow::anyhow!(
+                "A consumer write cannot reserve rate limits or record erasures"
+            )
+            .into());
+        }
+        append_write_events(self, transaction, &outcome.records).await?;
+        Ok(outcome.value)
+    }
+
     /// The product owns commit/rollback and must roll back on error.
-    /// Call once per transaction; later operations target only tenants or spaces created here.
+    /// Call once per transaction; later operations target only tenants, spaces, or accounts handled here (or run via [`Self::run_consumer_write`]).
     pub async fn run_write_in_transaction<T, E: From<anyhow::Error>>(
         &self,
         transaction: &DatabaseTransaction,
@@ -1374,6 +1394,10 @@ impl LibraryState {
     pub fn events(&self) -> &EventLog {
         &self.events
     }
+
+    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+        self.caller_policy.as_ref()
+    }
 }
 
 impl fmt::Debug for LibraryState {
@@ -1659,7 +1683,7 @@ enum JoinPass {
 }
 
 impl<'a> Write<'a> {
-    pub(crate) fn clock_time(&self) -> DateTime<Utc> {
+    pub fn clock_time(&self) -> DateTime<Utc> {
         self.state.read_time()
     }
 
@@ -1867,7 +1891,7 @@ impl<'a> Write<'a> {
         {
             return Ok(Err(refused));
         }
-        let defer_allowance = preapproved || defers_allowance(operation);
+        let defer_allowance = preapproved || defers_allowance(operation, subject);
         let space_id = space.map(|space| space.id.as_str());
         if !defer_allowance
             && let Err(refused) = self
@@ -2108,6 +2132,7 @@ impl<'a> Write<'a> {
             Some(
                 WriteSubject::Account(_)
                 | WriteSubject::AddPerson(_)
+                | WriteSubject::ControlOperation { .. }
                 | WriteSubject::PersonChange { .. }
                 | WriteSubject::SpaceRoleCap { .. }
                 | WriteSubject::SpaceVisibility(_)
@@ -2160,6 +2185,7 @@ impl<'a> Write<'a> {
             Some(
                 WriteSubject::Account(_)
                 | WriteSubject::AddPerson(_)
+                | WriteSubject::ControlOperation { .. }
                 | WriteSubject::Person(_)
                 | WriteSubject::PersonChange { .. }
                 | WriteSubject::SpaceRoleCap { .. }
@@ -2516,6 +2542,26 @@ impl<'a> Write<'a> {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
 
+    /// Records that `stopped_at` changed to `stopped` for `account_id`.
+    pub fn record_account_stop(&mut self, account_id: Uuid, stopped: bool) -> InterfaceResult<()> {
+        self.begin_server_operation_as(WriteOperation::ChangeAccountStop)?;
+        self.record_scoped(
+            WriteOperation::ChangeAccountStop,
+            WriteScope::Account(account_id.to_string()),
+            vec![object_refs("account", account_id, None)],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = Some(crate::ACCOUNT_STOP_CHANGED);
+            record
+                .metadata
+                .insert("before".into(), serde_json::json!({ "stopped": !stopped }));
+            record
+                .metadata
+                .insert("after".into(), serde_json::json!({ "stopped": stopped }));
+        }
+        Ok(())
+    }
+
     pub(crate) fn record_kind(
         &mut self,
         operation: WriteOperation,
@@ -2706,6 +2752,19 @@ impl<'a> Write<'a> {
         self.record_metadata(operation, tenant, refs, metadata);
         if let Some(record) = self.records.last_mut() {
             record.fact_names = fact_names;
+        }
+    }
+
+    /// Records the start at the export row's own `started_at`, by which its build finds it.
+    pub(crate) fn record_export_created(
+        &mut self,
+        tenant: &str,
+        started_at: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(WriteOperation::CreateExport, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.occurred_at = Some(started_at);
         }
     }
 
@@ -2949,6 +3008,14 @@ impl<'a> Write<'a> {
         self.current_operation
     }
 
+    /// Lets an approval's change read the write as its own operation; returns what to put back.
+    pub(crate) fn set_current_operation(
+        &mut self,
+        operation: Option<WriteOperation>,
+    ) -> Option<WriteOperation> {
+        replace(&mut self.current_operation, operation)
+    }
+
     pub(crate) fn check_planned_space(&self, space: Uuid) -> Result<(), SpaceAccessError> {
         if self
             .planned_space
@@ -3045,6 +3112,7 @@ pub enum WriteOperation {
     AskQuestion,
     BindAgentSession,
     CancelTask,
+    ChangeAccountStop,
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
@@ -3274,15 +3342,20 @@ fn allowed(allowance: Allowance) -> Result<(), CallerError> {
     }
 }
 
-fn defers_allowance(operation: WriteOperation) -> bool {
-    matches!(
-        operation,
-        WriteOperation::AddMember
-            | WriteOperation::ChangeSpace
-            | WriteOperation::CreateSpace
-            | WriteOperation::DeleteSpace
-            | WriteOperation::RestoreSpace
-    )
+fn defers_allowance(operation: WriteOperation, subject: Option<WriteSubject<'_>>) -> bool {
+    let unresolved_ask = matches!(
+        subject,
+        Some(WriteSubject::ControlOperation { subject: None, .. })
+    );
+    unresolved_ask
+        || matches!(
+            operation,
+            WriteOperation::AddMember
+                | WriteOperation::ChangeSpace
+                | WriteOperation::CreateSpace
+                | WriteOperation::DeleteSpace
+                | WriteOperation::RestoreSpace
+        )
 }
 
 fn person_add_origin(
@@ -3293,6 +3366,7 @@ fn person_add_origin(
         Some(WriteSubject::AddPerson(offer)) => Some(offer.via),
         Some(
             WriteSubject::Account(_)
+            | WriteSubject::ControlOperation { .. }
             | WriteSubject::Person(_)
             | WriteSubject::PersonChange { .. }
             | WriteSubject::SpaceRoleCap { .. }

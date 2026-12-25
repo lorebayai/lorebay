@@ -20,7 +20,7 @@ use lorebay_http::{
     method_not_allowed, server_internal, server_timeout, set_openapi_bearer_auth,
     validation_failed,
 };
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde::Deserialize;
@@ -36,6 +36,7 @@ use crate::present::{
 };
 use crate::{
     AuditCursor, AuditQuery, AuditUpperBound, count_hidden_audit_entries, list_audit_entries,
+    messages,
 };
 
 /// Audit log HTTP routes relative to `/v1`.
@@ -151,7 +152,7 @@ enum AuditRepresentation {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (
             status = 401,
-            description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; agent_sign_in.ended; session.ended",
+            description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; agent_sign_in.ended; session.ended",
             body = ProblemDocument,
             content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))
@@ -341,7 +342,7 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, ProblemRespo
                 "agents" => actor = Some(AuditActorQuery::Agents),
                 _ => errors.push(invalid_field(
                     "actor",
-                    "Send `people` or `agents` for actor.",
+                    message!(messages, "audit-validation-failed-actor"),
                 )),
             },
             "from" => from = parse_time_field("from", &value, &mut errors),
@@ -354,7 +355,7 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, ProblemRespo
     {
         errors.push(invalid_field(
             "to",
-            "The end time must not be before the start time.",
+            message!(messages, "audit-validation-failed-time-order"),
         ));
     }
     if !errors.is_empty() {
@@ -384,7 +385,7 @@ fn parse_time_field(
         Err(()) => {
             errors.push(invalid_field(
                 field,
-                "Send an RFC 3339 time in UTC with Z and milliseconds.",
+                message!(messages, "audit-validation-failed-rfc3339"),
             ));
             None
         }
@@ -597,13 +598,13 @@ pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
     if let Some(mut problem) = error.problem() {
         return match error {
             SpaceAccessError::PermissionRequired => {
-                problem.detail = "Only organization admins can read the audit log.".into();
+                problem.detail = message!(messages, "audit-access-role-not-allowed");
                 problem.into()
             }
             SpaceAccessError::Tenant(TenantError::NotFound) | SpaceAccessError::NotFound => {
                 Problem::builder()
                     .code(NOT_FOUND_GENERIC)
-                    .detail("It doesn't exist or you don't have access.")
+                    .detail(message!(messages, "audit-not-found-generic"))
                     .build()
                     .into()
             }

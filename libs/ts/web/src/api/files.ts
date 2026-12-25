@@ -194,6 +194,8 @@ export const getFileStorage = endpoint({
           included: z.number().int().nonnegative(),
           stop: z.number().int().nonnegative(),
           set_by: z.string(),
+          set_by_code: z.string().nullish(),
+          set_by_values: z.record(z.string(), z.unknown()).optional(),
         }),
       )
       .readonly()

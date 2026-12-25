@@ -8,9 +8,12 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use lorebay_core::{PreviewTab, PreviewTabRendition, read_preview_tab};
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, RequestLanguage};
+use lorebay_messages::{Locale, Message, message};
 
 use crate::live_mode::{list_header, single_header};
+use crate::messages;
+use crate::preview_grants::grant_refused_message;
 use crate::preview_route::{hidden, not_found, refused};
 use crate::problems::ApiProblem;
 use crate::{GrantPurpose, LiveSettings, WebApiState, live_scripts_on};
@@ -24,17 +27,25 @@ pub fn preview_tab_routes<S: WebApiState>(
     Router::new()
         .route("/previews/{token}/tab", get(tab::<S>))
         .route("/previews/{token}/tab/renewals", post(renew_tab::<S>))
-        .layer(Extension(settings))
-        .layer(Extension(RenewedEvery(renewed_every)))
+        .layer(Extension(TabSettings {
+            live: settings,
+            renewed_every,
+        }))
 }
 
-#[derive(Clone, Copy)]
-struct RenewedEvery(Duration);
+#[derive(Clone)]
+struct TabSettings {
+    live: LiveSettings,
+    renewed_every: Duration,
+}
 
 async fn tab<S: WebApiState>(
     State(state): State<S>,
-    Extension(settings): Extension<LiveSettings>,
-    Extension(RenewedEvery(renewed_every)): Extension<RenewedEvery>,
+    Extension(TabSettings {
+        live,
+        renewed_every,
+    }): Extension<TabSettings>,
+    language: Option<Extension<RequestLanguage>>,
     asked: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Response> {
@@ -55,37 +66,42 @@ async fn tab<S: WebApiState>(
     .await
     .map_err(hidden)?
     .ok_or_else(not_found)?;
-    let Some(base) = settings.preview_base.as_deref() else {
+    let Some(base) = live.preview_base.as_deref() else {
         return Err(refused());
     };
     let ua = list_header(&asked, "sec-ch-ua");
     let ua_platform = single_header(&asked, "sec-ch-ua-platform");
     let scripts = live_scripts_on(true, ua.as_deref(), ua_platform);
-    let (state_attr, note_text) = if opened.lapsed {
-        ("lapsed", "")
+    let (state_attr, note) = if opened.lapsed {
+        ("lapsed", None)
     } else {
         tab_state(scripts, preview)
     };
     tab_response(
         base,
         &token,
-        &settings.tab_script_hash,
-        (state_attr, note_text, renewed_every),
+        &live.tab_script_hash,
+        (state_attr, note, renewed_every),
+        language,
     )
 }
 
-fn tab_state(scripts: bool, preview: PreviewTab) -> (&'static str, &'static str) {
+fn tab_state(scripts: bool, preview: PreviewTab) -> (&'static str, Option<Message>) {
     if scripts {
-        ("live", "")
+        ("live", None)
     } else {
         match preview.scripts_off {
-            PreviewTabRendition::Ready if preview.is_page => (
-                "live",
-                "Scripts are off in this browser, so this page shows as it was saved.",
+            PreviewTabRendition::Ready if preview.is_page => {
+                ("live", Some(message!(messages, "previews-tab-scripts-off")))
+            }
+            PreviewTabRendition::Ready => ("live", None),
+            PreviewTabRendition::Preparing => (
+                "preparing",
+                Some(message!(messages, "previews-tab-preparing")),
             ),
-            PreviewTabRendition::Ready => ("live", ""),
-            PreviewTabRendition::Preparing => ("preparing", "Preparing preview"),
-            PreviewTabRendition::Failed => ("failed", "Preview failed"),
+            PreviewTabRendition::Failed => {
+                ("failed", Some(message!(messages, "previews-tab-failed")))
+            }
         }
     }
 }
@@ -94,8 +110,13 @@ fn tab_response(
     base: &str,
     token: &str,
     script_hash: &str,
-    (state_attr, note_text, renewed_every): (&str, &str, Duration),
+    (state_attr, note, renewed_every): (&str, Option<Message>, Duration),
+    language: Option<Extension<RequestLanguage>>,
 ) -> Result<Response, Response> {
+    let locale = language.map_or(Locale::ENGLISH, |Extension(language)| language.locale());
+    let word = |message: Message| message.render_html(&locale).unwrap_or_default();
+    let note_text = note.map(word).unwrap_or_default();
+    let ended = word(grant_refused_message());
     // A page with no icon makes the browser ask for `/favicon.ico`, which the policy would report.
     let csp = format!(
         "default-src 'none'; script-src 'sha256-{script_hash}'; frame-src {base}previews/{token}/live; \
@@ -107,7 +128,8 @@ fn tab_response(
     let html = format!(
         "<!doctype html><meta charset=\"utf-8\"><title>Lorebay Preview</title>\
          <link rel=\"icon\" href=\"data:,\">\
-         <body data-state=\"{state_attr}\" data-renew-ms=\"{renew_ms}\"><p id=\"n\">{note_text}</p>\
+         <body data-state=\"{state_attr}\" data-renew-ms=\"{renew_ms}\" data-ended=\"{ended}\">\
+         <p id=\"n\">{note_text}</p>\
          <script>{TAB_SCRIPT}</script></body>"
     );
     let headers = [
@@ -126,7 +148,11 @@ fn tab_response(
             HeaderValue::from_static("Sec-CH-UA, Sec-CH-UA-Platform"),
         ),
     ];
-    Ok((headers, html).into_response())
+    let mut response = (headers, html).into_response();
+    if let Some(Extension(language)) = language {
+        language.apply(response.headers_mut());
+    }
+    Ok(response)
 }
 
 async fn renew_tab<S: WebApiState>(
@@ -210,7 +236,7 @@ pub(crate) const TAB_SCRIPT: &str = r#"(() => {
       frame.remove();
       frame = null;
     }
-    note.textContent = "This preview has ended. Open the file again in Lorebay.";
+    note.textContent = body.dataset.ended;
     note.style.padding = "16px";
     note.style.display = "block";
   };

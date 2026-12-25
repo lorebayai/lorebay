@@ -37,7 +37,7 @@
         "CLAUDE_CONFIG_DIR": "/path/to/homes/harness-claude/.claude",
         "NODE_EXTRA_CA_CERTS": "/path/to/authority.pem"
       },
-      "skill": "/path/to/homes/harness-claude/installed/lorebay/SKILL.md",
+      "skill": "/path/to/homes/harness-claude/installed/skills/lorebay/SKILL.md",
       "lock": "/path/to/homes/.locks/harness-claude.lock"
     },
     "codex": {
@@ -50,7 +50,7 @@
         "CODEX_HOME": "/path/to/homes/harness-codex/.codex",
         "CODEX_CA_CERTIFICATE": "/path/to/authority.pem"
       },
-      "skill": "/path/to/homes/harness-codex/installed/lorebay/SKILL.md",
+      "skill": "/path/to/homes/harness-codex/installed/skills/lorebay/SKILL.md",
       "lock": "/path/to/homes/.locks/harness-codex.lock"
     },
     "other": {
@@ -63,7 +63,7 @@
         "CODEX_HOME": "/path/to/homes/harness-other/.codex",
         "CODEX_CA_CERTIFICATE": "/path/to/authority.pem"
       },
-      "skill": "/path/to/homes/harness-other/installed/lorebay/SKILL.md",
+      "skill": "/path/to/homes/harness-other/installed/skills/lorebay/SKILL.md",
       "lock": "/path/to/homes/.locks/harness-other.lock"
     }
   },

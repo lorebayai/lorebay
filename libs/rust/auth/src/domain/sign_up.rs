@@ -82,7 +82,9 @@ pub(crate) fn check_link(
     link: Option<setup_link::Model>,
     email_key: Option<&str>,
 ) -> Result<setup_link::Model, SignUpError> {
-    let link = link.ok_or(SignUpError::NotAllowed)?;
+    let link = link
+        .filter(|link| link.account_id.is_none())
+        .ok_or(SignUpError::NotAllowed)?;
     if link.used_at.is_some()
         || link.expires_at <= DateTime::<Utc>::from(state.clock.now())
         || link.signed_up_account_id.is_some()

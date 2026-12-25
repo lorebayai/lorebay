@@ -46,18 +46,16 @@
   min-inline-size: 0;
 }
 
-/* Keep the card mounted while its completion toast is visible. */
-.setupSlot {
+.setup {
   min-inline-size: 0;
-}
-
-.setupSlot[data-complete],
-.setupSlot[data-hidden] {
-  position: absolute;
 }
 
 .waitingLine {
   margin: 0;
+}
+
+.menuFocus {
+  display: contents;
 }
 
 .intro:has(.identity[data-phone]) {

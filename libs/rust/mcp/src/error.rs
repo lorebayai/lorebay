@@ -118,6 +118,28 @@ impl ToolError {
         Self::validation_field("cursor", "invalid", "Send a cursor this list returned.")
     }
 
+    pub fn missing_target(kind: lorebay_core::TargetKind) -> Self {
+        let detail = match kind {
+            lorebay_core::TargetKind::File => "This file doesn't exist or you don't have access.",
+            lorebay_core::TargetKind::Goal => "This goal doesn't exist or you don't have access.",
+            lorebay_core::TargetKind::KnowledgeEntry => {
+                "This knowledge entry doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::KnowledgeProposal => {
+                "This proposal doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Request => {
+                "This request doesn't exist or you don't have access."
+            }
+            lorebay_core::TargetKind::Task => "This task doesn't exist or you don't have access.",
+        };
+        Self::operation(NOT_FOUND_GENERIC.code, detail.to_owned())
+    }
+
+    pub fn from_space_error(error: &SpaceAccessError) -> Self {
+        Self::from_space_access(error)
+    }
+
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
         let problem = validation_failed(errors);
         Self {
@@ -277,7 +299,7 @@ impl From<PersonError> for ToolError {
             PersonError::InvalidCursor => Self::invalid_cursor(),
             PersonError::InvalidPageSize(_) => Self::invalid_limit(),
             PersonError::InvalidFilter { field, detail } => {
-                Self::validation_field(field, "invalid", detail)
+                Self::validation_field(field, "invalid", &detail.english())
             }
             error => Self::from_operation(error.code(), error),
         }
@@ -401,6 +423,7 @@ impl From<PersonRequestError> for ToolError {
                 Self::operation(lorebay_http::CALLER_BROWSER_ONLY.code, error.to_string())
             }
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::Space(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::validation_field("proposal_id", "invalid", &error.to_string())
             }
@@ -461,7 +484,7 @@ impl From<TaskError> for ToolError {
                 detail,
             } => {
                 let field = if field == "goal" { "goal_id" } else { field };
-                Self::validation_field(field, code, &detail)
+                Self::validation_field(field, code, &detail.english())
             }
             error => Self::from_operation(error.code(), &error),
         }
@@ -610,7 +633,7 @@ impl From<PersonalContextError> for ToolError {
                 field,
                 removed,
             } => {
-                let mut err = Self::validation_field(field, code, &detail);
+                let mut err = Self::validation_field(field, code, &detail.english());
                 err.removed = removed.into_boxed_slice();
                 err
             }

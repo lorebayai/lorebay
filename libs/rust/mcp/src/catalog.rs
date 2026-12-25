@@ -3,13 +3,15 @@ use serde_json::{Value, json};
 
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallTarget, DEFAULT_PAGE_SIZE,
-    KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
+    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
+    DEFAULT_PAGE_SIZE, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
     MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
-    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup,
+    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
+use crate::arguments::parse_goal_id;
+use crate::error::ToolError;
 use crate::idempotency::KEY_ARGUMENT;
 use crate::registry::{RegisteredTool, ToolHandler};
 
@@ -223,6 +225,94 @@ pub(crate) fn tool_target(
     }
 }
 
+pub(crate) struct SpaceTarget {
+    pub(crate) operation: CallOperation,
+    pub(crate) object: Option<(TargetKind, String)>,
+}
+
+/// The operation and optional object target that determine `space_id` when the call omits it.
+pub(crate) fn space_target(
+    tool: &RegisteredTool,
+    arguments: Option<&JsonObject>,
+) -> Result<Option<SpaceTarget>, ToolError> {
+    let ToolHandler::Core(name) = tool.handler else {
+        return Ok(None);
+    };
+    if arguments.is_some_and(|map| map.contains_key("space_id")) {
+        return Ok(None);
+    }
+    if name == ToolName::GetKnowledge
+        && (tool_argument(arguments, "entry_id").is_some()
+            || tool_argument(arguments, "path").is_none())
+    {
+        return Ok(None);
+    }
+    // An approved operation changes a space, so the agent names it and none is inferred.
+    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
+        return Ok(None);
+    }
+    let Some(operation) = space_operation(name) else {
+        return Ok(None);
+    };
+    Ok(Some(SpaceTarget {
+        operation,
+        object: space_object(name, arguments)?,
+    }))
+}
+
+fn space_operation(name: ToolName) -> Option<CallOperation> {
+    Some(match name {
+        ToolName::GetSpace => CallOperation::Read("get_space"),
+        ToolName::ListMembers => CallOperation::Read("list_members"),
+        ToolName::ListKnowledge => CallOperation::Read("list_knowledge"),
+        ToolName::ListPersonRequests => CallOperation::Read("list_requests"),
+        ToolName::GetPersonalContext => CallOperation::Read("get_personal_context"),
+        ToolName::SetPersonalContext => CallOperation::Write(WriteOperation::SetPersonalContext),
+        ToolName::ProposePersonalContext => {
+            CallOperation::Write(WriteOperation::ProposePersonalContext)
+        }
+        ToolName::ListTasks => CallOperation::Read("list_tasks"),
+        ToolName::StartTask => CallOperation::Write(WriteOperation::StartTask),
+        ToolName::ListFiles => CallOperation::Read("list_files"),
+        ToolName::AskQuestion => CallOperation::Write(WriteOperation::AskQuestion),
+        ToolName::AskApproval => CallOperation::Write(WriteOperation::AskApproval),
+        ToolName::CreateTask => CallOperation::Write(WriteOperation::CreateTask),
+        ToolName::ApproveKnowledge => CallOperation::Write(WriteOperation::ApprovePersonRequest),
+        ToolName::DeclineKnowledge => CallOperation::Write(WriteOperation::RejectPersonRequest),
+        ToolName::NotMeKnowledge => CallOperation::Write(WriteOperation::NotMeKnowledge),
+        ToolName::GetKnowledge => CallOperation::Read("get_knowledge"),
+        _ => return None,
+    })
+}
+
+fn space_object(
+    name: ToolName,
+    arguments: Option<&JsonObject>,
+) -> Result<Option<(TargetKind, String)>, ToolError> {
+    let arg = |key: &str| tool_argument(arguments, key);
+    let object = |key: &str, kind: TargetKind| arg(key).map(|id| (kind, id));
+    Ok(match name {
+        ToolName::ListTasks | ToolName::StartTask => {
+            let allow_unfiled = name == ToolName::ListTasks;
+            let goal = arguments
+                .and_then(|map| map.get("goal_id"))
+                .map(|value| parse_goal_id(value, allow_unfiled))
+                .transpose()?;
+            goal.filter(|id| !(allow_unfiled && id == "unfiled"))
+                .map(|id| (TargetKind::Goal, id))
+        }
+        ToolName::ListFiles | ToolName::AskQuestion | ToolName::AskApproval => {
+            object("task_id", TargetKind::Task)
+        }
+        ToolName::CreateTask => object("parent", TargetKind::Task),
+        ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
+            object("proposal_id", TargetKind::KnowledgeProposal)
+        }
+        ToolName::NotMeKnowledge => object("entry_id", TargetKind::KnowledgeEntry),
+        _ => None,
+    })
+}
+
 fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
     arguments
         .and_then(|map| map.get(key))
@@ -299,7 +389,7 @@ const KEY_DESCRIPTION: &str =
 fn list_spaces() -> (ToolName, Tool) {
     tool(
         ToolName::ListSpaces,
-        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id to the tools that take it, and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
+        "List spaces you've joined with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID (optional to in ask_question and ask_approval, and person in list_tasks). Filter by words in space name with q or by open or private visibility. Pass a space's id as space_id when you have more than one space (active or waiting), and caller_person_id as person to list_tasks to find that person's tasks, including finished tasks. Use view archived to list archived spaces. Follow next_cursor with cursor and the same filters to read the next page.",
         paged(
             json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}, "view":{"type":"string", "enum":["active","archived"]}, "visibility":{"type":"string", "enum":["open","private"]}}),
         ),
@@ -321,9 +411,9 @@ fn list_arrivals() -> (ToolName, Tool) {
 fn get_space() -> (ToolName, Tool) {
     tool(
         ToolName::GetSpace,
-        "Read a space by space_id with your role, caller_person, caller_person_id, counts and short_link.",
+        "Read a space by optional space_id (required only if you have more than one space, active or waiting) with your role, caller_person, caller_person_id, counts and short_link.",
         json!({"space_id":space_id()}),
-        &["space_id"],
+        &[],
         true,
     )
 }
@@ -363,13 +453,13 @@ fn claim_task() -> (ToolName, Tool) {
 fn list_members() -> (ToolName, Tool) {
     tool(
         ToolName::ListMembers,
-        "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
+        "List people by name with their agents, pending state and whole-space role counts. A space_role_cap below a person's role is the role they have, and the counts and role filter go by it. Leave out space_id if you have only one space (active or waiting). Filter by role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
         paged(json!({
             "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
             "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
             "former":{"type":"boolean","default":false}
         })),
-        &["space_id"],
+        &[],
         true,
     )
 }
@@ -422,7 +512,7 @@ fn list_people() -> (ToolName, Tool) {
 }
 
 fn space_id() -> Value {
-    json!({"type":"string", "description":"Space ID from list_spaces."})
+    json!({"type":"string", "description":"Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting)."})
 }
 
 fn paged(properties: Value) -> Value {
@@ -523,12 +613,12 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn list_files() -> (ToolName, Tool) {
     tool(
         ToolName::ListFiles,
-        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
+        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Leave out space_id when passing task_id or when you have only one space (active or waiting), and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
         paged(json!({
             "space_id": space_id(),
             "task_id": {"type":"string", "description":"Optional task ID from list_tasks or get_task to list one task's files."}
         })),
-        &["space_id"],
+        &[],
         true,
     )
 }
@@ -561,13 +651,13 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes space_id from list_spaces, a nonempty title (1-200 chars), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
             "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under; omit for unfiled."}
         }),
-        &["space_id", "title"],
+        &["title"],
         false,
     )
 }
@@ -575,7 +665,7 @@ fn start_task() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Plan a child task under parent, the ID of a Working task you hold in space_id. Takes space_id from list_spaces, a nonempty title (1-200 chars) and required parent; planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to 100 task IDs of tasks in this space that it waits for; and knowledge, up to 100 paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
+        "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to 100 task IDs of tasks in this space that it waits for; and knowledge, up to 100 paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title.",
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -584,7 +674,7 @@ fn create_task() -> (ToolName, Tool) {
             "blocked_by":{"type":"array", "items":{"type":"string"}, "description":"Task IDs in this space."},
             "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths in this space."}
         }),
-        &["space_id", "title", "parent"],
+        &["title", "parent"],
         false,
     )
 }
@@ -609,12 +699,12 @@ fn verify_task() -> (ToolName, Tool) {
 fn review_task() -> (ToolName, Tool) {
     tool(
         ToolName::ReviewTask,
-        "Ask for review on a Done task using task_id and a required reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible.",
+        "Ask for review on a Done task using task_id and an optional reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Leave reviewer out to rotate among outside space leads (the same choice finish_task makes). Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible. The answer's request.waits_on and say name who reviews.",
         json!({
             "task_id":{"type":"string"},
-            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer."}
+            "reviewer":{"type":"string", "format":"uuid", "description":"Optional person UUID of the reviewer. Leave it out to rotate among outside space leads."}
         }),
-        &["task_id", "reviewer"],
+        &["task_id"],
         false,
     )
 }
@@ -671,7 +761,7 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
+        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
@@ -685,7 +775,7 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
+        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},
@@ -765,7 +855,7 @@ fn task_result_schema() -> Value {
                         "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
                         "text":{"type":"string", "minLength":1},
                         "if_happens":{"type":"string", "minLength":1},
-                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","version","lines","quote"],"additionalProperties":false}
+                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":i64::MAX},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1,"maximum":i64::MAX},"end":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","quote"],"additionalProperties":false}
                     },
                     "required":["text"],
                     "additionalProperties":false
@@ -789,9 +879,9 @@ fn task_result_schema() -> Value {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last 7 days), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
-        &["space_id"],
+        &[],
         true,
     )
 }

@@ -15,6 +15,8 @@ pub struct Model {
     #[sea_orm(unique_key = "agent_sign_in_tenant_id_id_key")]
     pub tenant_id: Uuid,
     pub oauth_client_id: Uuid,
+    #[sea_orm(column_type = "Text")]
+    pub redirect_uri: String,
     pub sponsor_person_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub last_refused_name: Option<String>,

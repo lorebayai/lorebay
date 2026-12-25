@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::slice::from_ref;
 
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
     ScopeKind, StorageError, covering_tombstones, erase,
@@ -27,7 +28,7 @@ use crate::repository::{
 };
 use crate::{
     CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
-    WriteOperation, WriteSubject,
+    WriteOperation, WriteSubject, messages,
 };
 
 use super::space_rows_purge::{delete_batch, require_deletion};
@@ -35,28 +36,32 @@ use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError
 use super::time::now_millis;
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum TenantError {
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("Tenant ID is already in use")]
     IdTaken,
     #[error(transparent)]
     Input(#[from] TenantInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Not found")]
     NotFound,
-    #[error("{name}'s org is only for {name}, so no one else can join it.")]
-    PersonalNamespace { name: String },
-    #[error("{name}'s org is deleted only with {name}'s account.")]
-    PersonalNamespaceDeletion { name: String },
-    #[error("{name} has changed its address {max} times. Choose one it had before.")]
-    SlugLimit { max: NonZeroU32, name: String },
-    #[error("Tenant slug is already in use; try {suggestion}")]
-    SlugTaken { suggestion: String },
+    PersonalNamespace {
+        name: String,
+    },
+    PersonalNamespaceDeletion {
+        name: String,
+    },
+    SlugLimit {
+        max: NonZeroU32,
+        name: String,
+    },
+    SlugTaken {
+        suggestion: String,
+    },
 }
 
 impl TenantError {
@@ -72,6 +77,41 @@ impl TenantError {
             }
             Self::SlugLimit { .. } => "tenant.slug_limit",
             Self::SlugTaken { .. } => "tenant.slug_taken",
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        let text = |value: &String| MessageValue::Text(value.clone());
+        match self {
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::IdTaken => message!(messages, "tenant-id-taken"),
+            Self::Input(error) => error.message(),
+            Self::NotFound => message!(messages, "core-not-found-generic-short"),
+            Self::PersonalNamespace { name } => {
+                message!(
+                    messages,
+                    "core-tenant-personal-namespace",
+                    name = text(name)
+                )
+            }
+            Self::PersonalNamespaceDeletion { name } => message!(
+                messages,
+                "core-tenant-personal-namespace-deletion",
+                name = text(name)
+            ),
+            Self::SlugLimit { max, name } => message!(
+                messages,
+                "core-tenant-slug-limit",
+                max = MessageValue::Count(i64::from(max.get())),
+                name = text(name)
+            ),
+            Self::SlugTaken { suggestion } => message!(
+                messages,
+                "core-tenant-slug-taken",
+                suggestion = text(suggestion)
+            ),
         }
     }
 }
@@ -599,6 +639,20 @@ pub async fn resolve_tenant(
         Reference::Name(_) => tenants_by_slug(transaction, &asked).await?,
     };
     found.remove(reference).ok_or(TenantError::NotFound)
+}
+
+/// The slugs among these that a namespace holds or once held, at this read's snapshot.
+pub async fn taken_tenant_slugs(
+    transaction: &DatabaseTransaction,
+    slugs: &[TenantSlug],
+) -> Result<HashSet<String>, TenantError> {
+    let slugs: Vec<_> = slugs.iter().map(|slug| slug.0.clone()).collect();
+    let mappings = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_slugs(&slugs)
+        .await?;
+    Ok(mappings.into_iter().map(|mapping| mapping.slug).collect())
 }
 
 /// A suggestion is free at this read's snapshot and is not reserved.

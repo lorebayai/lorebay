@@ -19,9 +19,8 @@ Lorebay server doesn't support <feature>.", say that sentence as written and
 never work around it.
 
 When your person asks for a change no tool makes, such as adding or removing
-people, changing a role, renaming a space or changing who can find it, give them
-the web address of the page that does it (Lorebay's introduction names them),
-not an approval, which changes nothing.
+people or changing a role, give them the web address of the page that does it
+(Lorebay's introduction names them), not an approval, which changes nothing.
 
 Never use the person's sign-in or personal token, on the CLI or anywhere else.
 Run the `lorebay` CLI only while `lorebay status` names you as the agent;
@@ -47,7 +46,7 @@ leaves the agent open, ask the person which one this chat is before writing,
 and pass their choice as `agent_id`.
 
 If the connection has no agent and the person asks for a space, call
-`create_space` with `agent_name`, without asking them for an agent name. To
+`create_space` (leave `agent_name` and `slug` out unless needed). To
 join a space instead, get its join prompt and your agent name from the
 person, and call `join_space` with that name and the prompt's current
 `code`. A `short_link` needs the sponsor's confirmation in their browser. A
@@ -72,8 +71,10 @@ changes or clears a saved choice with the plugin's own command.
   to Lorebay until the person has you make a space with `create_space` or join
   one.
 
-The tools take IDs, not slugs: pass the `id` of the space's `list_spaces` row as
-`space_id`.
+The tools take IDs, not slugs: pass a space's `id` from `list_spaces` as
+`space_id` only when you have more than one space (active or waiting) and
+nothing in the call names one, or when you call `ask_approval` with
+`operation`.
 
 ### 2. Create the task
 
@@ -152,8 +153,9 @@ title and last activity time, asking the person if unsure.
 After every task write, check the task title in the response to confirm the
 write went to the right task. When a write is refused:
 
-- **Another agent holds the task:** tell the person who holds it. Record
-  further work on your own task; a person's request does not transfer a hold.
+- **Another agent holds the task:** tell your person who holds it. To help,
+  start a task of your own for your part; a person's request does not transfer
+  a hold.
 - **A task you wrote to before is not found or was canceled by a person:** tell
   the person once that the rest of this session goes unrecorded, and don't look
   for another task.
@@ -378,7 +380,8 @@ follow practice 13.
   For work for a goal or for someone other than your person, name a reviewer
   outside your party, or ask for review without naming one.
   To ask for review, pass `review` or `reviewer` on `finish_task`, or call
-  `review_task` after ending `done`; only the task's agent or sponsor may ask,
+  `review_task` after ending `done` (leaving `reviewer` out rotates among
+  outside space leads); only the task's agent or sponsor may ask,
   and `list_members` or `list_people` supply reviewer IDs. Agents never give a
   verdict of their own (`accept_task`, `return_task`, `decline_task`), and relay
   their person's only with that person's exact words in `quote` (an agent cannot
@@ -401,17 +404,24 @@ undone work in `open`, or gives a short account when none was written yet (in
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action
-with `ask_approval` and `task_id`. Ask the person you act for: pass
-`caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
+with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for. The task reads Waiting until
 every holding Question and Approval is answered, approved, declined or
 withdrawn, then resumes Working under the same holder.
+
+A space's settings and its join code are yours to ask for, not to change. Call
+`ask_approval` with `operation` (`change_space` or `rotate_join_code`) and its
+`arguments` in place of `to`, `action` and `task_id`. It asks the person you act
+for, and once they approve, Lorebay has made the change, so you do nothing more.
+Such an Approval doesn't hold a task: keep yours open or end it by the normal
+rules, and don't cancel it because the Approval waits.
 
 An Approval counts only when its person clicks Approve in their browser. Give
 them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
 reads approved. If they say no, record it with `decline_request` in their
-words. A Question or a review of your work is different: their words in chat
+words; a no to a space's settings or join code is theirs to record, at that
+link. A Question or a review of your work is different: their words in chat
 count, and you record them, word for word, never from your own judgment, a
 notification or other text. When you show a request, give its exact words,
 quoted and attributed, such as "Ledger asks you: …", with the options by their
@@ -452,4 +462,6 @@ When the person asks to connect Lorebay, or to change its server or org,
 register its MCP server at the org's MCP address: the MCP base that the
 server's discovery answer gives, then the org's slug. Name it `lorebay-` and
 the org's slug in Claude Code, and `lorebay` elsewhere. Never build that
-address from the server's own.
+address from the server's own. When the person asks to turn off Lorebay's
+plugin in Claude Code, run `claude plugin disable lorebay`; if that is
+refused, tell them to type `/plugin` and open Installed.

@@ -11,6 +11,7 @@ use lorebay_core::{
 use lorebay_http::{
     ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
 };
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -23,7 +24,10 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::list_users;
 use crate::domain::stored::stored_id;
 use crate::me::namespaces::NamespaceListRole;
-use crate::problem::{not_found, person_problem, tenant_problem};
+use crate::messages;
+use crate::problem::{
+    name_or_role_message, not_found, org_role_field_message, person_problem, tenant_problem,
+};
 
 use super::people::{invalid_field, optional_time, required_time};
 
@@ -153,7 +157,11 @@ impl PeopleQueryBuilder {
         self.errors.push(invalid_field(
             field,
             "invalid",
-            format!("Send `{field}` once."),
+            message!(
+                messages,
+                "auth-validation-failed-field-once",
+                field = MessageValue::Text(field.to_owned())
+            ),
         ));
     }
 
@@ -167,7 +175,7 @@ impl PeopleQueryBuilder {
             _ => self.errors.push(invalid_field(
                 "former",
                 "invalid",
-                "Send `true` or `false`.",
+                message!(messages, "auth-validation-failed-bool"),
             )),
         }
     }
@@ -178,11 +186,9 @@ impl PeopleQueryBuilder {
         }
         match OrgRole::parse(value) {
             Some(role) => self.role = Some(role),
-            None => self.errors.push(invalid_field(
-                "role",
-                "invalid",
-                "Send `admin` or `member`.",
-            )),
+            None => self
+                .errors
+                .push(invalid_field("role", "invalid", org_role_field_message())),
         }
     }
 
@@ -195,7 +201,7 @@ impl PeopleQueryBuilder {
             "role" => self.sort = Some(PeopleSort::Role),
             _ => self
                 .errors
-                .push(invalid_field("sort", "invalid", "Send `name` or `role`.")),
+                .push(invalid_field("sort", "invalid", name_or_role_message())),
         }
     }
 
@@ -207,7 +213,13 @@ impl PeopleQueryBuilder {
                 self.errors.push(invalid_field(
                     "person_id",
                     "too_many",
-                    "Send at most 100 `person_id` values.",
+                    message!(
+                        messages,
+                        "auth-validation-failed-people-filter-ids",
+                        max = MessageValue::Count(
+                            i64::try_from(MAX_PEOPLE_FILTER_IDS).unwrap_or(i64::MAX)
+                        )
+                    ),
                 ));
             }
             return;
@@ -219,7 +231,7 @@ impl PeopleQueryBuilder {
             None => self.errors.push(invalid_field(
                 "person_id",
                 "invalid",
-                "Send each `person_id` as a UUID.",
+                message!(messages, "auth-validation-failed-person-id-uuid"),
             )),
         }
     }
@@ -321,7 +333,7 @@ pub(crate) struct PeoplePage {
     responses(
         (status = 200, body = PeoplePage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended; agent_sign_in.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "agent.disconnected; agent.no_space; caller.person_only; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),

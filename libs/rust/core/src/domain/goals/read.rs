@@ -1,5 +1,5 @@
 use lorebay_types::CursorBinding;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::slice::from_ref;
 
@@ -16,7 +16,7 @@ use super::pursuit::{current_pursuers, latest_pursuit};
 use super::verifying::verifiers;
 use super::words::{self, enum_value};
 use super::*;
-use crate::domain::agent_names::agent_names;
+use crate::domain::agent_names::{agent_names, agent_names_for, matches_agent_query};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
@@ -346,26 +346,18 @@ pub(super) async fn render(
     version: Option<i64>,
 ) -> Result<Goal, GoalError> {
     let terms = terms_at(tx, row.id, version.unwrap_or(row.terms_version)).await?;
-    let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
-    let board = Board::load((tx, state), &row, space, (&checks, terms.version), &[]).await?;
-    let mut names = words::names(
-        tx,
-        &caller.tenant_id,
-        (from_ref(&row), board.findings()),
-        from_ref(&terms),
-        &checks,
-    )
-    .await?;
+    let (checks, identities, board, mut names) =
+        goal_board((tx, state, caller), (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
     let (confirmation, waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
-    let pursuit = latest_pursuit((tx, state), &caller.tenant_id, row.id).await?;
+    let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
     let health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
-    let verifiers = verifiers((tx, state), &caller.tenant_id, &row).await?;
+    let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
     let terms = words::terms(&terms, checks, &names)?;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
@@ -398,6 +390,42 @@ pub(super) async fn render(
         updated_at: words::api_time(row.updated_at),
         revision: row.revision,
     })
+}
+
+async fn goal_board(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    (row, space, terms): (
+        &space_goal::Model,
+        &AuthorizedSpace,
+        &space_goal_terms::Model,
+    ),
+) -> Result<
+    (
+        Vec<space_goal_term_check::Model>,
+        Vec<space_goal_check::Model>,
+        Board,
+        words::Names,
+    ),
+    GoalError,
+> {
+    let (checks, identities) = check_rows(tx, row.id, terms.version).await?;
+    let board = Board::load(
+        (tx, state, Some(caller)),
+        row,
+        space,
+        (&checks, terms.version),
+        &[],
+    )
+    .await?;
+    let names = words::names(
+        tx,
+        &caller.tenant_id,
+        (from_ref(row), board.findings()),
+        from_ref(terms),
+        &checks,
+    )
+    .await?;
+    Ok((checks, identities, board, names))
 }
 
 async fn terms_at(
@@ -554,7 +582,7 @@ async fn people_filter(
     (query, own): (&GoalQuery, bool),
 ) -> Result<PeopleFilter, GoalError> {
     let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
-    let pursuers = pursuer_filter(tx, spaces, query.pursuer.as_deref()).await?;
+    let pursuers = pursuer_filter(tx, caller, spaces, query.pursuer.as_deref()).await?;
     if !own {
         return Ok(PeopleFilter {
             owner,
@@ -578,9 +606,10 @@ async fn people_filter(
     })
 }
 
-/// The agents a `pursuer` query names: an agent's ID, or a name agents hold in the listed spaces.
+/// The agents a `pursuer` query names: an ID, a bare name, or the reader's form.
 async fn pursuer_filter(
     tx: &DatabaseTransaction,
+    caller: &Caller,
     spaces: &[Uuid],
     pursuer: Option<&str>,
 ) -> Result<Option<Vec<Uuid>>, GoalError> {
@@ -590,14 +619,41 @@ async fn pursuer_filter(
     if let Ok(id) = Uuid::parse_str(pursuer) {
         return Ok(Some(vec![id]));
     }
-    let agents = agent_names(tx, spaces).await?;
-    Ok(Some(
-        agents
+    let active: HashSet<Uuid> = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .active_agent_ids(spaces)
+        .await?
+        .into_iter()
+        .collect();
+    if active.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let query = pursuer.to_lowercase();
+    let bare = agent_names(tx, spaces).await?;
+    let shown = agent_names_for(tx, &caller.tenant_id, spaces, caller.person_id()).await?;
+    let mut matches: Vec<(Uuid, String)> = bare
+        .into_iter()
+        .filter(|(id, _)| active.contains(id))
+        .filter_map(|(id, name)| {
+            let reader_name = shown.get(&id)?;
+            matches_agent_query(&name, Some(reader_name.as_str()), &query)
+                .then(|| (id, reader_name.clone()))
+        })
+        .collect();
+    if matches.len() > 1 {
+        matches.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let list = matches
             .into_iter()
-            .filter(|(_, name)| name == pursuer)
-            .map(|(id, _)| id)
-            .collect(),
-    ))
+            .map(|(id, name)| format!("{name} ({id})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(GoalError::Validation {
+            field: "pursuer".into(),
+            detail: format!("Several agents match {pursuer}: {list}. Use the agent's ID."),
+        });
+    }
+    Ok(Some(matches.into_iter().map(|(id, _)| id).collect()))
 }
 
 async fn owner_filter(
@@ -666,7 +722,7 @@ async fn summaries(
     let passed = passed_counts(tx, &pairs).await?;
     let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
-    let mut pursuers = current_pursuers((tx, state), &caller.tenant_id, &rows).await?;
+    let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let terms = terms

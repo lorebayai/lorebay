@@ -2,6 +2,7 @@ use axum::routing::get;
 use axum::{Json, Router, extract::State};
 use lorebay_core::{DoneLately, DoneLatelyGoals, NamedSpace, SpaceIdentity, read_done_lately};
 use lorebay_http::{ApiTime, feature_unsupported};
+use lorebay_messages::{Value, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Reference;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
+use crate::messages;
 use crate::problems::{ApiProblem, FIGURES_SUBJECT_NOT_OFFERED};
 use crate::times::api_time;
 
@@ -127,7 +129,7 @@ pub fn figure_routes<S: WebApiState>() -> Router<S> {
     ),
     responses(
         (status = 200, body = FigureResponse),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 403, description = "caller.person_only, or a refusal's own code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -150,9 +152,7 @@ pub(crate) async fn read<S: WebApiState>(
         return Err(ApiProblem::invalid(
             "figure",
             "invalid",
-            "Choose one of agent-activity, agent-spend, spend-pace, goal-activity, tasks-ended, \
-             returned-failed, file-arrivals, storage-trend, done-lately, wait-age and \
-             target-readings.",
+            message!(messages, "web-api-figures-unknown"),
         ));
     }
     let space = named_space(&query)?;
@@ -169,7 +169,11 @@ pub(crate) async fn read<S: WebApiState>(
 /// The space as `space` and `space_id` name it, after refusing what the figure doesn't take.
 fn named_space(query: &FigureQuery) -> Result<NamedSpace<'_>, ApiProblem> {
     let refused = |flag: &str| {
-        let detail = format!("done-lately doesn't take {flag}.");
+        let detail = message!(
+            messages,
+            "figures-subject-not-offered",
+            flag = Value::Text(flag.to_owned()),
+        );
         ApiProblem::new(FIGURES_SUBJECT_NOT_OFFERED, detail)
     };
     if query.agent.is_some() || query.agents.is_some() {
@@ -190,7 +194,7 @@ pub(crate) fn space_names<'a>(
         return Err(ApiProblem::invalid(
             "space_id",
             "invalid",
-            "Send a space's ID.",
+            message!(messages, "web-api-figures-space-id"),
         ));
     }
     Ok(NamedSpace {
@@ -209,7 +213,7 @@ fn counted_goals(query: &FigureQuery) -> Result<DoneLatelyGoals, ApiProblem> {
         Some(_) => Err(ApiProblem::invalid(
             "goals",
             "invalid",
-            "Send mine or all, without a space.",
+            message!(messages, "web-api-figures-goals"),
         )),
     }
 }

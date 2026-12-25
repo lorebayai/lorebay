@@ -1,3 +1,4 @@
+use lorebay_messages::{Message, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -10,12 +11,12 @@ use super::{KnowledgeProposal, KnowledgeTarget, StepUpWait};
 
 use super::{
     CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
-    PageSizeError, SpaceAccessError, TaskAccessError, TaskKeyword, TaskTarget,
+    PageSizeError, SpaceAccessError, SpaceError, TaskAccessError, TaskKeyword, TaskTarget,
     VersionedKnowledgeTarget,
 };
 
 use super::knowledge_input::validate_rationale;
-use crate::{Caller, TextSanitizer};
+use crate::{Caller, TextSanitizer, messages};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
 // Matches the space_step_up_proposal_hash_check database ceiling.
@@ -243,9 +244,9 @@ pub enum PersonRequestError {
     AlreadyDecided(String),
     #[error("{0}")]
     AlreadyStale(String),
-    #[error("More than one space has a request with this key. Open it by space or request ID.")]
+    #[error("{}", self.message().english())]
     AmbiguousKey,
-    #[error("Open this request in a browser to hold or undo a pick.")]
+    #[error("{}", self.message().english())]
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -272,11 +273,11 @@ pub enum PersonRequestError {
         "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
     )]
     InvalidFilter,
-    #[error("Provide the proposal hash you read, without NUL bytes.")]
+    #[error("{}", self.message().english())]
     InvalidHash,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Select one of this request's open proposals.")]
+    #[error("{}", self.message().english())]
     InvalidProposal,
     #[error("Provide text of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
@@ -322,6 +323,9 @@ pub enum PersonRequestError {
         tool_name: String,
         detail: String,
     },
+    /// A control operation's own refusal, at the ask or at the approval.
+    #[error(transparent)]
+    Space(#[from] SpaceError),
     #[error("The request’s attached spaces changed while the operation was being planned")]
     StalePlan,
     #[error(transparent)]
@@ -370,12 +374,59 @@ impl PersonRequestError {
             Self::Outdated { .. } => "knowledge.proposal_out_of_date",
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
+            Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
             Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
                 "validation.failed"
             }
             Self::OwnParty { .. } => "person_request.own_party",
             Self::Task(error) => error.code(),
+        }
+    }
+
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::AmbiguousKey => {
+                message!(messages, "request-invalid-query-ambiguous-request")
+            }
+            Self::BrowserOnly => message!(messages, "core-caller-browser-only-request-pick"),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
+            Self::InvalidPageSize(error) => error.message(),
+            Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::Space(error) => error.message(),
+            Self::Task(error) => error.message(),
+            Self::AlreadyDecided(_)
+            | Self::AlreadyStale(_)
+            | Self::ConfirmRequired { .. }
+            | Self::Decided
+            | Self::EmptyBatch
+            | Self::Input(_)
+            | Self::InvalidCursor
+            | Self::InvalidDuplicateOf
+            | Self::InvalidFilter
+            | Self::InvalidReason
+            | Self::Knowledge(_)
+            | Self::NameTaken
+            | Self::NeedsClick(_)
+            | Self::NoApprovalPage(_)
+            | Self::NotDecider(_)
+            | Self::NotFound
+            | Self::Outdated { .. }
+            | Self::OwnParty { .. }
+            | Self::PreviewChanged { .. }
+            | Self::ProposalChanged { .. }
+            | Self::ProposalStale
+            | Self::RelayNotAllowed(_)
+            | Self::RuleStepUpRelay { .. }
+            | Self::StalePlan
+            | Self::TooManyCharacters { .. }
+            | Self::Validation { .. }
+            | Self::VersionChanged(_)
+            | Self::Withdrawn(_) => self.to_string().into(),
         }
     }
 }

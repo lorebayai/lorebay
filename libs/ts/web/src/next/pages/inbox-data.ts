@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-import type { DecisionReview } from "../../api/decision-review";
-import type { ReviewEvidence } from "../../api/goal-confirmation";
+import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
 import { getGoal, getKnowledge, getTask } from "../../api/objects";
@@ -21,6 +20,7 @@ import { readSpace } from "../../server/space";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch } from "./knowledge-batch";
+import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
 const size = 50;
@@ -480,11 +480,20 @@ function servedResultReview(
 export async function readInboxReview(
   namespace: string,
   row: InboxRequest,
+  viewerPersonId?: string,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
-  if (isKnowledgeProposal(row))
-    return readKnowledgeBatch(namespace, space.slug, row.id);
+  if (isKnowledgeProposal(row)) {
+    const standing = await readSpace(namespace, space.slug);
+    return withUnlisted(
+      namespace,
+      standing,
+      row,
+      viewerPersonId,
+      await readKnowledgeBatch(namespace, standing, row, viewerPersonId),
+    );
+  }
   if (!target) return;
   const scope = { namespace, space: space.slug };
   if (

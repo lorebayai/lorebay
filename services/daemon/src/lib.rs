@@ -10,18 +10,22 @@ use url::Url;
 
 pub use lorebay_auth::hash_password;
 
-/// Serves through the builder until SIGINT or SIGTERM; refuses a users file with no Server admin.
+/// Serves through the builder until SIGINT or SIGTERM; refuses an org set up with no Server admin.
 pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     anyhow::ensure!(
-        config.users_file.is_none() || !config.server_admins.is_empty(),
+        !config.org.bootstrap || !config.server_admins.is_empty(),
         "This Lorebay server needs at least one Server admin in its configuration."
     );
+    let consumer = Arc::new(account_stop::AccountStopConsumer::default());
+    let bound_consumer = Arc::clone(&consumer);
     let mut builder = Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
         // lorebayd sends every page through the web process, so without one it shows none.
         .serves_pages(config.web_process_url.is_some())
         .migrations(HostMigrations::of::<migration::Migrator>())
+        .on_change(vec![consumer])
+        .on_library(move |library| bound_consumer.bind(library))
         .users_file_accounts(Arc::new(accounts::DaemonUsersFileAccounts));
     if config.users_file.is_none() {
         builder = builder.entitlements(Arc::new(entitlements::DaemonEntitlements(Unlimited::new(
@@ -64,6 +68,7 @@ fn earlier_schema_message(config: &ServerConfig) -> String {
     )
 }
 
+mod account_stop;
 mod accounts;
 mod entitlements;
 #[expect(

@@ -1,11 +1,13 @@
 use std::fmt;
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
 use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use lorebay_core::{FilePreview, require_preview_browser};
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, RequestLanguage};
+use lorebay_messages::{Locale, Message, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -14,6 +16,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::extract::{ApiJson, ApiPath};
+use crate::messages;
 use crate::previews::{PreviewResponse, refusal};
 use crate::problems::ApiProblem;
 use crate::{ApiCaller, WebApiState};
@@ -120,12 +123,12 @@ pub enum RenewItem {
 }
 
 const MAX_GRANT_ITEMS: usize = 100;
-const NOT_FOUND_DETAIL: &str = "It doesn't exist or you don't have access.";
 const PURPOSE_NOT_OFFERED_CODE: &str = "previews.purpose_not_offered";
-const PURPOSE_NOT_OFFERED_DETAIL: &str = "This file has no preview of that kind.";
 pub(crate) const GRANT_REFUSED_CODE: &str = "previews.grant_refused";
-pub(crate) const GRANT_REFUSED_DETAIL: &str =
-    "This preview has ended. Open the file again in Lorebay.";
+
+pub(crate) fn grant_refused_message() -> Message {
+    message!(messages, "previews-grant-refused")
+}
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -177,7 +180,7 @@ struct IssuedGrantResponse {
 #[derive(Serialize, ToSchema)]
 struct GrantRefusalResponse {
     code: &'static str,
-    detail: &'static str,
+    detail: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -214,17 +217,25 @@ pub(crate) async fn issue<S: WebApiState>(
     State(state): State<S>,
     ApiCaller(caller): ApiCaller,
     ApiPath(namespace): ApiPath<String>,
+    language: Option<Extension<RequestLanguage>>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<Json<IssueGrantsResponse>, ApiProblem> {
+) -> Result<(HeaderMap, Json<IssueGrantsResponse>), ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
     let (requests, hints) = parse_issue_body(body)?;
     let items = state
         .issue_preview_grants(&caller, &namespace, &requests, hints.as_ref())
         .await
         .map_err(refusal)?;
-    Ok(Json(IssueGrantsResponse {
-        items: items.into_iter().map(render_issue_item).collect(),
-    }))
+    let locale = language.map_or(Locale::ENGLISH, |Extension(language)| language.locale());
+    let refused = items
+        .iter()
+        .any(|item| matches!(item, IssueItem::Refused(_)));
+    let items = items
+        .into_iter()
+        .map(|item| render_issue_item(item, locale))
+        .collect();
+    let headers = language_headers(language, refused);
+    Ok((headers, Json(IssueGrantsResponse { items })))
 }
 
 #[utoipa::path(
@@ -248,8 +259,9 @@ pub(crate) async fn renew<S: WebApiState>(
     State(state): State<S>,
     ApiCaller(caller): ApiCaller,
     ApiPath(namespace): ApiPath<String>,
+    language: Option<Extension<RequestLanguage>>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<Json<RenewGrantsResponse>, ApiProblem> {
+) -> Result<(HeaderMap, Json<RenewGrantsResponse>), ApiProblem> {
     require_preview_browser(state.library(), &caller).map_err(refusal)?;
     let body: RenewBody = serde_json::from_value(body)
         .ok()
@@ -258,16 +270,21 @@ pub(crate) async fn renew<S: WebApiState>(
             ApiProblem::invalid(
                 "tokens",
                 "invalid",
-                "Send between 1 and 100 preview grant tokens.",
+                message!(messages, "web-api-preview-grants-tokens-range"),
             )
         })?;
     let items = state
         .renew_preview_grants(&caller, &namespace, &body.tokens)
         .await
         .map_err(refusal)?;
-    Ok(Json(RenewGrantsResponse {
-        items: items.into_iter().map(render_renew_item).collect(),
-    }))
+    let locale = language.map_or(Locale::ENGLISH, |Extension(language)| language.locale());
+    let refused = items.iter().any(|item| matches!(item, RenewItem::Refused));
+    let items = items
+        .into_iter()
+        .map(|item| render_renew_item(item, locale))
+        .collect();
+    let headers = language_headers(language, refused);
+    Ok((headers, Json(RenewGrantsResponse { items })))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -287,7 +304,7 @@ fn parse_issue_body(body: Value) -> Result<(Vec<GrantRequest>, Option<ClientHint
             ApiProblem::invalid(
                 "items",
                 "invalid",
-                "Send between 1 and 100 preview grant requests.",
+                message!(messages, "web-api-preview-grants-items-range"),
             )
         })?;
     let mut requests = Vec::with_capacity(body.items.len());
@@ -296,7 +313,7 @@ fn parse_issue_body(body: Value) -> Result<(Vec<GrantRequest>, Option<ClientHint
             return Err(ApiProblem::invalid(
                 "items.purpose",
                 "invalid",
-                "Choose a supported preview grant purpose.",
+                message!(messages, "web-api-preview-grants-purpose-unsupported"),
             ));
         };
         requests.push(GrantRequest {
@@ -312,13 +329,25 @@ fn parse_issue_body(body: Value) -> Result<(Vec<GrantRequest>, Option<ClientHint
         return Err(ApiProblem::invalid(
             "items",
             "invalid",
-            "Request a tab preview grant on its own.",
+            message!(messages, "web-api-preview-grants-tab-alone"),
         ));
     }
     Ok((requests, body.client_hints))
 }
 
-fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
+fn language_headers(language: Option<Extension<RequestLanguage>>, refused: bool) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    if refused && let Some(Extension(language)) = language {
+        language.apply(&mut headers);
+    }
+    headers
+}
+
+fn word_refusal(message: Message, locale: Locale) -> String {
+    message.render(&locale).unwrap_or_default()
+}
+
+fn render_issue_item(item: IssueItem, locale: Locale) -> IssueGrantItemResponse {
     match item {
         IssueItem::Grant(grant) => IssueGrantItemResponse {
             grant: Some(IssuedGrantResponse {
@@ -335,20 +364,20 @@ fn render_issue_item(item: IssueItem) -> IssueGrantItemResponse {
             grant: None,
             refusal: Some(GrantRefusalResponse {
                 code: "not_found.generic",
-                detail: NOT_FOUND_DETAIL,
+                detail: word_refusal(message!(messages, "web-api-not-found-generic"), locale),
             }),
         },
         IssueItem::Refused(GrantRefusal::PurposeNotOffered) => IssueGrantItemResponse {
             grant: None,
             refusal: Some(GrantRefusalResponse {
                 code: PURPOSE_NOT_OFFERED_CODE,
-                detail: PURPOSE_NOT_OFFERED_DETAIL,
+                detail: word_refusal(message!(messages, "previews-purpose-not-offered"), locale),
             }),
         },
     }
 }
 
-fn render_renew_item(item: RenewItem) -> RenewGrantItemResponse {
+fn render_renew_item(item: RenewItem, locale: Locale) -> RenewGrantItemResponse {
     match item {
         RenewItem::Renewed(expires_at) => RenewGrantItemResponse {
             expires_at: Some(ApiTime(expires_at)),
@@ -358,7 +387,7 @@ fn render_renew_item(item: RenewItem) -> RenewGrantItemResponse {
             expires_at: None,
             refusal: Some(GrantRefusalResponse {
                 code: GRANT_REFUSED_CODE,
-                detail: GRANT_REFUSED_DETAIL,
+                detail: word_refusal(grant_refused_message(), locale),
             }),
         },
     }

@@ -1,6 +1,7 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import { formats } from "@lorebay/ui/format";
 import type { DecisionReview } from "../../api/decision-review";
 import {
   requiresInboxHandoff,
@@ -19,15 +20,14 @@ import {
   routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
-import { unnamedComputer } from "../../views/account/accounts/sign-in/unnamed-computer";
 import {
-  ageText,
   spaceOnlyTarget,
   type Outcome,
   type Receipt,
   type Request,
   type Target,
 } from "../../views/spaces/requests/request";
+import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
 import { activityTime, operationVerb } from "./inbox-projection";
 
 const minute = 60_000;
@@ -91,27 +91,6 @@ function requestKind(kind: string): Request["kind"] {
     default:
       return "Approval";
   }
-}
-
-// Stored decisions keep "Lorebay CLI", the name an unnamed computer had before.
-const unnamedCli = [
-  "cli",
-  `cli, ${unnamedComputer.toLowerCase()}`,
-  "cli, lorebay cli",
-];
-
-/** The way a decision came in, as the messages select it; `custom` is one they have no words for. */
-function decisionChannel(stated: string | null | undefined) {
-  const trimmed = stated?.trim() ?? "";
-  const lower = trimmed.toLowerCase();
-  const values = { channel: "cli", device: "", custom: "" };
-  if (lower === "web" || lower === "on the web") values.channel = "web";
-  else if (!trimmed || unnamedCli.includes(lower)) return values;
-  else if (lower.startsWith("cli, ")) {
-    values.device = trimmed.slice(5).trim();
-    if (values.device) values.channel = "cliDevice";
-  } else return { ...values, channel: "other", custom: trimmed };
-  return values;
 }
 
 const decisionCodes = {
@@ -380,7 +359,7 @@ export function projectFocusedRequest(
   const minutes = Number.isFinite(createdMs)
     ? Math.max(0, Math.round((ctx.now - createdMs) / minute))
     : 0;
-  const age = ageText(t, minutes);
+  const age = formats(ctx.locale).age(minutes);
 
   const requesterName = req.requester_agent_name ?? req.requested_by;
   const actor: KindActor = req.requester_agent_id

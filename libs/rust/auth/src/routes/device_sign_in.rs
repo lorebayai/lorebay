@@ -45,7 +45,7 @@ pub(crate) struct DeviceDecisionRequest {
         (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
@@ -90,7 +90,7 @@ pub(crate) async fn read(
             headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))
         ),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized, caller.account_deleted, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, caller.account_stopped, cli_sign_in.ended, or session.ended", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "session.fresh_sign_in_required, caller.browser_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),

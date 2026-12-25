@@ -19,6 +19,7 @@ pub use agent_waiting_list::*;
 pub use audit::*;
 pub use comment_notification_reads::*;
 mod comment_notification_reads;
+mod control_operations;
 pub use comments::*;
 mod comments;
 mod display_caller;
@@ -107,8 +108,8 @@ mod step_ups;
 mod storage_events;
 pub use short_links::*;
 pub use space_access::{
-    Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
-    resolve_caller_namespace, resolve_space,
+    AgentSpace, AgentSpaceChoice, Namespace, SpaceAccessError, SpaceReference, SpaceRole,
+    SpaceRoleError, read_namespace, resolve_agent_space, resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{check_active_person, role_in_space, tenant_space};
 pub use space_archive::*;
@@ -127,7 +128,7 @@ pub use space_state::{SpaceEntry, open_space};
 pub use spaces::*;
 pub(crate) use spaces::{build_space, created_join_waiting};
 pub use step_ups::*;
-pub use task_access::TaskAccessError;
+pub use task_access::{TaskAccessError, TaskStateHint};
 pub use task_endings::*;
 pub use task_filter::*;
 pub use task_group::*;
@@ -138,7 +139,7 @@ pub use task_leases::*;
 pub use task_links::{BRIEF_MAX_CHARACTERS, TASK_LINKS_MAX, TaskKnowledgeLink, TaskLink};
 pub use task_list::*;
 pub use task_outline::*;
-pub use task_passages::TaskPassageError;
+pub use task_passages::{TaskPassageError, resolve_result_passages};
 pub use task_result_sections::*;
 pub use task_results::*;
 pub use task_review::*;
@@ -155,16 +156,17 @@ pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
 use crate::AGENT_WRITE_LIMIT;
-use chrono::SecondsFormat;
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use lorebay_types::{
-    CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE,
-    SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE, Secret,
+    CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
+    SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
+    Secret,
 };
 use std::time::Duration;
 use thiserror::Error;
 
-use crate::Refusal;
+use crate::{Refusal, messages};
 
 /// Stored cause explaining why a CLI sign-in ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,66 +175,58 @@ pub enum CliSignInEndReason {
     Recovered,
     RefreshReused,
     Removed,
+    Reset,
     SignedOut,
     SignedOutElsewhere,
     Unused,
 }
 
 #[derive(Debug, Error)]
+#[error("{}", self.message().english())]
 #[non_exhaustive]
 pub enum CallerError {
-    #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("{0}")]
-    AgentDisconnected(String),
-    #[error("{0}")]
-    AgentNoSpace(String),
-    #[error("Not found")]
+    AccountStopped,
+    AgentDisconnected(Message),
+    AgentNoSpace(Message),
     AgentNotFound,
-    #[error(
-        "Choose an agent with get_session_start, then pass its agent_id and your session_id on this call."
-    )]
     AgentNotNamed,
-    #[error("An agent is required")]
     AgentRequired,
-    #[error("{sentence}")]
-    AgentSignInEnded { reason: String, sentence: String },
-    #[error("{0}")]
-    AgentSponsorDeparted(String),
-    #[error("{agent} made {AGENT_WRITE_LIMIT} writes this minute; try again at {}.", retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true))]
+    AgentSignInEnded {
+        reason: String,
+        sentence: Message,
+    },
+    AgentSponsorDeparted(Message),
     AgentTooManyWrites {
         agent: String,
         retry_after: Duration,
         retry_at: ApiTime,
     },
-    #[error("Sign in again to do this.")]
-    CliConfirmationReplaced { challenge: Option<Secret<String>> },
+    CliConfirmationReplaced {
+        challenge: Option<Secret<String>>,
+    },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
         host: String,
     },
-    #[error("Sign in again to do this.")]
-    FreshSignInRequired { challenge: Option<Secret<String>> },
+    FreshSignInRequired {
+        challenge: Option<Secret<String>>,
+    },
     /// A `Lorebay-Agent` or `Lorebay-Session` header the call cannot use.
-    #[error("{header} {}", if *too_long { "must be at most 256 bytes." } else { "must appear once, with a value." })]
     InvalidCallerHeader {
         header: &'static str,
         too_long: bool,
     },
-    #[error("A session key must be at most 256 UTF-8 bytes.")]
     InvalidSession,
-    #[error("This tool is connected to {own} only.")]
-    OtherNamespace { own: String },
-    #[error("A person is required")]
+    OtherNamespace {
+        own: String,
+    },
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
-    #[error("{}", .0.sentence.english())]
     Refused(Refusal),
-    #[error("Finish the second step to sign in.")]
     SecondStepRequired,
-    #[error("This browser's sign-in ended. Sign in again.")]
     SessionEnded,
 }
 
@@ -243,6 +237,7 @@ impl CliSignInEndReason {
             Self::Recovered => "ended because your password was reset from a recovery link",
             Self::RefreshReused => "ended because its refresh token was reused",
             Self::Removed => "ended because you were removed from this org",
+            Self::Reset => "ended because your sign-in was reset",
             Self::SignedOut => "was signed out",
             Self::SignedOutElsewhere => "was signed out everywhere else",
             Self::Unused => "ended after 90 days unused",
@@ -254,6 +249,7 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
+            Self::AccountStopped => CALLER_ACCOUNT_STOPPED_CODE,
             Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected(_) => "agent.disconnected",
             Self::AgentNoSpace(_) => "agent.no_space",
@@ -272,6 +268,65 @@ impl CallerError {
             Self::Refused(refusal) => refusal.code,
             Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
+        }
+    }
+
+    /// The refusal's words.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::AccountDeleted => message!(messages, "core-caller-account-deleted"),
+            Self::AccountStopped => message!(messages, "core-caller-account-stopped"),
+            Self::AgentDisconnected(sentence)
+            | Self::AgentNoSpace(sentence)
+            | Self::AgentSignInEnded { sentence, .. }
+            | Self::AgentSponsorDeparted(sentence) => sentence.clone(),
+            Self::AgentNotFound => message!(messages, "core-not-found-generic-short"),
+            Self::AgentNotNamed => message!(messages, "core-agent-not-named"),
+            Self::AgentRequired => message!(messages, "task-agent-only"),
+            Self::AgentTooManyWrites {
+                agent, retry_at, ..
+            } => message!(
+                messages,
+                "agent-too-many-writes",
+                agent = Value::Text(agent.clone()),
+                limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
+                retry_at = Value::Time {
+                    at: retry_at.0,
+                    zone: None,
+                    style: TimeStyle::Stamp,
+                }
+            ),
+            Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
+                message!(messages, "core-session-fresh-sign-in-required")
+            }
+            Self::CliSignInEnded { .. } => self.to_string().into(),
+            Self::InvalidCallerHeader { header, too_long } => {
+                if *too_long {
+                    message!(
+                        messages,
+                        "core-validation-failed-caller-header-too-long",
+                        header = Value::Text((*header).to_owned())
+                    )
+                } else {
+                    message!(
+                        messages,
+                        "core-validation-failed-caller-header-missing",
+                        header = Value::Text((*header).to_owned())
+                    )
+                }
+            }
+            Self::InvalidSession => {
+                message!(messages, "core-validation-failed-session-key-too-long")
+            }
+            Self::OtherNamespace { own } => message!(
+                messages,
+                "core-not-found-other-namespace",
+                own = Value::Text(own.clone())
+            ),
+            Self::PersonRequired => message!(messages, "caller-person-only"),
+            Self::Refused(refusal) => refusal.sentence.clone(),
+            Self::SecondStepRequired => message!(messages, "core-session-second-step-required"),
+            Self::SessionEnded => message!(messages, "core-session-ended"),
         }
     }
 }
@@ -329,6 +384,7 @@ mod person_request_revise;
 mod person_request_revisions;
 mod person_request_withdraw;
 mod person_requests;
+mod proposal_notices;
 mod request_arrivals;
 mod request_arrivals_format;
 pub(crate) mod request_routing;
@@ -385,6 +441,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.

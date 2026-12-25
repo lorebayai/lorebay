@@ -39,7 +39,7 @@ use lorebay_jobs::{
 };
 use lorebay_live::{Hub, LiveOutboxJob, Replay, default_live_bus};
 use lorebay_mcp::McpTool;
-use lorebay_messages::HostCatalogs;
+use lorebay_messages::{Catalogs, HostCatalogs};
 use lorebay_notifications::{
     DigestTimer, EmailClass, NotificationType, Notifier, RecipientDirectory, TypeRegistry,
     UnsubscribeKeys, confirm_link_type, core_types, default_notifier, notification_instances,
@@ -79,6 +79,7 @@ use crate::refusals::{
 };
 use crate::release_gates::released;
 use crate::router::Routers;
+use crate::server_admins;
 use crate::{
     AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
@@ -100,6 +101,7 @@ pub struct ServerBuilder {
     edition: String,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
+    library_hook: Option<LibraryHook>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
@@ -152,6 +154,7 @@ impl Server {
             edition: DEFAULT_EDITION.to_owned(),
             jobs: Vec::new(),
             initialize: None,
+            library_hook: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
@@ -173,6 +176,15 @@ impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
         self.custom_account_store = true;
         self.parts.insert(account_store);
+        self
+    }
+
+    /// Runs host setup once Core's library opens, before org bootstrap and users-file sync.
+    pub fn on_library(
+        mut self,
+        hook: impl FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.library_hook = Some(Box::new(hook));
         self
     }
 
@@ -718,6 +730,10 @@ impl ServerBuilder {
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
         let events = self.parts.get::<EventLog>().context("missing EventLog")?;
+        let core = self
+            .parts
+            .get::<lorebay_core::Settings>()
+            .context("missing core Settings")?;
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
@@ -725,11 +741,11 @@ impl ServerBuilder {
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),
-                home_purge_functions(),
+                home_purge_functions(core.purge_batch_rows),
                 space_layout_purge_functions(),
                 render_job_purge_functions(),
                 preview_grant_purge_functions(),
-                file_purge_functions(entitlements.clone(), events),
+                file_purge_functions(entitlements.clone(), events, &core),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
@@ -910,6 +926,7 @@ impl ServerBuilder {
         ));
         let state = AppState::new(&self.parts, &self.config)?;
         self.sync_users(&state).await?;
+        self.set_up_server_admins(&state).await?;
         if let Some(initialize) = self.initialize.take() {
             initialize(&state)?;
         }
@@ -1053,6 +1070,27 @@ impl ServerBuilder {
         Ok(())
     }
 
+    /// On database accounts the start makes the configured Server admins and their way in.
+    async fn set_up_server_admins(&self, state: &AppState) -> Result<()> {
+        let auth = AuthState::from_ref(state);
+        server_admins::forget_withdrawn_resets(&auth.database, &self.config.resets).await?;
+        let store = self
+            .parts
+            .get::<Arc<dyn AccountStore>>()
+            .context("missing AccountStore")?;
+        if store.database_accounts().is_none() || self.config.server_admins.is_empty() {
+            return Ok(());
+        }
+        let Some(org) = auth.org_tenant.get() else {
+            return Ok(());
+        };
+        let map = self
+            .users_file_accounts
+            .as_deref()
+            .context("server_admins requires a host account map from users_file_accounts")?;
+        server_admins::set_up(&auth, &self.config, map, org).await
+    }
+
     async fn migrate(&mut self) -> Result<DatabaseOptions> {
         let url = self
             .config
@@ -1091,7 +1129,11 @@ impl ServerBuilder {
         self.parts.insert(identity);
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
-        let mut settings = library_settings(&bases, &self.mcp_server_name);
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing message catalogs")?;
+        let mut settings = library_settings(&bases, &self.mcp_server_name, catalogs);
         settings.preview_kinds = self
             .parts
             .get::<Arc<dyn PreviewRenderer>>()
@@ -1113,17 +1155,21 @@ impl ServerBuilder {
         }
         settings.decision_pages = decision_pages(self.serves_pages, &settings.released);
         let library = library_state(settings, database, &self.parts)?;
+        let shared_library = Arc::new(library.clone());
         if let Some(accounts) = self.parts.get::<Arc<DatabaseAccounts>>() {
-            let account_library = Arc::new(library.clone());
-            accounts.bind_library(&account_library)?;
-            self.parts.insert(account_library);
+            accounts.bind_library(&shared_library)?;
         }
+        if let Some(hook) = self.library_hook.take() {
+            hook(&shared_library)?;
+        }
+        self.parts.insert(shared_library);
         self.parts.insert(library);
         Ok(())
     }
 }
 
 type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
+type LibraryHook = Box<dyn FnOnce(&Arc<LibraryState>) -> Result<()> + Send + Sync>;
 
 fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
     let web = serves_pages && released.contains(Surface("web"));
@@ -1138,7 +1184,7 @@ fn decision_pages(serves_pages: bool, released: &Released) -> DecisionPages {
 
 /// Names the Server admins, who add a departed person back.
 fn default_server_words(config: &ServerConfig) -> ServerWords {
-    // Admins are accounts of the users file, so without one the setting names nobody.
+    // Only a users file's admins are named; elsewhere Core's words say "a Server admin".
     if config.users_file.is_none() || config.server_admins.is_empty() {
         return ServerWords::default();
     }

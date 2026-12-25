@@ -1912,7 +1912,7 @@ async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str
         let status = response.status();
         let problem = response.json::<Value>().await.unwrap();
         observed.push((path.clone(), status, problem["code"].clone()));
-        expected.push((path, StatusCode::FORBIDDEN, json!("caller.person_only")));
+        expected.push((path, StatusCode::NOT_FOUND, json!("not_found.generic")));
     }
     assert_eq!(observed, expected);
     let before = list(&server, &owner, &members_path()).await;

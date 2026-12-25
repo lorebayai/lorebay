@@ -76,6 +76,7 @@ pub const OSS_TABLES: &[&str] = &[
     "scope_keys",
     "seen_change",
     "seen_position",
+    "server_reset",
     "server_setting",
     "session",
     "setup_link",

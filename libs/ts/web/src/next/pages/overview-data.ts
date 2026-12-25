@@ -3,6 +3,7 @@ import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
+import { formats } from "@lorebay/ui/format";
 import "server-only";
 
 import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
@@ -15,15 +16,12 @@ import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
-import { ageText } from "../../views/spaces/requests/request";
 import {
   fileKindName,
   fileNameKind,
-  sizeText,
 } from "../../views/spaces/tasks/task-page/files-model";
 import { changeIds, type OverviewSource } from "../../widgets";
 import {
-  calendarDayInZone,
   fileVersionHref,
   resultState,
   spaceActor,
@@ -55,9 +53,9 @@ function page(
   return basedRouteHref(webBase, route, scope) ?? "";
 }
 
-function age({ t, nowMs }: OverviewContext, iso: string) {
+function age({ locale, nowMs }: OverviewContext, iso: string) {
   const minutes = agePast(iso, nowMs);
-  return { minutes, label: ageText(t, minutes) };
+  return { minutes, label: formats(locale).age(minutes) };
 }
 
 function agentMark(id: string, name: string) {
@@ -105,7 +103,7 @@ async function readWaiting(context: OverviewContext) {
     }),
   );
   return rows.map((row) => {
-    const view = requestView(t, row, scope, context.nowMs);
+    const view = requestView(t, context.locale, row, scope, context.nowMs);
     // A row names its target beside these words, so they must not repeat it.
     const question =
       view.question && view.question !== view.target.title
@@ -122,7 +120,7 @@ async function readWaiting(context: OverviewContext) {
       due:
         row.due && Date.parse(row.due) > nowMs
           ? {
-              day: calendarDayInZone(row.due, timeZone),
+              day: formats(context.locale, timeZone).isoDay(row.due),
               time: clock.format(new Date(row.due)),
             }
           : undefined,
@@ -244,7 +242,9 @@ async function readResults(context: OverviewContext) {
         name: file.title,
         kind: spaceFileKindLabel(file.kind),
         facts:
-          file.size === undefined ? "" : sizeText(context.locale, file.size),
+          file.size === undefined
+            ? ""
+            : formats(context.locale).size(file.size),
         preview:
           file.kind === "image"
             ? {
@@ -267,7 +267,9 @@ async function readResults(context: OverviewContext) {
       waitsOnId: result.waits_on_you ? context.personId : undefined,
       age: delivered.label,
       ageMinutes: delivered.minutes,
-      deliveredOn: calendarDayInZone(result.delivered_at, timeZone),
+      deliveredOn: formats(context.locale, timeZone).isoDay(
+        result.delivered_at,
+      ),
     };
   });
   return { rows, complete: !next_cursor };
@@ -329,7 +331,7 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
-  type Pin = PinnedRecord & { pinnedBy: string };
+  type Pin = PinnedRecord & { pinnedBy: string; pinnedVersion?: number };
   return items.flatMap((item): Pin | never[] => {
     const { target, version, newer } = item;
     const record = {
@@ -358,6 +360,7 @@ async function readPins(context: OverviewContext) {
     return {
       ...record,
       kind: "file",
+      pinnedVersion: version?.number,
       href: fileVersionHref(href, version?.number),
       preview: { kind: "cover", file: { kind: fileNameKind(target.name) } },
       version: version

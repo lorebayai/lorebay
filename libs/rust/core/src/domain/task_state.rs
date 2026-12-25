@@ -1,13 +1,14 @@
+use lorebay_messages::{Value, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 
 use super::TASK_REASON_MAX_CHARACTERS;
-use super::task_access::{TaskAccessError, invalid_state_hint};
+use super::task_access::{TaskAccessError, TaskStateHint, invalid_state_hint};
 use super::tasks::TaskError;
-use crate::Caller;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
+use crate::{Caller, messages};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,7 +75,7 @@ pub(super) fn change_state(
     if next == TaskState::Waiting {
         return Err(TaskAccessError::invalid_state(
             task.state.clone(),
-            "Waiting is derived from open Questions and Approvals",
+            TaskStateHint::WaitingDerived,
         )
         .into());
     }
@@ -149,20 +150,24 @@ fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskErr
         Err(TaskError::Validation {
             field: "reason",
             code: "invalid",
-            detail: "A one-line reason of 1 to 2000 characters without NUL bytes is required for failed and canceled; other states take no reason.".into(),
+            detail: message!(
+                messages,
+                "core-validation-failed-reason-rule",
+                max = Value::Count(TASK_REASON_MAX_CHARACTERS as i64)
+            ),
         })
     }
 }
 
 fn transition_error(task: &Model, current: TaskState, next: TaskState) -> TaskAccessError {
     let hint = match (current, next) {
-        (TaskState::Done, TaskState::Canceled) => "a finished task cannot be canceled",
+        (TaskState::Done, TaskState::Canceled) => TaskStateHint::FinishedNotCancelable,
         (TaskState::Waiting, _) => {
             return TaskAccessError::Waiting {
                 requests: String::new(),
             };
         }
-        (TaskState::Working, TaskState::Planned) => "end the task instead",
+        (TaskState::Working, TaskState::Planned) => TaskStateHint::EndInstead,
         _ => invalid_state_hint(&task.state),
     };
     TaskAccessError::invalid_state(task.state.clone(), hint)
