@@ -62,21 +62,24 @@ async function refusesCookieAs(code: string): Promise<boolean> {
 /** Whether the server refuses the cookie's sign-in because its account is deleted. */
 export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
 
-const signInEnded = async () =>
+const isEndedSignIn = async () =>
   (await headers()).has(signInEndedHeader) ||
   (await refusesCookieAs("session.ended"));
 
 /** `signIn`, saying so where the server ended the browser's sign-in. */
 export async function withEndedNotice(signIn: URL): Promise<URL> {
-  return (await signInEnded()) ? sayEnded(signIn) : signIn;
+  return (await isEndedSignIn()) ? sayEnded(signIn) : signIn;
 }
 
-/** Where the browser's sign-in ended, the sign-in address that says so and returns to `path`. */
+/**
+ * Where the browser's sign-in ended, the sign-in address that says so and
+ * returns to `path`. Requires the route to run behind `createProxy`.
+ */
 export async function endedSignIn(
   bases: Bases,
   path: string,
 ): Promise<URL | undefined> {
-  return (await signInEnded()) ? endedSignInAddress(bases, path) : undefined;
+  return (await isEndedSignIn()) ? endedSignInAddress(bases, path) : undefined;
 }
 
 // Only a refusal redirects: an outage is left to the page's own reads and their failed states.
