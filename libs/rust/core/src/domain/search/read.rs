@@ -22,7 +22,7 @@ use crate::entity::{
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
+    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
     outside_space_ids, readable_spaces_subquery, visible_files_query,
 };
 use crate::search_text::fold;
@@ -582,6 +582,10 @@ impl<'a> Search<'a> {
             .filter(Column::DeletedAt.is_null());
         let rows = self
             .scoped(published, columns, candidates)
+            .select_only()
+            .columns([Column::Id, Column::TenantId, Column::SpaceId])
+            .columns([Column::Number, Column::Path, Column::DisplayName])
+            .into_model::<KnowledgeName>()
             .all(self.handle.transaction())
             .await?;
         Ok(rows

@@ -171,6 +171,9 @@ function startingSelection(
       "join-prompt-ready",
       "connect-codex",
       "connect-codex-waiting",
+      "connect-antigravity",
+      "connect-antigravity-waiting",
+      "antigravity-message-shown",
       "connect-cursor",
       "connect-claude",
       "message-shown",
@@ -209,8 +212,13 @@ function startingDisconnect(mode: string): DisconnectPick | undefined {
 
 function startingConnection(mode: string): ToolConnection {
   if (mode === "connected") return "connected";
-  if (mode === "message-shown") return "shown";
-  if (mode === "connect-waiting" || mode === "connect-codex-waiting")
+  if (mode === "message-shown" || mode === "antigravity-message-shown")
+    return "shown";
+  if (
+    mode === "connect-waiting" ||
+    mode === "connect-codex-waiting" ||
+    mode === "connect-antigravity-waiting"
+  )
     return "waiting";
   if (mode === "connect-expired") return "expired";
   if (mode === "admin-waiting") return "admin";
@@ -528,6 +536,12 @@ export function PeopleAgentsStory({
       return "claude-app";
     if (mode === "connect-codex" || mode === "connect-codex-waiting")
       return "codex";
+    if (
+      mode === "connect-antigravity" ||
+      mode === "connect-antigravity-waiting" ||
+      mode === "antigravity-message-shown"
+    )
+      return "antigravity";
     if (mode === "connect-cursor") return "cursor";
     if (
       [
@@ -556,6 +570,8 @@ export function PeopleAgentsStory({
       "join-prompt-ready",
       "connect-codex",
       "connect-codex-waiting",
+      "connect-antigravity",
+      "connect-antigravity-waiting",
       "connect-cursor",
       "connect-claude",
     ].includes(mode),
@@ -563,7 +579,9 @@ export function PeopleAgentsStory({
   const [connectedToolId, setConnectedToolId] = useState(
     ["connected", "join-prompt", "message-shown"].includes(mode)
       ? "claude-code"
-      : "claude-app",
+      : mode === "antigravity-message-shown"
+        ? "antigravity"
+        : "claude-app",
   );
   const viewer =
     mode === "viewer" ||

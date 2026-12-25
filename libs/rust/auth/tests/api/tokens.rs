@@ -149,6 +149,12 @@ async fn create_session_suggests_username_when_name_is_not_ascii() -> Result<()>
     assert_first_names(&[
         (json!({"name": "José García"}), "José García", "jose-garcia"),
         (json!({"name": "陈美"}), "陈美", "person"),
+        (
+            json!({"name": "Großbäckerei"}),
+            "Großbäckerei",
+            "grossbackerei",
+        ),
+        (json!({"name": "Łódź Ærø"}), "Łódź Ærø", "lodz-aero"),
     ])
     .await
 }
@@ -5119,7 +5125,10 @@ async fn assert_rate_limited(
     };
     assert_eq!(
         body["detail"],
-        format!("You've started {noun} this hour. Try again at {retry_str}.")
+        format!(
+            "You've started {noun} this hour. Try again at {} UTC.",
+            lorebay_messages::english_clock(lorebay_messages::ceil_minute(parsed_retry))
+        )
     );
     Ok(())
 }

@@ -1,6 +1,7 @@
 import type { Translate } from "../../../../messages";
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Hourglass } from "lucide-react";
+import { formats } from "../../../format";
 import { Figure } from "../../../patterns/figure";
 import {
   TimelineChart,
@@ -205,6 +206,7 @@ type ScheduledRecord = { record: DeadlineRecord; due: number };
 
 function timelineTakeaway(
   t: Translate,
+  locale: string,
   rows: readonly ScheduledRecord[],
   today: number,
 ) {
@@ -231,7 +233,7 @@ function timelineTakeaway(
   const next = ordered.find(({ record }) => record.kind !== "request");
   if (nextRequest) {
     return {
-      takeaway: `A request is due today, by ${nextRequest.time}.`,
+      takeaway: `A request is due today, by ${formats(locale).clockTime(nextRequest.time)}.`,
       continuation: next
         ? `Then ${next.record.title}, ${relativeDue(t, next.due, today)}.`
         : undefined,
@@ -263,6 +265,7 @@ export function Deadlines({
   ...frameProps
 }: DeadlinesProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const day = calendarDay(today);
   const scheduled = records
     .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
@@ -334,8 +337,8 @@ export function Deadlines({
         <Figure
           className={styles.figure}
           name="Deadlines, the next 4 weeks"
-          {...timelineTakeaway(t, rows, day)}
-          table={timelineChartTable(t, chartItems, { today })}
+          {...timelineTakeaway(t, locale, rows, day)}
+          table={timelineChartTable(t, chartItems, { today, locale })}
         >
           <TimelineChart
             name={name}

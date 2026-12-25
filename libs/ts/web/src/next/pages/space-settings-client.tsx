@@ -119,6 +119,7 @@ const toolChoices: readonly { code: JoinPromptTool; label: string }[] = [
   { code: "cursor", label: "Cursor" },
   { code: "copilot-cli", label: "Copilot CLI" },
   { code: "gemini-cli", label: "Gemini CLI" },
+  { code: "antigravity", label: "Antigravity" },
   { code: "other", label: "Other compatible tool" },
 ];
 
@@ -171,7 +172,9 @@ type ConfirmationState =
     };
 
 function messageToolFor(code: string): MessageToolId | undefined {
-  return code === "claude-code" || code === "codex" ? code : undefined;
+  return code === "claude-code" || code === "codex" || code === "antigravity"
+    ? code
+    : undefined;
 }
 
 function toolLabelFor(code: string): string {

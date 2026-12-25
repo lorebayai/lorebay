@@ -41,7 +41,7 @@ Stories in Storybook
 ## Your agent's request already decided
 
 The product's outcome, such as "Dispatch scheduled · Approved by Sam in
-Lorebay · 10:42" or "3 dispatches scheduled", replaces the actions.
+Lorebay · 10:42 AM" or "3 dispatches scheduled", replaces the actions.
 
 Stories in Storybook
 
@@ -53,7 +53,7 @@ Stories in Storybook
 ## Your agent's request decided on the step-up page
 
 When the step-up page records Sam's decision, its receipt,
-"Dispatch scheduled" and "by Sam on the step-up page · 10:42", takes the
+"Dispatch scheduled" and "by Sam on the step-up page · 10:42 AM", takes the
 place of the actions.
 
 Stories in Storybook

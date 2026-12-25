@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 
 use sea_orm::DatabaseTransaction;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::repository::SpaceSlugRepository;
 
@@ -13,27 +12,6 @@ pub(super) fn checked_slug(slug: String) -> Result<String, SpaceInputError> {
         Ok(_) | Err(TenantInputError::ReservedSlug) if slug != SETTINGS_SLUG => Ok(slug),
         _ => Err(SpaceInputError::InvalidSlug),
     }
-}
-
-pub(super) fn slug_from_name(name: &str) -> Result<String, SpaceInputError> {
-    let lowered = name.trim().to_lowercase();
-    let mut slug = String::new();
-    for character in lowered
-        .nfkd()
-        .filter(|character| !is_combining_mark(*character))
-    {
-        if character.is_ascii_lowercase() || character.is_ascii_digit() {
-            slug.push(character);
-        } else if !slug.is_empty() && !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    slug.truncate(TENANT_SLUG_MAX_BYTES);
-    let slug = slug.trim_end_matches('-').to_owned();
-    if slug.is_empty() {
-        return Err(SpaceInputError::SlugRequired);
-    }
-    checked_slug(slug)
 }
 
 pub(super) async fn claim_space_slug(
@@ -79,6 +57,24 @@ pub(super) async fn claim_new_space_slug(
         candidate = suggest_slug(transaction, tenant, FALLBACK_SLUG).await?;
     }
     Ok(candidate)
+}
+
+/// `space` where it is free, or the next free one, such as `space-2`, for a person to choose.
+pub(super) async fn free_space_slug(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+) -> Result<String, SpaceError> {
+    let taken = SpaceSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_slug(tenant, FALLBACK_SLUG)
+        .await?
+        .is_some();
+    if taken {
+        suggest_slug(transaction, tenant, FALLBACK_SLUG).await
+    } else {
+        Ok(FALLBACK_SLUG.to_owned())
+    }
 }
 
 pub(super) async fn rename_space_slug(

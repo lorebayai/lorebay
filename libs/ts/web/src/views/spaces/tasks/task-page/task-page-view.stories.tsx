@@ -2468,7 +2468,7 @@ function MultiHoldHarness({
           decisions: approvalSample.scene.ask.approval?.decisions,
           values: [
             { name: "Audience", value: "Starter customers (4,200)" },
-            { name: "Send window", value: "Dec 12, 09:00 ET" },
+            { name: "Send window", value: "Dec 12, 9:00 AM ET" },
             {
               name: "Rollback plan",
               value:

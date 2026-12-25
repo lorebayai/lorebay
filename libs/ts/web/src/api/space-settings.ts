@@ -36,6 +36,7 @@ export const joinPromptToolCodes = [
   "cursor",
   "copilot-cli",
   "gemini-cli",
+  "antigravity",
   "other",
 ] as const;
 

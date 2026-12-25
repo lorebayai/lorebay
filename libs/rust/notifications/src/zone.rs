@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_core::HandlerFailure;
-use lorebay_messages::{Locale, TimeStyle, Value};
+use lorebay_messages::{Locale, TimeStyle, Value, english_clock};
 use uuid::Uuid;
 
 use crate::RecipientDirectory;
@@ -17,7 +17,7 @@ pub(crate) const TIME_ZONE_UNAVAILABLE: HandlerFailure = HandlerFailure {
 
 pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> String {
     english(at, zone, TimeStyle::LongDateClock)
-        .unwrap_or_else(|| at.format("%H:%M UTC on %B %-d, %Y").to_string())
+        .unwrap_or_else(|| format!("{} UTC on {}", english_clock(at), at.format("%B %-d, %Y")))
 }
 
 pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
@@ -88,23 +88,27 @@ mod tests {
             (
                 WINTER,
                 "Europe/Berlin",
-                "10:02 Berlin time on December 4, 2026",
+                "10:02 AM Berlin time on December 4, 2026",
             ),
             (
                 WINTER,
                 "America/New_York",
-                "04:02 New York time on December 4, 2026",
+                "4:02 AM New York time on December 4, 2026",
             ),
-            (SUMMER, "Europe/Berlin", "04:02 Berlin time on July 4, 2026"),
+            (
+                SUMMER,
+                "Europe/Berlin",
+                "4:02 AM Berlin time on July 4, 2026",
+            ),
             (
                 SUMMER,
                 "America/New_York",
-                "22:02 New York time on July 3, 2026",
+                "10:02 PM New York time on July 3, 2026",
             ),
-            (WINTER, "UTC", "09:02 UTC on December 4, 2026"),
-            (WINTER, "GMT", "09:02 UTC on December 4, 2026"),
-            (WINTER, "Etc/UTC", "09:02 UTC on December 4, 2026"),
-            (WINTER, "Etc/GMT+5", "04:02 -05 on December 4, 2026"),
+            (WINTER, "UTC", "9:02 AM UTC on December 4, 2026"),
+            (WINTER, "GMT", "9:02 AM UTC on December 4, 2026"),
+            (WINTER, "Etc/UTC", "9:02 AM UTC on December 4, 2026"),
+            (WINTER, "Etc/GMT+5", "4:02 AM -05 on December 4, 2026"),
         ] {
             assert_eq!(
                 zoned_time(at.parse().unwrap(), &TimeZone::get(zone).unwrap()),

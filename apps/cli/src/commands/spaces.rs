@@ -13,7 +13,7 @@ use crate::args::{
     SpaceView, SpaceVisibility,
 };
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, NAMESPACES, NOT_FOUND_GENERIC, SPACE_GROUP, SPACES,
+    CLI_CANCELLED, CLI_CONNECTION, CODE, NAMESPACES, NOT_FOUND_GENERIC, SPACE_GROUP, SPACES,
     VALIDATION_FAILED,
 };
 use crate::credentials::{CachedSpace, Store};
@@ -412,9 +412,21 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
             &api_path(&[NAMESPACES, namespace, SPACES])?,
             Some(&request),
         )
-        .await?;
+        .await
+        .map_err(name_free_slug)?;
     cache_space_value(&session.store, session.sign_in.id, &body).await?;
     Ok(space_output(body))
+}
+
+// A taken slug's refusal names its suggestion itself; a missing one's doesn't.
+fn name_free_slug(failure: Failure) -> Failure {
+    let body = failure.body();
+    match body["suggestion"].as_str() {
+        Some(slug) if body[CODE] == VALIDATION_FAILED => {
+            failure.context(&format!("Add --slug {slug}."))
+        }
+        _ => failure,
+    }
 }
 
 fn new_space(

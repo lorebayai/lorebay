@@ -129,7 +129,7 @@ was told." It offers no action.
 ## Your agent's product request already decided
 
 The outcome replaces the actions: who decided, where and when, such as
-"Approved by Sam in Lorebay · 10:42", after the product's line for what
+"Approved by Sam in Lorebay · 10:42 AM", after the product's line for what
 the decision did.
 
 ## Your agent's product request you can't decide here
@@ -142,7 +142,7 @@ this request." when Sam can only read it.
 ## Your agent's product request answered elsewhere
 
 When Sam answers on the step-up page while the Inbox shows the
-request, "Sam approved on the step-up page at 10:40" with Next request
+request, "Sam approved on the step-up page at 10:40 AM" with Next request
 takes the place of the actions.
 
 ## Your agent's product decision not recorded

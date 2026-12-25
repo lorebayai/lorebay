@@ -122,7 +122,11 @@ function byline(label: string, author: string, harness?: string) {
         <span className={css.tool}>
           {/* A word joiner keeps the logo off a line of its own. */}
           {"\u2060"}
-          <HarnessLogo harness={harness} presentation="nested" />
+          <HarnessLogo
+            harness={harness}
+            namedBy={author}
+            presentation="nested"
+          />
         </span>
       </bdi>
       {label.slice(author.length)}

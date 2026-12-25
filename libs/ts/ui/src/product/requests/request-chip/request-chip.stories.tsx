@@ -104,7 +104,11 @@ function MetaLine({ request }: { request: Request }) {
           {asker && (
             <>
               {" "}
-              <HarnessLogo harness={asker.harness} size="row" />
+              <HarnessLogo
+                harness={asker.harness}
+                namedBy={asker.name}
+                size="row"
+              />
             </>
           )}{" "}
           <RequestChip

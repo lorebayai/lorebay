@@ -281,6 +281,26 @@ async fn shared_query_page(
 }
 
 #[tokio::test]
+async fn list_agents_finds_and_orders_accented_names() {
+    let server = two_people().await;
+    let person = server.tokens().await;
+    for name in ["Zeta", "Émile bot", "bravo"] {
+        authorize_for(&server, &person, name).await;
+    }
+    let by_name = [("sort", "name"), ("limit", "2")];
+    let first = list_page(&server, &person, &agents_path(), &by_name).await;
+    assert_eq!(names(&first), json!(["bravo", "Émile bot"]));
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let after = [("sort", "name"), ("limit", "2"), ("cursor", cursor)];
+    let second = list_page(&server, &person, &agents_path(), &after).await;
+    assert_eq!(names(&second), json!(["Zeta"]));
+    for (q, expected) in [("bot emile", json!(["Émile bot"])), ("\u{200B}", json!([]))] {
+        let found = list_page(&server, &person, &agents_path(), &[("q", q)]).await;
+        assert_eq!(names(&found), expected, "{q}");
+    }
+}
+
+#[tokio::test]
 async fn list_agents_returns_next_page_when_cursor_is_given() {
     let server = two_people().await;
     let person = server.tokens().await;
@@ -509,7 +529,7 @@ async fn disconnect_agent_ends_agent_sign_in() {
     let ended_at = DateTime::parse_from_rfc3339(ended_at)
         .unwrap()
         .with_timezone(&Utc);
-    let time = ended_at.format("%H:%M UTC");
+    let time = ended_at.format("%-I:%M %p UTC");
     let detail = format!(
         "{sponsor_name} disconnected {name} from {org} at {time}. To come back, \
          {sponsor_name} reconnects Lorebay in this tool, then pastes a join prompt."

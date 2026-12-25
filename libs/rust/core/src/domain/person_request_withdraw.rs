@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::Utc;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_messages::{Value, message};
+use lorebay_messages::{TimeStyle, Value, english_clock, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
@@ -459,19 +459,22 @@ pub(super) async fn withdrawn_error(
     } else if parent.status == "withdrawn" && parent.decided_by.is_none() {
         // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
         let label = name.as_deref().unwrap_or("The request");
-        let time = at.with_timezone(&Utc).format("%H:%M").to_string();
         message!(
             messages,
             "core-request-withdrawn-without-actor",
             request = Value::Text(label.to_owned()),
-            time = Value::Text(time)
+            time = Value::Time {
+                at: at.with_timezone(&Utc),
+                zone: None,
+                style: TimeStyle::Time,
+            }
         )
         .english()
     } else {
         format!(
             "Nothing was recorded. {actor} withdrew {} at {}.",
             name.as_deref().unwrap_or("the request"),
-            at.with_timezone(&Utc).format("%H:%M")
+            english_clock(at.with_timezone(&Utc))
         )
     };
     Ok(PersonRequestError::Withdrawn(detail))

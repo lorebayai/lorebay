@@ -15,6 +15,8 @@ pub struct Model {
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub name: String,
+    #[sea_orm(column_type = "Text")]
+    pub name_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub about: Option<String>,
     #[sea_orm(column_type = "Text", unique)]

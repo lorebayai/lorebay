@@ -33,7 +33,7 @@ export const supportHandoverReturn = {
   version: 2,
   at: "2026-11-22T09:08:00Z",
   when: "Nov 22",
-  time: "9:08 am",
+  time: "9:08 AM",
   words: "Please add the weekend contact.",
   channel: "on the web",
 };
@@ -64,7 +64,7 @@ export const tested: Tested[] = [
     title: "Plan limits match the plan sheet",
     state: "passed",
     who: "Priya Nair",
-    when: "Nov 24, 10:41",
+    when: "Nov 24, 10:41 AM",
     words: "Users and phone support both match.",
     evidence: "plan-sheet-check.csv",
   },

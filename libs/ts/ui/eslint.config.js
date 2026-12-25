@@ -19,7 +19,8 @@ const unconverted = [
   //
   "src/product/tasks/**",
   //
-  "src/product/goals/**",
+  "src/product/goals/live-view/**",
+  "src/product/goals/target-readings/**",
   //
   "src/product/knowledge/**",
   //

@@ -71,7 +71,7 @@ function PoliciesSync() {
           <b>Policies sync</b>
           <small>Every 6 hours</small>
         </div>
-        <span className={styles.time}>Nov 3, 9:12</span>
+        <span className={styles.time}>Nov 3, 9:12 AM</span>
       </div>
       <Notice tone="stale">Last checked Nov 3.</Notice>
     </>

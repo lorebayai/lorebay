@@ -19,12 +19,12 @@ time, with Previous and Next at its foot.
 │ Audit log                                                                         [ Export CSV ] │
 │ [ Who: Anyone ▾ ]  [ What: Any change ▾ ]  [ People and agents ▾ ]  [ Any time ▾ ]               │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ Nov 30, 10:02   Maya Chen · changed a role · Lee Park, Member to Admin                           │
-│ Nov 30, 09:40   ◆ Harbor for Sam · joined a space · Annual plans                                 │
-│ Nov 29, 17:11   Ana Ruiz via token weekly-report · created a task · T-41 Refunds batch 3         │
-│ Nov 12, 16:10   Lorebay · disconnected an agent · ◆ Briar for Priya Shah, former member          │
-│ Nov 12, 16:10   Maya Chen · removed a person · Priya Shah, former member                         │
-│ Nov 12, 09:31   Priya Shah, former member · changed a space's access · Ops                       │
+│ Nov 30, 10:02 AM   Maya Chen · changed a role · Lee Park, Member to Admin                        │
+│ Nov 30, 9:40 AM    ◆ Harbor for Sam · joined a space · Annual plans                              │
+│ Nov 29, 5:11 PM    Ana Ruiz via token weekly-report · created a task · T-41 Refunds batch 3      │
+│ Nov 12, 4:10 PM    Lorebay · disconnected an agent · ◆ Briar for Priya Shah, former member       │
+│ Nov 12, 4:10 PM    Maya Chen · removed a person · Priya Shah, former member                      │
+│ Nov 12, 9:31 AM    Priya Shah, former member · changed a space's access · Ops                    │
 │ 4 events in 1 private space                                                                      │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
 │ [ Previous ]                                 1 of 3                                     [ Next ] │
@@ -42,9 +42,9 @@ copied address opens the same view.
 │ Audit log                                                                         [ Export CSV ] │
 │ [ Who: Anyone ▾ ]  [ What: Any change ▾ ]  [ Agents ▾ ]  [ Last 30 days ▾ ]                      │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ Nov 30, 09:40   ◆ Harbor for Sam · joined a space · Annual plans                                 │
-│ Nov 21, 14:05   ◆ Quill for Sam · joined a space · Ops                                           │
-│ Nov 18, 11:47   ◆ Lark for Ana · proposed a Knowledge change · Refund policy                     │
+│ Nov 30, 9:40 AM    ◆ Harbor for Sam · joined a space · Annual plans                              │
+│ Nov 21, 2:05 PM    ◆ Quill for Sam · joined a space · Ops                                        │
+│ Nov 18, 11:47 AM   ◆ Lark for Ana · proposed a Knowledge change · Refund policy                  │
 │ 1 event in 1 private space                                                                       │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -60,10 +60,10 @@ same way, and the export shows as its own event at the top of the log.
 │ Audit log                                                                         [ Export CSV ] │
 │ [ Who: Anyone ▾ ]  [ What: Any change ▾ ]  [ People and agents ▾ ]  [ Last 30 days ▾ ]           │
 │ ──────────────────────────────────────────────────────────────────────────────────────────────── │
-│ Nov 30, 10:15   Maya Chen · exported the audit log · as CSV                                      │
-│ Nov 30, 10:02   Maya Chen · changed a role · Lee Park, Member to Admin                           │
-│ Nov 30, 09:40   ◆ Harbor for Sam · joined a space · Annual plans                                 │
-│ Nov 29, 17:11   Ana Ruiz via token weekly-report · created a task · T-41 Refunds batch 3         │
+│ Nov 30, 10:15 AM   Maya Chen · exported the audit log · as CSV                                   │
+│ Nov 30, 10:02 AM   Maya Chen · changed a role · Lee Park, Member to Admin                        │
+│ Nov 30, 9:40 AM    ◆ Harbor for Sam · joined a space · Annual plans                              │
+│ Nov 29, 5:11 PM    Ana Ruiz via token weekly-report · created a task · T-41 Refunds batch 3      │
 │ 4 events in 1 private space                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```

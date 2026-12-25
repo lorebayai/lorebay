@@ -824,7 +824,7 @@ export const world = {
       why: "It's $640, over the $500 refund cap.",
       meanwhile: "Matching the other orders",
       fallback:
-        "If no answer by 17:00, I'll skip #4821 and list it under Open.",
+        "If no answer by 5:00 PM, I'll skip #4821 and list it under Open.",
     },
     {
       id: "r3",
