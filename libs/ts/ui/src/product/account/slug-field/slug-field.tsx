@@ -220,6 +220,22 @@ export function SlugField({
         setChecked({ draft, result });
       }
     };
+    async function probeFallback(
+      base: string,
+    ): Promise<readonly string[] | undefined> {
+      const stem = base.slice(0, 61).replace(/-+$/g, "");
+      const candidate = `${stem}-2`;
+      try {
+        const probed = await requestAvailability(candidate, { signal });
+        if (probed.status === "free") return [candidate];
+        if (probed.status === "taken" && probed.suggestions.length) {
+          return probed.suggestions;
+        }
+      } catch {
+        // The error stays actionable when probing a fallback fails.
+      }
+      return undefined;
+    }
     async function check() {
       if (signal.aborted || latestDraft.current !== draft) return;
       publish({ status: "checking" });
@@ -229,10 +245,15 @@ export function SlugField({
         let suggestion: string | undefined;
         if (!validationMessage(fixed)) {
           try {
-            if (
-              (await requestAvailability(fixed, { signal })).status === "free"
-            )
+            const probed = await requestAvailability(fixed, { signal });
+            if (probed.status === "free") {
               suggestion = fixed;
+            } else if (probed.status === "taken") {
+              suggestion = probed.suggestions[0];
+            } else {
+              suggestion =
+                probed.suggestions?.[0] ?? (await probeFallback(fixed))?.[0];
+            }
           } catch {
             // The original format error is actionable when suggestion checking fails.
           }
@@ -243,16 +264,10 @@ export function SlugField({
       try {
         const next = await requestAvailability(draft.slug, { signal });
         if (next.status === "reserved" && !next.suggestions?.length) {
-          const stem = draft.slug.slice(0, 61).replace(/-+$/g, "");
-          const candidate = `${stem}-2`;
-          try {
-            const probed = await requestAvailability(candidate, { signal });
-            if (probed.status === "free") {
-              publish({ status: "reserved", suggestions: [candidate] });
-              return;
-            }
-          } catch {
-            // The reserved message stays actionable when probing a fallback fails.
+          const suggestions = await probeFallback(draft.slug);
+          if (suggestions?.length) {
+            publish({ status: "reserved", suggestions });
+            return;
           }
         }
         publish(next);

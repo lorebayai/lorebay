@@ -163,15 +163,10 @@ pub(crate) async fn change(
     }
     let change = match parse_change(&body) {
         Ok(change) => change,
-        Err(problem) => {
-            let raw = body.get("username").and_then(Value::as_str);
-            return Err(match raw {
-                Some(raw) if TenantSlug::try_from(raw.to_owned()).is_err() => {
-                    with_username_suggestion(&state, raw, None, problem).await
-                }
-                _ => problem,
-            });
+        Err(ParseChangeError::Username(problem, raw)) => {
+            return Err(with_username_suggestion(&state, &raw, None, problem).await);
         }
+        Err(ParseChangeError::Other(problem)) => return Err(problem),
     };
     let username = change
         .username
@@ -307,35 +302,52 @@ fn account_call(caller: &PersonAccount) -> AccountCall {
     }
 }
 
-fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, AuthProblem> {
+enum ParseChangeError {
+    Username(AuthProblem, String),
+    Other(AuthProblem),
+}
+
+fn parse_change(body: &Map<String, Value>) -> Result<ProfileChange, ParseChangeError> {
     for (field, value) in body {
         if !matches!(field.as_str(), "name" | "username" | "time_zone") {
-            return Err(field_problem(
-                field,
-                "unknown",
-                message!(messages, "auth-validation-failed-profile-field"),
-            )
-            .into());
+            return Err(ParseChangeError::Other(
+                field_problem(
+                    field,
+                    "unknown",
+                    message!(messages, "auth-validation-failed-profile-field"),
+                )
+                .into(),
+            ));
         }
         if !value.is_string() {
-            return Err(field_problem(field, "invalid", string_field_message()).into());
+            return Err(ParseChangeError::Other(
+                field_problem(field, "invalid", string_field_message()).into(),
+            ));
         }
     }
     let request: ChangeProfileRequest = serde_json::from_value(Value::Object(body.clone()))
-        .map_err(|error| internal_problem(&error, "profile input"))?;
+        .map_err(|error| {
+            ParseChangeError::Other(internal_problem(&error, "profile input").into())
+        })?;
     let name = request.name.as_deref();
     if let Some(name) = name {
-        validate_name(name).map_err(|_| invalid_name())?;
+        validate_name(name).map_err(|_| ParseChangeError::Other(invalid_name()))?;
     }
     let username = request
         .username
         .as_deref()
-        .map(|value| TenantSlug::try_from(value.to_owned()).map_err(username_input_problem))
+        .map(|value| {
+            TenantSlug::try_from(value.to_owned()).map_err(|error| {
+                ParseChangeError::Username(username_input_problem(error), value.to_owned())
+            })
+        })
         .transpose()?;
     let time_zone = request
         .time_zone
         .as_deref()
-        .map(|value| validate_time_zone(value).map_err(|_| invalid_time_zone()))
+        .map(|value| {
+            validate_time_zone(value).map_err(|_| ParseChangeError::Other(invalid_time_zone()))
+        })
         .transpose()?;
     Ok(ProfileChange::builder()
         .name(name.map(str::to_owned))
