@@ -1201,7 +1201,7 @@ impl RequestProjection<'_> {
                     && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
             })
             .and_then(|agent| self.agent_counts.get(&(row.requested_by, *agent)).copied())
-            .filter(|count| *count > 5)
+            .filter(|count| *count > i64::from(self.settings.core.requests.collapse_after))
     }
 
     fn resolution(

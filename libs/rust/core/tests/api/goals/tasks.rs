@@ -8,7 +8,7 @@ use lorebay_core::{
     NewGoalGate, NewSpace, NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget,
     REQUEST_WITHDRAWN, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput,
     TaskFinishInput, TaskFlagKind, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskState, TaskTimers, add_finding, answer_request,
+    TaskResultDraft, TaskResultInput, TaskSettings, TaskState, add_finding, answer_request,
     ask_question, change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task,
     confirm_goal, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
     get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task, pursue_goal,
@@ -628,7 +628,7 @@ async fn lapsed_planned_task_under_a_dropped_goal_is_canceled() {
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let _active = set(f, &f.person, SPACE, input()).await.unwrap();
         let clock = Arc::new(StepClock::at(SystemTime::now()));
-        let timers = TaskTimers {
+        let timers = TaskSettings {
             claim_lease: Duration::from_secs(1800),
             ..Default::default()
         };
@@ -670,7 +670,7 @@ async fn lapsed_planned_task_under_an_achieved_goal_is_canceled() {
         set(f, &f.person, SPACE, terms).await.unwrap();
         let _active = set(f, &f.person, SPACE, input()).await.unwrap();
         let clock = Arc::new(StepClock::at(SystemTime::now()));
-        let timers = TaskTimers {
+        let timers = TaskSettings {
             claim_lease: Duration::from_secs(1800),
             ..Default::default()
         };
@@ -1056,7 +1056,7 @@ async fn drop_goal_withdraws_planned_task_requests_and_takes_back_holds() {
         f.space().await;
         set(f, &f.person, SPACE, input()).await.unwrap();
         let clock = Arc::new(StepClock::at(SystemTime::now()));
-        let timers = Some(TaskTimers {
+        let timers = Some(TaskSettings {
             claim_lease: Duration::from_secs(1800),
             ..Default::default()
         });

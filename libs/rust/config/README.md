@@ -9,7 +9,8 @@ check each section through `Group`, and call `Checks::finish` to return
 `SectionsError::Problems`. `comma_list` reads lists from a JSON array or a
 comma-separated string. `Group::duration` and `Group::size` check text such as
 `15m` or `8MiB`, held as `DurationText` and `SizeText`; `Checks::finish` returns
-the numbers the configuration sets. Errors use `SectionsError`.
+the numbers the configuration sets. `Group::at_most` refuses a number above the
+one it must not exceed, naming both. Errors use `SectionsError`.
 Call `process_environment(prefix)` to populate `SectionSources::environment`.
 
 ## Usage

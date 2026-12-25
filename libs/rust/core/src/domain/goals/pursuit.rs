@@ -498,7 +498,8 @@ pub(super) async fn update_goal(
         .states_at(&[(row.id, row.terms_version)])
         .await?;
     let waiting = waiting_goals(write, &[row.id]).await?.contains(&row.id);
-    let derived = health::for_goal(row, &terms, (latest, waiting), &standings, now);
+    let at = (now, write.task_settings().stalled_after);
+    let derived = health::for_goal(row, &terms, (latest, waiting), &standings, at);
     let mut active = row.clone().into_active_model();
     active.revision = Set(row.revision + 1);
     active.updated_at = Set(now.fixed_offset());
@@ -636,6 +637,7 @@ async fn refresh_released_goals(
     let ids: Vec<_> = goals.iter().map(|goal| goal.id).collect();
     let waiting = waiting_goals(write, &ids).await?;
     let operation = release_operation(write);
+    let at = (now, write.task_settings().stalled_after);
     let mut updates: HashMap<health::Derived, Vec<Uuid>> = HashMap::new();
     for goal in &goals {
         let terms = terms
@@ -643,7 +645,7 @@ async fn refresh_released_goals(
             .ok_or_else(|| DbErr::RecordNotFound("Missing current goal terms".into()))?;
         let checks = standings.get(&goal.id).map_or(&[][..], Vec::as_slice);
         let pursuit = (ended.get(&goal.id), waiting.contains(&goal.id));
-        let derived = health::for_goal(goal, terms, pursuit, checks, now);
+        let derived = health::for_goal(goal, terms, pursuit, checks, at);
         if goal.health != derived.health() {
             health::record_change(write, operation, goal, &derived);
         }

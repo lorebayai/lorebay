@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbBackend, IntoActiveModel, Set,
@@ -2180,7 +2180,7 @@ async fn hold_pick(
     Ok(())
 }
 
-/// Starts the caller's ten-second hold on a request that has none.
+/// Starts the caller's hold on a request that has none, for as long as it can be undone.
 pub(super) async fn insert_hold(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -2203,14 +2203,14 @@ pub(super) async fn insert_hold(
         option_id,
         decision_id,
         channel: "web".into(),
-        deadline_at: (db_now + Duration::seconds(10)).fixed_offset(),
+        deadline_at: (db_now + write.request_settings().undo).fixed_offset(),
         state: "held".into(),
         beaten_by: None,
         beaten_channel: None,
         beaten_at: None,
         created_at: db_now.fixed_offset(),
         app_created_at: stored_time(app_now)?,
-        resume_lease_ms: i64::try_from(write.task_timers().claim_lease.as_millis())
+        resume_lease_ms: i64::try_from(write.task_settings().claim_lease.as_millis())
             .map_err(anyhow::Error::from)?,
         updated_at: now,
     };
