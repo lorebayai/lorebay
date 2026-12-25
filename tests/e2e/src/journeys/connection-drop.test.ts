@@ -111,6 +111,13 @@ for (const [size, viewport] of Object.entries(sizes)) {
       ).toBeVisible();
       await expect(body).toHaveValue(written);
       await knowledge.submit("Publish");
+      // The confirmation's diff shows the text too; only the entry's own page has its menu.
+      await expect(
+        writer.getByRole("button", {
+          name: "More for Drop notes",
+          exact: true,
+        }),
+      ).toBeVisible();
       await knowledge.expectEntryText(written);
 
       // The server restarts behind a proxy, which answers 530 for it meanwhile.
