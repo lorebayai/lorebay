@@ -274,7 +274,7 @@ export type StepUpQuestion = Provenance & {
 
 export type StepUpReceipt = {
   title: string;
-  actor: Person;
+  actor?: Person;
   channel?: string;
   time: string;
   dateTime?: string;

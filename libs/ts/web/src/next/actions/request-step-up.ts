@@ -21,15 +21,9 @@ import {
   resolveRuleStepUpLink,
   type RuleStepUpModel,
 } from "../../server/request-step-up";
-import {
-  AccountStoreUnreachable,
-  endSessionOnRefusal,
-  requireViewer,
-} from "../../server/session";
-import {
-  signInUnreachableKey,
-  type ActionResult,
-} from "../../shell/action-result";
+import { requireViewer } from "../../server/session";
+import type { ActionResult } from "../../shell/action-result";
+import { answerAction } from "./answer-action";
 
 const approveSchema = z.strictObject({
   token: z.string().min(1),
@@ -70,43 +64,25 @@ async function runStepUpAction(
     | "web.requests.stepUp.approveUnavailable"
     | "web.requests.stepUp.declineUnavailable",
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
-  const address = await requestAddress();
-  try {
-    await requireViewer(address);
+  const t = await getTranslations();
+  const result = await answerAction(async () => {
+    await requireViewer(await requestAddress());
     const surfaces = await readReleasedSurfaces();
     if (
       !isReleased("step_up", surfaces) ||
       !isReleased("short_links", surfaces)
     ) {
-      return { ok: false, code: "server.feature_unsupported" };
+      throw new WebApiError(403, "server.feature_unsupported", "problem");
     }
-    return { ok: true, value: await run() };
-  } catch (error) {
-    endSessionOnRefusal(error, address);
-    if (error instanceof AccountStoreUnreachable) {
-      const t = await getTranslations();
-      return {
-        ok: false,
-        code: "unavailable",
-        detail: t("web.requests.stepUp.signInUnreachable"),
-        messageKey: signInUnreachableKey,
-      };
-    }
-    if (!(error instanceof WebApiError)) throw error;
-    const t = await getTranslations();
-    if (error.kind !== "problem" || error.status >= 500) {
-      return {
-        ok: false,
-        code: "unavailable",
-        detail: error.detail ?? t(unavailableKey),
-      };
-    }
-    return {
-      ok: false,
-      code: error.code,
-      detail: error.detail ?? t(unavailableKey),
-    };
-  }
+    return run();
+  }, t(unavailableKey));
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail: result.detail ?? t(unavailableKey),
+    messageKey: result.messageKey,
+  };
 }
 
 async function rereadAfterChange(

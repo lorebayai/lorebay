@@ -96,7 +96,7 @@
     "declineSubmit": "Decline Rule change",
     "approveUnavailable": "Lorebay couldn’t record this approval. Try again.",
     "declineUnavailable": "Lorebay couldn’t record this decline. Try again.",
-    "signInUnreachable": "Lorebay couldn’t reach sign-in. Try again.",
+    "revisedNotice": "This change was revised since you opened it. Review the new text.",
     "evidenceLabel": "What you’re deciding"
   }
 }

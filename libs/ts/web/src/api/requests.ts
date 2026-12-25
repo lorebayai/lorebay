@@ -508,12 +508,10 @@ const stepUpDecision = requestDecision.extend({
   fresh_sign_in: z.boolean(),
 });
 
-export const requestStepUp = z.object({
+const requestStepUp = z.object({
   decisions: z.array(stepUpDecision),
   opener: stepUpOpener.nullable(),
 });
-
-export type RequestStepUp = z.output<typeof requestStepUp>;
 
 const requestKnowledgeProposal = z.object({
   id: z.string(),
@@ -571,7 +569,6 @@ export type RequestKnowledgeProposal = z.output<
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
-  short_link: z.string().nullable().default(null),
   status: z.enum([
     "approved",
     "pending",

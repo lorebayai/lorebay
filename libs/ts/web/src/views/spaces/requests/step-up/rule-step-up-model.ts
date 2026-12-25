@@ -46,7 +46,7 @@ export type RuleStepUpDecidedChange = {
   id: string;
   title: string;
   status: Exclude<RequestKnowledgeProposal["status"], "pending">;
-  decidedBy: string;
+  decidedBy: string | null;
   decidedAt: string | null;
   time: string;
   channel?: string;
@@ -98,3 +98,11 @@ export const initialCardState: RuleStepUpCardState = {
   password: "",
   pending: false,
 };
+
+export const initialsOf = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("") || "?";

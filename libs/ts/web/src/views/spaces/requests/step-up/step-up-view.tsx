@@ -243,8 +243,12 @@ export function Receipt({
     >
       <Notice tone={tone} title={receipt.title}>
         <p>
-          by {receipt.actor.name}
-          {receipt.channel ? ` ${receipt.channel}` : ""} ·{" "}
+          {receipt.actor && (
+            <>
+              by {receipt.actor.name}
+              {receipt.channel ? ` ${receipt.channel}` : ""} ·{" "}
+            </>
+          )}
           <time dateTime={receipt.dateTime}>{receipt.time}</time>
         </p>
       </Notice>

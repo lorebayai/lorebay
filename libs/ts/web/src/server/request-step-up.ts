@@ -12,10 +12,11 @@ import {
 import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
-import type {
-  RuleStepUpAsker,
-  RuleStepUpChange,
-  RuleStepUpModel,
+import {
+  initialsOf,
+  type RuleStepUpAsker,
+  type RuleStepUpChange,
+  type RuleStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { call } from "./caller";
 import { readReleasedSurfaces } from "./discovery";
@@ -24,23 +25,7 @@ import { namesOf } from "./knowledge-review";
 import { pageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
-export type {
-  RuleStepUpAsker,
-  RuleStepUpChange,
-  RuleStepUpDecidedChange,
-  RuleStepUpModel,
-  RuleStepUpOpenChange,
-  RuleStepUpOpener,
-  RuleStepUpUnlistedOpenChange,
-} from "../views/spaces/requests/step-up/rule-step-up-model";
-
-const initialsOf = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "?";
+export type { RuleStepUpModel } from "../views/spaces/requests/step-up/rule-step-up-model";
 
 const hasOp = (ops: readonly { operation: string }[], name: string) =>
   ops.some((decision) => decision.operation === name);
@@ -237,7 +222,7 @@ export async function readRuleStepUp(
       id: item.id,
       title: requestAsTitle(item),
       status: item.status,
-      decidedBy: item.decided_by ?? request.resolution?.by?.name ?? "",
+      decidedBy: item.status === "stale" ? null : item.decided_by,
       decidedAt: item.decided_at,
       time: item.decided_at ? fmt.time(item.decided_at) : "",
       ...(channel ? { channel } : {}),

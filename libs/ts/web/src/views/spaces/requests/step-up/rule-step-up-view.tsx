@@ -6,9 +6,8 @@ import { Card } from "@lorebay/ui/card";
 import { isolateValues } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
-import type { KnowledgeReview } from "../../../../api/decision-review";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -21,8 +20,9 @@ import { KnowledgeProposal } from "../waiting-on-you/review-evidence";
 import { Provenance } from "./evidence";
 import {
   initialCardState,
+  initialsOf,
   type RuleStepUpCardState,
-  type RuleStepUpChange,
+  type RuleStepUpDecidedChange,
   type RuleStepUpModel,
   type RuleStepUpOpenChange,
 } from "./rule-step-up-model";
@@ -30,9 +30,9 @@ import { Frame, InboxLink, Receipt } from "./step-up-view";
 import css from "./step-up.module.css";
 import ruleCss from "./rule-step-up.module.css";
 
-type PreservedProposal = KnowledgeReview & {
-  complete: boolean;
-  previousBody?: string;
+type FocusTarget = {
+  changeId: string;
+  target: "confirm" | "password" | "receipt" | "continue" | "decline";
 };
 
 export type RuleStepUpViewProps = {
@@ -41,7 +41,6 @@ export type RuleStepUpViewProps = {
   phone: boolean;
   online: boolean;
   cards: Readonly<Record<string, RuleStepUpCardState>>;
-  preserved?: Readonly<Record<string, PreservedProposal>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
   onOpenConfirm: (changeId: string) => void;
@@ -59,21 +58,12 @@ export type RuleStepUpViewProps = {
   onDismiss: (change: RuleStepUpOpenChange) => void;
 };
 
-const initialsOf = (name: string) =>
-  name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("") || "?";
-
 export function RuleStepUpView({
   model,
   webBase,
   phone,
   online,
   cards,
-  preserved,
   navigation,
   onRetryOnline,
   onOpenConfirm,
@@ -88,6 +78,52 @@ export function RuleStepUpView({
 }: RuleStepUpViewProps) {
   const t = useTranslations();
   const actionSize = phone ? "touch" : "lg";
+  const cardElements = useRef(new Map<string, HTMLElement>());
+  const pendingFocus = useRef<FocusTarget | null>(null);
+  const previousNeedsPassword = useRef<Record<string, boolean>>({});
+  const previousKinds = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    for (const change of model.changes) {
+      const prevKind = previousKinds.current[change.id];
+      if (prevKind && prevKind !== "decided" && change.kind === "decided") {
+        pendingFocus.current = { changeId: change.id, target: "receipt" };
+      }
+      previousKinds.current[change.id] = change.kind;
+
+      const needsPassword = Boolean(cards[change.id]?.needsPassword);
+      if (
+        change.kind === "open" &&
+        !previousNeedsPassword.current[change.id] &&
+        needsPassword
+      ) {
+        pendingFocus.current = { changeId: change.id, target: "password" };
+      }
+      previousNeedsPassword.current[change.id] = needsPassword;
+    }
+
+    const request = pendingFocus.current;
+    if (!request) return;
+    const card = cardElements.current.get(request.changeId);
+    if (!card) return;
+    let element: HTMLElement | null = null;
+    if (request.target === "password") {
+      element = card.querySelector<HTMLInputElement>('input[type="password"]');
+    } else if (request.target === "confirm") {
+      element = card.querySelector<HTMLButtonElement>('button[type="submit"]');
+    } else if (request.target === "receipt") {
+      element = card.querySelector<HTMLElement>("[role='status']");
+    } else if (request.target === "continue") {
+      element = card.querySelector<HTMLButtonElement>("[data-continue-action]");
+    } else {
+      element = card.querySelector<HTMLButtonElement>("[data-decline-action]");
+    }
+    if (element) {
+      element.focus();
+      pendingFocus.current = null;
+    }
+  });
+
   const allDecided =
     model.changes.length > 0 &&
     model.changes.every((change) => change.kind === "decided");
@@ -122,12 +158,7 @@ export function RuleStepUpView({
     [model.asker],
   );
 
-  function receiptTitle(
-    status: Exclude<
-      RuleStepUpChange["kind"] extends never ? never : string,
-      ""
-    >,
-  ) {
+  function receiptTitle(status: RuleStepUpDecidedChange["status"]) {
     switch (status) {
       case "approved":
       case "resolved":
@@ -138,10 +169,15 @@ export function RuleStepUpView({
         return t("web.requests.stepUp.decidedDismissed");
       case "withdrawn":
         return t("web.requests.stepUp.decidedWithdrawn");
-      default:
+      case "stale":
         return t("web.requests.stepUp.decidedStale");
     }
   }
+
+  const bindCard = (id: string) => (element: HTMLElement | null) => {
+    if (element) cardElements.current.set(id, element);
+    else cardElements.current.delete(id);
+  };
 
   return (
     <Frame title={title} wide>
@@ -174,8 +210,18 @@ export function RuleStepUpView({
         {model.changes.map((change) => {
           const card = cards[change.id] ?? initialCardState;
           if (change.kind === "decided") {
+            const actor = change.decidedBy
+              ? {
+                  name: change.decidedBy,
+                  initials: initialsOf(change.decidedBy),
+                }
+              : undefined;
             return (
-              <Card key={change.id} className={ruleCss.card}>
+              <Card
+                key={change.id}
+                ref={bindCard(change.id)}
+                className={ruleCss.card}
+              >
                 <h2 className={ruleCss.cardTitle} dir="auto">
                   {isolateValues(change.title)}
                 </h2>
@@ -188,11 +234,8 @@ export function RuleStepUpView({
                   }
                   receipt={{
                     title: receiptTitle(change.status),
-                    actor: {
-                      name: change.decidedBy,
-                      initials: initialsOf(change.decidedBy),
-                    },
-                    channel: change.channel,
+                    actor,
+                    channel: actor ? change.channel : undefined,
                     time: change.time,
                     dateTime: change.decidedAt ?? undefined,
                   }}
@@ -202,42 +245,15 @@ export function RuleStepUpView({
           }
 
           if (change.kind === "unlisted_open") {
-            const kept = preserved?.[change.id];
             return (
-              <Card key={change.id} className={ruleCss.card}>
+              <Card
+                key={change.id}
+                ref={bindCard(change.id)}
+                className={ruleCss.card}
+              >
                 <h2 className={ruleCss.cardTitle} dir="auto">
                   {isolateValues(change.title)}
                 </h2>
-                {change.rationale && (
-                  <figure className={css.claim}>
-                    <figcaption>
-                      {t("web.requests.stepUp.claim", { name: askerName })}
-                    </figcaption>
-                    <blockquote>
-                      <q dir="auto">{isolateValues(change.rationale)}</q>
-                    </blockquote>
-                  </figure>
-                )}
-                {kept && (
-                  <section
-                    className={css.evidence}
-                    aria-label={t("web.requests.stepUp.evidenceLabel")}
-                  >
-                    <FrameWebBase.Provider value={webBase}>
-                      <KnowledgeProposal
-                        proposal={kept}
-                        phone={phone}
-                        headingLevel={3}
-                        around={{
-                          named: true,
-                          why: change.rationale ?? undefined,
-                        }}
-                        navigation={navigation}
-                        spaceId={model.spaceId}
-                      />
-                    </FrameWebBase.Provider>
-                  </section>
-                )}
                 <p className={css.next}>{t("web.requests.stepUp.readOnly")}</p>
               </Card>
             );
@@ -250,10 +266,15 @@ export function RuleStepUpView({
           const mayAct =
             model.status === "pending" &&
             (change.canApprove || change.canDecline);
+          const canConfirm = change.canApprove && !change.outdated;
           const disabled = !online || card.pending;
 
           return (
-            <Card key={change.id} className={ruleCss.card}>
+            <Card
+              key={change.id}
+              ref={bindCard(change.id)}
+              className={ruleCss.card}
+            >
               <h2 className={ruleCss.cardTitle} dir="auto">
                 {isolateValues(change.title)}
               </h2>
@@ -276,6 +297,7 @@ export function RuleStepUpView({
                     proposal={change.proposal}
                     phone={phone}
                     headingLevel={3}
+                    canDecline={change.canDecline && !change.isReversal}
                     around={{
                       named: true,
                       why: change.rationale ?? undefined,
@@ -327,10 +349,14 @@ export function RuleStepUpView({
                     onDecline(change, reason, value);
                   }}
                   cancel={() => {
+                    pendingFocus.current = {
+                      changeId: change.id,
+                      target: "decline",
+                    };
                     onCloseDecline(change.id);
                   }}
                 />
-              ) : card.mode === "confirming" ? (
+              ) : card.mode === "confirming" && canConfirm ? (
                 <form
                   className={ruleCss.confirmForm}
                   onSubmit={(event) => {
@@ -366,6 +392,10 @@ export function RuleStepUpView({
                       size={actionSize}
                       disabled={card.pending}
                       onClick={() => {
+                        pendingFocus.current = {
+                          changeId: change.id,
+                          target: "continue",
+                        };
                         onCloseConfirm(change.id);
                       }}
                     >
@@ -375,14 +405,19 @@ export function RuleStepUpView({
                 </form>
               ) : (
                 <div className={css.actions} data-phone={phone || undefined}>
-                  {change.canApprove && !change.outdated && (
+                  {canConfirm && (
                     <Button
                       type="button"
                       variant="primary"
                       size={actionSize}
                       disabled={disabled}
                       focusableWhenDisabled
+                      data-continue-action=""
                       onClick={() => {
+                        pendingFocus.current = {
+                          changeId: change.id,
+                          target: "confirm",
+                        };
                         onOpenConfirm(change.id);
                       }}
                     >
@@ -396,6 +431,7 @@ export function RuleStepUpView({
                       size={actionSize}
                       disabled={disabled}
                       focusableWhenDisabled
+                      data-decline-action=""
                       onClick={() => {
                         if (change.isReversal) onDismiss(change);
                         else onOpenDecline(change.id);

@@ -4,7 +4,6 @@ import { useTranslations } from "#translator";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { KnowledgeReview } from "../../api/decision-review";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OpenedSignal, Opening } from "../../shell/opening";
@@ -22,11 +21,6 @@ import {
 import { networkResult } from "./network-result";
 import { usePhone } from "./use-phone";
 
-type PreservedProposal = KnowledgeReview & {
-  complete: boolean;
-  previousBody?: string;
-};
-
 export function RequestStepUpClient({
   initial,
   webBase,
@@ -41,14 +35,7 @@ export function RequestStepUpClient({
   const [offline, setOffline] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const approveKeys = useRef(new Map<string, string>());
-  const [preserved, setPreserved] = useState<Record<string, PreservedProposal>>(
-    () =>
-      Object.fromEntries(
-        initial.changes.flatMap((change) =>
-          change.kind === "open" ? [[change.id, change.proposal]] : [],
-        ),
-      ),
-  );
+  const modelRef = useRef<RuleStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
 
   useEffect(() => {
@@ -67,18 +54,6 @@ export function RequestStepUpClient({
     };
   }, []);
 
-  function rememberProposals(next: RuleStepUpModel) {
-    const updates: Record<string, PreservedProposal> = {};
-    for (const change of next.changes) {
-      if (change.kind === "open") {
-        updates[change.id] = change.proposal;
-      }
-    }
-    if (Object.keys(updates).length > 0) {
-      setPreserved((current) => ({ ...current, ...updates }));
-    }
-  }
-
   function updateCard(
     changeId: string,
     patch: (current: RuleStepUpCardState) => RuleStepUpCardState,
@@ -87,6 +62,55 @@ export function RequestStepUpClient({
       ...current,
       [changeId]: patch(current[changeId] ?? initialCardState),
     }));
+  }
+
+  function applyReread(
+    next: RuleStepUpModel,
+    pressedId: string,
+    pressedDetail?: string,
+  ) {
+    const previousById = new Map(
+      modelRef.current.changes.map((item) => [item.id, item]),
+    );
+    modelRef.current = next;
+    setModel(next);
+    setCards((current) => {
+      const updated: Record<string, RuleStepUpCardState> = { ...current };
+      for (const item of next.changes) {
+        if (item.id === pressedId) {
+          updated[item.id] = {
+            ...initialCardState,
+            ...(pressedDetail
+              ? { refusal: { code: "changed", detail: pressedDetail } }
+              : {}),
+          };
+          continue;
+        }
+        const prev = previousById.get(item.id);
+        if (item.kind !== "open" || prev?.kind !== "open") {
+          updated[item.id] = initialCardState;
+          continue;
+        }
+        const revised = prev.hash !== item.hash;
+        const rightsChanged =
+          prev.canApprove !== item.canApprove ||
+          prev.outdated !== item.outdated;
+        if (revised || rightsChanged) {
+          updated[item.id] = {
+            ...initialCardState,
+            ...(revised
+              ? {
+                  refusal: {
+                    code: "changed",
+                    detail: t("web.requests.stepUp.revisedNotice"),
+                  },
+                }
+              : {}),
+          };
+        }
+      }
+      return updated;
+    });
   }
 
   function approveKeyFor(change: RuleStepUpOpenChange) {
@@ -103,7 +127,6 @@ export function RequestStepUpClient({
     const current = cards[change.id] ?? initialCardState;
     if (current.pending || offline) return;
     const password = current.needsPassword ? current.password : undefined;
-    // Clear the password field immediately on every submit.
     updateCard(change.id, (state) => ({
       ...state,
       password: "",
@@ -164,24 +187,10 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        rememberProposals(outcome.page);
-        setModel(outcome.page);
-        updateCard(change.id, () => ({
-          ...initialCardState,
-          ...(outcome.detail
-            ? {
-                refusal: {
-                  code: "changed",
-                  detail: outcome.detail,
-                },
-              }
-            : {}),
-        }));
+        applyReread(outcome.page, change.id, outcome.detail);
         return;
       case "done":
-        rememberProposals(outcome.page);
-        setModel(outcome.page);
-        updateCard(change.id, () => initialCardState);
+        applyReread(outcome.page, change.id);
         return;
       case "not_found":
         setNotFound(true);
@@ -243,24 +252,10 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        rememberProposals(outcome.page);
-        setModel(outcome.page);
-        updateCard(change.id, () => ({
-          ...initialCardState,
-          ...(outcome.detail
-            ? {
-                refusal: {
-                  code: "changed",
-                  detail: outcome.detail,
-                },
-              }
-            : {}),
-        }));
+        applyReread(outcome.page, change.id, outcome.detail);
         return;
       case "done":
-        rememberProposals(outcome.page);
-        setModel(outcome.page);
-        updateCard(change.id, () => initialCardState);
+        applyReread(outcome.page, change.id);
         return;
       case "not_found":
         setNotFound(true);
@@ -278,15 +273,15 @@ export function RequestStepUpClient({
   return (
     <>
       <Opening
-        namespace={model.namespaceSlug}
-        space={model.spaceSlug}
+        namespace={model.namespaceId}
+        space={model.spaceId}
         object={{ kind: "request", id: model.requestId }}
         base={webBase}
         released={released}
       />
       {model.waitsOnReader && (
         <OpenedSignal
-          namespace={model.namespaceSlug}
+          namespace={model.namespaceId}
           request={model.requestId}
           base={webBase}
           released={released}
@@ -298,7 +293,6 @@ export function RequestStepUpClient({
         phone={phone}
         online={!offline}
         cards={cards}
-        preserved={preserved}
         navigation={{ released, namespace: model.namespaceSlug }}
         onRetryOnline={() => {
           setOffline(!navigator.onLine);

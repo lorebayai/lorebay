@@ -4,7 +4,7 @@ import type { KnowledgeDeclineReason } from "../api/knowledge";
 import { readKnowledge } from "../api/knowledge";
 import { call, WebApiError } from "./caller";
 
-export const declineReasonMap: Record<
+const declineReasonMap: Record<
   "duplicate" | "untrue" | "place" | "unneeded",
   KnowledgeDeclineReason
 > = {
