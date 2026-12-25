@@ -392,7 +392,6 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
 
 fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
-        "/v1/me/appearance" => &["web_api", "appearance", "single_key_shortcuts", "profile"],
         "/v1/me/notification-settings" => &["web_api", "notifications"],
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],

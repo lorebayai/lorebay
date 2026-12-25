@@ -6,100 +6,19 @@ use lorebay_database::begin_read;
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_types::unix_millis;
 use sea_orm::{ActiveEnum as _, DatabaseTransaction, Set};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_inactive_account;
-use super::profile::{ProfileError, validate_time_zone};
+use super::profile::ProfileError;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::appearance::{ActiveModel, Model};
 use crate::repository::account::AccountRepository;
-use crate::repository::appearance::{AppearanceRepository, MotionRow, TextSizeRow, ThemeRow};
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Theme {
-    Dark,
-    #[default]
-    Device,
-    Light,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Motion {
-    #[default]
-    Device,
-    Less,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum TextSize {
-    Larger,
-    #[default]
-    Standard,
-}
-
-impl From<Theme> for ThemeRow {
-    fn from(value: Theme) -> Self {
-        match value {
-            Theme::Dark => Self::Dark,
-            Theme::Device => Self::Device,
-            Theme::Light => Self::Light,
-        }
-    }
-}
-
-impl From<ThemeRow> for Theme {
-    fn from(value: ThemeRow) -> Self {
-        match value {
-            ThemeRow::Dark => Self::Dark,
-            ThemeRow::Device => Self::Device,
-            ThemeRow::Light => Self::Light,
-        }
-    }
-}
-
-impl From<Motion> for MotionRow {
-    fn from(value: Motion) -> Self {
-        match value {
-            Motion::Device => Self::Device,
-            Motion::Less => Self::Less,
-        }
-    }
-}
-
-impl From<MotionRow> for Motion {
-    fn from(value: MotionRow) -> Self {
-        match value {
-            MotionRow::Device => Self::Device,
-            MotionRow::Less => Self::Less,
-        }
-    }
-}
-
-impl From<TextSize> for TextSizeRow {
-    fn from(value: TextSize) -> Self {
-        match value {
-            TextSize::Larger => Self::Larger,
-            TextSize::Standard => Self::Standard,
-        }
-    }
-}
-
-impl From<TextSizeRow> for TextSize {
-    fn from(value: TextSizeRow) -> Self {
-        match value {
-            TextSizeRow::Larger => Self::Larger,
-            TextSizeRow::Standard => Self::Standard,
-        }
-    }
-}
+pub(crate) use crate::repository::appearance::{AppearanceRepository, Motion, TextSize, Theme};
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -127,14 +46,11 @@ impl Default for AppearanceValues {
 
 impl AppearanceValues {
     fn from_model(model: &Model) -> Result<Self, ProfileError> {
-        let theme = ThemeRow::try_from_value(&model.theme)
-            .map(Theme::from)
+        let theme = Theme::try_from_value(&model.theme)
             .map_err(|error| anyhow::anyhow!("invalid stored theme: {error}"))?;
-        let motion = MotionRow::try_from_value(&model.motion)
-            .map(Motion::from)
+        let motion = Motion::try_from_value(&model.motion)
             .map_err(|error| anyhow::anyhow!("invalid stored motion: {error}"))?;
-        let text = TextSizeRow::try_from_value(&model.text)
-            .map(TextSize::from)
+        let text = TextSize::try_from_value(&model.text)
             .map_err(|error| anyhow::anyhow!("invalid stored text size: {error}"))?;
         Ok(Self {
             theme,
@@ -146,13 +62,12 @@ impl AppearanceValues {
         })
     }
 
-    fn apply(&self, change: &AppearanceChange) -> Result<Self, ProfileError> {
+    fn apply(&self, change: &AppearanceChange) -> Self {
         let time_zone_offered = match &change.time_zone_offered {
             None => self.time_zone_offered.clone(),
-            Some(None) => None,
-            Some(Some(raw)) => Some(validate_time_zone(raw)?),
+            Some(zone) => zone.clone(),
         };
-        Ok(Self {
+        Self {
             theme: change.theme.unwrap_or(self.theme),
             motion: change.motion.unwrap_or(self.motion),
             text: change.text.unwrap_or(self.text),
@@ -161,7 +76,7 @@ impl AppearanceValues {
                 .single_key_shortcuts
                 .unwrap_or(self.single_key_shortcuts),
             time_zone_offered,
-        })
+        }
     }
 }
 
@@ -303,7 +218,7 @@ async fn write_appearance_change(
         .map(AppearanceValues::from_model)
         .transpose()?
         .unwrap_or_default();
-    let next = current.apply(change)?;
+    let next = current.apply(change);
     if next == current {
         return Ok(PreparedWrite::empty(false));
     }
@@ -331,9 +246,9 @@ async fn save_appearance(
         .build()
         .upsert(ActiveModel {
             account_id: Set(account_id),
-            theme: Set(ThemeRow::from(next.theme).to_value()),
-            motion: Set(MotionRow::from(next.motion).to_value()),
-            text: Set(TextSizeRow::from(next.text).to_value()),
+            theme: Set(next.theme.to_value()),
+            motion: Set(next.motion.to_value()),
+            text: Set(next.text.to_value()),
             underline_links: Set(next.underline_links),
             single_key_shortcuts: Set(next.single_key_shortcuts),
             time_zone_offered: Set(next.time_zone_offered.clone()),

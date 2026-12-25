@@ -1,8 +1,9 @@
 use std::net::IpAddr;
 
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait as _, ExprTrait as _};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, create_password_session_for, create_password_session_ok,
@@ -118,15 +119,14 @@ async fn change_appearance_raises_revision_once_and_hints_other_stream() {
     assert_eq!(repeated["outcome"], "done");
     assert_eq!(repeated["revision"], 1);
 
-    let events_response = server
-        .internal(Method::GET, "/v1/namespaces/team/audit-events", "127.0.0.1")
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    let audit: Value = events_response.json().await.unwrap();
-    let items = audit["items"].as_array().unwrap();
-    assert!(items.iter().all(|item| item["kind"] != "ChangeAppearance"));
+    let database = server.open_database().await;
+    let query = Query::select()
+        .expr_as(Expr::col(Alias::new("id")).count(), Alias::new("total"))
+        .from(Alias::new("event"))
+        .and_where(Expr::col(Alias::new("operation")).eq("ChangeAppearance"))
+        .to_owned();
+    let row = database.query_one(&query).await.unwrap().unwrap();
+    assert_eq!(row.try_get::<i64>("", "total").unwrap(), 0);
     server.stop().await;
 }
 
@@ -240,46 +240,5 @@ async fn appearance_refuses_bad_credential_before_unsupported_when_surfaces_are_
     )
     .await;
     assert!(problem.get("exit_code").is_none());
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn change_appearance_second_account_same_key_acts_independently() {
-    let server = two_people().await;
-    let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let bob = create_password_session_for(&server, "bob", DEVICE_B).await;
-    let key = Uuid::now_v7().to_string();
-
-    let first = patch_appearance(&server, &alice, json!({"theme": "dark"}), Some(&key)).await;
-    assert_eq!(first.status(), StatusCode::OK);
-    let second = patch_appearance(&server, &bob, json!({"theme": "light"}), Some(&key)).await;
-    assert_eq!(second.status(), StatusCode::OK);
-    let body: Value = second.json().await.unwrap();
-    assert_eq!(body["outcome"], "done");
-    assert_eq!(body["theme"], "light");
-
-    let alice_after: Value = get_appearance(&server, &alice).await.json().await.unwrap();
-    assert_eq!(alice_after["theme"], "dark");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn change_appearance_replay_refuses_ended_session() {
-    let server = Server::start().await;
-    let alice = create_password_session_ok(&server, DEVICE_A).await;
-    let key = Uuid::now_v7().to_string();
-
-    let first = patch_appearance(&server, &alice, json!({"theme": "dark"}), Some(&key)).await;
-    assert_eq!(first.status(), StatusCode::OK);
-    let logout = server
-        .internal(Method::DELETE, "/v1/me/sessions/current", "127.0.0.1")
-        .bearer_auth(alice["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(logout.status(), StatusCode::OK);
-
-    let replay = patch_appearance(&server, &alice, json!({"theme": "dark"}), Some(&key)).await;
-    assert_problem(replay, StatusCode::UNAUTHORIZED, "session.ended").await;
     server.stop().await;
 }

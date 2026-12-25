@@ -1,35 +1,48 @@
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ConnectionTrait, DbErr, DeriveActiveEnum, EntityTrait, EnumIter};
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::appearance::{ActiveModel, Column, Entity, Model};
 
-#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, DeriveActiveEnum, Deserialize, EnumIter, Eq, PartialEq, Serialize,
+)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
-pub(crate) enum ThemeRow {
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Theme {
     #[sea_orm(string_value = "dark")]
     Dark,
+    #[default]
     #[sea_orm(string_value = "device")]
     Device,
     #[sea_orm(string_value = "light")]
     Light,
 }
 
-#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, DeriveActiveEnum, Deserialize, EnumIter, Eq, PartialEq, Serialize,
+)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
-pub(crate) enum MotionRow {
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Motion {
+    #[default]
     #[sea_orm(string_value = "device")]
     Device,
     #[sea_orm(string_value = "less")]
     Less,
 }
 
-#[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, DeriveActiveEnum, Deserialize, EnumIter, Eq, PartialEq, Serialize,
+)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
-pub(crate) enum TextSizeRow {
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TextSize {
     #[sea_orm(string_value = "larger")]
     Larger,
+    #[default]
     #[sea_orm(string_value = "standard")]
     Standard,
 }

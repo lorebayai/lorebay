@@ -8,7 +8,8 @@ use lorebay_http::{
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Surface;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -22,7 +23,7 @@ use crate::domain::appearance::{
     read_appearance,
 };
 use crate::domain::named_agents::build_keyed_write;
-use crate::domain::profile::{ProfileError, validate_time_zone};
+use crate::domain::profile::validate_time_zone;
 use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
@@ -34,7 +35,7 @@ const APPEARANCE_SURFACE: Surface = Surface("appearance");
 const SHORTCUTS_SURFACE: Surface = Surface("single_key_shortcuts");
 const PROFILE_SURFACE: Surface = Surface("profile");
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ThemeDto {
     Dark,
@@ -42,14 +43,14 @@ pub(crate) enum ThemeDto {
     Light,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum MotionDto {
     Device,
     Less,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum TextSizeDto {
     Larger,
@@ -121,43 +122,21 @@ impl AppearanceRecord {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
+/// The documented body; the handler reads it as a map to distinguish absent, unknown, and gated members.
+#[derive(Clone, Debug, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "utoipa request body schema")]
 pub(crate) struct ChangeAppearanceRequest {
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     #[schema(nullable = false)]
     theme: Option<ThemeDto>,
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     #[schema(nullable = false)]
     motion: Option<MotionDto>,
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     #[schema(nullable = false)]
     text: Option<TextSizeDto>,
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     #[schema(nullable = false)]
     underline_links: Option<bool>,
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     #[schema(nullable = false)]
     single_key_shortcuts: Option<bool>,
-    #[expect(
-        dead_code,
-        reason = "utoipa request body schema for appearance changes"
-    )]
     time_zone_offered: Option<Option<String>>,
 }
 
@@ -182,7 +161,7 @@ pub(crate) async fn read(
 ) -> Result<Response, AuthProblem> {
     let snapshot = read_appearance(&state, caller.account_id)
         .await
-        .map_err(|error| appearance_problem(error, &state))?;
+        .map_err(|error| profile_problem(error, &state, ""))?;
     let show_appearance = surface_released(&state, APPEARANCE_SURFACE);
     Ok((
         no_store_headers(),
@@ -234,10 +213,10 @@ pub(crate) async fn change(
         account_call(&caller),
     )
     .await
-    .map_err(|error| appearance_problem(error, &state))?;
+    .map_err(|error| profile_problem(error, &state, ""))?;
     let snapshot = read_appearance(&state, caller.account_id)
         .await
-        .map_err(|error| appearance_problem(error, &state))?;
+        .map_err(|error| profile_problem(error, &state, ""))?;
     let show_appearance = surface_released(&state, APPEARANCE_SURFACE);
     Ok((
         no_store_headers(),
@@ -308,9 +287,21 @@ fn parse_change(
     }
     check_member_surfaces(state, body)?;
     Ok(AppearanceChange::builder()
-        .theme(parse_theme(body.get("theme"))?)
-        .motion(parse_motion(body.get("motion"))?)
-        .text(parse_text(body.get("text"))?)
+        .theme(parse_enum::<Theme>(
+            body.get("theme"),
+            "theme",
+            message!(messages, "auth-validation-failed-appearance-theme"),
+        )?)
+        .motion(parse_enum::<Motion>(
+            body.get("motion"),
+            "motion",
+            message!(messages, "auth-validation-failed-appearance-motion"),
+        )?)
+        .text(parse_enum::<TextSize>(
+            body.get("text"),
+            "text",
+            message!(messages, "auth-validation-failed-appearance-text"),
+        )?)
         .underline_links(parse_bool(body.get("underline_links"), "underline_links")?)
         .single_key_shortcuts(parse_bool(
             body.get("single_key_shortcuts"),
@@ -336,69 +327,29 @@ fn check_member_surfaces(state: &AuthState, body: &Map<String, Value>) -> Result
     Ok(())
 }
 
-fn parse_theme(value: Option<&Value>) -> Result<Option<Theme>, AuthProblem> {
-    match value {
-        None => Ok(None),
-        Some(Value::String(text)) => match text.as_str() {
-            "dark" => Ok(Some(Theme::Dark)),
-            "device" => Ok(Some(Theme::Device)),
-            "light" => Ok(Some(Theme::Light)),
-            _ => Err(invalid_enum(
-                "theme",
-                message!(messages, "auth-validation-failed-appearance-theme"),
-            )),
-        },
-        Some(_) => Err(invalid_enum(
-            "theme",
-            message!(messages, "auth-validation-failed-appearance-theme"),
-        )),
-    }
-}
-
-fn parse_motion(value: Option<&Value>) -> Result<Option<Motion>, AuthProblem> {
-    match value {
-        None => Ok(None),
-        Some(Value::String(text)) => match text.as_str() {
-            "device" => Ok(Some(Motion::Device)),
-            "less" => Ok(Some(Motion::Less)),
-            _ => Err(invalid_enum(
-                "motion",
-                message!(messages, "auth-validation-failed-appearance-motion"),
-            )),
-        },
-        Some(_) => Err(invalid_enum(
-            "motion",
-            message!(messages, "auth-validation-failed-appearance-motion"),
-        )),
-    }
-}
-
-fn parse_text(value: Option<&Value>) -> Result<Option<TextSize>, AuthProblem> {
-    match value {
-        None => Ok(None),
-        Some(Value::String(text)) => match text.as_str() {
-            "larger" => Ok(Some(TextSize::Larger)),
-            "standard" => Ok(Some(TextSize::Standard)),
-            _ => Err(invalid_enum(
-                "text",
-                message!(messages, "auth-validation-failed-appearance-text"),
-            )),
-        },
-        Some(_) => Err(invalid_enum(
-            "text",
-            message!(messages, "auth-validation-failed-appearance-text"),
-        )),
-    }
+fn parse_enum<T: DeserializeOwned>(
+    value: Option<&Value>,
+    field: &str,
+    detail: Message,
+) -> Result<Option<T>, AuthProblem> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|_| field_problem(field, "invalid", detail).into())
 }
 
 fn parse_bool(value: Option<&Value>, field: &str) -> Result<Option<bool>, AuthProblem> {
     match value {
         None => Ok(None),
         Some(Value::Bool(flag)) => Ok(Some(*flag)),
-        Some(_) => Err(invalid_enum(
+        Some(_) => Err(field_problem(
             field,
+            "invalid",
             message!(messages, "auth-validation-failed-boolean"),
-        )),
+        )
+        .into()),
     }
 }
 
@@ -408,24 +359,9 @@ fn parse_time_zone_offered(value: Option<&Value>) -> Result<Option<Option<String
         Some(Value::Null) => Ok(Some(None)),
         Some(Value::String(raw)) => validate_time_zone(raw)
             .map(|zone| Some(Some(zone)))
-            .map_err(|_| invalid_time_zone_offered()),
+            .map_err(|_| field_problem("time_zone_offered", "invalid", time_zone_message()).into()),
         Some(_) => {
             Err(field_problem("time_zone_offered", "invalid", string_field_message()).into())
         }
-    }
-}
-
-fn invalid_enum(field: &str, detail: Message) -> AuthProblem {
-    field_problem(field, "invalid", detail).into()
-}
-
-fn invalid_time_zone_offered() -> AuthProblem {
-    field_problem("time_zone_offered", "invalid", time_zone_message()).into()
-}
-
-fn appearance_problem(error: ProfileError, state: &AuthState) -> AuthProblem {
-    match error {
-        ProfileError::InvalidTimeZone => invalid_time_zone_offered(),
-        other => profile_problem(other, state, ""),
     }
 }
