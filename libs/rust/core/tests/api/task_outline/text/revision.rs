@@ -3,14 +3,14 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     AcceptTaskInput, CancelTaskInput, CheckpointHeadline, CreatedTask, LibraryState, LinkAddress,
-    NewAgentFileLink, NewCheckpoint, PageArgument, RequestAnswer, ReturnTaskInput, TASK_ACCEPTED,
-    TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_FINISHED,
-    TASK_ITEM_VERIFIED, TASK_UNCLAIMED, TaskCancelCode, TaskCancelReason, TaskEnding, TaskError,
-    TaskFinishInput, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskReturnTag, TaskSettings, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
-    VerifyTaskInput, accept_task, add_checkpoint, answer_request, cancel_task,
-    change_lapsed_claims, claim_task, finish_task, link_agent_file, read_task_outline_text,
-    return_task, verify_task,
+    NewAgentFileLink, NewCheckpoint, PageArgument, REQUEST_RESOLVED, RequestAnswer,
+    ReturnTaskInput, TASK_ACCEPTED, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED,
+    TASK_CLAIMED, TASK_FINISHED, TASK_ITEM_VERIFIED, TASK_UNCLAIMED, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskError, TaskFinishInput, TaskOutlineText,
+    TaskOutlineTextInput, TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag,
+    TaskSettings, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, accept_task,
+    add_checkpoint, answer_request, cancel_task, change_lapsed_claims, claim_task, finish_task,
+    link_agent_file, read_task_outline_text, return_task, verify_task,
 };
 
 use super::super::super::helpers::{Fixture, Gates, SPACE, with_postgres, with_sqlite};
@@ -287,7 +287,7 @@ async fn assert_appends_keep_chapter(fixture: &Fixture) {
     let answered = ask_on_task(fixture, &task, "Which one?", false).await;
     answer(fixture, &answered).await;
     ask_on_task(fixture, &task, "May I go on?", true).await;
-    wait_kind(fixture, 1, TASK_CHANGED.name).await;
+    wait_kind(fixture, 2, TASK_CHANGED.name).await;
 
     let again = read_chapter(fixture, &task, (2, Some(&saved.revision))).await;
     assert_eq!(again.unwrap().text, saved.text);
@@ -382,4 +382,30 @@ async fn assert_later_part_after_cancel(fixture: &Fixture) {
     let second = part_input(2, Some(&saved[0].revision));
     let again = read_text(fixture, &fixture.agent, &setup.task, second).await;
     assert_eq!(again.unwrap().text, saved[1].text);
+}
+
+#[tokio::test]
+async fn read_task_outline_text_refuses_last_closed_chapter_after_waiting_child_request_changes() {
+    with_postgres(async |fixture| assert_waiting_child_request_change(fixture).await).await;
+    with_sqlite(async |fixture, _| assert_waiting_child_request_change(fixture).await).await;
+}
+
+async fn assert_waiting_child_request_change(fixture: &Fixture) {
+    fixture.space().await;
+    let parent = create_claimed_task(fixture, &fixture.agent, "Ended parent").await;
+    save_checkpoint(fixture, &fixture.agent, &parent, "Work step", None).await;
+    let child = plan_child_task(fixture, &parent, "Waiting child").await;
+    let first_q = ask_on_task(fixture, &child, "First question?", true).await;
+    let _second_q = ask_on_task(fixture, &child, "Second question?", true).await;
+    finish_with_headline(fixture, &parent, "v1").await;
+    wait_kind(fixture, 1, TASK_FINISHED.name).await;
+
+    let saved = read_chapter(fixture, &parent, (2, None)).await.unwrap();
+    assert!(saved.text.contains("waits on "), "{}", saved.text);
+
+    answer(fixture, &first_q).await;
+    wait_kind(fixture, 1, REQUEST_RESOLVED.name).await;
+
+    let again = read_chapter(fixture, &parent, (2, Some(&saved.revision))).await;
+    assert_revision_reset(again.unwrap_err());
 }

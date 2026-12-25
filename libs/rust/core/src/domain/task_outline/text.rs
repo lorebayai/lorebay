@@ -328,11 +328,19 @@ async fn apply_rebuilt(
         matches!(task_state, TaskState::Working | TaskState::Waiting),
         read.task.ended_at.map(wire_time),
     );
+    drop_new_records(
+        changes,
+        &mut loaded.header,
+        &mut loaded.records,
+        &mut loaded.extras,
+    );
+    let last_ch = loaded.chapters.last().map(|ch| ch.heading.number);
     let shows_live = query.chapter.map_or(query.part == 1, |num| {
-        loaded
-            .chapters
-            .iter()
-            .any(|ch| ch.heading.number == num && ch.heading.state == TaskOutlineChapterState::Live)
+        loaded.chapters.iter().any(|ch| {
+            ch.heading.number == num
+                && (ch.heading.state == TaskOutlineChapterState::Live
+                    || (last_ch == Some(num) && !loaded.header.children.is_empty()))
+        })
     });
     if shows_live && changes.child_worked {
         return Err(reset_revision());
@@ -342,12 +350,6 @@ async fn apply_rebuilt(
     {
         return Err(invalid("chapter"));
     }
-    drop_new_records(
-        changes,
-        &mut loaded.header,
-        &mut loaded.records,
-        &mut loaded.extras,
-    );
     reopen_resolved_requests(read, changes, loaded).await?;
     let old = take(&mut loaded.records);
     for ((_, order, at, id), content) in old {
