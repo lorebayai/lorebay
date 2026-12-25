@@ -1,19 +1,24 @@
+use chrono::Utc;
 use lorebay_core::{
-    AcceptTaskInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
-    DecisionInput, NewCheckpoint, NewKnowledgeEntry, NewTask, OpenNoteInput, PageArgument,
-    PersonRequestContent, PersonRequestSource, PersonRequestTarget, REQUEST_CREATED,
-    REQUEST_WITHDRAWN, RequestAnswer, ReturnTaskInput, ReviewTaskInput, ReviewerRef, TASK_ACCEPTED,
-    TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_PLANNED, TASK_RETURNED, TaskChanges, TaskEnding,
-    TaskError, TaskFinishInput, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle,
-    VerifiedAgentOutcome, VerifiedItemInput, accept_task, add_checkpoint, answer_request,
-    approve_person_request, ask_question, change_task, claim_task, finish_task, plan_task,
-    read_person_request_by_proposal_id, read_task_outline_text, return_task, review_task,
-    submit_person_request, withdraw_person_request,
+    AGENT_RENAMED, AcceptTaskInput, AgentAdmissionInput, AskQuestion, Caller, CheckpointBody,
+    CheckpointHeadline, CreatedTask, DecisionInput, Event, EventLog, EventWake, NewCheckpoint,
+    NewKnowledgeEntry, NewSpace, NewTask, OpenNoteInput, PageArgument, PersonRequestContent,
+    PersonRequestSource, PersonRequestTarget, REQUEST_CREATED, REQUEST_WITHDRAWN, RecordRef, Refs,
+    RequestAnswer, ReturnTaskInput, ReviewTaskInput, ReviewerRef, TASK_ACCEPTED, TASK_CHANGED,
+    TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_FINISHED, TASK_PLANNED, TASK_RETURNED,
+    TASK_REVIEW_ASKED, TaskChanges, TaskEnding, TaskError, TaskFinishInput,
+    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskReturnTag, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
+    accept_task, add_checkpoint, agent_join_code, answer_request, approve_person_request,
+    ask_question, change_task, claim_task, create_space_as_owner, finish_task, plan_task,
+    read_person_request_by_proposal_id, read_task_outline_text, rename_agent_memberships,
+    resolve_space, return_task, review_task, submit_person_request, withdraw_person_request,
 };
+use std::time::Duration;
 
 use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
+use uuid::Uuid;
 
 use super::super::helpers::{Fixture, SPACE, wait_for_events, with_postgres, with_sqlite};
 
@@ -458,7 +463,7 @@ async fn assert_part_refusals(fixture: &Fixture) {
         .run_write(async |w| change_task(w, &fixture.agent, key_target(&setup.task), rename).await)
         .await
         .unwrap();
-    wait_kind(fixture, 1, TASK_CHANGED.name).await;
+    wait_kind(fixture, 2, TASK_CHANGED.name).await;
 
     let err = read_text(
         fixture,
@@ -656,6 +661,7 @@ async fn assert_unrelated_and_planned_child(fixture: &Fixture) {
     let task = fixture.task("Main task").await;
     let unrelated = fixture.task("Unrelated task").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Main step", Some("Ready")).await;
+    wait_kind(fixture, 1, TASK_CHECKPOINT_ADDED.name).await;
     let before = read_text(fixture, &fixture.agent, &task, empty_input())
         .await
         .unwrap();
@@ -696,6 +702,7 @@ async fn read_task_outline_text_drops_verdict_resolving_review_request() {
 async fn assert_verdict_on_review_request(fixture: &Fixture) {
     fixture.space().await;
     let accepted = finish_and_ask_review(fixture, "Accept review task").await;
+    wait_kind(fixture, 1, TASK_REVIEW_ASKED.name).await;
     let before_accept = read_text(fixture, &fixture.agent, &accepted, empty_input())
         .await
         .unwrap();
@@ -719,6 +726,7 @@ async fn assert_verdict_on_review_request(fixture: &Fixture) {
     assert!(!at_rev.text.contains("Verdict on v1"), "{}", at_rev.text);
 
     let returned = finish_and_ask_review(fixture, "Return review task").await;
+    wait_kind(fixture, 2, TASK_REVIEW_ASKED.name).await;
     let before_return = read_text(fixture, &fixture.agent, &returned, empty_input())
         .await
         .unwrap();
@@ -787,6 +795,7 @@ async fn assert_oversized_split_and_caps(fixture: &Fixture) {
     let border = "é—🚀".repeat(2_650);
     let q_body = format!("{}\n\n{}\n{}", "a".repeat(3_500), "b".repeat(3_500), border,);
     ask_on_task(fixture, &task, &q_body, true).await;
+    wait_kind(fixture, 1, REQUEST_CREATED.name).await;
 
     let whole = read_all_parts(fixture, &task, None).await;
     assert!(whole.len() >= 2, "{}", whole.len());
@@ -863,6 +872,7 @@ async fn assert_multi_chapter_waiting_cap(fixture: &Fixture) {
         ask_on_task(fixture, &task, &q, false).await;
         questions.push(q);
     }
+    wait_kind(fixture, 9, REQUEST_CREATED.name).await;
     let parts = read_all_parts(fixture, &task, None).await;
     for part in &parts {
         assert!(
@@ -981,6 +991,7 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
     let task = fixture.task("Returned verdict rebuild").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Work step", None).await;
     finish_with_headline(fixture, &task, "v1").await;
+    wait_kind(fixture, 1, TASK_FINISHED.name).await;
     let before = read_text(fixture, &fixture.agent, &task, empty_input())
         .await
         .unwrap();
@@ -1001,7 +1012,7 @@ async fn assert_returned_verdict_dropped_on_reclose(fixture: &Fixture) {
         .await
         .unwrap();
     finish_with_headline(fixture, &task, "v2").await;
-    wait_kind(fixture, 1, TASK_RETURNED.name).await;
+    wait_kind(fixture, 2, TASK_FINISHED.name).await;
 
     let ch2 = read_text(
         fixture,
@@ -1123,7 +1134,7 @@ async fn assert_multiple_results_stable(fixture: &Fixture) {
         .await
         .unwrap();
     finish_full_result(fixture, &task, "second").await;
-    wait_kind(fixture, 1, TASK_RETURNED.name).await;
+    wait_kind(fixture, 2, TASK_FINISHED.name).await;
 
     let first = read_text(fixture, &fixture.agent, &task, empty_input())
         .await
@@ -1192,11 +1203,12 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
     fixture.space().await;
     let long_holder = fixture.agent_named(&fixture.person, &"h".repeat(80)).await;
     let two_part = setup_closed_two_item_chapter(fixture, &"A".repeat(160), 3_800, 3_800).await;
+    wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
     let initial = read_parts_as(fixture, &fixture.agent, &two_part, (Some(2), None)).await;
     assert_eq!(initial.len(), 2, "{}", initial[0].text.chars().count());
 
     rename_task(fixture, &two_part, "Short").await;
-    wait_kind(fixture, 1, TASK_CHANGED.name).await;
+    wait_kind(fixture, 3, TASK_CHANGED.name).await;
     let p2 = read_text(
         fixture,
         &fixture.agent,
@@ -1213,6 +1225,7 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
     assert_eq!(p2.text, initial[1].text);
 
     let one_part = setup_closed_two_item_chapter(fixture, "Short", 3_550, 3_550).await;
+    wait_kind(fixture, 4, TASK_CHECKPOINT_ADDED.name).await;
     let one_init = read_parts_as(fixture, &fixture.agent, &one_part, (Some(2), None)).await;
     assert_eq!(one_init.len(), 1);
     rename_task(fixture, &one_part, &"B".repeat(200)).await;
@@ -1232,6 +1245,7 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
         .run_write(async |w| claim_task(w, &long_holder, key_target(&one_part)).await)
         .await
         .unwrap();
+    wait_kind(fixture, 3, TASK_CLAIMED.name).await;
     let one_after = read_text(
         fixture,
         &long_holder,
@@ -1249,61 +1263,272 @@ async fn assert_closed_chapter_parts_across_title_changes(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn read_task_outline_text_revision_survives_unrelated_open_postgres_tx() {
-    with_postgres(assert_revision_with_open_postgres_tx).await;
+async fn read_task_outline_text_catches_late_commits_in_space_and_cross_space_rename() {
+    with_postgres(async |fixture| {
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            assert_late_commits_and_cross_space_rename(fixture),
+        )
+        .await
+        .expect("late commit test timed out");
+    })
+    .await;
 }
 
-async fn assert_revision_with_open_postgres_tx(fixture: &Fixture) {
+async fn assert_late_commits_and_cross_space_rename(fixture: &Fixture) {
     fixture.space().await;
-    let task = fixture.task("Main under open tx").await;
-    let unrelated = fixture.task("Unrelated under open tx").await;
-    let held = fixture.database.begin().await.unwrap();
-    held.query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
-        .await
-        .unwrap();
-
+    let second = fixture.agent_named(&fixture.person, "Second helper").await;
+    let task = fixture.task("Main under late commits").await;
+    let unrelated = create_claimed_task(fixture, &second, "Unrelated under late commits").await;
     save_checkpoint(fixture, &fixture.agent, &task, "Main step", Some("Ready")).await;
-    let before = read_text(fixture, &fixture.agent, &task, empty_input())
+    wait_kind(fixture, 1, TASK_CHECKPOINT_ADDED.name).await;
+
+    assert_late_cross_space_agent_rename(fixture, &second, &task, &unrelated).await;
+    assert_late_commit_in_space(fixture, &second, &task, &unrelated).await;
+}
+
+async fn append_filler_events(fixture: &Fixture, count: usize) {
+    let log = EventLog::new(Vec::new(), EventWake::default());
+    let tenant = Uuid::now_v7();
+    let now = Utc::now();
+    for chunk in (0..count).collect::<Vec<_>>().chunks(2_001) {
+        let batch: Vec<Event> = chunk
+            .iter()
+            .map(|_| {
+                Event::builder()
+                    .id(Uuid::now_v7())
+                    .kind("task.created")
+                    .schema_version(1_i16)
+                    .operation("CreateTask")
+                    .occurred_at(now)
+                    .tenant_id(Some(tenant))
+                    .build()
+            })
+            .collect();
+        let tx = fixture.database.begin().await.unwrap();
+        log.append(&tx, &batch).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+async fn append_event_in_tx(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    kind: &str,
+    operation: &str,
+    space_id: Option<Uuid>,
+    record: (&str, Uuid),
+) {
+    let event = Event::builder()
+        .id(Uuid::now_v7())
+        .kind(kind)
+        .schema_version(1_i16)
+        .operation(operation)
+        .occurred_at(Utc::now())
+        .tenant_id(Some(tenant_id))
+        .refs(
+            Refs::builder()
+                .space_id(space_id)
+                .record(Some(
+                    RecordRef::builder()
+                        .kind(record.0.to_owned())
+                        .id(record.1)
+                        .build(),
+                ))
+                .build(),
+        )
+        .build();
+    EventLog::new(Vec::new(), EventWake::default())
+        .append(tx, &[event])
         .await
         .unwrap();
-    save_checkpoint(fixture, &fixture.agent, &unrelated, "Other", None).await;
-    plan_child_task(fixture, &task, "Planned under open tx").await;
+}
 
-    let at_rev = read_text(
-        fixture,
-        &fixture.agent,
-        &task,
-        part_input(1, Some(&before.revision)),
-    )
-    .await
-    .unwrap();
-    assert_eq!(at_rev.text, before.text);
-
-    let cp = NewCheckpoint {
-        headline: CheckpointHeadline::try_from("Earlier open write".to_owned()).unwrap(),
-        body: None,
-        steps: None,
-    };
+async fn assert_late_commit_in_space(
+    fixture: &Fixture,
+    other_agent: &Caller,
+    task: &CreatedTask,
+    unrelated: &CreatedTask,
+) {
+    let late_tx = fixture.database.begin().await.unwrap();
+    let title = TaskTitle::try_from("Late space title".to_owned()).unwrap();
+    let rename = TaskChanges::builder().title(title).build();
     let outcome = fixture
         .state
-        .run_write_in_transaction(&held, async |w| {
-            add_checkpoint(w, &fixture.agent, key_target(&task), cp).await
+        .run_write_in_transaction(&late_tx, async |w| {
+            change_task(w, &fixture.agent, key_target(task), rename).await
         })
+        .await
+        .unwrap();
+    let space = resolve_space(&late_tx, &fixture.agent, SPACE)
+        .await
+        .unwrap();
+    let task_uuid: Uuid = lorebay_core::decode_task_id(task.task_id.expose()).unwrap();
+    append_event_in_tx(
+        &late_tx,
+        fixture.person.tenant_id.parse().unwrap(),
+        TASK_CHANGED.name,
+        "ChangeTask",
+        Some(space.id.parse().unwrap()),
+        ("task", task_uuid),
+    )
+    .await;
+    append_filler_events(fixture, 10_005).await;
+    save_checkpoint(fixture, other_agent, unrelated, "Advance seq", None).await;
+
+    let before = read_text(fixture, &fixture.agent, task, empty_input())
         .await
         .unwrap();
     fixture
         .state
-        .finish_write(held, &outcome.records, outcome.rate_limit_reservation)
+        .finish_write(late_tx, &[], outcome.rate_limit_reservation)
         .await
         .unwrap();
 
-    let at_rev2 = read_text(
+    let stale = read_text(
         fixture,
         &fixture.agent,
-        &task,
+        task,
         part_input(1, Some(&before.revision)),
     )
     .await
+    .unwrap_err();
+    assert_revision_reset(stale);
+    wait_kind(fixture, 1, TASK_CHANGED.name).await;
+    let after = read_text(fixture, &fixture.agent, task, empty_input())
+        .await
+        .unwrap();
+    assert_ne!(after.text, before.text);
+    assert_ne!(after.revision, before.revision);
+}
+
+async fn rename_agent_in_tx(
+    fixture: &Fixture,
+    tx: &DatabaseTransaction,
+    space_slug: &str,
+    new_name: &str,
+) -> lorebay_core::WriteOutcome<()> {
+    let mut agent = fixture.agent.agent.clone().unwrap();
+    agent.name = new_name.into();
+    let caller = &fixture.agent;
+    fixture
+        .state
+        .run_write_in_transaction(tx, async |write| {
+            let space = resolve_space(write.transaction(), caller, space_slug).await?;
+            let code = agent_join_code(write.transaction(), &caller.tenant_id, &space.id).await?;
+            write
+                .begin_agent_join(caller, &space.id, &agent.name, false)
+                .await?;
+            let input = AgentAdmissionInput::builder()
+                .agent(agent)
+                .code(code)
+                .now(lorebay_types::now_millis()?)
+                .graph_changed(true)
+                .build();
+            rename_agent_memberships(write, caller, input).await?;
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .unwrap()
+}
+
+async fn assert_late_cross_space_agent_rename(
+    fixture: &Fixture,
+    other_agent: &Caller,
+    task: &CreatedTask,
+    unrelated: &CreatedTask,
+) {
+    create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Side".into(), Some("side".into())).unwrap(),
+    )
+    .await
     .unwrap();
-    assert_eq!(at_rev2.text, before.text);
+    fixture.join_agent(&fixture.agent, "side").await;
+
+    let late_rename = fixture.database.begin().await.unwrap();
+    let outcome = rename_agent_in_tx(fixture, &late_rename, "side", "Renamed in side").await;
+    let side = resolve_space(&late_rename, &fixture.agent, "side")
+        .await
+        .unwrap();
+    append_event_in_tx(
+        &late_rename,
+        fixture.person.tenant_id.parse().unwrap(),
+        AGENT_RENAMED.name,
+        "JoinSpace",
+        Some(side.id.parse().unwrap()),
+        ("agent", fixture.agent.agent_id().unwrap()),
+    )
+    .await;
+    save_checkpoint(fixture, other_agent, unrelated, "After rename xid", None).await;
+    let before = read_text(fixture, &fixture.agent, task, empty_input())
+        .await
+        .unwrap();
+    fixture
+        .state
+        .finish_write(late_rename, &[], outcome.rate_limit_reservation)
+        .await
+        .unwrap();
+
+    let stale = read_text(
+        fixture,
+        &fixture.agent,
+        task,
+        part_input(1, Some(&before.revision)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(stale);
+    wait_kind(fixture, 1, AGENT_RENAMED.name).await;
+    let after = read_text(fixture, &fixture.agent, task, empty_input())
+        .await
+        .unwrap();
+    assert_ne!(after.text, before.text);
+    assert_ne!(after.revision, before.revision);
+
+    let blocker = fixture.database.begin().await.unwrap();
+    blocker
+        .query_one(Query::select().expr(Func::cust(Alias::new("pg_current_xact_id"))))
+        .await
+        .unwrap();
+    let rename_tx = fixture.database.begin().await.unwrap();
+    let blocked_outcome =
+        rename_agent_in_tx(fixture, &rename_tx, "side", "Renamed while blocked").await;
+    fixture
+        .state
+        .finish_write(
+            rename_tx,
+            &blocked_outcome.records,
+            blocked_outcome.rate_limit_reservation,
+        )
+        .await
+        .unwrap();
+    let stale_blocked = read_text(
+        fixture,
+        &fixture.agent,
+        task,
+        part_input(1, Some(&after.revision)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(stale_blocked);
+    let during = read_text(fixture, &fixture.agent, task, empty_input())
+        .await
+        .unwrap();
+    blocker.rollback().await.unwrap();
+    let stale_during = read_text(
+        fixture,
+        &fixture.agent,
+        task,
+        part_input(1, Some(&during.revision)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(stale_during);
+    let clean = read_text(fixture, &fixture.agent, task, empty_input())
+        .await
+        .unwrap();
+    assert_ne!(clean.revision, after.revision);
+    assert_ne!(clean.revision, during.revision);
 }

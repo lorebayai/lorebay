@@ -1,7 +1,7 @@
 use lorebay_core::{
-    Caller, CreatedTask, DecisionInput, OpenNoteInput, TASK_CHECKPOINT_ADDED, TaskChanges,
-    TaskEnding, TaskFinishInput, TaskOutlineText, TaskResultDraft, TaskResultInput,
-    VerifiedAgentOutcome, VerifiedItemInput, change_task, finish_task,
+    Caller, CreatedTask, DecisionInput, OpenNoteInput, TASK_CHANGED, TASK_CHECKPOINT_ADDED,
+    TASK_FINISHED, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineText, TaskResultDraft,
+    TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, change_task, finish_task,
 };
 
 use super::super::super::helpers::{
@@ -106,7 +106,7 @@ async fn assert_mixed_draft_parts(fixture: &Fixture) {
         save_draft(fixture, &holder, &task, draft).await;
         tasks.push(task);
     }
-    wait_kind(fixture, 2, TASK_CHECKPOINT_ADDED.name).await;
+    wait_kind(fixture, 2, TASK_CHANGED.name).await;
     for task in &tasks {
         let readers = (&holder, &fixture.agent);
         let parts = assert_same_parts(fixture, readers, task, Some(2)).await;
@@ -132,7 +132,7 @@ async fn assert_long_line_parts(fixture: &Fixture) {
         .open(vec![OpenNoteInput::builder().text(long.clone()).build()])
         .build();
     finish(fixture, &holder, &task, draft).await;
-    wait_kind(fixture, 1, TASK_CHECKPOINT_ADDED.name).await;
+    wait_kind(fixture, 1, TASK_FINISHED.name).await;
     let readers = (&holder, &fixture.agent);
     let parts = assert_same_parts(fixture, readers, &task, Some(2)).await;
     assert!(parts.len() >= 3, "{}", parts.len());
@@ -153,7 +153,7 @@ async fn assert_long_decisions(fixture: &Fixture) {
         .chars()
         .count();
     // 1,997 characters fit a reader without the mark and not the holder with it.
-    for length in [1_997 - prefix, 2_500] {
+    for (idx, length) in [1_997 - prefix, 2_500].into_iter().enumerate() {
         let task = fixture.task("Long decision").await;
         save_checkpoint(fixture, holder, &task, "Decide", None).await;
         let draft = TaskResultDraft::builder()
@@ -161,7 +161,7 @@ async fn assert_long_decisions(fixture: &Fixture) {
             .decisions(vec![decision("d".repeat(length))])
             .build();
         finish(fixture, holder, &task, draft).await;
-        wait_kind(fixture, 1, TASK_CHECKPOINT_ADDED.name).await;
+        wait_kind(fixture, idx + 1, TASK_FINISHED.name).await;
         assert_same_parts(fixture, (holder, &other), &task, None).await;
     }
 }

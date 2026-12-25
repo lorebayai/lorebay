@@ -185,11 +185,12 @@ pub(crate) async fn outline_event_id(
         .await
 }
 
-pub(crate) async fn event_by_id(
+pub(crate) async fn outline_event_by_id(
     tx: &impl ConnectionTrait,
     id: Uuid,
 ) -> Result<Option<Event>, EventError> {
     Entity::find()
+        .filter(committed_prefix(tx.get_database_backend()))
         .filter(Column::Id.eq(id))
         .one(tx)
         .await?
@@ -197,19 +198,12 @@ pub(crate) async fn event_by_id(
         .transpose()
 }
 
-pub(crate) async fn tenant_head_event(
+pub(crate) async fn head_event(
     tx: &impl ConnectionTrait,
-    tenant_id: Uuid,
 ) -> Result<Option<(Position, Uuid)>, DbErr> {
-    let stmt = Query::select()
-        .columns([Column::Xid, Column::Seq, Column::Id])
-        .from(Entity)
-        .and_where(Expr::col(Column::TenantId).eq(tenant_id))
-        .order_by(Column::Xid, Order::Desc)
-        .order_by(Column::Seq, Order::Desc)
-        .limit(1)
-        .to_owned();
-    tx.query_one(&stmt)
+    let mut query = prefix_edge(tx.get_database_backend(), Order::Desc);
+    query.column(Column::Id);
+    tx.query_one(&query)
         .await?
         .map(|row| {
             Ok((
@@ -223,78 +217,32 @@ pub(crate) async fn tenant_head_event(
         .transpose()
 }
 
-pub(crate) async fn tenant_max_seq(
-    tx: &impl ConnectionTrait,
-    tenant_id: Uuid,
-) -> Result<Option<i64>, DbErr> {
-    let stmt = Query::select()
-        .column(Column::Seq)
-        .from(Entity)
-        .and_where(Expr::col(Column::TenantId).eq(tenant_id))
-        .order_by(Column::Seq, Order::Desc)
-        .limit(1)
-        .to_owned();
-    tx.query_one(&stmt)
-        .await?
-        .map(|row| row.try_get_by_index(0))
-        .transpose()
-}
-
-pub(crate) async fn tenant_events_since(
-    tx: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    after_xid: i64,
-    after_seq: i64,
-    limit: u64,
-) -> Result<Vec<Event>, EventError> {
-    let backend = tx.get_database_backend();
-    let range = if backend == DbBackend::Sqlite {
-        Condition::all()
-            .add(Column::Xid.eq(0_i64))
-            .add(Column::Seq.gt(after_seq))
-    } else {
-        Condition::any()
-            .add(Column::Xid.gt(after_xid))
-            .add(Column::Seq.gt(after_seq))
-    };
-    Entity::find()
-        .filter(Column::TenantId.eq(tenant_id))
-        .filter(range)
-        .order_by_asc(Column::Xid)
-        .order_by_asc(Column::Seq)
-        .limit(min(limit, MAX_SQL_LIMIT))
-        .all(tx)
-        .await?
-        .into_iter()
-        .map(Event::try_from)
-        .collect()
-}
-
-pub(crate) async fn events_in_seq_window(
+pub(crate) async fn has_uncommitted_space_event(
     tx: &impl ConnectionTrait,
     tenant_id: Uuid,
     space_id: Uuid,
-    min_seq: i64,
-    max_seq: i64,
-) -> Result<Vec<(i64, i64, Uuid)>, DbErr> {
-    if tx.get_database_backend() != DbBackend::Postgres || max_seq <= 0 {
-        return Ok(Vec::new());
+) -> Result<bool, DbErr> {
+    if tx.get_database_backend() != DbBackend::Postgres {
+        return Ok(false);
     }
-    Entity::find()
+    let xmin = Func::cust(Alias::new("pg_snapshot_xmin"))
+        .arg(Func::cust(Alias::new("pg_current_snapshot")));
+    let found: Option<i32> = Entity::find()
         .select_only()
-        .columns([Column::Xid, Column::Seq, Column::Id])
-        .filter(Column::Seq.gte(min_seq))
-        .filter(Column::Seq.lte(max_seq))
+        .expr(Expr::val(1_i32))
+        .filter(Expr::col(Column::Xid).gte(bigint_xid(xmin)))
         .filter(Column::TenantId.eq(tenant_id))
         .filter(
             Condition::any()
+                .add(Column::SpaceId.eq(space_id))
                 .add(Column::SpaceId.is_null())
-                .add(Column::SpaceId.eq(space_id)),
+                .add(Column::Kind.eq(super::AGENT_RENAMED.name)),
         )
-        .order_by_asc(Column::Seq)
+        .limit(1)
         .into_tuple()
-        .all(tx)
-        .await
+        .one(tx)
+        .await?;
+    Ok(found.is_some())
 }
 
 pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
