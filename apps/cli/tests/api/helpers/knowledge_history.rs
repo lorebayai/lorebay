@@ -397,10 +397,49 @@ pub async fn assert_prior_knowledge_version(
     assert!(!text.contains('\u{1b}'));
     let deleted = knowledge_json(server, &["remove", &key, "--space", space, "--yes"]).await;
     assert_eq!(deleted["version"], 3);
-    assert_eq!(read_entry_version(server, space, &key, 3).await, deleted);
-    assert_eq!(read_entry_version(server, space, &key, 1).await, original);
+    assert_deleted_entry_versions(server, space, &key, &original, &deleted).await;
+    assert_history_pages(server, space, &key, &[original, changed, deleted]).await;
+    assert_history_errors(server, space).await;
+}
+
+async fn assert_deleted_entry_versions(
+    server: &Server,
+    space: &str,
+    key: &str,
+    original: &Value,
+    deleted: &Value,
+) {
+    assert_eq!(read_entry_version(server, space, key, 3).await, *deleted);
+    let mut expected_original = original.clone();
+    expected_original["state"] = json!("removed");
+    expected_original["removed"] = deleted["removed"].clone();
+    assert_eq!(
+        read_entry_version(server, space, key, 1).await,
+        expected_original
+    );
+    let prior_deleted = server
+        .run(&["knowledge", "show", key, "--space", space, "--version", "1"])
+        .await;
+    assert_success(&prior_deleted);
+    let prior_text = String::from_utf8(prior_deleted.stdout).unwrap();
+    assert!(prior_text.contains("State: Removed\n"));
+    assert!(prior_text.contains(&format!("Written by: {}\n", server.username)));
+    assert_deletion_author(&prior_text, &server.username, deleted);
 
     let deletion = server
+        .run(&["knowledge", "show", key, "--space", space, "--version", "3"])
+        .await;
+    assert_success(&deletion);
+    let text = String::from_utf8(deletion.stdout).unwrap();
+    assert!(text.contains("State: Removed\n"));
+    assert!(text.contains("Kind: deletion\nSummary: \nContent: \n"));
+    assert_deletion_author(&text, &server.username, deleted);
+}
+
+/// Shows version 3, the removal, of an entry that is back in the tree.
+pub async fn assert_restored_removal_version(server: &Server, space: &str, deleted: &Value) {
+    let key = knowledge_key(1);
+    let output = server
         .run(&[
             "knowledge",
             "show",
@@ -411,12 +450,14 @@ pub async fn assert_prior_knowledge_version(
             "3",
         ])
         .await;
-    assert_success(&deletion);
-    let text = String::from_utf8(deletion.stdout).unwrap();
-    assert!(text.contains("Kind: deletion\nSummary: \nContent: \n"));
-    assert_deletion_author(&text, &server.username, &deleted);
-    assert_history_pages(server, space, &key, &[original, changed, deleted]).await;
-    assert_history_errors(server, space).await;
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("State: in_force\n"));
+    assert!(text.contains("Kind: deletion\n"));
+    assert!(text.contains(&format!("Written by: {}\n", server.username)));
+    let time = human_time(&deleted["provenance"]["at"]);
+    assert!(text.contains(&format!("At: {time}\n")));
+    assert!(!text.contains("Removed"));
 }
 
 fn assert_deletion_author(text: &str, username: &str, deleted: &Value) {

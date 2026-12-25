@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -53,11 +54,12 @@ export function AgentMark({
   render,
   ...props
 }: AgentMarkProps) {
+  const t = useTranslations();
   const header = variant === "header";
   const picker = variant === "picker";
   const sponsorName = sponsor?.trim();
-  const sponsorLabel =
-    sponsorName === viewer ? "you" : sponsorName?.split(/\s+/u)[0];
+  const sponsorSelf = sponsorName === viewer ? "yes" : "no";
+  const sponsorFirst = sponsorName?.split(/\s+/u)[0] ?? "";
   const showHarness =
     provenance !== "missing" &&
     (harness !== undefined || provenance !== undefined);
@@ -99,7 +101,13 @@ export function AgentMark({
                   />
                 )}
                 {sponsorName && (
-                  <span className={styles.sponsor}>for {sponsorLabel}</span>
+                  <span className={styles.sponsor}>
+                    {t.rich("ui.shared.agentMark.forSponsor", {
+                      self: sponsorSelf,
+                      name: sponsorFirst,
+                      v: (value) => <bdi>{value}</bdi>,
+                    })}
+                  </span>
                 )}
                 {status && (
                   <StatusLabel
