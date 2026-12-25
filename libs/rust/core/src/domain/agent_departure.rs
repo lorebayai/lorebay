@@ -1881,7 +1881,8 @@ async fn departure_requests(
         .await?;
     // Requests attached to selected tasks and pending joins are already scoped by ID.
     requests.retain(|row| {
-        row.from_task_id.is_some()
+        row.from_task_id
+            .is_some_and(|id| tasks.iter().any(|task| task.id == id))
             || row.kind == "agent_join"
             || row.space_id.is_none()
             || row

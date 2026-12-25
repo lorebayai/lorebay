@@ -284,8 +284,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::update_many()
             .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::FromTaskDeleted, Expr::value(true))
+            .col_expr(Column::Blocking, Expr::value(false))
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::FromTaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_blocking(&self, ids: &[Uuid]) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::Blocking, Expr::value(false))
+            .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -477,6 +490,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     ),
             )
             .to_owned();
+        let done_tasks = Query::select()
+            .column(space_task::Column::Id)
+            .from(space_task::Entity)
+            .and_where(space_task::Column::State.eq("done"))
+            .to_owned();
         Entity::find()
             .filter(held_void_scope())
             .filter(addressable_space((Entity, Column::SpaceId)))
@@ -484,6 +502,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                 Condition::any()
                     .add(Column::FromTaskId.is_in(tasks.iter().copied()))
                     .add(Column::Id.in_subquery(joins))
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("question"))
+                            .add(Column::HostKind.is_null())
+                            .add(Column::FromTaskId.in_subquery(done_tasks))
+                            .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
+                            .add(Column::SpaceId.is_not_null())
+                            .add(spaces.filter(Column::TenantId, Column::SpaceId)),
+                    )
                     .add(
                         Condition::all()
                             // A goal's confirmation outlasts the agent whose finding asked for it.

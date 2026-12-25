@@ -2177,11 +2177,6 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
-    if read.task.state == TaskState::Done {
-        for request in &mut read.waiting_requests {
-            request.blocking = false;
-        }
-    }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
         add_agent_marks(state, tx, &caller.tenant_id, slots).await?;

@@ -903,7 +903,7 @@ impl RequestProjection<'_> {
             kind: request_wire_kind(row).into(),
             verb: request_wire_verb(&row.kind).into(),
             space: self.space_identity(row.space_id)?,
-            blocking: request_blocking(row) && !self.task_finished(row),
+            blocking: request_blocking(row),
             holds_up: self.holds_up(row),
             due: row
                 .if_no_answer_at
@@ -1008,7 +1008,7 @@ impl RequestProjection<'_> {
     }
 
     fn holds_up(&self, row: &space_person_request::Model) -> Vec<RequestHeldUp> {
-        if !row.blocking || row.status != "pending" || self.task_finished(row) {
+        if !row.blocking || row.status != "pending" {
             return Vec::new();
         }
         self.task(row)
@@ -1021,9 +1021,11 @@ impl RequestProjection<'_> {
     }
 
     fn task_finished(&self, row: &space_person_request::Model) -> bool {
-        row.from_task_id
-            .and_then(|id| self.tasks.get(&id))
-            .is_some_and(|task| task.state == "done")
+        row.from_task_deleted
+            || row
+                .from_task_id
+                .and_then(|id| self.tasks.get(&id))
+                .is_some_and(|task| task.state == "done")
     }
 
     fn task(&self, row: &space_person_request::Model) -> Option<RequestTaskRef> {

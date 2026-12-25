@@ -853,13 +853,14 @@ pub(super) async fn withdraw_tasks_requests(
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
-    rows.retain(|row| {
-        !(row.kind == "question"
-            && row.host_kind.is_none()
-            && row
-                .from_task_id
-                .is_some_and(|id| finished_ids.contains(&id)))
-    });
+    let cleared = keep_finished_questions(&mut rows, &finished_ids);
+    if !cleared.is_empty() {
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .clear_blocking(&cleared)
+            .await?;
+    }
     if rows.is_empty() {
         return Ok(());
     }
@@ -872,6 +873,25 @@ pub(super) async fn withdraw_tasks_requests(
         return Ok(());
     }
     withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+}
+
+fn keep_finished_questions(
+    rows: &mut Vec<space_person_request::Model>,
+    finished_ids: &BTreeSet<Uuid>,
+) -> Vec<Uuid> {
+    let mut cleared = Vec::new();
+    rows.retain(|row| {
+        let keep = row.kind == "question"
+            && row.host_kind.is_none()
+            && row
+                .from_task_id
+                .is_some_and(|id| finished_ids.contains(&id));
+        if keep && row.blocking {
+            cleared.push(row.id);
+        }
+        !keep
+    });
+    cleared
 }
 
 async fn take_back_task_request_holds(
@@ -948,6 +968,9 @@ pub(super) async fn stale_task_requests(
         .build()
         .pending_task(task.id, task.result_revision, false)
         .await?;
+    if task.state == "done" {
+        rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
+    }
     // Every hold ends before the task reconciles, which would settle a sibling still read here.
     take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
     for mut row in rows {
@@ -1335,9 +1358,10 @@ async fn decision_words(
     };
     let allow_dismiss = operation == WriteOperation::DeclineRequest
         && row.kind == "question"
-        && request_task(write, row)
-            .await?
-            .is_some_and(|task| task.state == "done");
+        && (row.from_task_deleted
+            || request_task(write, row)
+                .await?
+                .is_some_and(|task| task.state == "done"));
     let mut cleaner = TextSanitizer::new();
     clean_decision(caller, row, (operation, allow_dismiss), input, &mut cleaner)?;
     let mut removed = cleaner.into_removals();

@@ -2418,20 +2418,49 @@ async fn assert_done_task_requests(
 }
 
 #[tokio::test]
-async fn finish_task_keeps_questions_answerable_and_dismissable() {
-    with_sqlite(async |fixture, _| {
-        finished_questions(fixture).await.unwrap();
-    })
-    .await;
+async fn task_read_lists_non_blocking_questions_after_blocking() {
+    with_postgres(async |fixture| task_read_order(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| task_read_order(fixture).await.unwrap()).await;
+}
+
+async fn task_read_order(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Check deposit and staffing").await;
+    let q = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Deposit amount?","task_id":task.task_id}),
+    )
+    .await?;
+    let working = fixture.read(&task).await;
+    assert_eq!(working.task.state, lorebay_core::TaskState::Working);
+    assert_eq!(working.waiting_requests.len(), 1);
+    assert_eq!(working.waiting_requests[0].id, q.request.details.id);
+    assert!(!working.waiting_requests[0].blocking);
+    let app = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
+    let waiting = fixture.read(&task).await;
+    assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
+    assert_eq!(waiting.waiting_requests[0].id, app.request.details.id);
+    assert!(waiting.waiting_requests[0].blocking);
+    assert_eq!(waiting.waiting_requests[1].id, q.request.details.id);
+    assert!(!waiting.waiting_requests[1].blocking);
+    Ok(())
+}
+
+#[tokio::test]
+async fn finish_task_rewriting_result_keeps_questions_answerable_and_dismissable() {
+    with_postgres(async |fixture| finished_questions(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| finished_questions(fixture).await.unwrap()).await;
 }
 
 async fn finished_questions(fixture: &Fixture) -> anyhow::Result<()> {
-    let (task, q1, q2, app) = ask_two_questions_and_approval(fixture).await?;
+    let (task, q1, q2) = draft_and_ask_questions(fixture).await?;
     let done = TaskFinishInput {
         title: None,
         result: Some(TaskResultInput::try_new(
             TaskResultDraft::builder()
-                .headline(Some("Wrapped up".to_owned()))
+                .headline(Some("Final result".to_owned()))
                 .build(),
         )?),
         review: None,
@@ -2442,21 +2471,35 @@ async fn finished_questions(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |w| finish_task(w, &fixture.agent, target(&task), done).await)
         .await?;
-    assert_finished_question_actions(fixture, &q1, &q2, &app).await?;
+    assert_finished_question_actions(fixture, &q1, &q2).await?;
     assert_finished_arrivals(fixture).await
 }
 
-async fn ask_two_questions_and_approval(
+async fn draft_and_ask_questions(
     fixture: &Fixture,
-) -> anyhow::Result<(CreatedTask, AskedRequest, AskedRequest, AskedRequest)> {
+) -> anyhow::Result<(CreatedTask, AskedRequest, AskedRequest)> {
     fixture.space().await;
     list_arrivals(&fixture.state, &fixture.agent, None).await?;
     let task = fixture.task("Check deposit and staffing").await;
+    let draft = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Draft".to_owned()))
+            .build(),
+    )?;
+    let changes = TaskChanges {
+        title: None,
+        state: None,
+        result: Some(draft),
+    };
+    fixture
+        .state
+        .run_write(async |w| change_task(w, &fixture.agent, target(&task), changes).await)
+        .await?;
     let q1 = question(
         fixture,
         &fixture.agent,
         &fixture.person,
-        json!({"question":"Deposit amount?","task_id":task.task_id}),
+        json!({"question":"Deposit amount?","task_id":task.task_id,"wait":true}),
     )
     .await?;
     let q2 = question(
@@ -2466,10 +2509,6 @@ async fn ask_two_questions_and_approval(
         json!({"question":"Staffing count?","task_id":task.task_id}),
     )
     .await?;
-    let working = fixture.read(&task).await;
-    assert_eq!(working.task.state, lorebay_core::TaskState::Working);
-    assert_eq!(working.waiting_requests.len(), 2);
-    assert!(working.waiting_requests.iter().all(|r| !r.blocking));
     let refused = fixture
         .state
         .run_write(async |w| {
@@ -2477,7 +2516,7 @@ async fn ask_two_questions_and_approval(
                 w,
                 &fixture.person,
                 SPACE,
-                &q1.request.details.id,
+                &q2.request.details.id,
                 RequestDecline::default(),
             )
             .await
@@ -2485,29 +2524,23 @@ async fn ask_two_questions_and_approval(
         .await
         .unwrap_err();
     assert_eq!(refused.code(), "validation.failed");
-    let app = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
-    let waiting = fixture.read(&task).await;
-    assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
-    assert_eq!(waiting.waiting_requests[0].id, app.request.details.id);
-    assert!(waiting.waiting_requests[0].blocking);
-    assert!(!waiting.waiting_requests[1].blocking);
-    Ok((task, q1, q2, app))
+    Ok((task, q1, q2))
 }
 
 async fn assert_finished_question_actions(
     fixture: &Fixture,
     q1: &AskedRequest,
     q2: &AskedRequest,
-    app: &AskedRequest,
 ) -> anyhow::Result<()> {
-    let app_read = read_person_request(
+    let q1_read = read_person_request(
         &fixture.state,
         &fixture.person,
         SPACE,
-        &app.request.details.id,
+        &q1.request.details.id,
     )
     .await?;
-    assert_eq!(app_read.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(q1_read.details.status, PersonRequestStatus::Pending);
+    assert!(!q1_read.details.blocking);
     let q2_read = read_person_request(
         &fixture.state,
         &fixture.person,
@@ -2515,7 +2548,6 @@ async fn assert_finished_question_actions(
         &q2.request.details.id,
     )
     .await?;
-    assert_eq!(q2_read.details.status, PersonRequestStatus::Pending);
     assert!(
         q2_read
             .details
@@ -2573,5 +2605,49 @@ async fn assert_finished_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
         .join("\n");
     assert!(text.contains("answered"), "{text}");
     assert!(text.contains("dismissed"), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn removing_agent_withdraws_finished_task_question() {
+    with_postgres(async |fixture| departure_withdraws_finished(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| departure_withdraws_finished(fixture).await.unwrap()).await;
+}
+
+async fn departure_withdraws_finished(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Check deposit").await;
+    let q = question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Deposit amount?","task_id":task.task_id}),
+    )
+    .await?;
+    let done = TaskFinishInput {
+        title: None,
+        result: Some(TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Wrapped up".to_owned()))
+                .build(),
+        )?),
+        review: None,
+        reviewer: None,
+        ending: TaskEnding::Done,
+    };
+    fixture
+        .state
+        .run_write(async |w| finish_task(w, &fixture.agent, target(&task), done).await)
+        .await?;
+    let agent_id = fixture.agent.agent_id().unwrap().to_string();
+    remove_agent(&fixture.state, &fixture.person, SPACE, &agent_id, true).await?;
+    let read = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &q.request.details.id,
+    )
+    .await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
     Ok(())
 }

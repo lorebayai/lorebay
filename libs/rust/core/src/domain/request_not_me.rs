@@ -93,9 +93,13 @@ impl Askers {
             return true;
         }
         if let Some(task) = row.from_task_id {
-            return self.tasks.get(&task).is_none_or(|task| {
-                task.ended_at.is_some() || row.target_version < task.result_revision
-            });
+            let task = self.tasks.get(&task);
+            let keep = row.kind == "question" && task.is_some_and(|task| task.state == "done");
+            if !keep {
+                return task.is_none_or(|task| {
+                    task.ended_at.is_some() || row.target_version < task.result_revision
+                });
+            }
         }
         row.space_id
             .zip(row.requester_agent_id)
