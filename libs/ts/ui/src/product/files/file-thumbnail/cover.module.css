@@ -269,6 +269,11 @@
   object-position: center 43%;
 }
 
+.cover[data-kind="image"] .media {
+  object-fit: contain;
+  object-position: center;
+}
+
 .play {
   z-index: 1;
   display: grid;

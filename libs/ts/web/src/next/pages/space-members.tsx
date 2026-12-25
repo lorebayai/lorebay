@@ -213,6 +213,8 @@ async function SpaceMembersPage({
           id: space.id,
           slug: space.slug,
           name: space.name,
+          held: space.held ?? false,
+          holdSentence: space.hold?.sentence,
           visibility:
             space.visibility === "private"
               ? "Private"

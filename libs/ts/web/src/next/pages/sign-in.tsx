@@ -1,9 +1,7 @@
-import { host } from "@host";
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
-import { webAddress } from "../../server/address";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { signInAction } from "../actions/sign-in";
@@ -16,7 +14,11 @@ import {
   releasedEntryAddress,
   signUpDrawn,
 } from "../auth/account-entry";
-import { returnAddress, returnPath } from "../auth/auth-action";
+import {
+  isExportDownloadAddress,
+  returnAddress,
+  returnPath,
+} from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authRequest,
@@ -40,8 +42,7 @@ function exportAsking(
     singleQuery(query, "for") === "export"
   )
     return "again";
-  const downloads = webAddress(host.bases, "/web/exports/").pathname;
-  if (next !== undefined && returnAddress(next).pathname.startsWith(downloads))
+  if (next !== undefined && isExportDownloadAddress(returnAddress(next)))
     return "download";
 }
 

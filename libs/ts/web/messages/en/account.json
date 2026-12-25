@@ -1,4 +1,10 @@
 {
+  "downloadStarted": {
+    "title": "Your download has started",
+    "description": "You’re signed in. Your file should start downloading right away.",
+    "continue": "Go to {brand}",
+    "again": "Download again"
+  },
   "linkChange": {
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
