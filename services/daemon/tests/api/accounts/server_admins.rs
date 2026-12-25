@@ -1,13 +1,14 @@
 use std::fs;
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
@@ -16,8 +17,9 @@ use super::database_accounts::{
 };
 use crate::health::{executable_config, refused_config};
 use crate::helpers::{
-    DEVICE_A, Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem,
-    create_space, list, login, namespace_path, namespace_space_path, password_session,
+    DEVICE_A, Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    assert_problem, create_space, list, login, namespace_path, namespace_space_path,
+    password_session,
 };
 
 const ADMIN: &str = "dana";
@@ -261,6 +263,32 @@ async fn configured_admin_refuses_demotion_removal_and_deletion() {
 }
 
 #[tokio::test]
+async fn change_person_refuses_a_configured_admin_who_changed_username() {
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let token = alice["access_token"].as_str().unwrap();
+    let renamed = server
+        .internal(Method::PATCH, "/v1/me/profile", "127.0.0.1")
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .bearer_auth(token)
+        .json(&json!({"username": "alicia"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let id = renamed_person_id(&server, &alice, "alicia").await;
+    let path = namespace_path(&format!("/people/{id}"));
+
+    let member = json!({"role": "member"});
+    let demoted = server.json(Method::PATCH, &path, member, Some(token)).await;
+
+    assert_problem(demoted, StatusCode::CONFLICT, "server.configured_admin").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn server_admin_grants_follow_configuration() {
     let server = Server::configured_with_users(TWO_USERS, turn_reach_on).await;
     let alice = server.tokens().await;
@@ -419,6 +447,21 @@ async fn read_link(server: &Server, code: &str) -> Response {
         .send()
         .await
         .unwrap()
+}
+
+/// The person's ID once a job has carried their new username to the org.
+async fn renamed_person_id(server: &Server, admin: &Value, username: &str) -> String {
+    let found = async {
+        loop {
+            let people = list(server, admin, &namespace_path("/people")).await;
+            let mut people = people.as_array().unwrap().iter();
+            if let Some(person) = people.find(|person| person["username"] == username) {
+                break person["id"].as_str().unwrap().to_owned();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(TEST_TIMEOUT, found).await.unwrap()
 }
 
 fn person<'a>(people: &'a Value, username: &str) -> &'a Value {
