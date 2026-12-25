@@ -1508,7 +1508,8 @@ pub struct MembershipPosition<'a> {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    /// Memberships after this one, ordered by `space.name` (byte order) then `space.id`.
+    /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
+    /// by space ID.
     pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
     #[builder(default = None)]

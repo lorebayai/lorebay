@@ -39,9 +39,9 @@ use crate::{
     PageOptions, PageSizeError, Preview, Refs, SpaceAccessError, SpaceAdders, SpaceEntry,
     SpaceReference, SpaceRole, SpaceRoleCap, SpaceVisibility, TargetSpace, TaskKeyword,
     TenantError, TenantKind, TextSanitizer, Write, WriteAsk, WriteOperation, WriteSubject,
-    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work,
-    lock_tenant_for_person_change, lock_tenant_for_write, open_space, person_name_search_key,
-    require_live_tenant, resolve_space, retry_stale_plan,
+    agent_work_reason, end_agent_work, end_locked_space_sponsored_agent_work, folded_words,
+    lock_tenant_for_person_change, lock_tenant_for_write, open_space, require_live_tenant,
+    resolve_space, retry_stale_plan,
 };
 
 /// Names a sponsored agent, optionally bound to sponsor and agent IDs for a keyed write.
@@ -1582,6 +1582,7 @@ pub(super) async fn save_person_member(
         let mut model = member::ActiveModel {
             agent_id: Set(None),
             agent_name: Set(None),
+            agent_name_folded: Set(None),
             state: Set("active".to_owned()),
             id: Set(Uuid::now_v7()),
             tenant_id: Set(tenant),
@@ -1614,7 +1615,7 @@ async fn list_space_members_page(
         filters.former,
     ))
     .map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 3, caller);
+    let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 4, caller);
     let after = roster_after(&binding, options)?;
     let repository = MemberRepository::builder().connection(transaction).build();
     let mut records = repository
@@ -1628,10 +1629,13 @@ async fn list_space_members_page(
         .await?;
     let has_more = records.len() as u64 > options.page_size;
     records.truncate(options.page_size as usize);
-    let next_cursor = records
-        .last()
-        .filter(|_| has_more)
-        .map(|record| encode_keyset(&binding, SortKey::Text(record.name.clone()), record.id));
+    let next_cursor = records.last().filter(|_| has_more).map(|record| {
+        encode_keyset(
+            &binding,
+            SortKey::Text(record.name_folded.clone()),
+            record.id,
+        )
+    });
     let people: Vec<_> = records.iter().map(|record| record.id).collect();
     let agents = if people.is_empty() || filters.kind == Some(SpaceMemberKind::Person) {
         Vec::new()
@@ -1669,30 +1673,19 @@ fn member_group(
         .map(parse_role)
         .transpose()?;
     let sponsor_role = role.capped(cap);
-    let person_matches = filters.kind.is_none()
-        && filters.q.as_ref().is_none_or(|q| {
-            let name = person_name_search_key(&record.name);
-            person_name_search_key(q.as_str())
-                .split_whitespace()
-                .all(|word| name.contains(word))
-        });
+    let words = filters.q.as_ref().map(|q| folded_words(q.as_str()));
+    let matches = |folded: &str| {
+        words.as_ref().is_none_or(|words| {
+            !words.is_empty() && words.iter().all(|word| folded.contains(word.as_str()))
+        })
+    };
+    let person_matches = filters.kind.is_none() && matches(&record.name_folded);
     let mut nested = agents
         .iter()
         .filter(|agent| agent.account_id == record.id)
         .filter(|_| filters.kind != Some(SpaceMemberKind::Person))
         .filter(|agent| {
-            person_matches
-                || filters.q.as_ref().is_none_or(|q| {
-                    let name = agent
-                        .agent_name
-                        .as_deref()
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    q.as_str()
-                        .to_ascii_lowercase()
-                        .split_whitespace()
-                        .all(|word| name.contains(word))
-                })
+            person_matches || matches(agent.agent_name_folded.as_deref().unwrap_or_default())
         })
         .map(|agent| member_agent(agent, sponsor_role))
         .collect::<Result<Vec<_>, _>>()?;
