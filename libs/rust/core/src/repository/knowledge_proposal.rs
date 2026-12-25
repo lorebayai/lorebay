@@ -5,7 +5,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
 };
+use crate::search_text::folded_text;
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -108,13 +109,20 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn insert_many(&self, models: Vec<proposal::ActiveModel>) -> Result<(), DbErr> {
+    pub async fn insert_many(&self, mut models: Vec<proposal::ActiveModel>) -> Result<(), DbErr> {
+        for model in &mut models {
+            model.text_folded = Set(folded_proposal_text(model));
+        }
         proposal::Entity::insert_many(models)
             .exec_without_returning(self.connection)
             .await?;
         Ok(())
     }
-    pub async fn update(&self, model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
+    pub async fn update(&self, mut model: proposal::ActiveModel) -> Result<proposal::Model, DbErr> {
+        if model.new_path.is_set() || model.new_display_name.is_set() || model.new_summary.is_set()
+        {
+            model.text_folded = Set(folded_proposal_text(&model));
+        }
         model.update(self.connection).await
     }
     pub async fn children(
@@ -305,4 +313,10 @@ fn proposals_in_space(space: Uuid) -> Select<proposal::Entity> {
         .filter(proposal::Column::SpaceId.eq(space))
         .filter(request::Column::SpaceId.eq(space))
         .filter(request::Column::Kind.eq("knowledge"))
+}
+
+fn folded_proposal_text(model: &proposal::ActiveModel) -> String {
+    let fields = [&model.new_path, &model.new_display_name, &model.new_summary]
+        .map(|field| field.try_as_ref().and_then(Option::as_deref));
+    folded_text(fields)
 }

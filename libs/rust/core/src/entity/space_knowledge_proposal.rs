@@ -36,6 +36,8 @@ pub struct Model {
     pub new_display_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_summary: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub text_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_content: Option<String>,
     pub new_rule: Option<bool>,

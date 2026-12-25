@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
@@ -6,6 +7,7 @@ import { Link } from "@lorebay/ui/link";
 import {
   allowedRouteHref,
   allowedSourceHref,
+  type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { Icon } from "@lorebay/ui/icon";
 import { Paper } from "@lorebay/ui/result-reader";
@@ -21,7 +23,10 @@ import { TaskFileCover } from "./task-now";
 import css from "./task-panel.module.css";
 
 export function fileDetail(t: Translate, file: TaskLiveFile) {
-  return [versionText(t, file), file.asOf && `as of ${file.asOf}`]
+  return [
+    versionText(t, file),
+    file.asOf && t("web.outlines.files.asOf", { when: file.asOf }),
+  ]
     .filter(Boolean)
     .join(" · ");
 }
@@ -76,37 +81,68 @@ export function FileRows({
 }
 
 export function FilesPanel({ view }: { view: TaskPanelContext }) {
+  const t = useTranslations();
   const { scene } = view;
   const requested = scene.files.filter(({ group }) => group === "review");
   const supporting = scene.files.filter(({ group }) => group === "support");
   const links = scene.files.filter(({ group }) => group === "links");
   return (
-    <PanelFrame view={view} title="Latest files" context={scene.title}>
+    <PanelFrame
+      view={view}
+      title={t("web.outlines.menu.latestFiles")}
+      context={scene.title}
+    >
       {!scene.files.length && (
         <p>
           {isStopped(scene)
-            ? "No files were added."
-            : `Files will appear here as ${scene.agent} makes them.`}
+            ? t("web.outlines.task.noFilesAdded")
+            : t.rich("web.outlines.files.appearHere", {
+                agent: scene.agent,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
         </p>
       )}
       {requested.length > 0 && <FileRows files={requested} view={view} />}
       {supporting.length > 0 && (
         <details className={css.disclosure}>
           <summary>
-            {supporting.length} supporting{" "}
-            {supporting.length === 1 ? "file" : "files"}
+            {t("web.outlines.files.supporting", { count: supporting.length })}
           </summary>
           <FileRows files={supporting} view={view} />
         </details>
       )}
       {links.length > 0 && (
         <section className={css.group}>
-          <h3>Links</h3>
+          <h3>{t("web.outlines.files.links")}</h3>
           <FileRows files={links} view={view} />
         </section>
       )}
     </PanelFrame>
   );
+}
+
+export function resolveFileLinks(
+  file: TaskLiveFile,
+  webBase: string,
+  navigation: SceneNavigation["navigation"],
+  spaceId: string,
+) {
+  const paper = file.paper ?? file.document;
+  const passage =
+    file.place ??
+    (paper?.pages[0]?.[0]?.kind === "title"
+      ? paper.pages[0][1]?.id
+      : undefined);
+  // An uploaded file's page is its `href`; a paper is read here instead.
+  const address = file.url ?? (paper ? undefined : file.href);
+  const routes = ["file", "file_link", "goal_check_file"] as const;
+  const scope = { spaceId };
+  return {
+    paper,
+    passage,
+    routeHref: allowedRouteHref(webBase, navigation, address, routes, scope),
+    sourceHref: allowedSourceHref(webBase, navigation, address, routes, scope),
+  };
 }
 
 export function FilePanel({
@@ -117,35 +153,21 @@ export function FilePanel({
   file: TaskLiveFile;
 }) {
   const t = useTranslations();
-  const paper = file.paper ?? file.document;
+  const format = useFormats();
   const download = file.url ? undefined : fileDownload(file);
-  const passage =
-    file.place ??
-    (paper?.pages[0]?.[0]?.kind === "title"
-      ? paper.pages[0][1]?.id
-      : undefined);
-  const base = view.webBase ?? "";
-  // An uploaded file's page is its `href`; a paper is read here instead.
-  const address = file.url ?? (paper ? undefined : file.href);
-  const routes = ["file", "file_link", "goal_check_file"] as const;
-  const scope = { spaceId: view.spaceId };
-  const routeHref = allowedRouteHref(
-    base,
+  const { paper, passage, routeHref, sourceHref } = resolveFileLinks(
+    file,
+    view.webBase ?? "",
     view.navigation,
-    address,
-    routes,
-    scope,
-  );
-  const sourceHref = allowedSourceHref(
-    base,
-    view.navigation,
-    address,
-    routes,
-    scope,
+    view.spaceId,
   );
   const fileLabel = (
     <>
-      Open {file.title} <Icon icon={ArrowUpRight} />
+      {t.rich("web.outlines.files.openNamed", {
+        title: file.title,
+        v: (chunks) => <bdi>{chunks}</bdi>,
+      })}{" "}
+      <Icon icon={ArrowUpRight} />
     </>
   );
   return (
@@ -166,7 +188,7 @@ export function FilePanel({
                 view.open({ kind: "result" });
               }}
             >
-              View result
+              {t("web.outlines.menu.viewResult")}
             </Button>
           )}
           <Button
@@ -176,7 +198,7 @@ export function FilePanel({
               view.open({ kind: "files" });
             }}
           >
-            Latest files
+            {t("web.outlines.menu.latestFiles")}
           </Button>
         </div>
       }
@@ -188,12 +210,17 @@ export function FilePanel({
       <FileWarning file={file} />
       {file.versions.length > 0 && (
         <section className={css.group}>
-          <h3>Versions</h3>
+          <h3>{t("web.outlines.files.versions")}</h3>
           <RecordList>
             {file.versions.map(({ version, chapter }) => (
               <RecordRow
                 key={version}
-                title={`Version ${String(version)}${file.draft && version === file.versions.at(-1)?.version ? " · Draft" : ""}`}
+                title={t(
+                  file.draft && version === file.versions.at(-1)?.version
+                    ? "web.outlines.task.versionDraft"
+                    : "web.outlines.task.version",
+                  { version: format.number(version) },
+                )}
                 line={
                   view.scene.chapters.find(({ id }) => id === chapter)?.title
                 }
@@ -214,9 +241,9 @@ export function FilePanel({
           {fileLabel}
         </Link>
       ) : file.preview === "scanning" ? (
-        <p>Preview is being checked.</p>
+        <p>{t("web.outlines.files.previewScanning")}</p>
       ) : file.preview === "none" ? (
-        <p>This file has no preview.</p>
+        <p>{t("web.outlines.files.previewNone")}</p>
       ) : (
         paper && (
           <div className={css.paperFrame}>
@@ -238,7 +265,7 @@ export function FilePanel({
           leadingIcon={Download}
           onClick={download}
         >
-          Download
+          {t("web.outlines.menu.download")}
         </Button>
       )}
     </PanelFrame>

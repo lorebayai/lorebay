@@ -16,11 +16,11 @@ use lorebay_core::{
     get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
     resolve_reach_space,
 };
-use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{ApiTime, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
 use lorebay_problem::{InvalidField, ProblemDocument};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
@@ -29,7 +29,6 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
-use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -45,16 +44,16 @@ pub(crate) struct CreateSpaceRequest {
     name: String,
     #[serde(default)]
     slug: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<bool>)]
     agent_ok: Option<Option<bool>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     agent_role: Option<Option<String>>,
     /// Open or private. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
@@ -67,18 +66,18 @@ pub(crate) struct CreateSpaceRequest {
 pub(crate) struct ChangeSpaceRequest {
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
     name: Option<String>,
     /// The About line, at most 120 characters; null clears it.
-    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(default, deserialize_with = "present")]
     #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -90,7 +89,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// Open or private. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceVisibility>)]
@@ -98,7 +97,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// Admin, contributor or viewer.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -106,7 +105,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// Leads or contributors. Omit in a person's own org.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false, value_type = Option<SpaceAdders>)]
@@ -114,7 +113,7 @@ pub(crate) struct ChangeSpaceRequest {
     /// When set by a person, refuses the change with `space.name_changed` if the space's name differs. Not accepted from agents.
     #[serde(
         default,
-        deserialize_with = "present_string",
+        deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
     #[schema(nullable = false)]
@@ -1065,12 +1064,6 @@ pub(crate) async fn change<S: WebApiState>(
         }
     };
     Ok(Json(WriteResult::done(SpaceResponse::try_from(space)?)).into_response())
-}
-
-pub(crate) fn present_string<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    String::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
