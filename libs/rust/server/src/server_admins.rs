@@ -43,6 +43,7 @@ pub(crate) async fn set_up(
         .map(|admin| (admin.username.clone(), admin.name.clone()))
         .collect();
     let accounts = join_server_admins(state, org_tenant_id, &admins, map).await?;
+    // One write each, so a start that stops keeps the links it has given.
     for (username, name) in admins {
         let account = *accounts.get(&username).context("missing admin account")?;
         let listed = config.resets.contains(&username);
@@ -60,7 +61,8 @@ pub(crate) async fn set_up(
                 .build();
             Ok(resets.insert_if_absent(reset).await?)
         })
-        .await?;
+        .await
+        .with_context(|| format!("could not give Server admin {name} ({username}) a setup link"))?;
         if let Some(code) = code {
             print_link(&state.bases, &name, &username, &code)?;
         }

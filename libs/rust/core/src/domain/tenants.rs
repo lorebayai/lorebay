@@ -641,6 +641,20 @@ pub async fn resolve_tenant(
     found.remove(reference).ok_or(TenantError::NotFound)
 }
 
+/// The slugs among these that a namespace holds or once held, at this read's snapshot.
+pub async fn taken_tenant_slugs(
+    transaction: &DatabaseTransaction,
+    slugs: &[TenantSlug],
+) -> Result<HashSet<String>, TenantError> {
+    let slugs: Vec<_> = slugs.iter().map(|slug| slug.0.clone()).collect();
+    let mappings = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_slugs(&slugs)
+        .await?;
+    Ok(mappings.into_iter().map(|mapping| mapping.slug).collect())
+}
+
 /// A suggestion is free at this read's snapshot and is not reserved.
 ///
 /// `kind` is the kind of the namespace that wants the slug, not of the one that holds it.

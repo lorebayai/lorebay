@@ -705,6 +705,18 @@ pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String 
     too_many_sign_ins_message(limit, namespace).english()
 }
 
+pub(crate) fn ambiguous_name_message(name: &str) -> Message {
+    message!(
+        messages,
+        "auth-validation-failed-ambiguous-name",
+        name = MessageValue::Text(name.to_owned())
+    )
+}
+
+pub(crate) fn confirm_removal_message() -> Message {
+    message!(messages, "auth-validation-failed-confirm-removal")
+}
+
 pub(crate) fn email_unavailable_message() -> Message {
     message!(messages, "profile-email-unavailable")
 }
@@ -727,6 +739,30 @@ pub(crate) fn name_length_message() -> Message {
         "auth-validation-failed-name-length",
         max = MessageValue::Count(i64::try_from(MAX_NAME_CHARS).unwrap_or(i64::MAX))
     )
+}
+
+pub(crate) fn name_or_role_message() -> Message {
+    message!(messages, "auth-validation-failed-name-or-role")
+}
+
+pub(crate) fn org_role_field_message() -> Message {
+    message!(messages, "auth-validation-failed-org-role")
+}
+
+pub(crate) fn personal_namespace_role_message() -> Message {
+    message!(messages, "auth-validation-failed-personal-namespace-role")
+}
+
+pub(crate) fn setup_links_not_offered_message(org: &str) -> Message {
+    message!(
+        messages,
+        "setup-link-not-offered",
+        org = MessageValue::Text(org.to_owned())
+    )
+}
+
+pub(crate) fn setup_links_only_message() -> Message {
+    message!(messages, "auth-validation-failed-setup-links-only")
 }
 
 pub(crate) fn sign_up_not_allowed_message() -> Message {

@@ -664,6 +664,23 @@ async fn start_refuses_a_server_admin_the_users_file_does_not_hold() {
 }
 
 #[tokio::test]
+async fn start_refuses_a_server_admin_username_listed_twice() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["server_admins"] = json!([
+        {"name": "Dana Kim", "username": "dana"},
+        {"name": "Dana Park", "username": "dana"}
+    ]);
+
+    let output = refused_config(&config, &settings).await;
+
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("each username once"), "{error}");
+}
+
+#[tokio::test]
 async fn startup_accepts_split_web_and_api_origins() {
     let web = "https://lorebay.test";
     let api = "https://api.lorebay.test/v2";

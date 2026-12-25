@@ -47,7 +47,7 @@ async fn start_refuses_a_username_another_account_holds() {
 }
 
 #[tokio::test]
-async fn start_adds_a_new_server_admin_to_the_org_as_admin() {
+async fn server_admins_join_the_org_as_admins() {
     let mut server = Server::configured(name_admin).await;
     let code = printed_codes(&mut server).remove(0);
 
@@ -115,13 +115,37 @@ async fn read_setup_link_names_the_server_admin() {
 }
 
 #[tokio::test]
+async fn read_setup_link_offers_a_signed_in_caller_no_acceptance() {
+    let mut server = Server::configured(name_admin).await;
+    let code = printed_codes(&mut server).remove(0);
+    let seeded = seed_link(&server, "team").await;
+    let created = create_account(&server, Some(&seeded.code)).await;
+    let ren: Value = created.json().await.unwrap();
+    let path = format!("/v1/me/setup-links/by-code?code={code}");
+
+    let read = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(ren["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(read.status(), StatusCode::OK);
+    let link: Value = read.json().await.unwrap();
+    assert_eq!(link.get("acceptance"), None, "{link}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn server_admin_sets_a_password_from_the_start_setup_link() {
     let mut server = Server::configured(name_admin).await;
     let code = printed_codes(&mut server).remove(0);
 
     let set = set_password(&server, &code, PASSWORD).await;
 
-    signed_in(set).await;
+    let body: Value = set.json().await.unwrap();
+    let ended = json!({"browsers": 0, "cli_sign_ins": 0, "tokens": 0});
+    assert_eq!((&body["outcome"], &body["ended"]), (&json!("done"), &ended));
     assert_eq!(
         sign_in(&server, PASSWORD).await.status(),
         StatusCode::CREATED
@@ -155,6 +179,23 @@ async fn configured_reset_ends_an_admins_sign_in_once() {
         sign_in(&server, PASSWORD).await.status(),
         StatusCode::CREATED
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn configured_reset_asked_again_resets_once_more() {
+    let mut server = Server::configured(reset_admin).await;
+    let code = printed_codes(&mut server).remove(0);
+    signed_in(set_password(&server, &code, PASSWORD).await).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, name_admin).await;
+    let directory = server.stop().await;
+
+    let mut server = Server::restart_configured(directory, reset_admin).await;
+
+    assert_eq!(printed_codes(&mut server).len(), 1);
+    let old = sign_in(&server, PASSWORD).await;
+    assert_problem(old, StatusCode::UNAUTHORIZED, "sign_in.failed").await;
     server.stop().await;
 }
 
@@ -430,7 +471,11 @@ async fn set_password(server: &Server, code: &str, password: &str) -> Response {
 async fn signed_in(response: Response) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     let mut body: Value = response.json().await.unwrap();
-    body["session"].take()
+    let session = body["session"].take();
+    for field in ["access_token", "refresh_token", "expires_at"] {
+        assert!(session[field].is_string(), "{session}");
+    }
+    session
 }
 
 async fn sign_in(server: &Server, password: &str) -> Response {

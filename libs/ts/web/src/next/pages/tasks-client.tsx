@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -200,7 +200,7 @@ export function TasksClient({
   canConnect: boolean;
   spaceBanner?: ReactNode;
 }) {
-  const t = useTranslations();
+  const locale = useLocale();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { key: openTask } = useParams<{ key?: string }>();
@@ -328,13 +328,13 @@ export function TasksClient({
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
   const tasks = [
     ...unopened.map((summary) => ({
-      ...taskRow(t, summary, scene.spaceId, now),
+      ...taskRow(locale, summary, scene.spaceId, now),
       unopened: true,
       pastDone: summary.group === null,
     })),
     ...rows
       .filter(({ task_id }) => !fresh.has(task_id))
-      .map((summary) => taskRow(t, summary, scene.spaceId, now)),
+      .map((summary) => taskRow(locale, summary, scene.spaceId, now)),
   ];
   const inboxBase = moreUnopened && basedRouteHref(webBase, "inbox");
   const inbox = inboxBase

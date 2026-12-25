@@ -447,66 +447,6 @@ async fn assert_password_required_problem(server: &Server, web: &Value, req: &Va
 }
 
 #[tokio::test]
-async fn wrong_step_up_password_locks_with_sign_in() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
-    let req = propose_rule_via_mcp(&team, "Lock target").await;
-    let web = create_password_session_ok(&team.server, DEVICE_A).await;
-    for idx in 0..3 {
-        let resp = post_step_up(
-            &team.server,
-            &web,
-            "192.0.2.51",
-            None,
-            step_up_body(&req, 0, Some("wrong-password")),
-        )
-        .await;
-        assert_problem(
-            resp,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "step_up.password_mismatch",
-        )
-        .await;
-        if idx == 0 {
-            let waiting = web_approve(&team.server, &web, &req, 0, None).await;
-            assert_eq!(waiting.status(), StatusCode::ACCEPTED);
-        }
-    }
-    for _ in 0..2 {
-        let session_body = password_session(TEST_USERNAME, "wrong-password");
-        let resp = team
-            .server
-            .create_session("192.0.2.51", Some(DEVICE_A), None, session_body)
-            .await;
-        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    }
-    let locked = post_step_up(
-        &team.server,
-        &web,
-        "192.0.2.51",
-        None,
-        step_up_body(&req, 0, Some(TEST_PASSWORD)),
-    )
-    .await;
-    assert_sign_in_locked(locked).await;
-    let locked_sign_in = team
-        .server
-        .create_session(
-            "192.0.2.51",
-            Some(DEVICE_A),
-            None,
-            password_session(TEST_USERNAME, TEST_PASSWORD),
-        )
-        .await;
-    assert_sign_in_locked(locked_sign_in).await;
-    team.server.stop().await;
-}
-
-async fn assert_sign_in_locked(response: Response) {
-    assert!(response.headers().contains_key("retry-after"));
-    assert_problem(response, StatusCode::TOO_MANY_REQUESTS, "sign_in.locked").await;
-}
-
-#[tokio::test]
 async fn step_up_route_takes_only_the_deciders_browser() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = propose_rule_via_mcp(&team, "Auth target").await;

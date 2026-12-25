@@ -101,6 +101,12 @@ pub const EXPORT_CREATED: EventKind = EventKind {
     version: 1,
 };
 
+/// An export became ready. Its recipients are whom to tell: the starter, unless the CLI started it.
+pub const EXPORT_READY: EventKind = EventKind {
+    name: "export.ready",
+    version: 1,
+};
+
 /// A lead's decline of a pending agent join.
 pub const AGENT_DECLINED: EventKind = EventKind {
     name: "agent.declined",
@@ -1118,6 +1124,7 @@ async fn complete(
     match kind {
         COMMENT_ADDED
         | COMMENT_EDITED
+        | EXPORT_READY
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
         | KNOWLEDGE_OUT_OF_DATE => take_recipients(event),

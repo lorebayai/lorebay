@@ -153,7 +153,7 @@ async fn change_by_code(
     // The link works once, so the key is checked for its form and nothing is replayed.
     require_key(headers)?;
     let device = device_headers(headers)?;
-    let code = string_field("code", Some(code))?;
+    let code = code_field(code)?;
     let password = string_field("password", body.remove("password"))?;
     refuse_other_fields(&body)?;
     let setup = PasswordSetup::builder()
@@ -260,6 +260,15 @@ fn string_field(field: &str, value: Option<Secret<Value>>) -> Result<Secret<Stri
         Some(Value::String(value)) => Ok(Secret::from(value.clone())),
         _ => Err(field_problem(field, "invalid", string_field_message()).into()),
     }
+}
+
+fn code_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> {
+    let code = string_field("code", Some(value))?;
+    if code.expose().trim().is_empty() {
+        let message = message!(messages, "auth-validation-failed-empty");
+        return Err(field_problem("code", "invalid", message).into());
+    }
+    Ok(code)
 }
 
 fn reference_field(value: Secret<Value>) -> Result<Secret<String>, AuthProblem> {
