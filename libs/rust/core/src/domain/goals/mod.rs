@@ -1151,8 +1151,8 @@ pub enum GoalError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("{0}")]
-    CheckChanged(String),
+    #[error("{}", .0.english())]
+    CheckChanged(Message),
     /// The checks changed since the preview; `preview` gives them as they stand.
     #[error("{}", self.message().english())]
     ChecksChanged {
@@ -1174,8 +1174,8 @@ pub enum GoalError {
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
     NotFound,
-    #[error("{0}")]
-    NotJoined(String),
+    #[error("{}", .0.english())]
+    NotJoined(Message),
     #[error("{0}")]
     NotPursuer(String),
     #[error("{0}")]
@@ -1251,9 +1251,11 @@ impl GoalError {
                 goal = text(goal)
             ),
             Self::NotFound => message!(messages, "core-not-found-generic-goal"),
-            Self::CheckChanged(_)
-            | Self::NotJoined(_)
-            | Self::NotPursuer(_)
+            Self::CheckChanged(detail)
+            | Self::NotJoined(detail)
+            | Self::StateInvalid(detail)
+            | Self::Validation { detail, .. } => detail.clone(),
+            Self::NotPursuer(_)
             | Self::NotReady(_)
             | Self::Pursued(_)
             | Self::RelayNotAllowed(_)
@@ -1262,7 +1264,6 @@ impl GoalError {
             | Self::RequestWithdrawn(_)
             | Self::RoleHeld(_)
             | Self::RoleNotAllowed(_) => self.to_string().into(),
-            Self::StateInvalid(detail) => detail.clone(),
             Self::NotTargetCheck { check } => {
                 message!(
                     messages,
@@ -1282,7 +1283,6 @@ impl GoalError {
                 given,
                 expected,
             } => unit_mismatch_msg(*check, given, expected),
-            Self::Validation { detail, .. } => detail.clone(),
             Self::VersionChanged {
                 goal,
                 current,

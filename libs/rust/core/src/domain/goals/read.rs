@@ -488,7 +488,7 @@ async fn no_agent(
 
 fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError> {
     page.validate()
-        .map_err(|error| invalid("limit", error.to_string()))?;
+        .map_err(|error| invalid("limit", error.message()))?;
     for (field, value, allowed) in [
         (
             "view",
@@ -515,7 +515,10 @@ fn validate_query(query: &GoalQuery, page: &PageOptions) -> Result<(), GoalError
         ("order", query.order.as_deref(), &["health", "deadline"][..]),
     ] {
         if value.is_some_and(|value| !allowed.contains(&value)) {
-            return Err(invalid(field, "Choose a supported value."));
+            return Err(invalid(
+                field,
+                message!(messages, "core-validation-failed-goal-supported-value"),
+            ));
         }
     }
     Ok(())
@@ -866,14 +869,21 @@ fn position(
     decode_keyset(
         binding,
         cursor,
-        invalid("cursor", "Send a cursor this list returned."),
+        invalid("cursor", message!(lorebay_http, "validation-failed-cursor")),
     )?
     .map(|position| {
         let SortKey::Text(value) = position.sort_key else {
-            return Err(invalid("cursor", "Invalid goal cursor."));
+            return Err(invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            ));
         };
-        let (sort, number): (String, i64) =
-            serde_json::from_str(&value).map_err(|_| invalid("cursor", "Invalid goal cursor."))?;
+        let (sort, number): (String, i64) = serde_json::from_str(&value).map_err(|_| {
+            invalid(
+                "cursor",
+                message!(messages, "core-validation-failed-goal-cursor"),
+            )
+        })?;
         Ok((sort, number, position.id))
     })
     .transpose()
