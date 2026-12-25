@@ -16,7 +16,8 @@ import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { HoldMove } from "../../../../shell/hold-move";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import {
@@ -500,6 +501,10 @@ export function PersonalContextPanel({
     revision: string;
     effect: string;
   }>();
+  const holdMove = useContext(HoldMove);
+  const holdDraft =
+    step.kind === "edit" || step.kind === "share" || step.kind === "preview";
+  useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);

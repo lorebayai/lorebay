@@ -331,6 +331,33 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         active.update(self.connection).await
     }
 
+    /// Saves what a Session was told of others' work: the space read and when it began, and the
+    /// Session's last call. The call never moves back, nor the read's time within one space.
+    pub async fn save_news(
+        &self,
+        ack: agent_arrival_ack::Model,
+        read: Option<(Uuid, DateTimeWithTimeZone)>,
+        called: Option<DateTimeWithTimeZone>,
+    ) -> Result<(), DbErr> {
+        let Some(changed) = read.map(|(_, at)| at).max(called) else {
+            return Ok(());
+        };
+        let (space, marked) = (ack.news_space_id, ack.news_read_at);
+        let (last_called, saved) = (ack.called_at, ack.updated_at);
+        let mut active = ack.into_active_model();
+        if let Some((space_id, at)) = read {
+            let same = space == Some(space_id);
+            active.news_space_id = Set(Some(space_id));
+            active.news_read_at = Set(if same { at.max(marked) } else { at });
+        }
+        if let Some(at) = called {
+            active.called_at = Set(at.max(last_called));
+        }
+        active.updated_at = Set(changed.max(saved));
+        active.update(self.connection).await?;
+        Ok(())
+    }
+
     pub async fn lock_for_task_and_requests(
         &self,
         tenant_id: Uuid,
@@ -469,6 +496,9 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             session_key: Set(key.session_key.to_owned()),
             seen_seq: Set(seen_seq),
             request_floor_seq: Set(request_floor_seq),
+            news_space_id: Set(None),
+            news_read_at: Set(now),
+            called_at: Set(now),
             updated_at: Set(now),
             created_at: Set(now),
         })

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use lorebay_messages::message;
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set, prelude::DateTimeWithTimeZone};
 use uuid::Uuid;
@@ -8,9 +9,9 @@ use super::read::{WidgetRows, filters_of, pin_rows, widget_rows};
 use super::target::Targets;
 use super::write::{MAX_WIDGETS, NewWidget, SavedWidget};
 use super::{HomeError, HomeFilters, invalid, kinds};
-use crate::Write;
 use crate::domain::id::primary_key;
 use crate::entity::{home_pin as pin, home_state as home, home_widget as widget};
+use crate::{Write, messages};
 
 /// Edit layout's whole save: kept rows update in place, so a purged row is never written back.
 pub(super) async fn save(
@@ -22,14 +23,7 @@ pub(super) async fn save(
     if draft.len() > MAX_WIDGETS {
         return Err(HomeError::TooManyWidgets);
     }
-    let mut seen = HashSet::new();
-    if !draft
-        .iter()
-        .filter_map(|item| item.id)
-        .all(|id| seen.insert(id))
-    {
-        return Err(invalid("widgets", "Send each widget once."));
-    }
+    require_unique_widgets(&draft)?;
     let write = targets.write();
     let WidgetRows {
         shown: mut current,
@@ -40,9 +34,12 @@ pub(super) async fn save(
     for (place, item) in (0..).zip(draft) {
         let Some(id) = item.id else {
             let new = NewWidget {
-                kind: item
-                    .kind
-                    .ok_or_else(|| invalid("kind", "Choose a widget."))?,
+                kind: item.kind.ok_or_else(|| {
+                    invalid(
+                        "kind",
+                        message!(messages, "core-validation-failed-home-kind"),
+                    )
+                })?,
                 size: item.size,
                 from_space: item.from_space,
                 filters: item.filters,
@@ -77,6 +74,21 @@ pub(super) async fn save(
             .await?;
     }
     reorder_pins(write, row, &pins).await
+}
+
+fn require_unique_widgets(draft: &[SavedWidget]) -> Result<(), HomeError> {
+    let mut seen = HashSet::new();
+    if !draft
+        .iter()
+        .filter_map(|item| item.id)
+        .all(|id| seen.insert(id))
+    {
+        return Err(invalid(
+            "widgets",
+            message!(messages, "core-validation-failed-home-widgets-once"),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn new_widget(
@@ -148,9 +160,9 @@ fn offered(
 ) -> Result<(), HomeError> {
     kinds::offers(&write.state().settings().widget_kinds, shape, filters).map_err(|field| {
         let message = match field {
-            "kind" => "Home doesn't offer this widget.",
-            "size" => "This widget doesn't come in that size.",
-            _ => "This widget doesn't take those filters.",
+            "kind" => message!(messages, "core-validation-failed-home-widget-offered"),
+            "size" => message!(messages, "core-validation-failed-home-size"),
+            _ => message!(messages, "core-validation-failed-home-filters"),
         };
         invalid(field, message)
     })
@@ -184,7 +196,10 @@ async fn reorder_pins(
         || distinct.len() != order.len()
         || !rows.iter().all(|pin| distinct.contains(&pin.id))
     {
-        return Err(invalid("pins", "Send each of Home's pins once."));
+        return Err(invalid(
+            "pins",
+            message!(messages, "core-validation-failed-home-pins-once"),
+        ));
     }
     for (place, id) in (0..).zip(order) {
         if rows.iter().any(|pin| pin.id == *id && pin.place == place) {

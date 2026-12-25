@@ -2,6 +2,7 @@ use std::slice::from_ref;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
@@ -12,7 +13,9 @@ use crate::domain::comments::PersonRef;
 use crate::domain::space_access::{READ_ROLES, check_caller_namespace, check_space};
 use crate::entity::{space, space_layout as layout};
 use crate::repository::PinLockRepository;
-use crate::{CallTarget, Caller, LibraryState, OperationAccess, SpaceAccessError, people_names};
+use crate::{
+    CallTarget, Caller, LibraryState, OperationAccess, SpaceAccessError, messages, people_names,
+};
 
 /// A space's shared layout, which every member may read.
 pub async fn get_space_layout(
@@ -47,7 +50,10 @@ pub async fn get_space_layout(
 
 pub(super) fn check_page(page: &str) -> Result<(), SpaceLayoutError> {
     if page != OVERVIEW_PAGE {
-        return Err(invalid("page", "Only the Overview has a layout."));
+        return Err(invalid(
+            "page",
+            message!(messages, "core-validation-failed-layout-page"),
+        ));
     }
     Ok(())
 }

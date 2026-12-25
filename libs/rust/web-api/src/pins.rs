@@ -9,16 +9,17 @@ use lorebay_core::{
     remove_pin, replay_pin, replay_pin_remove, write_once,
 };
 use lorebay_http::{IdempotencyKey, PageQuery, RecordedOutcome, idempotency_layer};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, PinCaller};
 use crate::idempotency::keyed_write;
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
+use crate::{WebApiState, messages};
 
 const PINS_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/pins";
 const PIN_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/pins/{record}";
@@ -118,7 +119,7 @@ pub(crate) async fn list<S: WebApiState>(
             return Err(ApiProblem::invalid(
                 "kind",
                 "invalid",
-                "Choose a pin target kind.",
+                message!(messages, "web-api-validation-failed-pin-kind"),
             ));
         }
     };

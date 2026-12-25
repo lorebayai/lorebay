@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_database::RetentionRule;
 use lorebay_jobs::{
@@ -10,6 +10,7 @@ use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
 use uuid::Uuid;
 
+use crate::LibraryState;
 use crate::domain::live_database_now;
 use crate::entity::{export, export_contents as contents};
 
@@ -68,20 +69,28 @@ impl Job for ExportRetentionJob {
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick = context.clone();
-        Box::pin(every(context, RETENTION_INTERVAL, async move || {
-            sweep(&tick).await
-        }))
+        Box::pin(async move {
+            let state = context
+                .parts()
+                .get::<LibraryState>()
+                .context("export retention needs the library state")?;
+            let kept = state.settings().core.export_record_kept;
+            every(context, RETENTION_INTERVAL, async move || {
+                sweep(&tick, kept).await
+            })
+            .await
+        })
     }
 }
 
-async fn sweep(context: &JobContext) -> Result<()> {
+async fn sweep(context: &JobContext, kept: Duration) -> Result<()> {
     let database = context.database();
     while !context.is_stopping()
         && context.step(database.write(remove_contents)).await? >= RETENTION_BATCH
     {}
-    while !context.is_stopping()
-        && context.step(database.write(remove_exports)).await? >= RETENTION_BATCH
-    {}
+    let remove = async |tx: &DatabaseTransaction| remove_exports(tx, kept).await;
+    while !context.is_stopping() && context.step(database.write(remove)).await? >= RETENTION_BATCH {
+    }
     Ok(())
 }
 
@@ -135,15 +144,15 @@ async fn remove_contents(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
     Ok(rows.len() as u64)
 }
 
-async fn remove_exports(tx: &DatabaseTransaction) -> Result<u64, DbErr> {
+async fn remove_exports(tx: &DatabaseTransaction, kept: Duration) -> Result<u64, DbErr> {
     use contents::Column as C;
     use export::Column as E;
-    let now = live_database_now(tx).await?;
+    let cutoff = live_database_now(tx).await? - kept;
     let mut parents = Query::select();
     parents
         .column(E::Id)
         .from(export::Entity)
-        .and_where(E::RetainUntil.lt(now.fixed_offset()))
+        .and_where(E::RetainUntil.lt(cutoff.fixed_offset()))
         .and_where(
             Expr::exists(
                 Query::select()

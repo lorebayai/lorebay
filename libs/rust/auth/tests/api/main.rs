@@ -14,6 +14,7 @@ mod org_creation;
 mod org_deletion;
 mod org_people;
 mod other_agent_tasks;
+mod others_work;
 mod plugin_offer;
 mod second_step;
 mod setup_link_spaces;

@@ -86,6 +86,14 @@ pub const EXPORT_NOT_STARTER: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 
+/// The export is past the time it was kept.
+pub const EXPORT_EXPIRED: ErrorCode = ErrorCode {
+    code: "export.expired",
+    status: 410,
+    title: "Export expired",
+    exit_code: 1,
+};
+
 /// The export included removed content.
 pub const EXPORT_VOIDED: ErrorCode = ErrorCode {
     code: "export.voided",
