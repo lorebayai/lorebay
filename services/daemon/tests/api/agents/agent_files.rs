@@ -542,11 +542,8 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
     for (name, bytes, encoding, text) in [
         ("report.txt", b"Clean bytes\0".to_vec(), "utf-8", ""),
         ("image.png", vec![7; MIB], "base64", bearer.as_str()),
-        ("deck.pptx", b"password=secret12".to_vec(), "utf-8", ""),
-        ("notes.fodt", b"password=secret12".to_vec(), "utf-8", ""),
         ("launch.env", b"clean".to_vec(), "utf-8", ""),
         ("data.tsv", b"a\tb".to_vec(), "utf-8", ""),
-        ("deck.key", b"password=secret12".to_vec(), "utf-8", ""),
     ] {
         let encoded = if encoding == "utf-8" {
             String::from_utf8(bytes.clone()).unwrap()
@@ -787,9 +784,6 @@ async fn assert_scan_reads(server: &Server, agent: &Value, task: &Value, files: 
         let kind = match file["name"].as_str().unwrap() {
             "launch.env" => "code",
             "data.tsv" => "csv",
-            "deck.key" => "other",
-            "notes.fodt" => "document",
-            "deck.pptx" => "slides",
             "image.png" => "image",
             _ => "plain_text",
         };
@@ -855,6 +849,30 @@ async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value)
         if let Some(store) = &store {
             assert_scan_report_repeats(server, agent, store).await;
         }
+    }
+    for name in ["credentials", "id_rsa.custom", "deck.pptx"] {
+        let mut body = body.clone();
+        body["name"] = json!(name);
+        body["content"] = json!(BASE64_STANDARD.encode(bytes));
+        body["encoding"] = json!("base64");
+        let response = registration(
+            server,
+            agent,
+            SPACE,
+            task["task_id"].as_str().unwrap(),
+            body,
+        )
+        .await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "file.secret_found",
+        )
+        .await;
+        assert_eq!(
+            problem["detail"],
+            format!("{name} holds a secret on line 4; remove it and store again.")
+        );
     }
     let problem = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":"bad.txt","size":1,"description":"Text","content":"/w==","encoding":"base64"})).await;
     let problem = assert_problem(
