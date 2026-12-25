@@ -62,6 +62,7 @@ mod token;
 const AUTHORIZATION_METADATA_PATH: &str = "/.well-known/oauth-authorization-server";
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const REFRESH_TOKEN_GRANT: &str = "refresh_token";
+const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
 const OAUTH_BODY_LIMIT: usize = 64_000;

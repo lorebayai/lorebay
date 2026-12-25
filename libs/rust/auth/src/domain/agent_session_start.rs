@@ -11,12 +11,14 @@ use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::access::{AgentCaller, ended_sign_in_error};
-use super::account_deletion::refuse_deleted_account;
+use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
+use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space, carried_agents,
-    departure_error, disconnected_refusal, identity, join_space, selected_agent,
+    departure_error, disconnected_refusal, identity, join_and_start, join_space, selected_agent,
 };
+use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
 use crate::AuthState;
 use crate::entity::agent_sign_in;
@@ -32,6 +34,17 @@ pub async fn join_space_as_caller(
 ) -> Result<NamedJoin, NamedAgentError> {
     let (_, connection) = connection_caller(state, caller).await?;
     join_space(state, &connection, input, keyed).await
+}
+
+/// `join_space_as_caller` with others' work in the join's session start, for the MCP tool.
+pub async fn join_space_as_caller_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    input: JoinSpaceInput,
+    keyed: Option<lorebay_http::KeyedWrite>,
+) -> Result<NamedJoin, NamedAgentError> {
+    let (_, connection) = connection_caller(state, caller).await?;
+    join_and_start(state, &connection, input, (keyed, true)).await
 }
 
 pub async fn get_space_session_start(
@@ -55,6 +68,25 @@ pub async fn read_space_session_start(
     space_id: &str,
     session: Option<&str>,
 ) -> Result<SessionStart, NamedAgentError> {
+    space_start(state, caller, space_id, (session, false)).await
+}
+
+/// `read_space_session_start` with others' work, for an MCP tool.
+pub async fn read_space_session_start_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    session: Option<&str>,
+) -> Result<SessionStart, NamedAgentError> {
+    space_start(state, caller, space_id, (session, true)).await
+}
+
+async fn space_start(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    (session, news): (Option<&str>, bool),
+) -> Result<SessionStart, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
@@ -69,6 +101,7 @@ pub async fn read_space_session_start(
             .mode(DeliveryMode::Direct)
             .selection(DeliveryAgentSource::Explicit(agent.id))
             .session(session.map(str::to_owned))
+            .news(news)
             .build(),
     )
     .await?;
@@ -84,6 +117,26 @@ pub async fn get_session_start(
     agent: Option<&str>,
     session: Option<&str>,
     space: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    start_session(state, caller, (agent, session, space), false).await
+}
+
+/// `get_session_start` with others' work, for an MCP tool or a Web API call that asks for it.
+pub async fn get_session_start_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    agent: Option<&str>,
+    session: Option<&str>,
+    space: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    start_session(state, caller, (agent, session, space), true).await
+}
+
+async fn start_session(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session, space): (Option<&str>, Option<&str>, Option<&str>),
+    news: bool,
 ) -> Result<Value, NamedAgentError> {
     let (row, mut connection) = connection_caller(state, caller).await?;
     let (selected, selection) = if let Some(agent_arg) = agent {
@@ -118,8 +171,8 @@ pub async fn get_session_start(
             state,
             &connection,
             (selected, selection),
-            (session, space),
-            row.posts,
+            (session, space, news),
+            &row,
         )
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -150,7 +203,7 @@ pub async fn check_session_start(
     agent: Option<&str>,
     space: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
-    let (_row, mut connection) = connection_caller(state, caller).await?;
+    let (row, mut connection) = connection_caller(state, caller).await?;
     let selected = match resolve_check_agent(state, &connection, agent).await? {
         CheckAgent::Selected(selected) => selected,
         CheckAgent::Selection(agents) => {
@@ -170,10 +223,16 @@ pub async fn check_session_start(
                 .await?
             {
                 CheckedSpace::Pending(response) => return Ok(response),
-                CheckedSpace::Active(found) => Some(found),
+                CheckedSpace::Active(found) => Some(*found),
             }
         }
-        None => None,
+        None => match row.space_id {
+            Some(bound) => {
+                let bound = bound.to_string();
+                find_session_space(state, &selected_caller, &spaces, &bound).await?
+            }
+            None => None,
+        },
     };
     let pending: Vec<_> = admissions
         .into_iter()
@@ -242,10 +301,15 @@ async fn connection_caller(
     // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let (row, agent_caller) = discover_agent_caller_in(&transaction, caller).await?;
-    if row.ended_at.is_some() {
-        refuse_deleted_account(&transaction, row.account_id)
+    refuse_deleted_account(&transaction, row.account_id)
+        .await
+        .map_err(NamedAgentError::from)?;
+    if !matches!(row.end_reason.as_deref(), Some("removed" | "left")) {
+        refuse_inactive_account(&transaction, row.account_id)
             .await
             .map_err(NamedAgentError::from)?;
+    }
+    if row.ended_at.is_some() {
         let classified = ended_sign_in_error(
             &transaction,
             &row,
@@ -268,6 +332,26 @@ pub async fn list_agent_arrivals(
     session: Option<&str>,
     seen: Option<&str>,
 ) -> Result<ArrivalsList, NamedAgentError> {
+    agent_arrivals(state, caller, (agent, session), (seen, false)).await
+}
+
+/// `list_agent_arrivals` with others' work, for a Web API call that asks for it.
+pub async fn list_agent_arrivals_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    agent: &str,
+    session: Option<&str>,
+    seen: Option<&str>,
+) -> Result<ArrivalsList, NamedAgentError> {
+    agent_arrivals(state, caller, (agent, session), (seen, true)).await
+}
+
+async fn agent_arrivals(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session): (&str, Option<&str>),
+    (seen, news): (Option<&str>, bool),
+) -> Result<ArrivalsList, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let selected = selected_agent(
@@ -283,21 +367,33 @@ pub async fn list_agent_arrivals(
     let mut selected_caller = VerifiedCaller::Agent(connection).library_caller();
     selected_caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
-    Ok(lorebay_core::list_arrivals(&state.library, &selected_caller, seen).await?)
+    let library = &state.library;
+    let arrivals = if news {
+        lorebay_core::list_arrivals_with_news(library, &selected_caller, seen).await?
+    } else {
+        lorebay_core::list_arrivals(library, &selected_caller, seen).await?
+    };
+    Ok(arrivals)
 }
 
 async fn named_start(
     state: &AuthState,
     connection: &AgentCaller,
     (agent, selection): (AgentIdentity, DeliveryAgentSource),
-    (session, space): (Option<&str>, Option<&str>),
-    generic: bool,
+    (session, space, news): (Option<&str>, Option<&str>, bool),
+    row: &agent_sign_in::Model,
 ) -> Result<Value, NamedAgentError> {
+    let generic = !is_personal_tool(row);
     let mut caller = VerifiedCaller::Agent(connection.clone()).library_caller();
     caller.agent_session_key = session.map(str::to_owned);
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
     let has_active_memberships = admissions.iter().any(|row| row.state == "active");
+    let bound = match space {
+        None if is_unattended_run(row) => Some(run_space(row, &admissions)?),
+        _ => None,
+    };
+    let space = space.or(bound.as_deref());
     let pending: Vec<_> = admissions
         .into_iter()
         .filter(|row| row.state == "pending")
@@ -311,7 +407,7 @@ async fn named_start(
             state,
             &caller,
             CallTarget::Space(&target.id),
-            (selection, session),
+            (selection, session, news),
         )
         .await?
         .ok_or(NamedAgentError::NotFound);
@@ -329,7 +425,8 @@ async fn named_start(
     if spaces.items.len() == 1
         && spaces.next_cursor.is_none()
         && let Some(start) =
-            deliver_direct_start(state, &caller, CallTarget::None, (selection, session)).await?
+            deliver_direct_start(state, &caller, CallTarget::None, (selection, session, news))
+                .await?
     {
         return Ok(start);
     }
@@ -341,6 +438,21 @@ async fn named_start(
         (&spaces, &pending, generic),
     )
     .await
+}
+
+/// The space a run's session starts in when none is named: its own, never another.
+fn run_space(
+    row: &agent_sign_in::Model,
+    admissions: &[AgentAdmission],
+) -> Result<String, NamedAgentError> {
+    let bound = row.space_id.map(|id| id.to_string());
+    // The agent must still be in it, which also keeps a gone space's ID from resolving as a slug.
+    bound
+        .filter(|bound| {
+            let mut active = admissions.iter().filter(|held| held.state == "active");
+            active.any(|held| &held.space_id == bound)
+        })
+        .ok_or(NamedAgentError::NotFound)
 }
 
 async fn no_space_start_response(
@@ -372,7 +484,7 @@ async fn deliver_direct_start(
     state: &AuthState,
     caller: &Caller,
     target: CallTarget<'_>,
-    (selection, session): (DeliveryAgentSource, Option<&str>),
+    (selection, session, news): (DeliveryAgentSource, Option<&str>, bool),
 ) -> Result<Option<Value>, NamedAgentError> {
     let delivery = deliver_session(
         &state.library,
@@ -382,6 +494,7 @@ async fn deliver_direct_start(
             .mode(DeliveryMode::Direct)
             .selection(selection)
             .session(session.map(str::to_owned))
+            .news(news)
             .build(),
     )
     .await?;
@@ -604,8 +717,21 @@ async fn resolve_check_space(
     {
         return Err(NamedAgentError::NotFound);
     }
-    if let Some(found) = first_page.items.iter().find(|space| space.id == target.id) {
-        return Ok(CheckedSpace::Active(Box::new(found.clone())));
+    let found = find_session_space(state, caller, first_page, &target.id).await?;
+    found
+        .map(|space| CheckedSpace::Active(Box::new(space)))
+        .ok_or(NamedAgentError::NotFound)
+}
+
+/// The space with this ID among the agent's, reading past the first page when needed.
+async fn find_session_space(
+    state: &AuthState,
+    caller: &Caller,
+    first_page: &Page<Space>,
+    id: &str,
+) -> Result<Option<Space>, NamedAgentError> {
+    if let Some(found) = first_page.items.iter().find(|space| space.id == id) {
+        return Ok(Some(found.clone()));
     }
     let mut cursor = first_page.next_cursor.clone();
     while let Some(next) = cursor {
@@ -618,12 +744,12 @@ async fn resolve_check_space(
             },
         )
         .await?;
-        if let Some(found) = next_page.items.iter().find(|space| space.id == target.id) {
-            return Ok(CheckedSpace::Active(Box::new(found.clone())));
+        if let Some(found) = next_page.items.iter().find(|space| space.id == id) {
+            return Ok(Some(found.clone()));
         }
         cursor = next_page.next_cursor;
     }
-    Err(NamedAgentError::NotFound)
+    Ok(None)
 }
 
 async fn read_sponsor(state: &AuthState, caller: &Caller) -> Result<Person, NamedAgentError> {

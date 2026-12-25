@@ -58,7 +58,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
                 .map_err(|error| failure(state, error))
         })
         .transpose()?;
-    let result = lorebay_auth::join_space_as_caller(state, &caller, input, keyed)
+    let result = lorebay_auth::join_space_as_caller_with_news(state, &caller, input, keyed)
         .await
         .map_err(|error| failure(state, error))?;
     Ok(serde_json::to_value(result)?)
@@ -71,7 +71,7 @@ fn start_tool(state: AuthState) -> McpTool {
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
             let args:StartArguments=serde_json::from_value(value).map_err(invalid_input)?;
             let space_id = args.space_id.map(id_only);
-            lorebay_auth::get_session_start(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref(),space_id.as_deref()).await.map_err(|error| failure(&state, error))
+            lorebay_auth::get_session_start_with_news(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref(),space_id.as_deref()).await.map_err(|error| failure(&state, error))
         }.boxed()})).build()
 }
 
@@ -189,12 +189,12 @@ pub(crate) async fn create_agent_space(
     caller: &Caller,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-    session: Option<&str>,
+    delivery: (Option<&str>, bool),
 ) -> Result<(CreatedAgentSpace, SessionStart), NamedAgentError> {
     let (space, fresh_caller) =
         lorebay_auth::create_space_for_agent(state, caller, input, keyed).await?;
     let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, session).await?;
+        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
     Ok((space, session_start))
 }
 
@@ -274,8 +274,9 @@ async fn create_default_space(
     };
     let (space, fresh_caller, notice) =
         lorebay_auth::create_space_without_agent_name(state, &caller, input, keyed).await?;
+    let delivery = (session, true);
     let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, session).await?;
+        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
     Ok((space, session_start, notice))
 }
 
@@ -292,8 +293,9 @@ async fn create_named_space(
     };
     let (space, fresh_caller, notice) =
         lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
+    let delivery = (session, true);
     let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, session).await?;
+        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
     Ok((space, session_start, notice))
 }
 
@@ -302,9 +304,13 @@ async fn created_session_start(
     state: &AuthState,
     caller: &Caller,
     space: &str,
-    session: Option<&str>,
+    (session, news): (Option<&str>, bool),
 ) -> Result<SessionStart, NamedAgentError> {
-    let mut start = lorebay_auth::read_space_session_start(state, caller, space, session).await?;
+    let mut start = if news {
+        lorebay_auth::read_space_session_start_with_news(state, caller, space, session).await?
+    } else {
+        lorebay_auth::read_space_session_start(state, caller, space, session).await?
+    };
     lorebay_core::ask_for_first_goal(&state.library, &mut start).await?;
     Ok(start)
 }

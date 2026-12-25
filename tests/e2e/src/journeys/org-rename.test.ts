@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { Page, Request } from "@playwright/test";
+import type { Page, Request, Route } from "@playwright/test";
 
 import { at, sameAddress } from "../address";
 import { expect, test } from "../fixtures";
@@ -128,27 +128,71 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
   });
 
   if (!writing) return;
-  if (test.needs("surface.space_settings")) {
+  const movedSpace = test.needs("surface.space_settings")
+    ? `moved-${randomUUID().slice(0, 8)}`
+    : undefined;
+  if (movedSpace) {
     await test.step("the space's address changes too, and my text stays", async () => {
-      const moved = `moved-${randomUUID().slice(0, 8)}`;
       await reopened.goto(
         at(web, `${renamed.slug}/${space.slug}/settings`).href,
       );
       await reopened.getByRole("button", { name: "Edit Address" }).click();
-      await reopened.getByRole("textbox", { name: "Address" }).fill(moved);
-      await reopened.getByRole("button", { name: "Save" }).click();
+      await reopened.getByRole("textbox", { name: "Address" }).fill(movedSpace);
+      const confirm = writing.tab
+        .getByRole("region", { name: "Publish this change?", exact: true })
+        .or(
+          writing.tab.getByRole("alertdialog", {
+            name: "Publish this change?",
+            exact: true,
+          }),
+        );
+      // Hold the space-rename refresh until the confirmation unmounts the editor fields.
+      let holding = true;
+      const paused: Route[] = [];
+      const holdRefresh = (route: Route) => {
+        if (holding && isPageRead(route.request())) paused.push(route);
+        else void route.continue();
+      };
+      await writing.tab.route("**/*", holdRefresh);
+      try {
+        const refresh = writing.tab.waitForRequest(isPageRead, {
+          timeout: 40_000,
+        });
+        await reopened.getByRole("button", { name: "Save" }).click();
+        await writing.tab
+          .getByRole("button", { name: "Publish", exact: true })
+          .click();
+        await expect(confirm).toBeVisible();
+        await refresh;
+      } finally {
+        holding = false;
+        await Promise.all(paused.splice(0).map((route) => route.continue()));
+        await writing.tab.unroute("**/*", holdRefresh);
+      }
       // The space's links carry its new address once the tab has drawn the change.
       await expect(
         writing.tab
           .getByRole("navigation", { name: "Annual plans sections" })
           .getByRole("link", { name: "Tasks" }),
-      ).toHaveAttribute("href", new RegExp(moved), { timeout: 40_000 });
-      await expect(writing.body).toHaveValue(written);
+      ).toHaveAttribute("href", new RegExp(movedSpace), { timeout: 40_000 });
+      await expect(confirm).toBeVisible();
+      await expect(confirm).toContainText(written);
       expect(writing.tab.url()).toBe(
         writing.knowledge.address(org.slug, space.slug).href,
       );
+      await confirm
+        .getByRole("button", { name: "Publish", exact: true })
+        .click();
     });
+  } else {
+    await writing.knowledge.submit("Publish");
   }
-  await writing.knowledge.submit("Publish");
   await writing.knowledge.expectEntryText(written);
+  await expect(writing.tab).toHaveURL(
+    writing.knowledge.address(
+      renamed.slug,
+      movedSpace ?? space.slug,
+      "plan-notes",
+    ).href,
+  );
 });

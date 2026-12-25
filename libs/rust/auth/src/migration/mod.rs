@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 
-mod identifiers;
+pub(crate) mod identifiers;
 mod m20261201_02_create_accounts;
 mod m20261201_04_create_agents;
 mod m20261201_16_create_sign_up;

@@ -125,16 +125,17 @@ async fn read_or_start(
         .authorized(session, Method::GET, &format!("{path}?{query}"), None)
         .await
     {
-        Err(Failure::Server { body, .. }) if body[CODE] == NOT_FOUND_GENERIC => {
-            let write = WriteKey::builder()
-                .sign_in(session.sign_in.id)
-                .key(Uuid::now_v7())
-                .build();
-            http.authorized_write(session, (Method::POST, path), scope, &write)
-                .await
-        }
-        result => result,
+        // A failed or voided export can never be saved, so the command starts another.
+        Ok(record) if matches!(record["state"].as_str(), Some("failed" | "voided")) => {}
+        Err(Failure::Server { body, .. }) if body[CODE] == NOT_FOUND_GENERIC => {}
+        result => return result,
     }
+    let write = WriteKey::builder()
+        .sign_in(session.sign_in.id)
+        .key(Uuid::now_v7())
+        .build();
+    http.authorized_write(session, (Method::POST, path), scope, &write)
+        .await
 }
 
 async fn wait_until_ready(
@@ -155,6 +156,15 @@ async fn wait_until_ready(
                     "export.voided",
                     format!(
                         "Content was removed from {name} since this export was made. Run lorebay export again for a fresh one."
+                    ),
+                ));
+            }
+            Some("failed") => {
+                let name = record["name"].as_str().ok_or_else(invalid_response)?;
+                return Err(Failure::local(
+                    "export.failed",
+                    format!(
+                        "The export of {name} could not be made. Run lorebay export again to start a new one."
                     ),
                 ));
             }

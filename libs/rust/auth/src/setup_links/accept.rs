@@ -491,7 +491,8 @@ async fn acceptance_proof(
     (code, access): (Option<&Secret<String>>, ProofAccess),
     account: &account::Model,
 ) -> Result<Option<setup_link_confirm::Model>, SetupLinkError> {
-    if link.signed_up_account_id.is_some_and(|id| id != account.id) {
+    // A link that names an account sets its password and adds no person.
+    if link.account_id.is_some() || link.signed_up_account_id.is_some_and(|id| id != account.id) {
         return Err(SetupLinkError::NotFound);
     }
     let original_code = code.is_some_and(|code| {

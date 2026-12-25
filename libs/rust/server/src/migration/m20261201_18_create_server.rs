@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer_null, boolean, json_binary, timestamp_with_time_zone, uuid,
+    big_integer_null, boolean, json_binary, text, timestamp_with_time_zone, uuid,
 };
 
 #[derive(DeriveMigrationName)]
@@ -49,8 +49,35 @@ impl MigrationTrait for Migration {
                 Expr::col(column).is_null().or(Expr::col(column).gte(0)),
             ));
         }
-        manager.create_table(table).await
+        manager.create_table(table).await?;
+        manager.create_table(server_reset()).await
     }
+}
+
+/// The configured resets a start has applied, one row per username.
+fn server_reset() -> TableCreateStatement {
+    Table::create()
+        .table(ServerReset::Table)
+        .col(text(ServerReset::Username))
+        .col(timestamp_with_time_zone(ServerReset::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("server_reset_pkey")
+                .col(ServerReset::Username),
+        )
+        .check((
+            "server_reset_username_check",
+            Expr::from(Func::cust(Alias::new("length")).arg(Expr::col(ServerReset::Username)))
+                .between(1, 63),
+        ))
+        .to_owned()
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+enum ServerReset {
+    CreatedAt,
+    Table,
+    Username,
 }
 
 #[derive(Clone, Copy, DeriveIden)]

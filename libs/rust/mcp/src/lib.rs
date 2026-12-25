@@ -24,9 +24,10 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use lorebay_core::{
-    AgentSpace, ArrivalItem, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
+    AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
     DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    deliver_ordinary_arrivals, deliver_session, find_matching_repeat, resolve_agent_space,
+    deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news, deliver_session,
+    find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
@@ -259,7 +260,8 @@ impl McpServer {
             && !skip_arrivals
             && !(tool.definition.name.as_ref() == "get_session_start" && waits_to_join(&result))
         {
-            result = self.with_arrivals(caller, result).await?;
+            let name = tool.definition.name.as_ref();
+            result = self.with_arrivals(caller, name, result).await?;
         }
         if tool.definition.name.as_ref() == "get_session_start"
             && result.is_error != Some(true)
@@ -328,6 +330,7 @@ impl McpServer {
             .mode(DeliveryMode::Ordinary)
             .selection(selection)
             .session(caller.agent_session_key.clone())
+            .news(true)
             .build();
         let delivered = match deliver_session(&self.state, caller, target, request).await {
             Ok(Some(delivered)) => delivered,
@@ -375,33 +378,30 @@ impl McpServer {
     async fn with_arrivals(
         &self,
         caller: &Caller,
+        tool: &str,
         mut result: CallToolResult,
     ) -> Result<CallToolResult, ErrorData> {
-        let arrivals = match deliver_ordinary_arrivals(&self.state, caller).await {
+        // A session start tells of others' work itself, so it isn't told again after it.
+        let delivery = if tool == "get_session_start" || holds_session_start(&result) {
+            deliver_ordinary_arrivals(&self.state, caller).await
+        } else {
+            deliver_ordinary_arrivals_with_news(&self.state, caller).await
+        };
+        let mut arrivals = match delivery {
             Ok(arrivals) => arrivals,
             Err(error) => {
                 tracing::warn!(%error, "Could not attach request arrivals");
                 return Ok(result);
             }
         };
-        if arrivals.items.is_empty() {
-            return Ok(result);
+        let news = arrivals.news.take();
+        if !arrivals.items.is_empty() {
+            attach_arrived(caller, &mut result, &arrivals);
         }
-        let agent_name = caller
-            .agent
-            .as_ref()
-            .map_or("this agent", |agent| agent.name.as_str());
-        let words = arrivals
-            .items
-            .iter()
-            .map(|arrival| arrival_text_line(arrival, agent_name))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let arrived = serde_json::json!(arrivals);
-        attach_field(&mut result, "arrived", arrived);
-        result
-            .content
-            .push(ContentBlock::text(format!("{ARRIVED_HEADER}\n{words}")));
+        if let Some(news) = news {
+            attach_field(&mut result, "news", serde_json::json!(news));
+            result.content.push(ContentBlock::text(news.text()));
+        }
         Ok(result)
     }
 
@@ -750,6 +750,30 @@ fn say_ids(result: &mut CallToolResult, tool: &str, session: Option<&str>, calle
     );
     let words = format!("Pass agent_id {agent} and {session}");
     attach_field(result, "next_calls", serde_json::json!(words));
+}
+
+fn holds_session_start(result: &CallToolResult) -> bool {
+    result
+        .structured_content
+        .as_ref()
+        .is_some_and(|content| content.get("session_start").is_some())
+}
+
+fn attach_arrived(caller: &Caller, result: &mut CallToolResult, arrivals: &ArrivalsList) {
+    let agent_name = caller
+        .agent
+        .as_ref()
+        .map_or("this agent", |agent| agent.name.as_str());
+    let words = arrivals
+        .items
+        .iter()
+        .map(|arrival| arrival_text_line(arrival, agent_name))
+        .collect::<Vec<_>>()
+        .join("\n");
+    attach_field(result, "arrived", serde_json::json!(arrivals));
+    result
+        .content
+        .push(ContentBlock::text(format!("{ARRIVED_HEADER}\n{words}")));
 }
 
 fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {

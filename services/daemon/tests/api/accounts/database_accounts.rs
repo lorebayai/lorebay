@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, TEST_USERNAME, assert_problem};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -59,7 +59,6 @@ async fn assert_database_account_removal_preview() {
     let directory = server.stop().await;
     let server = Server::restart_configured(directory, |config| {
         config.as_object_mut().unwrap().remove("users_file");
-        config["server_admins"] = json!([]);
     })
     .await;
     let response = server.json(Method::DELETE, &path, json!({}), bearer).await;
@@ -95,7 +94,7 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
         .unwrap()
         .to_owned();
     let directory = server.stop().await;
-    let server = restart_on_database_accounts(directory, &[]).await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
     let ren_id = join_and_remove_ren(&server, &alice).await;
     assert_problem(
         sign_in_ren(&server).await,
@@ -141,9 +140,17 @@ async fn removed_member_returns_and_signs_in_on_database_accounts() {
     server.stop().await;
 }
 
-pub(super) async fn restart_on_database_accounts(
+pub(crate) async fn restart_on_database_accounts(
     directory: Directory,
     server_admins: &[&str],
+) -> Server {
+    restart_on_database_accounts_with(directory, server_admins, |_| {}).await
+}
+
+pub(crate) async fn restart_on_database_accounts_with(
+    directory: Directory,
+    server_admins: &[&str],
+    configure: impl FnOnce(&mut Value),
 ) -> Server {
     let server_admins: Vec<Value> = server_admins
         .iter()
@@ -154,11 +161,12 @@ pub(super) async fn restart_on_database_accounts(
         config["server_admins"] = json!(server_admins);
         config["identity"]["sign_up"] = json!("invite_only");
         config["release"]["sign_up"] = json!(true);
+        configure(config);
     })
     .await
 }
 
-pub(super) async fn sign_in_ren(server: &Server) -> Response {
+pub(crate) async fn sign_in_ren(server: &Server) -> Response {
     server
         .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
         .header("Lorebay-Device", DEVICE_A)
@@ -173,7 +181,7 @@ pub(super) async fn sign_in_ren(server: &Server) -> Response {
 }
 
 /// Signs Ren up through a setup link and joins them to Team; answers the browser session and person ID.
-pub(super) async fn join_ren(server: &Server) -> (Value, String) {
+pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     use crate::helpers::namespace_path;
 
     let link = seed_link(server, "team").await;
@@ -330,7 +338,7 @@ async fn profile_change_renames_username_on_database_accounts() {
     server.stop().await;
 }
 
-async fn create_account(server: &Server, code: Option<&Secret<String>>) -> Response {
+pub(super) async fn create_account(server: &Server, code: Option<&Secret<String>>) -> Response {
     let mut body = json!({
         "name":"Ren",
         "username":"ren",
@@ -350,13 +358,13 @@ async fn create_account(server: &Server, code: Option<&Secret<String>>) -> Respo
         .unwrap()
 }
 
-struct TestLink {
-    id: Uuid,
-    code: Secret<String>,
+pub(super) struct TestLink {
+    pub(super) id: Uuid,
+    pub(super) code: Secret<String>,
 }
 
 // The daemon exposes acceptance but has no endpoint for issuing an org's link.
-async fn seed_link(server: &Server, org: &str) -> TestLink {
+pub(super) async fn seed_link(server: &Server, org: &str) -> TestLink {
     use sea_orm::ExprTrait as _;
 
     let database = server.open_database().await;
@@ -485,7 +493,6 @@ async fn assert_renamed_person(server: &Server, token: &str, org: &str) {
 async fn start(policy: &str) -> Server {
     Server::configured(|config| {
         config.as_object_mut().unwrap().remove("users_file");
-        config["server_admins"] = json!([]);
         config["identity"]["sign_up"] = json!(policy);
         config["release"]["sign_up"] = json!(true);
     })

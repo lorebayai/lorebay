@@ -17,6 +17,9 @@ pub struct Model {
     pub session_key: String,
     pub seen_seq: i64,
     pub request_floor_seq: i64,
+    pub news_space_id: Option<Uuid>,
+    pub news_read_at: DateTimeWithTimeZone,
+    pub called_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
 }

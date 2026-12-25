@@ -8,11 +8,12 @@ use chrono::DateTime;
 
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
-    RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts, ServerWordPlace,
-    ServerWordsInput, SpaceRole, TenantError, VENDORS, WaitingProposal, agent_has_space,
-    load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
-    read_agent_prompt_transaction, read_agent_transaction,
+    AgentPromptError, AgentPromptInput, CallerError, JOIN_PROMPT_TOOLS, Page, PageOptions,
+    PromptKind, Refusal, RefusalKind, ResolvedAgentRequest, ResolvedAgentRequestsFacts,
+    ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS, VendorSpec,
+    WaitingProposal, agent_has_space, findable_space_names, load_agent_list_facts, person_by_id,
+    person_by_username, read_agent_after_write, read_agent_prompt_transaction,
+    read_agent_transaction,
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
@@ -20,7 +21,7 @@ use lorebay_types::{
     CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
     sha256_hex, unix_millis,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{ActiveEnum, ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -36,7 +37,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
 use crate::repository::agent::AgentRepository;
-use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::{AgentSignInTimers, AuthState};
 
@@ -434,6 +435,10 @@ pub(crate) struct AgentSignIn {
     pub client_id: String,
     pub tool: Tool,
     pub vendor: Vendor,
+    /// `tool`, or `unattended_run` for a run's sign-in.
+    pub kind: String,
+    /// The space an unattended run's sessions start in, when the reader can find it.
+    pub space: Option<AgentTaskSpace>,
     pub posts: bool,
     pub posts_set_by: Option<String>,
     /// Whether this sign-in receives Personal context; present only when its sponsor reads it.
@@ -488,6 +493,7 @@ struct AgentFacts {
     agents: Vec<agent::Model>,
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
     links: Vec<agent_sign_in_agent::Model>,
+    spaces: HashMap<Uuid, AgentTaskSpace>,
     /// The reader's sign-ins in every organization, read only while one here awaits the plugin.
     reader_sign_ins: Vec<agent_sign_in::Model>,
 }
@@ -525,6 +531,7 @@ async fn facts_for_connections(
         .build()
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
+    let spaces = run_spaces(transaction, (tenant, reader), &connections).await?;
     let reader_awaits_plugin = connections
         .iter()
         .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
@@ -543,8 +550,32 @@ async fn facts_for_connections(
         agents,
         connections,
         links,
+        spaces,
         reader_sign_ins,
     })
+}
+
+async fn run_spaces(
+    transaction: &DatabaseTransaction,
+    (tenant, reader): (Uuid, Uuid),
+    connections: &[(agent_sign_in::Model, Option<oauth_client::Model>)],
+) -> Result<HashMap<Uuid, AgentTaskSpace>, DbErr> {
+    let ids = connections
+        .iter()
+        .filter_map(|(row, _)| row.space_id)
+        .collect::<Vec<_>>();
+    let found = findable_space_names(transaction, (&tenant.to_string(), reader), &ids).await?;
+    Ok(found
+        .into_iter()
+        .map(|(id, (slug, name))| {
+            let space = AgentTaskSpace {
+                id: id.to_string(),
+                slug,
+                name,
+            };
+            (id, space)
+        })
+        .collect())
 }
 
 async fn facts_for_agents(
@@ -618,8 +649,7 @@ pub async fn live_agent_tools(
     let ids = (require_stored_id(tenant)?, require_stored_id(person)?);
     let rows = live_sign_ins(database, ids, now, unused).await?;
     let mut tools = Vec::new();
-    for row in &rows {
-        let code = sign_in_tool(row);
+    for code in rows.iter().filter_map(sign_in_tool) {
         if !tools.iter().any(|tool| tool == code) {
             tools.push(code.to_owned());
         }
@@ -627,7 +657,7 @@ pub async fn live_agent_tools(
     Ok(tools)
 }
 
-/// The person's live sign-ins in the tenant, most recently used first.
+/// The person's live tool sign-ins in the tenant, most recently used first; a run connects no tool.
 pub(super) async fn live_sign_ins(
     database: &lorebay_database::Database,
     (tenant, person): (Uuid, Uuid),
@@ -643,29 +673,38 @@ pub(super) async fn live_sign_ins(
         .await?;
     rows.retain(|row| {
         let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
-        now_ms.saturating_sub(last_used) < unused_ms
+        !is_unattended_run(row) && now_ms.saturating_sub(last_used) < unused_ms
     });
     rows.sort_by_key(|row| Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
     Ok(rows)
 }
 
-/// The tool a sign-in connected, as `get_join_prompt` names it.
-pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> &str {
-    row.tool_code
-        .as_deref()
-        .filter(|code| lorebay_core::JOIN_PROMPT_TOOLS.contains(code))
-        .unwrap_or_else(
-            || match tool_base_name(&row.tool_name).to_ascii_lowercase().as_str() {
-                "claude code" => "claude-code",
-                "claude" => "claude-app",
-                "codex" => "codex",
-                "cursor" => "cursor",
-                "copilot cli" => "copilot-cli",
-                "gemini cli" => "gemini-cli",
-                "antigravity" | "google antigravity" => "antigravity",
-                _ => "other",
-            },
-        )
+/// The tool a sign-in connected, as `get_join_prompt` names it; an unattended run connects none.
+pub(super) fn sign_in_tool(row: &agent_sign_in::Model) -> Option<&'static str> {
+    (!is_unattended_run(row)).then(|| coding_tool(row.tool_code.as_deref(), &row.tool_name))
+}
+
+/// The join-prompt tool behind a connection: by its declared code, else by the name it gives.
+fn coding_tool(code: Option<&str>, name: &str) -> &'static str {
+    let declared = code.and_then(|code| JOIN_PROMPT_TOOLS.iter().find(|tool| **tool == code));
+    if let Some(&tool) = declared {
+        return tool;
+    }
+    match tool_base_name(name).to_ascii_lowercase().as_str() {
+        "claude code" => "claude-code",
+        "claude" => "claude-app",
+        "codex" => "codex",
+        "cursor" => "cursor",
+        "copilot cli" => "copilot-cli",
+        "gemini cli" => "gemini-cli",
+        "antigravity" | "google antigravity" => "antigravity",
+        _ => "other",
+    }
+}
+
+pub(super) fn tool_vendor(code: Option<&str>, name: &str) -> Option<&'static VendorSpec> {
+    let tool = coding_tool(code, name);
+    VENDORS.iter().find(|vendor| vendor.tools.contains(&tool))
 }
 
 #[derive(Clone, Debug)]
@@ -1355,7 +1394,7 @@ fn decode_sign_in_boundary(binding: &CursorBinding, cursor: &str) -> Result<Sign
 /// Disconnected sign-ins go last; a group runs newest use first, counting creation until first use.
 fn sign_in_key(row: &agent_sign_in::Model, now: i64) -> SignInKey {
     (
-        !is_live_connection(row, now),
+        !lists_as_live(row, now),
         Reverse(wire_time(row.last_used_at.unwrap_or(row.created_at))),
         Reverse(row.id),
     )
@@ -1663,7 +1702,7 @@ async fn resolve_sponsor_target(
     require_stored_id(&person.id).map_err(Into::into)
 }
 
-async fn resolve_agent_target(
+pub(super) async fn resolve_agent_target(
     tx: &DatabaseTransaction,
     (tenant, caller_person_id): (Uuid, Uuid),
     (agent_ref, resolved_sponsor): (&str, Option<Uuid>),
@@ -1772,6 +1811,7 @@ struct AgentFactsIndex<'a> {
     connections_by_id: HashMap<Uuid, (&'a agent_sign_in::Model, Option<&'a oauth_client::Model>)>,
     links_by_agent: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
     links_by_connection: HashMap<Uuid, Vec<&'a agent_sign_in_agent::Model>>,
+    spaces: &'a HashMap<Uuid, AgentTaskSpace>,
     reader_sign_ins: &'a [agent_sign_in::Model],
 }
 
@@ -1804,6 +1844,7 @@ impl<'a> AgentFactsIndex<'a> {
             .connections_by_id(connections_by_id)
             .links_by_agent(links_by_agent)
             .links_by_connection(links_by_connection)
+            .spaces(&facts.spaces)
             .reader_sign_ins(facts.reader_sign_ins.as_slice())
             .build()
     }
@@ -1925,7 +1966,25 @@ struct ConnectionSummary {
 }
 
 pub(super) fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
-    row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now
+    row.ended_at.is_none() && holds_current_refresh(row, now)
+}
+
+/// A run still waiting for its exchange has no refresh credential, so this is false for it.
+pub(crate) fn holds_current_refresh(row: &agent_sign_in::Model, now: i64) -> bool {
+    row.refresh_expires_at.is_some_and(|at| wire_time(at) > now)
+}
+
+pub(crate) fn is_unattended_run(row: &agent_sign_in::Model) -> bool {
+    row.kind == SignInKind::UnattendedRun.to_value()
+}
+
+pub(super) fn is_waiting_run(row: &agent_sign_in::Model) -> bool {
+    row.run_code_hash.is_some()
+}
+
+/// Lists show a waiting run as live until it ends, though nothing can use it yet.
+fn lists_as_live(row: &agent_sign_in::Model, now: i64) -> bool {
+    is_live_connection(row, now) || (row.ended_at.is_none() && is_waiting_run(row))
 }
 
 pub(super) fn last_use(row: &agent_sign_in::Model) -> i64 {
@@ -2233,9 +2292,9 @@ fn project_connection(
             reason: reason.clone(),
             actor: row.end_actor_id.map(|id| id.to_string()),
         });
-    let state = if !is_live_connection(row, time.now) {
+    let state = if !lists_as_live(row, time.now) {
         "disconnected"
-    } else if is_unused_connection(row, time) {
+    } else if !is_waiting_run(row) && is_unused_connection(row, time) {
         "unused"
     } else {
         "live"
@@ -2257,6 +2316,8 @@ fn project_connection(
             name: row.vendor_name.clone(),
             strength: row.vendor_strength.clone(),
         },
+        kind: row.kind.clone(),
+        space: row.space_id.and_then(|id| index.spaces.get(&id)).cloned(),
         posts: row.posts,
         posts_set_by: row.posts_source.clone(),
         receives_personal_context: (row.sponsor_person_id == index.reader)

@@ -34,6 +34,37 @@ pub async fn agent_has_space<C: ConnectionTrait>(
     Ok(space.is_some())
 }
 
+/// The ID and name of each active space the sponsor's agent is an active member of.
+pub async fn agent_active_spaces<C: ConnectionTrait>(
+    connection: &C,
+    (tenant, sponsor): (Uuid, Uuid),
+    agent: Uuid,
+) -> Result<Vec<(Uuid, String)>, DbErr> {
+    let spaces = SpaceRepository::builder()
+        .connection(connection)
+        .build()
+        .in_tenant(&tenant.to_string())
+        .await?
+        .into_iter()
+        .filter(|space| space.state == "active")
+        .collect::<Vec<_>>();
+    let ids = spaces.iter().map(|space| space.id).collect::<Vec<_>>();
+    let members = MemberRepository::builder()
+        .connection(connection)
+        .build()
+        .active_for_agents(&ids, &[agent])
+        .await?;
+    Ok(spaces
+        .into_iter()
+        .filter(|space| {
+            members
+                .iter()
+                .any(|row| row.space_id == space.id && row.account_id == sponsor)
+        })
+        .map(|space| (space.id, space.name))
+        .collect())
+}
+
 /// Checks a named agent's explicit space access before admission fallbacks run.
 pub async fn archived_agent_refusal(
     transaction: &DatabaseTransaction,
