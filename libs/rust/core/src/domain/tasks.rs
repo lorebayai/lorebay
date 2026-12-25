@@ -1,6 +1,6 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
-use super::task_leases::{TaskTimers, task_claim, task_episodes};
+use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use std::time::SystemTime;
 
 use std::collections::{HashMap, HashSet};
@@ -77,7 +77,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, TargetKind, TextSanitizer, Write, WriteOperation, messages,
+    OperationHandle, TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -332,7 +332,7 @@ pub struct Task {
     /// The tasks this one is blocked by that its reader can read; loaded for single-task reads and exports.
     #[builder(default = Vec::new())]
     pub blocked_by: Vec<TaskLink>,
-    /// The tasks this one blocks, under the same rules; at most 100, lowest ID first.
+    /// The tasks this one blocks, under the same rules; at most 100 unless the server sets another number, lowest ID first.
     #[builder(default = Vec::new())]
     pub blocks: Vec<TaskLink>,
     /// The tasks planned under this one that its reader can read, open ones first; loaded for single-task reads.
@@ -981,7 +981,8 @@ pub async fn plan_task(
             detail: message!(messages, "core-validation-failed-parent-goal"),
         });
     }
-    check_link_counts(&task.blocked_by, &task.knowledge)?;
+    let most = write.task_settings().links_per_task;
+    check_link_counts(&task.blocked_by, &task.knowledge, most)?;
     let blockers = resolve_blockers(write.transaction(), caller, space, &task.blocked_by).await?;
     // The parent and its child's blockers lock together, in ID order.
     let blocker_ids: Vec<_> = blockers.iter().flatten().copied().collect();
@@ -1198,7 +1199,7 @@ pub(super) async fn task_write_response(
             (
                 write.now_millis()?,
                 write.pick_now().await?,
-                write.task_timers(),
+                write.task_settings(),
             ),
         )
         .await?,
@@ -1412,7 +1413,7 @@ pub async fn list_namespace_tasks(
                 &query,
                 &spaces,
                 db_now,
-                state.settings().core.task_timers.claim_lease,
+                state.settings().core.tasks.claim_lease,
             )
             .await?;
             let mut records = TaskRepository::builder()
@@ -1434,7 +1435,7 @@ pub async fn list_namespace_tasks(
                 handle,
                 (state, caller),
                 records,
-                (now, db_now, &state.settings().core.task_timers),
+                (now, db_now, &state.settings().core.tasks),
             )
             .await?;
             let slots = summary_slots(items.iter_mut().map(|item| &mut item.summary));
@@ -1822,7 +1823,7 @@ async fn create_new_task(
     if matches!(creation, TaskCreation::Started(_)) {
         model.claim_lease_started_at = Set(Some(stored_time(now)?));
         model.claim_lapses_at = Set(Some(stored_time(
-            now + i64::try_from(write.task_timers().claim_lease.as_millis())
+            now + i64::try_from(write.task_settings().claim_lease.as_millis())
                 .map_err(anyhow::Error::from)?,
         )?));
     }
@@ -2033,7 +2034,7 @@ fn related_goal(
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
-    (now, episodes, timers): (i64, &HoldEpisodes, &TaskTimers),
+    (now, episodes, timers): (i64, &HoldEpisodes, &TaskSettings),
     grouped: bool,
     (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
 ) -> Result<Task, TaskError> {
@@ -2055,7 +2056,7 @@ pub(super) fn named_task(
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let goal = related_goal(task.goal_id, goals)?;
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
-    let task_flags = super::task_leases::flags(&task, now, episodes, claim);
+    let task_flags = super::task_leases::flags(&task, (now, timers.stalled_after), episodes, claim);
     let quiet = task.quiet && task.state == "working";
     let mut result = Task::try_from((task, name, parent, cancel_of, goal))?;
     result.flags = task_flags;
@@ -2064,7 +2065,10 @@ pub(super) fn named_task(
         lapsed: claim.is_lapsed,
     });
     result.group = grouped
-        .then(|| TaskGroup::of(result.state, result.state_changed_at, now))
+        .then(|| {
+            let shown = timers.done_shown_for;
+            TaskGroup::of(result.state, result.state_changed_at, now, shown)
+        })
         .flatten();
     if quiet && grouped {
         result.group = Some(TaskGroup::FailedOrQuiet);
@@ -2101,7 +2105,7 @@ pub(super) fn full_task(
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
-    time: (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    time: (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> impl Future<Output = Result<TaskRead, TaskError>> {
     boxed(move || read_full_task(reader, handle, task, checkpoints, time))
 }
@@ -2111,7 +2115,7 @@ async fn read_full_task(
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
-    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<TaskRead, TaskError> {
     let tenant = &caller.tenant_id;
     let tx = handle.transaction();
@@ -2142,8 +2146,7 @@ async fn read_full_task(
     let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), caller, &task).await?;
-    let silent_flag =
-        super::task_leases::waiting_silent_flag(handle.transaction(), tenant, &task, now).await?;
+    let silent_flag = waiting_silent_flag(tx, tenant, &task, (now, timers.stalled_after)).await?;
     let result = boxed(|| load_single_task_result(handle.transaction(), caller, &task)).await?;
     let task_id = task.id;
     let episodes = task_episodes(tx, from_ref(&task))
@@ -2781,11 +2784,7 @@ async fn task_with(
         handle,
         task,
         outline,
-        (
-            state.now_millis()?,
-            db_now,
-            &state.settings().core.task_timers,
-        ),
+        (state.now_millis()?, db_now, &state.settings().core.tasks),
     )
     .await?;
     read.preview = preview;
@@ -2898,7 +2897,7 @@ pub(super) async fn namespace_task_items(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
-    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
     if records.is_empty() {
         return Ok(Vec::new());

@@ -95,10 +95,10 @@ pub(crate) struct CreateTaskRequest {
     )]
     #[schema(nullable = false)]
     brief: Option<String>,
-    /// Keys or IDs, in this space, of up to 100 tasks a planned task is blocked by. Only with `parent`.
+    /// Keys or IDs, in this space, of the tasks a planned task is blocked by, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     blocked_by: Vec<String>,
-    /// Paths of up to 100 Knowledge entries a planned task links. Only with `parent`.
+    /// Paths of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knowledge: Vec<String>,
 }

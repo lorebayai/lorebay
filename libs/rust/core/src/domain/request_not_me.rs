@@ -516,7 +516,7 @@ pub struct NotMeRequestInput {
     pub decision: Option<String>,
     #[serde(default)]
     pub quote: Option<String>,
-    /// From the web: count ten seconds down before the decision is taken back.
+    /// From the web: count down before the decision is taken back, ten seconds unless the server sets another time.
     #[serde(default)]
     pub hold: Option<bool>,
     /// From the web: keep the decision by ending the held Not me.

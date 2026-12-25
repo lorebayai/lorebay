@@ -8,7 +8,6 @@ use std::result::Result;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
@@ -1758,11 +1757,11 @@ impl<'a> Write<'a> {
     pub(crate) async fn pick_now(&self) -> InterfaceResult<DateTime<Utc>> {
         Ok(self.pick_clock().await?.0)
     }
-    pub(crate) fn task_timers(&self) -> &crate::TaskTimers {
-        &self.state.settings.core.task_timers
+    pub(crate) fn task_settings(&self) -> &crate::TaskSettings {
+        &self.state.settings.core.tasks
     }
-    pub(crate) fn request_reminder_floor(&self) -> Duration {
-        self.state.settings.core.request_reminder
+    pub(crate) fn request_settings(&self) -> &crate::RequestSettings {
+        &self.state.settings.core.requests
     }
     pub(crate) fn task_operation(&self) -> InterfaceResult<WriteOperation> {
         self.task_operation

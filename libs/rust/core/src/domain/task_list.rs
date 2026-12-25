@@ -1,6 +1,6 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
-use super::task_leases::{TaskTimers, task_episodes};
+use super::task_leases::task_episodes;
 use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
 use std::collections::{HashMap, HashSet};
@@ -23,7 +23,7 @@ use super::tasks::{
     LIST_TASKS, filter_goal, filter_person_id, goals_for, listing_filter, listing_space,
     named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
 };
-use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
+use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
     space_person_request, space_task as task, space_task_result, space_task_verdict,
 };
@@ -33,6 +33,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, LibrarySettings, LibraryState, OperationHandle, SHORT_LINKS_SURFACE,
+    TaskSettings,
 };
 
 /// The sole eligible connected writing agent named by a copy prompt.
@@ -172,7 +173,7 @@ async fn run_list_task_groups(
         &[space_id],
         None,
         db_now,
-        state.settings().core.task_timers.claim_lease,
+        state.settings().core.tasks.claim_lease,
     )
     .await?;
     let read = GroupRead {
@@ -184,7 +185,9 @@ async fn run_list_task_groups(
         space_id,
         binding,
         reader: require_stored_id(&caller.person_id)?,
-        done_after: now - DONE_WINDOW_MS,
+        done_after: now
+            - i64::try_from(state.settings().core.tasks.done_shown_for.as_millis())
+                .map_err(anyhow::Error::from)?,
         page_size: options.page_size,
     };
     let (records, groups, next_cursor) = group_records(&read, group, after.as_ref()).await?;
@@ -194,7 +197,7 @@ async fn run_list_task_groups(
             handle,
             (state, caller),
             records,
-            (now, db_now, &state.settings().core.task_timers),
+            (now, db_now, &state.settings().core.tasks),
         )
         .await?,
         groups,
@@ -315,7 +318,7 @@ pub(super) async fn summaries(
     handle: OperationHandle<'_>,
     (state, caller): (&LibraryState, &Caller),
     records: Vec<task::Model>,
-    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskTimers),
+    (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
