@@ -9,7 +9,7 @@ use crate::http::{Http, required_text};
 use crate::output::Outcome;
 use crate::writes::WriteKey;
 
-use super::api_path;
+use super::{api_path, display_time};
 
 const PEOPLE: &str = "people";
 
@@ -40,7 +40,31 @@ pub(super) async fn run(
         .await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(store, exit).await?;
-    let body = result?;
+    printed(result?)
+}
+
+fn printed(body: Value) -> Result<Outcome> {
     let message = required_text(&body, "message")?.to_owned();
-    Ok(Outcome::sentence(body, message))
+    let lines = setup_link_lines(&body)?;
+    Ok(lines
+        .into_iter()
+        .fold(Outcome::sentence(body, message), Outcome::with_human_footer))
+}
+
+/// The lines under the message: the setup link to pass on, or why a repeat has none.
+fn setup_link_lines(body: &Value) -> Result<Vec<String>> {
+    let Some(link) = body.get("setup_link") else {
+        let notice = body.get("notice").and_then(Value::as_str);
+        return Ok(notice.map(str::to_owned).into_iter().collect());
+    };
+    let name = required_text(&body["person"], "name")?;
+    Ok(vec![
+        format!(
+            "Setup link for {}, good once until {}:",
+            required_text(link, "username")?,
+            display_time(&link["expires_at"])
+        ),
+        required_text(link, "url")?.to_owned(),
+        format!("Pass it to {name} yourself."),
+    ])
 }

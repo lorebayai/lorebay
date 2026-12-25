@@ -292,7 +292,23 @@
   position: relative;
 }
 
-.earlierList .outlineChapter::before {
+.outlineChapterRow,
+.outlineStepRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+.outlineChapterRow {
+  position: relative;
+  align-items: start;
+}
+.outlineChapterRow > button {
+  margin-block-start: var(--space-3xs);
+}
+.earlierList .outlineChapter::before,
+.earlierList .outlineChapterRow::before {
   position: absolute;
   inset-inline-start: calc(var(--spine) - 3px);
   inset-block: 0;
@@ -301,17 +317,23 @@
   border-radius: var(--radius-full);
   content: "";
 }
+.earlierList .outlineChapterRow .outlineChapter::before {
+  content: none;
+}
 
-.earlierList .outlineChapter:first-child::before {
+.earlierList .outlineChapter:first-child::before,
+.earlierList .outlineChapterRow:first-child::before {
   inset-block-start: 26px;
 }
 
-.earlierList .outlineChapter:last-child::before {
+.earlierList .outlineChapter:last-child::before,
+.earlierList .outlineChapterRow:last-child::before {
   inset-block-end: auto;
   block-size: 26px;
 }
 
-.earlierList .outlineChapter:only-child::before {
+.earlierList .outlineChapter:only-child::before,
+.earlierList .outlineChapterRow:only-child::before {
   display: none;
 }
 
@@ -325,18 +347,24 @@
   z-index: 1;
 }
 
-[data-spaced-earlier] .earlierList .outlineChapter:not(:last-child)::before {
+[data-spaced-earlier] .earlierList .outlineChapter:not(:last-child)::before,
+[data-spaced-earlier] .earlierList .outlineChapterRow:not(:last-child)::before {
   inset-block-end: calc(-1 * var(--space-md));
   border-radius: 0;
 }
 
-[data-spaced-earlier] .earlierList .outlineChapter:last-child::before {
+[data-spaced-earlier] .earlierList .outlineChapter:last-child::before,
+[data-spaced-earlier] .earlierList .outlineChapterRow:last-child::before {
   display: none;
 }
 
 [data-spaced-earlier]
   .earlierList
   .outlineChapter:last-child:not(:only-child)
+  summary::before,
+[data-spaced-earlier]
+  .earlierList
+  .outlineChapterRow:last-child:not(:only-child)
   summary::before {
   position: absolute;
   inset-inline-start: calc(var(--spine) - 3px);
@@ -409,6 +437,19 @@
 .taskOutlineHeading h2 {
   margin: 0;
   font: var(--type-headline-md);
+}
+.taskOutlineChapterRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+.taskOutlineChapterRow > button {
+  margin-block-start: var(--space-2xs);
+}
+.taskOutlineChapterRow .taskOutlineChapter {
+  border-block-end: 0;
 }
 .taskOutlineChapter {
   border-block-end: 1px solid var(--color-outline-subtle);

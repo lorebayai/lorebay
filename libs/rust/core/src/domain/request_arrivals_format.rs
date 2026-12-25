@@ -7,9 +7,9 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
 
 use crate::entity::{
-    agent_arrival, space_goal, space_goal_finding, space_goal_pursuit, space_knowledge_proposal,
-    space_person_request, space_request_assignment, space_request_relay, space_task,
-    space_task_verdict,
+    agent_arrival, space_goal, space_goal_finding, space_goal_plan, space_goal_pursuit,
+    space_knowledge_proposal, space_person_request, space_request_assignment, space_request_relay,
+    space_task, space_task_verdict,
 };
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
@@ -41,6 +41,7 @@ pub(super) struct ArrivalLookups<'a> {
     pub space_slugs: &'a HashMap<Uuid, String>,
     pub tasks: &'a HashMap<Uuid, space_task::Model>,
     pub goals: &'a HashMap<Uuid, space_goal::Model>,
+    pub plans: &'a HashMap<Uuid, space_goal_plan::Model>,
     pub pursuits: &'a HashMap<Uuid, space_goal_pursuit::Model>,
     pub flips: &'a HashMap<Uuid, FlippedCheck>,
     pub requests: &'a HashMap<Uuid, space_person_request::Model>,
@@ -49,7 +50,10 @@ pub(super) struct ArrivalLookups<'a> {
     pub duplicates: &'a HashMap<Uuid, String>,
     pub relays: &'a HashMap<Uuid, space_request_relay::Model>,
     pub verdicts: &'a HashMap<Uuid, space_task_verdict::Model>,
+    pub result_headlines: &'a HashMap<Uuid, String>,
     pub agents: &'a HashMap<Uuid, String>,
+    /// The planning agents, named as this reader reads them.
+    pub plan_agents: &'a HashMap<Uuid, String>,
     pub words_input: &'a ServerWordsInput,
     pub audience: RequestAudience,
 }
@@ -296,6 +300,70 @@ pub(super) fn format_upstream_canceled(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("upstream_canceled")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_plan_result(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A planned task finished · open in Lorebay: {address}")
+    } else {
+        let summary = lookups
+            .result_headlines
+            .get(&task.id)
+            .map(String::as_str)
+            .unwrap_or(&task.title);
+        format!("{key} is done: '{summary}'. Name it in your next round if you use it.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("plan_result")
+            .task_id(Some(encode_task_id(task.random_id)))
+            .key((!shared).then_some(key))
+            .address(Some(address))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_not_in_plan(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let task = lookups.tasks.get(&row.task_id?)?;
+    let plan = lookups.plans.get(&row.source_id?)?;
+    let goal = lookups.goals.get(&plan.goal_id)?;
+    let key = format_key(KeyKind::Task, task.number);
+    let address = task_web_address(lookups, task.space_id, &key);
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A task was left out of a goal's plan · open in Lorebay: {address}")
+    } else {
+        let agent = lookups
+            .plan_agents
+            .get(&plan.agent_id)
+            .map_or("an agent", String::as_str);
+        let goal_key = format_key(KeyKind::Goal, goal.number);
+        format!("{key} was left out of {agent}'s plan for {goal_key}. Finish or cancel {key}.")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("not_in_plan")
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))

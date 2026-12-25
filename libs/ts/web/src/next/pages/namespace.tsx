@@ -385,7 +385,7 @@ export default withAreas(
   [
     "agents",
     "catchUp",
-    "files",
+    "ui.files",
     "goals",
     "home",
     "knowledge",

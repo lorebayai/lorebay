@@ -143,6 +143,31 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
+    pub async fn active_by_usernames(
+        &self,
+        tenant: &str,
+        usernames: &[String],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut names = usernames.to_vec();
+        names.sort_unstable();
+        names.dedup();
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut people = Vec::new();
+        for batch in names.chunks(500) {
+            people.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(stored_id(tenant)))
+                    .filter(Column::Username.is_in(batch.iter().cloned()))
+                    .filter(Column::RemovedAt.is_null())
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(people)
+    }
+
     pub async fn by_username(&self, tenant: &str, username: &str) -> Result<Option<Model>, DbErr> {
         let mut people = Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))

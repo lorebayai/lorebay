@@ -159,11 +159,14 @@ async fn list_tasks_matches_keyword_in_title_literally() {
         "\u{4e2d}\u{6587}",
         "PLAN A_B",
         "a_b 50%",
-        "\u{00c9}",
     ] {
         assert_keys(&server, &agent, &[("keyword", keyword)], &[1]).await;
     }
-    for keyword in ["Plan 50%", "another Words", "\u{00e9}", "' OR 1=1 --"] {
+    // "é" folds to "e", which "Words in another order" also holds.
+    for keyword in ["\u{00c9}", "\u{00e9}"] {
+        assert_keys(&server, &agent, &[("keyword", keyword)], &[3, 1]).await;
+    }
+    for keyword in ["Plan 50%", "another Words", "' OR 1=1 --"] {
         assert_keys(&server, &person, &[("keyword", keyword)], &[]).await;
     }
     let maximum = "\u{4e2d}".repeat(200);
@@ -199,19 +202,13 @@ async fn list_tasks_matches_keyword_in_result() {
     .await;
     for tokens in [&person, &agent] {
         assert_keys(&server, tokens, &[("keyword", "SEARCHABLE")], &[2, 1]).await;
-        for keyword in [
-            "a_b",
-            "50%",
-            "c\\d",
-            "\u{4e2d}\u{6587}",
-            "A_B",
-            "a_b 50%",
-            "\u{00c9}",
-        ] {
+        for keyword in ["a_b", "50%", "c\\d", "\u{4e2d}\u{6587}", "A_B", "a_b 50%"] {
             assert_keys(&server, tokens, &[("keyword", keyword)], &[2]).await;
         }
-        for keyword in ["a_b c\\d", "\u{00e9}"] {
-            assert_keys(&server, tokens, &[("keyword", keyword)], &[]).await;
+        assert_keys(&server, tokens, &[("keyword", "a_b c\\d")], &[]).await;
+        // "é" folds to "e", which every task holds in a searched field.
+        for keyword in ["\u{00c9}", "\u{00e9}"] {
+            assert_keys(&server, tokens, &[("keyword", keyword)], &[3, 2, 1]).await;
         }
     }
     assert_keys(

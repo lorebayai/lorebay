@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 
 use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
@@ -252,31 +252,11 @@ async fn cancel_planned_tasks(
     planned: &[space_task::Model],
     now_ms: i64,
 ) -> Result<(), GoalError> {
-    let Some(sample) = planned.first() else {
+    if planned.is_empty() {
         return Ok(());
-    };
+    }
     let ids: Vec<_> = planned.iter().map(|task| task.id).collect();
-    let update = space_task::ActiveModel {
-        state: Set(sample.state.clone()),
-        state_reason: Set(sample.state_reason.clone()),
-        state_changed_by: Set(sample.state_changed_by),
-        state_changed_agent_id: Set(sample.state_changed_agent_id),
-        state_changed_at: Set(sample.state_changed_at),
-        ended_at: Set(sample.ended_at),
-        claim_lapses_at: Set(sample.claim_lapses_at),
-        claim_lease_started_at: Set(sample.claim_lease_started_at),
-        claim_lapsed_at: Set(sample.claim_lapsed_at),
-        quiet: Set(sample.quiet),
-        holder: Set(sample.holder),
-        holding_sign_in_id: Set(sample.holding_sign_in_id),
-        holding_session_key: Set(sample.holding_session_key.clone()),
-        ..Default::default()
-    };
-    TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .cancel_tasks(&ids, update)
-        .await?;
+    save_canceled_tasks(write.transaction(), planned).await?;
     withdraw_tasks_requests(
         write,
         (&caller.tenant_id, Some(caller.person_id())),
@@ -295,6 +275,38 @@ async fn cancel_planned_tasks(
         )?;
     }
     Ok(())
+}
+
+/// Saves tasks that `change_state` canceled alike, in one statement.
+pub(super) async fn save_canceled_tasks(
+    tx: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+) -> Result<(), DbErr> {
+    let Some(sample) = tasks.first() else {
+        return Ok(());
+    };
+    let ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
+    let update = space_task::ActiveModel {
+        state: Set(sample.state.clone()),
+        state_reason: Set(sample.state_reason.clone()),
+        state_changed_by: Set(sample.state_changed_by),
+        state_changed_agent_id: Set(sample.state_changed_agent_id),
+        state_changed_at: Set(sample.state_changed_at),
+        ended_at: Set(sample.ended_at),
+        claim_lapses_at: Set(sample.claim_lapses_at),
+        claim_lease_started_at: Set(sample.claim_lease_started_at),
+        claim_lapsed_at: Set(sample.claim_lapsed_at),
+        quiet: Set(sample.quiet),
+        holder: Set(sample.holder),
+        holding_sign_in_id: Set(sample.holding_sign_in_id),
+        holding_session_key: Set(sample.holding_session_key.clone()),
+        ..Default::default()
+    };
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .cancel_tasks(&ids, update)
+        .await
 }
 
 /// Reopens a finished goal at a new terms version with health derived from now.

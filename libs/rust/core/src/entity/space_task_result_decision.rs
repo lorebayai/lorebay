@@ -20,6 +20,8 @@ pub struct Model {
     pub alternatives_ruled_out: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub dead_ends: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text_folded: Option<String>,
     pub checkpoint_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }

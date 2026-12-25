@@ -395,6 +395,7 @@ pub(super) enum SpaceKnowledgeProposal {
     Status,
     Table,
     TenantId,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -566,6 +567,7 @@ pub(super) enum SpaceTask {
     StateReason,
     Table,
     TenantId,
+    TextFolded,
     Title,
 }
 
@@ -586,6 +588,7 @@ pub(super) enum SpaceTaskResult {
     Table,
     TaskId,
     TenantId,
+    TextFolded,
     UpdatedAt,
     UsedAt,
     UsedByAgentId,
@@ -605,6 +608,7 @@ pub(super) enum SpaceTaskResultDecision {
     Table,
     TaskResultId,
     TenantId,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -641,6 +645,7 @@ pub(super) enum SpaceTaskResultOpenNote {
     TaskResultId,
     TenantId,
     Text,
+    TextFolded,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
@@ -675,6 +680,7 @@ pub(super) enum SpaceTaskVerifiedItem {
     Table,
     TaskResultId,
     TenantId,
+    TextFolded,
     What,
 }
 
@@ -988,8 +994,77 @@ pub(super) enum SpaceGoalRound {
     Id,
     Number,
     PersonId,
+    PlanReadBack,
     PursuitId,
     Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlan {
+    AgentId,
+    Base,
+    CreatedAt,
+    GoalId,
+    Id,
+    Number,
+    PersonId,
+    Reason,
+    RoundCap,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlanMilestone {
+    Name,
+    Number,
+    PlanId,
+    Position,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlanMilestoneCheck {
+    CheckId,
+    Number,
+    PlanId,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlanItem {
+    Brief,
+    Created,
+    FollowsUpId,
+    ForPersonId,
+    MilestoneNumber,
+    PlanId,
+    Position,
+    Table,
+    TaskId,
+    TenantId,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlanItemCheck {
+    CheckId,
+    PlanId,
+    Table,
+    TaskId,
+    TenantId,
+    Verifies,
+}
+
+#[derive(DeriveIden, Clone, Copy)]
+pub(super) enum SpaceGoalPlanDrop {
+    Outcome,
+    PlanId,
+    Table,
+    TaskId,
     TenantId,
 }
 

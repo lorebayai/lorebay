@@ -144,6 +144,22 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    /// The tenant's Open spaces, by name, then ID.
+    pub async fn open_ids_in_tenant(&self, tenant: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        let backend = self.connection.get_database_backend();
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Visibility.eq(SpaceVisibility::Open.as_str()))
+            .order_by_asc(collated(backend, Expr::col((Entity, Column::NameFolded))))
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn outside_page(
         &self,
         (tenant, person, reach): (&str, Uuid, bool),
@@ -313,20 +329,25 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     }
 
     pub async fn take_number(&self, id: &str, counter: Column) -> Result<i64, DbErr> {
+        self.take_numbers(id, counter, 1).await
+    }
+
+    /// Reserves `count` consecutive numbers and returns the first.
+    pub async fn take_numbers(&self, id: &str, counter: Column, count: i64) -> Result<i64, DbErr> {
         let row = self
             .connection
             .query_one(
                 Query::update()
                     .table(Entity)
-                    .value(counter, Expr::col(counter).add(1))
+                    .value(counter, Expr::col(counter).add(count))
                     .and_where(Column::Id.eq(stored_id(id)))
-                    .and_where(counter.lt(i64::MAX))
+                    .and_where(counter.lte(i64::MAX - count))
                     .returning_col(counter),
             )
             .await?
             .ok_or_else(|| DbErr::Type("Space counter exhausted or missing".into()))?;
         let next: i64 = row.try_get_by_index(0)?;
-        next.checked_sub(1)
+        next.checked_sub(count)
             .ok_or_else(|| DbErr::Type("Invalid space counter".into()))
     }
 

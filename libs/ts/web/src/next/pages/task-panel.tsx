@@ -18,7 +18,7 @@ export default withAreas(
   [
     "agents",
     "comments",
-    "files",
+    "ui.files",
     "goals",
     "knowledge",
     "requests",

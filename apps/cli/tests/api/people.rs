@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::process::Output;
 use std::sync::atomic::Ordering;
 
 use serde_json::{Value, json};
@@ -15,35 +16,32 @@ use crate::network::{LOSE_PERSON_REMOVE, Proxy};
 async fn person_add_brings_back_removed_person() {
     let server = removable_team().await;
     let anna = person_id(&server, "anna").await;
+    let bobby = person_id(&server, "bobby").await;
     assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+    assert_success(&server.run(&["person", "remove", "bobby", "--yes"]).await);
 
-    let added = server.run(&["person", "add", "anna"]).await;
-    assert_success(&added);
-    let shown = String::from_utf8_lossy(&added.stdout);
-    assert_eq!(shown.trim(), "anna is in Team.");
-    assert!(!shown.contains("setup"));
+    let by_name = server.run(&["person", "add", "anna"]).await;
+    let by_id = ["person", "add", "bobby", "--id", &bobby];
+    let by_id = server.run(&by_id).await;
 
-    let listed = server.run(&["person", "list", "--json"]).await;
-    assert_success(&listed);
-    let restored = list_items(&listed)
-        .into_iter()
-        .find(|person| person["username"] == "anna")
-        .unwrap_or_default();
-    assert_eq!(restored["id"], anna);
-    assert_eq!(restored["role"], "member");
+    assert_setup_link_lines(&by_name, "anna", "anna");
+    assert_setup_link_lines(&by_id, "bobby", "bobby");
+    assert_eq!(person_id(&server, "anna").await, anna);
+    assert_eq!(person_id(&server, "bobby").await, bobby);
+}
 
-    let new_person = server
-        .run(&["person", "add", "Lee Park", "--username", "lee"])
+#[tokio::test]
+async fn person_add_prints_setup_link_for_new_person() {
+    let server = removable_team().await;
+
+    let added = server
+        .run(&["person", "add", " Lee Park ", "--username", "lee"])
         .await;
-    assert_success(&new_person);
-    assert_eq!(
-        String::from_utf8_lossy(&new_person.stdout).trim(),
-        "Lee Park is in Team."
-    );
-
     let unknown = server
         .run(&["person", "add", "Unknown Person", "--json"])
         .await;
+
+    assert_setup_link_lines(&added, "Lee Park", "lee");
     assert_json_error(&unknown, 2, "person.username_required");
 }
 
@@ -171,6 +169,18 @@ async fn person_remove_sends_nothing_when_another_run_confirmed_another_person()
             .success()
     );
     assert_eq!(person_id(&proxy.server, "anna").await, anna);
+}
+
+fn assert_setup_link_lines(added: &Output, name: &str, username: &str) {
+    assert_success(added);
+    let shown = String::from_utf8_lossy(&added.stdout);
+    let lines: Vec<_> = shown.lines().collect();
+    assert_eq!(lines.len(), 4, "{shown}");
+    assert_eq!(lines[0], format!("{name} is in Team."));
+    let expiry = format!("Setup link for {username}, good once until ");
+    assert!(lines[1].starts_with(&expiry), "{shown}");
+    assert!(lines[2].contains("/sign-in/setup?code="), "{shown}");
+    assert_eq!(lines[3], format!("Pass it to {name} yourself."));
 }
 
 async fn removable_team() -> Server {

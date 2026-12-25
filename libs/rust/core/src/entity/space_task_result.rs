@@ -18,6 +18,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub headline: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub text_folded: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub next: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub confidence_level: Option<String>,

@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useRef } from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
@@ -24,6 +25,7 @@ export function ProposalPanel({ view }: { view: TaskPanelContext }) {
 }
 
 function ScopedProposal({ view }: { view: TaskPanelContext }) {
+  const t = useTranslations();
   const { scene, proposalOutcome } = view;
   const proposal = scene.proposal;
   const accepted = useRef(false);
@@ -63,15 +65,14 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
     <PanelFrame
       view={view}
       title={proposal.title}
-      context={
-        <PersonLine
-          name={scene.agent}
-          actor={view.actor(scene.agent, scene.harness)}
-        >
-          {" "}
-          proposed
-        </PersonLine>
-      }
+      context={t.rich("web.outlines.proposal.proposed", {
+        person: () => (
+          <PersonLine
+            name={scene.agent}
+            actor={view.actor(scene.agent, scene.harness)}
+          />
+        ),
+      })}
       actions={
         handoff && (
           <Button
@@ -81,7 +82,11 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
               followRouteLink(event, handoff, view.navigation.onNavigate);
             }}
           >
-            {subject ? "Continue to approval" : "Review the request"}
+            {t(
+              subject
+                ? "web.outlines.proposal.continueToApproval"
+                : "web.outlines.proposal.reviewRequest",
+            )}
           </Button>
         )
       }
@@ -110,15 +115,15 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
       ) : (
         <dl className={css.facts}>
           <div>
-            <dt>Where</dt>
+            <dt>{t("web.outlines.proposal.where")}</dt>
             <dd>{proposal.target}</dd>
           </div>
           <div>
-            <dt>What changes</dt>
+            <dt>{t("web.outlines.proposal.whatChanges")}</dt>
             <dd>{proposal.effect}</dd>
           </div>
           <div>
-            <dt>Who may decide</dt>
+            <dt>{t("web.outlines.proposal.whoMayDecide")}</dt>
             <dd>
               <PersonLine
                 name={proposal.approver}
@@ -131,7 +136,11 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
       {proposalOutcome && (
         <div className={css.receipt} role="status">
           <strong>
-            {proposalOutcome.outcome === "approved" ? "Approved" : "Declined"}
+            {t(
+              proposalOutcome.outcome === "approved"
+                ? "web.outlines.proposal.approved"
+                : "web.outlines.proposal.declined",
+            )}
           </strong>
           {proposalOutcome.actor && (
             <PersonLine
