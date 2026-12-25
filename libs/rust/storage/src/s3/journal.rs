@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::anyhow;
 use aws_sdk_s3::Client;
@@ -22,6 +22,11 @@ const RETENTION_DAYS: u64 = 42;
 const YEAR_DAYS: i32 = 365;
 const JOURNAL_BUCKET_KEY: &str = "storage.s3.journal_bucket";
 const NO_LOCK_CONFIGURATION: &str = "ObjectLockConfigurationNotFoundError";
+const DAY_SECONDS: u64 = 86_400;
+// A lock note is named `!lock-<unix seconds>-<lock days>`, which sorts before every entry name.
+const LOCK_NOTE_PREFIX: &str = "!lock-";
+// Sorts after every lock note and before every entry name, so entry listings start here.
+const LOCK_NOTES_END: &str = "!lock.";
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -61,7 +66,7 @@ impl Cursor {
     }
 }
 
-/// A bucket that holds the journal, and how long it keeps each entry locked.
+/// A bucket that holds the journal, and how far back every entry in it is sure to be locked.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct JournalBucket {
@@ -99,15 +104,18 @@ pub(super) async fn check_lock(
             return Err(client::request_error(error));
         }
     };
-    let lock = config.as_ref().and_then(compliance_lock);
-    if lock.is_none() {
+    let Some(days) = config.as_ref().and_then(compliance_days) else {
         tracing::error!(%bucket, "erasure journal needs Object Lock in compliance mode with at least 42 days of default retention");
-    }
-    Ok(lock.map(|lock| JournalBucket::builder().name(bucket).lock(lock).build()))
+        return Ok(None);
+    };
+    let lock = proven_lock(client, bucket, days).await?;
+    Ok(Some(
+        JournalBucket::builder().name(bucket).lock(lock).build(),
+    ))
 }
 
 /// The default retention of a bucket that can hold the journal: compliance mode, 42 days or more.
-fn compliance_lock(config: &ObjectLockConfiguration) -> Option<Duration> {
+fn compliance_days(config: &ObjectLockConfiguration) -> Option<u64> {
     if config.object_lock_enabled() != Some(&ObjectLockEnabled::Enabled) {
         return None;
     }
@@ -121,7 +129,72 @@ fn compliance_lock(config: &ObjectLockConfiguration) -> Option<Duration> {
             .map(|years| years.saturating_mul(YEAR_DAYS))
     })?;
     let days = u64::try_from(days).ok()?;
-    (days >= RETENTION_DAYS).then(|| Duration::from_secs(days.saturating_mul(86_400)))
+    (days >= RETENTION_DAYS).then_some(days)
+}
+
+/// An entry keeps the lock it was written under, and the bucket's default may have been shorter
+/// before. So past 42 days the present lock counts only since a note first recorded it.
+async fn proven_lock(client: &Client, bucket: &str, days: u64) -> Result<Duration, StorageError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(anyhow::Error::from)?
+        .as_secs();
+    let since = if let Some(since) = noted_since(client, bucket, days).await? {
+        since
+    } else {
+        let name = format!("{LOCK_NOTE_PREFIX}{now:011}-{days}");
+        timeout(JOURNAL_TIMEOUT, append(client, bucket, &name, Bytes::new()))
+            .await
+            .map_err(|_| anyhow!("erasure journal lock note write timed out"))??;
+        now
+    };
+    // The replay limit is a day short of this, which leaves it the whole days since the note.
+    let seen = now.saturating_sub(since) / DAY_SECONDS + 1;
+    let proven = days.min(seen.max(RETENTION_DAYS));
+    Ok(Duration::from_secs(proven.saturating_mul(DAY_SECONDS)))
+}
+
+/// When a lock of `days` was first noted, with no other lock noted since.
+async fn noted_since(
+    client: &Client,
+    bucket: &str,
+    days: u64,
+) -> Result<Option<u64>, StorageError> {
+    let mut since = None;
+    let mut key_marker = None;
+    let mut version_id_marker = None;
+    loop {
+        let request = client
+            .list_object_versions()
+            .bucket(bucket)
+            .prefix(LOCK_NOTE_PREFIX)
+            .set_key_marker(key_marker)
+            .set_version_id_marker(version_id_marker);
+        let page = timeout(JOURNAL_TIMEOUT, request.send())
+            .await
+            .map_err(|_| anyhow!("erasure journal lock note listing timed out"))?
+            .map_err(client::request_error)?;
+        for (noted, lock) in page
+            .versions()
+            .iter()
+            .filter_map(|version| lock_note(version.key()?))
+        {
+            since = (lock == days).then(|| since.unwrap_or(noted));
+        }
+        if !page.is_truncated().unwrap_or(false) {
+            return Ok(since);
+        }
+        key_marker = page.next_key_marker().map(str::to_owned);
+        version_id_marker = page.next_version_id_marker().map(str::to_owned);
+        if key_marker.is_none() {
+            return Err(anyhow!("truncated journal listing without a marker").into());
+        }
+    }
+}
+
+fn lock_note(name: &str) -> Option<(u64, u64)> {
+    let (noted, days) = name.strip_prefix(LOCK_NOTE_PREFIX)?.split_once('-')?;
+    Some((noted.parse().ok()?, days.parse().ok()?))
 }
 
 pub(super) async fn append(
@@ -157,6 +230,7 @@ pub(super) async fn list(
     after: &str,
     cursor: Option<&str>,
 ) -> Result<JournalPage, StorageError> {
+    let after = after.max(LOCK_NOTES_END);
     let mut state = cursor
         .map(serde_json::from_str::<Cursor>)
         .transpose()

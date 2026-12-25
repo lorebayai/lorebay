@@ -44,6 +44,7 @@ use crate::notifications::serve_auth;
 
 const JOURNAL_GUARD: Duration = Duration::from_secs(8);
 const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
+const LOCK_NOTES_XML: &str = "<ListVersionsResult><Version><Key>!lock-00000000001-42</Key><VersionId>1</VersionId></Version></ListVersionsResult>";
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -384,16 +385,17 @@ async fn journal_endpoint(step: JournalStep) -> (S3Config, Arc<Notify>, JoinHand
     let router = Router::new().fallback(move |uri: Uri| {
         let observed = observed.clone();
         async move {
+            // Connecting reads the lock and its notes; only the entry listing stalls.
+            let answer = [
+                ("object-lock", JOURNAL_LOCK_XML),
+                ("prefix=", LOCK_NOTES_XML),
+            ]
+            .into_iter()
+            .find(|(part, _)| uri.query().is_some_and(|query| query.contains(part)));
             if matches!(step, JournalStep::Listing)
-                && uri
-                    .query()
-                    .is_some_and(|query| query.contains("object-lock"))
+                && let Some((_, body)) = answer
             {
-                return (
-                    [(header::CONTENT_TYPE, "application/xml")],
-                    JOURNAL_LOCK_XML,
-                )
-                    .into_response();
+                return ([(header::CONTENT_TYPE, "application/xml")], body).into_response();
             }
             observed.notify_one();
             pending::<Response>().await
@@ -429,6 +431,15 @@ async fn server_reapplies_erasure_journal_at_start() {
         .build();
     let record = journal_and_lose(&database, store.as_ref(), scope).await;
     let now = database_now(database.connection()).await;
+    // As if the bucket had been noted 60 days ago; the build above noted it only today.
+    let noted = (SystemTime::now() - 60 * DAY)
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    store
+        .append_journal(&format!("!lock-{noted:011}-60"), Bytes::new())
+        .await
+        .unwrap();
     for age in [59 * DAY + Duration::from_secs(60), 50 * DAY] {
         set_journal_mark(&database, now - age).await;
         let starting = Server::builder(fixture.config.clone()).build().await;

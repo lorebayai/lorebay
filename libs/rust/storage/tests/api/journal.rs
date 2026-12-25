@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
-use wiremock::matchers::{body_bytes, header, method, path};
+use wiremock::matchers::{body_bytes, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::erasure::support::{
@@ -35,6 +35,8 @@ use crate::helpers::{LogCapture, TIMEOUT, chain, journal_store, version_scopes};
 
 const JOURNAL_GUARD: Duration = Duration::from_secs(8);
 const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
+
+const LOCK_NOTES_XML: &str = "<ListVersionsResult><Version><Key>!lock-00000000001-42</Key><VersionId>1</VersionId></Version></ListVersionsResult>";
 
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 const MARK_LAG: Duration = Duration::from_secs(2);
@@ -374,19 +376,74 @@ async fn journal_connect_refuses_failed_lock_check() {
     }
 }
 
-async fn accepted_journal_store(server: &MockServer) -> S3BlobStore {
+#[tokio::test]
+async fn reapply_journal_trusts_longer_lock_only_since_it_was_noted() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let server = MockServer::start().await;
+    for (noted, accepted) in [
+        // The bucket's lock was just raised to 365 days.
+        (vec![], false),
+        (vec![(100, 365)], true),
+        // Shortened to 42 days and raised again since.
+        (vec![(100, 365), (50, 42)], false),
+    ] {
+        server.reset().await;
+        mount_journal_bucket(&server, 365, &noted).await;
+        let store = S3BlobStore::connect(&fake_journal_config(&server))
+            .await
+            .unwrap();
+        let mark = database_now(&fixture.db.database).await - 60 * DAY;
+        set_mark(&fixture.db.database, mark).await;
+        let replayed = reapply_journal(&fixture.db.runtime, &store, &fixture.registry).await;
+        assert_eq!(replayed.is_ok(), accepted, "{noted:?}: {replayed:?}");
+    }
+    fixture.db.close().await;
+}
+
+/// A journal bucket locked for `lock` days, holding no entry and a lock note for each
+/// `(days ago, lock days)`.
+async fn mount_journal_bucket(server: &MockServer, lock: u32, noted: &[(u64, u32)]) {
+    let notes: String = noted
+        .iter()
+        .map(|(age, days)| {
+            let at = SystemTime::now() - u32::try_from(*age).unwrap() * DAY;
+            let at = at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+            format!("<Version><Key>!lock-{at:011}-{days}</Key><VersionId>1</VersionId></Version>")
+        })
+        .collect();
+    let lock = JOURNAL_LOCK_XML.replace("<Days>42</Days>", &format!("<Days>{lock}</Days>"));
     Mock::given(method("GET"))
         .and(path("/journal/"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(
-            concat!(
-                "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>",
-                "<Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days>",
-                "</DefaultRetention></Rule></ObjectLockConfiguration>"
-            ),
-            "application/xml",
-        ))
+        .and(query_param("prefix", "!lock-"))
+        .respond_with(versions_xml(&notes))
+        .with_priority(1)
         .mount(server)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/journal/"))
+        .and(query_param("object-lock", ""))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(lock, "application/xml"))
+        .with_priority(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/journal/"))
+        .respond_with(versions_xml(""))
+        .mount(server)
+        .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(server)
+        .await;
+}
+
+fn versions_xml(versions: &str) -> ResponseTemplate {
+    let body = format!("<ListVersionsResult>{versions}</ListVersionsResult>");
+    ResponseTemplate::new(200).set_body_raw(body, "application/xml")
+}
+
+async fn accepted_journal_store(server: &MockServer) -> S3BlobStore {
+    mount_journal_bucket(server, 42, &[(0, 42)]).await;
     let config = fake_journal_config(server);
     S3BlobStore::connect(&config).await.unwrap()
 }
@@ -927,12 +984,20 @@ async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHand
             while !head.ends_with(b"\r\n\r\n") {
                 head.push(socket.read_u8().await.unwrap());
             }
+            let head = String::from_utf8_lossy(&head);
+            // Connecting reads the lock and its notes; only the entry listing stalls.
+            let answer = [
+                ("object-lock", JOURNAL_LOCK_XML),
+                ("prefix=", LOCK_NOTES_XML),
+            ]
+            .into_iter()
+            .find(|(query, _)| head.contains(query));
             if matches!(step, JournalStall::Listing)
-                && String::from_utf8_lossy(&head).contains("object-lock")
+                && let Some((_, body)) = answer
             {
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{JOURNAL_LOCK_XML}",
-                    JOURNAL_LOCK_XML.len()
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
                 );
                 socket.write_all(response.as_bytes()).await.unwrap();
             } else {
