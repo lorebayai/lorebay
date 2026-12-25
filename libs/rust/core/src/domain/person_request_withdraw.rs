@@ -37,7 +37,7 @@ use crate::{
     CallTarget, Caller, EventKind, LibraryState, OperationHandle, SpaceEntry, TargetKind,
     TextSanitizer, Write, WriteOperation,
 };
-use lorebay_messages::message;
+use lorebay_messages::{Value, message};
 
 /// The member-removed cause of a join a Host held until its request was withdrawn.
 pub(super) const JOIN_WITHDRAWN_CAUSE: &str = "join_withdrawn";
@@ -448,6 +448,17 @@ pub(super) async fn withdrawn_error(
     let detail = if let Some(reason) = withdrawal_reason(parent, task_key) {
         let label = name.as_deref().unwrap_or("The request");
         format!("Nothing was recorded. {label} was withdrawn: {reason}")
+    } else if parent.decided_by.is_none() {
+        // A server's withdrawal closes a sibling approval, so the asker didn't withdraw it.
+        let label = name.as_deref().unwrap_or("The request");
+        let time = at.with_timezone(&Utc).format("%H:%M").to_string();
+        message!(
+            messages,
+            "core-request-withdrawn-without-actor",
+            request = Value::Text(label.to_owned()),
+            time = Value::Text(time)
+        )
+        .english()
     } else {
         format!(
             "Nothing was recorded. {actor} withdrew {} at {}.",

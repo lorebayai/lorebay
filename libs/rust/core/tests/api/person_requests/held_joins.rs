@@ -1697,6 +1697,12 @@ async fn server_ends_join(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(membership(&rig, fixture, &agent).await?, "removed");
     let closed = request_status(&rig, &fixture.person, &lead).await?;
     assert_eq!(closed, PersonRequestStatus::Withdrawn);
+    let late = person_approves(&rig.state, &fixture.person, lead.parse()?).await;
+    let late = late.unwrap_err().to_string();
+    assert!(
+        late.starts_with("Nothing was recorded. R-1 was withdrawn at "),
+        "{late}"
+    );
     let told = format!("Echo's request to join Ops was withdrawn: {DROPPED}");
     assert_refused(&rig, &agent, "ops", "agent.declined", &told).await;
     let repeat = server_withdraws(&rig.state, tenant, held, "Another reason.").await?;

@@ -526,7 +526,12 @@ export function projectFocusedRequest(
   } else if (req.status === "withdrawn") {
     notice = {
       words: t("web.requests.notice.withdrawn"),
-      detail: req.reason ?? req.cause ?? t("web.requests.notice.askerWithdrew"),
+      detail:
+        req.reason ??
+        req.cause ??
+        (req.decided_by === null && req.key
+          ? t("web.requests.notice.keyWithdrawn", { key: req.key })
+          : t("web.requests.notice.askerWithdrew")),
       when: req.decided_at ? clockAt(req.decided_at, ctx) : "",
     };
   } else if (req.status === "stale") {
