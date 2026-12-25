@@ -148,7 +148,7 @@ async fn insert_goal(
                     standings: &[],
                 },
                 now.with_timezone(&Utc).date_naive(),
-                now.with_timezone(&Utc),
+                (now.with_timezone(&Utc), write.task_settings().stalled_after),
             )
             .due_at
             .map(|at| at.fixed_offset())),

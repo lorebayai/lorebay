@@ -3743,6 +3743,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures-util",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",

@@ -673,7 +673,8 @@ async fn save_version(
         .states_at(&[(row.id, draft.terms.version)])
         .await?;
     let pursuit = (latest.as_ref(), waiting);
-    let derived = health::for_goal(&row, &draft.terms, pursuit, &standings, now);
+    let at = (now, write.task_settings().stalled_after);
+    let derived = health::for_goal(&row, &draft.terms, pursuit, &standings, at);
     let mut active = row.clone().into_active_model();
     active.title = Set(draft.terms.title);
     active.terms_version = Set(draft.terms.version);

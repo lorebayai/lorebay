@@ -1,10 +1,9 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
-use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use lorebay_config::{Checked, DurationText, Group};
+use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group};
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
@@ -470,7 +469,7 @@ impl TimersConfig {
         ]
         .map(|(key, written, default)| {
             group
-                .duration(key, written.as_ref(), default, TIMER_RANGE)
+                .duration(key, written.as_ref(), default, DURATION_RANGE)
                 .value
         });
         settings.oauth_client_unused = oauth_client_unused;
@@ -532,7 +531,6 @@ impl Default for Config {
 
 const SECOND: Duration = Duration::from_secs(1);
 const MAX_DURATION: Duration = Duration::from_secs(3650 * 86_400);
-const TIMER_RANGE: RangeInclusive<Duration> = SECOND..=MAX_DURATION;
 const DEFAULT_SIGN_IN_UNUSED: Duration = Duration::from_secs(45 * 86_400);
 const DEFAULT_SIGN_IN_DISCONNECT: Duration = Duration::from_secs(90 * 86_400);
 const DEFAULT_OAUTH_CLIENT_UNUSED: Duration = Duration::from_secs(7 * 86_400);

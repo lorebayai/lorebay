@@ -19,8 +19,6 @@ use crate::events::{
 use crate::repository::{PersonRequestRepository, TaskRepository};
 use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
 
-const EVENT_LIMIT: u64 = 500;
-const TOMBSTONE_LIMIT: u64 = 500;
 const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
     "request.reminder_due",
@@ -130,14 +128,15 @@ impl Changes {
         if base.position == through {
             return Ok(Self::default());
         }
-        let events = read_events(tx, base.position, EVENT_LIMIT + 1)
+        let limit = read.state.settings().core.tasks.outline_changes;
+        let events = read_events(tx, base.position, limit + 1)
             .await
             .map_err(anyhow::Error::from)?;
         let mut events = events
             .into_iter()
             .take_while(|event| event.position <= through)
             .collect::<Vec<_>>();
-        if events.len() as u64 > EVENT_LIMIT
+        if events.len() as u64 > limit
             || events.last().is_none_or(|event| event.position != through)
         {
             return Err(reset());
@@ -393,7 +392,7 @@ impl Guard {
             read.handle.transaction(),
             read.task.tenant_id,
             from,
-            TOMBSTONE_LIMIT,
+            read.state.settings().core.tasks.outline_changes,
         )
         .await
         .map_err(anyhow::Error::from)?;
