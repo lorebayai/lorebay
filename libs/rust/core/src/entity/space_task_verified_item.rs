@@ -23,6 +23,8 @@ pub struct Model {
     pub agent_outcome: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub evidence: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub text_folded: Option<String>,
     pub checkpoint_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
 }

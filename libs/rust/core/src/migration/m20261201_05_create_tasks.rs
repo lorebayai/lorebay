@@ -178,6 +178,7 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
+        .col(text(SpaceTask::TextFolded).default(""))
         .col(text_null(SpaceTask::Brief))
         .col(text(SpaceTask::State))
         .col(big_integer(SpaceTask::ResultVersion).default(0))
@@ -549,6 +550,7 @@ fn task_result() -> TableCreateStatement {
                 .eq(0)
                 .or(Expr::col(SpaceTaskResult::Headline).is_not_null()),
         ))
+        .col(text_null(SpaceTaskResult::TextFolded))
         .col(text_null(SpaceTaskResult::Next))
         .check((
             "space_task_result_next_check",
@@ -840,6 +842,7 @@ fn task_verified_item() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceTaskVerifiedItem::Evidence).between(1, TEXT_CEILING)),
         ))
+        .col(text_null(SpaceTaskVerifiedItem::TextFolded))
         .col(uuid_null(SpaceTaskVerifiedItem::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskVerifiedItem::CreatedAt))
         .to_owned();
@@ -896,6 +899,7 @@ fn task_result_decision() -> TableCreateStatement {
         .col(text_null(SpaceTaskResultDecision::Reason))
         .col(text_null(SpaceTaskResultDecision::AlternativesRuledOut))
         .col(text_null(SpaceTaskResultDecision::DeadEnds))
+        .col(text_null(SpaceTaskResultDecision::TextFolded))
         .col(uuid_null(SpaceTaskResultDecision::CheckpointId))
         .col(timestamp_with_time_zone(SpaceTaskResultDecision::CreatedAt))
         .index(
@@ -973,6 +977,7 @@ fn task_result_open_note() -> TableCreateStatement {
         .col(text(SpaceTaskResultOpenNote::Kind))
         .col(text(SpaceTaskResultOpenNote::Text))
         .col(text_null(SpaceTaskResultOpenNote::IfHappens))
+        .col(text_null(SpaceTaskResultOpenNote::TextFolded))
         .col(uuid_null(SpaceTaskResultOpenNote::PassageFileId))
         .col(big_integer_null(SpaceTaskResultOpenNote::PassageVersion))
         .col(big_integer_null(SpaceTaskResultOpenNote::PassageStart))

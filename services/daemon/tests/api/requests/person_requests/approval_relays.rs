@@ -825,7 +825,10 @@ async fn feed_answer_lines_keep_approval_after_not_me_knowledge() {
     .unwrap();
     assert_eq!(
         answers,
-        vec![json!("answer: Declined"), json!("answer: Approved")]
+        vec![
+            json!("Declined Historical guide"),
+            json!("Approved Historical guide"),
+        ]
     );
 }
 
