@@ -70,12 +70,32 @@ export const DefaultPhone: Story = {
 export const DownloadRefused: Story = {
   ...story("default"),
   name: "An export download was refused",
-  args: { initial: "default", downloadRefused: true },
+  args: { initial: "default", downloadRefusal: "refused" },
 };
 export const DownloadRefusedPhone: Story = {
   ...story("default", true),
   name: "An export download was refused on a phone",
   args: DownloadRefused.args,
+};
+export const DownloadExpired: Story = {
+  ...story("default"),
+  name: "An expired export's link",
+  args: { initial: "default", downloadRefusal: "expired" },
+};
+export const DownloadExpiredPhone: Story = {
+  ...story("default", true),
+  name: "An expired export's link on a phone",
+  args: DownloadExpired.args,
+};
+export const DownloadVoided: Story = {
+  ...story("default"),
+  name: "A voided export's link",
+  args: { initial: "default", downloadRefusal: "voided" },
+};
+export const DownloadVoidedPhone: Story = {
+  ...story("default", true),
+  name: "A voided export's link on a phone",
+  args: DownloadVoided.args,
 };
 export const EditingAName: Story = {
   ...story("editing"),

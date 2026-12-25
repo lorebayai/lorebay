@@ -115,6 +115,61 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await?;
         Ok(())
     }
+
+    /// Each task's newest headlines since `since`, newest first, as `(task, agent, headline, time)`.
+    /// The reader's own count only on the tasks in `elsewhere`.
+    pub async fn newest_headlines(
+        &self,
+        (tasks, elsewhere): (&[Uuid], &[Uuid]),
+        (agent, since): (Uuid, DateTimeWithTimeZone),
+        per_task: i64,
+    ) -> Result<Vec<(Uuid, Uuid, String, DateTimeWithTimeZone)>, DbErr> {
+        let rank = Alias::new("rank");
+        let columns = [
+            Column::TaskId,
+            Column::AgentId,
+            Column::Headline,
+            Column::CreatedAt,
+        ];
+        let ranked = Query::select()
+            .columns(columns)
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::partition_by(Column::TaskId)
+                    .order_by(Column::CreatedAt, Order::Desc)
+                    .take(),
+                rank.clone(),
+            )
+            .from(Entity)
+            .and_where(Column::TaskId.is_in(tasks.iter().copied()))
+            .and_where(Column::CreatedAt.gte(since))
+            .cond_where(
+                Condition::any()
+                    .add(Column::AgentId.ne(agent))
+                    .add(Column::TaskId.is_in(elsewhere.iter().copied())),
+            )
+            .to_owned();
+        let query = Query::select()
+            .columns(columns)
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(rank).lte(per_task))
+            .order_by(Column::CreatedAt, Order::Desc)
+            .to_owned();
+        self.connection
+            .query_all(&query)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get_by_index(0)?,
+                    row.try_get_by_index(1)?,
+                    row.try_get_by_index(2)?,
+                    row.try_get_by_index(3)?,
+                ))
+            })
+            .collect()
+    }
+
     pub async fn median_gaps(
         &self,
         tenant: Uuid,

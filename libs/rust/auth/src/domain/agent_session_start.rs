@@ -16,7 +16,7 @@ use super::agents::is_unattended_run;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session_for_space, carried_agents,
-    departure_error, disconnected_refusal, identity, join_space, selected_agent,
+    departure_error, disconnected_refusal, identity, join_and_start, join_space, selected_agent,
 };
 use super::personal_context::is_personal_tool;
 use super::stored::require_stored_id;
@@ -34,6 +34,17 @@ pub async fn join_space_as_caller(
 ) -> Result<NamedJoin, NamedAgentError> {
     let (_, connection) = connection_caller(state, caller).await?;
     join_space(state, &connection, input, keyed).await
+}
+
+/// `join_space_as_caller` with others' work in the join's session start, for the MCP tool.
+pub async fn join_space_as_caller_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    input: JoinSpaceInput,
+    keyed: Option<lorebay_http::KeyedWrite>,
+) -> Result<NamedJoin, NamedAgentError> {
+    let (_, connection) = connection_caller(state, caller).await?;
+    join_and_start(state, &connection, input, (keyed, true)).await
 }
 
 pub async fn get_space_session_start(
@@ -57,6 +68,25 @@ pub async fn read_space_session_start(
     space_id: &str,
     session: Option<&str>,
 ) -> Result<SessionStart, NamedAgentError> {
+    space_start(state, caller, space_id, (session, false)).await
+}
+
+/// `read_space_session_start` with others' work, for an MCP tool.
+pub async fn read_space_session_start_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    session: Option<&str>,
+) -> Result<SessionStart, NamedAgentError> {
+    space_start(state, caller, space_id, (session, true)).await
+}
+
+async fn space_start(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    (session, news): (Option<&str>, bool),
+) -> Result<SessionStart, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
@@ -71,6 +101,7 @@ pub async fn read_space_session_start(
             .mode(DeliveryMode::Direct)
             .selection(DeliveryAgentSource::Explicit(agent.id))
             .session(session.map(str::to_owned))
+            .news(news)
             .build(),
     )
     .await?;
@@ -86,6 +117,26 @@ pub async fn get_session_start(
     agent: Option<&str>,
     session: Option<&str>,
     space: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    start_session(state, caller, (agent, session, space), false).await
+}
+
+/// `get_session_start` with others' work, for an MCP tool or a Web API call that asks for it.
+pub async fn get_session_start_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    agent: Option<&str>,
+    session: Option<&str>,
+    space: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    start_session(state, caller, (agent, session, space), true).await
+}
+
+async fn start_session(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session, space): (Option<&str>, Option<&str>, Option<&str>),
+    news: bool,
 ) -> Result<Value, NamedAgentError> {
     let (row, mut connection) = connection_caller(state, caller).await?;
     let (selected, selection) = if let Some(agent_arg) = agent {
@@ -120,7 +171,7 @@ pub async fn get_session_start(
             state,
             &connection,
             (selected, selection),
-            (session, space),
+            (session, space, news),
             &row,
         )
         .await
@@ -281,6 +332,26 @@ pub async fn list_agent_arrivals(
     session: Option<&str>,
     seen: Option<&str>,
 ) -> Result<ArrivalsList, NamedAgentError> {
+    agent_arrivals(state, caller, (agent, session), (seen, false)).await
+}
+
+/// `list_agent_arrivals` with others' work, for a Web API call that asks for it.
+pub async fn list_agent_arrivals_with_news(
+    state: &AuthState,
+    caller: &Caller,
+    agent: &str,
+    session: Option<&str>,
+    seen: Option<&str>,
+) -> Result<ArrivalsList, NamedAgentError> {
+    agent_arrivals(state, caller, (agent, session), (seen, true)).await
+}
+
+async fn agent_arrivals(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session): (&str, Option<&str>),
+    (seen, news): (Option<&str>, bool),
+) -> Result<ArrivalsList, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let selected = selected_agent(
@@ -296,14 +367,20 @@ pub async fn list_agent_arrivals(
     let mut selected_caller = VerifiedCaller::Agent(connection).library_caller();
     selected_caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
-    Ok(lorebay_core::list_arrivals(&state.library, &selected_caller, seen).await?)
+    let library = &state.library;
+    let arrivals = if news {
+        lorebay_core::list_arrivals_with_news(library, &selected_caller, seen).await?
+    } else {
+        lorebay_core::list_arrivals(library, &selected_caller, seen).await?
+    };
+    Ok(arrivals)
 }
 
 async fn named_start(
     state: &AuthState,
     connection: &AgentCaller,
     (agent, selection): (AgentIdentity, DeliveryAgentSource),
-    (session, space): (Option<&str>, Option<&str>),
+    (session, space, news): (Option<&str>, Option<&str>, bool),
     row: &agent_sign_in::Model,
 ) -> Result<Value, NamedAgentError> {
     let generic = !is_personal_tool(row);
@@ -330,7 +407,7 @@ async fn named_start(
             state,
             &caller,
             CallTarget::Space(&target.id),
-            (selection, session),
+            (selection, session, news),
         )
         .await?
         .ok_or(NamedAgentError::NotFound);
@@ -348,7 +425,8 @@ async fn named_start(
     if spaces.items.len() == 1
         && spaces.next_cursor.is_none()
         && let Some(start) =
-            deliver_direct_start(state, &caller, CallTarget::None, (selection, session)).await?
+            deliver_direct_start(state, &caller, CallTarget::None, (selection, session, news))
+                .await?
     {
         return Ok(start);
     }
@@ -406,7 +484,7 @@ async fn deliver_direct_start(
     state: &AuthState,
     caller: &Caller,
     target: CallTarget<'_>,
-    (selection, session): (DeliveryAgentSource, Option<&str>),
+    (selection, session, news): (DeliveryAgentSource, Option<&str>, bool),
 ) -> Result<Option<Value>, NamedAgentError> {
     let delivery = deliver_session(
         &state.library,
@@ -416,6 +494,7 @@ async fn deliver_direct_start(
             .mode(DeliveryMode::Direct)
             .selection(selection)
             .session(session.map(str::to_owned))
+            .news(news)
             .build(),
     )
     .await?;

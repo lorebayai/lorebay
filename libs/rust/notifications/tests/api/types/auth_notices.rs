@@ -29,8 +29,7 @@ use url::Url;
 
 use crate::delivery::email_consumer;
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, with_database,
-    worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part};
@@ -219,7 +218,6 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     for mail in &mail {
         assert!(mail.text.contains("Workbench"));
     }
-    with_database(async |db| check_admission_events(db).await).await?;
     Ok(())
 }
 
@@ -693,7 +691,7 @@ impl lorebay_core::CallerPolicy for ManageAgents {
     }
 }
 
-async fn check_admission_events(db: &TestDatabase) -> Result<()> {
+pub(super) async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     let mut harness = InboxHarness::with_policy(db, Arc::new(ManageAgents)).await?;
     let space = harness.space("alice").await?;
     let (own, other, agent_space) = admission_sources(&harness, &space.to_string()).await?;
