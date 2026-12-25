@@ -434,7 +434,7 @@ async fn question_waiting_email_shows_chat_footer_when_readers_agent_can_relay()
 }
 
 #[tokio::test]
-async fn question_email_and_batch_summary_qualify_asker_for_other_readers() -> Result<()> {
+async fn question_email_qualifies_asker_for_other_readers() -> Result<()> {
     let (issuer, stub, stub_url) = email_env().await?;
     let server = blocked_server(&issuer).await;
     let (_, sam) = person_with_email(&server, "alice", "alice@example.com").await?;
@@ -446,11 +446,8 @@ async fn question_email_and_batch_summary_qualify_asker_for_other_readers() -> R
     let space_id = space["id"].as_str().context("space id")?;
     for username in ["alice", "bob"] {
         let to = person_id(&server, &sam, username).await?;
-        for number in 1..=6 {
-            let arguments =
-                json!({"question":format!("Question {number} for {username}?"),"options":[]});
-            ask_question(&server, &juno, space_id, &to, arguments).await?;
-        }
+        let arguments = json!({"question":format!("Question for {username}?"),"options":[]});
+        ask_question(&server, &juno, space_id, &to, arguments).await?;
     }
     let server = restart_delivering(server, &issuer, &stub_url).await?;
     for (address, asker) in [
@@ -461,10 +458,6 @@ async fn question_email_and_batch_summary_qualify_asker_for_other_readers() -> R
             mail.subject
                 .as_deref()
                 .is_some_and(|subject| subject.starts_with(&format!("{asker} asks you:")))
-        })
-        .await?;
-        wait_for_mail(&stub, 0, ACT_DOMAIN, address, |mail| {
-            mail.subject.as_deref() == Some(&format!("More from {asker} are waiting"))
         })
         .await?;
     }

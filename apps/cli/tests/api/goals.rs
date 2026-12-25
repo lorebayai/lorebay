@@ -1048,3 +1048,96 @@ async fn goal_show_qualifies_another_persons_verifier_agent() {
         "{other_text}"
     );
 }
+
+#[tokio::test]
+async fn goal_list_pursuer_ignores_declined_agent_with_same_name() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    let member = ["member", "add", SECOND_USERNAME, "--space", &space];
+    assert_success(
+        &server
+            .run(&[&member[..], &["--role", "contributor"]].concat())
+            .await,
+    );
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let mine = server.agent("Harbor").await;
+    let pursue = format!("{}/goals/G-1/pursue", space_path(&space));
+    server
+        .json(
+            Method::POST,
+            &pursue,
+            json!(null),
+            mine["access_token"].as_str(),
+        )
+        .await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    server.agent_as("Harbor", SECOND_USERNAME).await;
+    let requests = server
+        .run(&["request", "list", "--space", &space, "--json"])
+        .await;
+    assert_success(&requests);
+    let declined_id = list_items(&requests)
+        .into_iter()
+        .find(|row| row["kind"] == "approval" && row["agent_join"].is_object())
+        .unwrap()["requester_agent_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server
+        .web_decide_agent(&declined_id, &space, "decline")
+        .await;
+    let out = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "goal",
+                "list",
+                "--space",
+                &space,
+                "--pursuer",
+                "Harbor",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&out);
+    let items = list_items(&out);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["key"], "G-1");
+    assert_declined_pursuer_excluded(&server, &space).await;
+}
+
+async fn assert_declined_pursuer_excluded(server: &Server, space: &str) {
+    let owner = server
+        .run(&[
+            "goal",
+            "list",
+            "--space",
+            space,
+            "--pursuer",
+            "Harbor",
+            "--json",
+        ])
+        .await;
+    assert_success(&owner);
+    let items = list_items(&owner);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["key"], "G-1");
+    let empty = server
+        .run(&[
+            "goal",
+            "list",
+            "--space",
+            space,
+            "--pursuer",
+            &format!("{SECOND_USERNAME}'s Harbor"),
+            "--json",
+        ])
+        .await;
+    assert_success(&empty);
+    assert!(list_items(&empty).is_empty());
+}

@@ -1595,26 +1595,82 @@ async fn agent_ok_and_decline_accept_reader_form_and_refuse_ambiguous_name() {
         )
         .await;
     assert_eq!(ok_out.status.code(), Some(5), "{ok_out:?}");
+    let ok_stdout = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(
+        ok_stdout.contains(&format!("Waiting on: {qualified} waits for ")),
+        "{ok_stdout}"
+    );
     let ok_text = String::from_utf8_lossy(&ok_out.stderr);
     assert!(
         ok_text.contains(&format!("lets {qualified} work in ")),
         "{ok_text}"
     );
+    assert_reader_form_decline_and_ambiguity(&server, &space, &owner_harbor_id, &qualified).await;
+}
+
+async fn assert_reader_form_decline_and_ambiguity(
+    server: &Server,
+    space: &str,
+    owner_harbor_id: &str,
+    qualified: &str,
+) {
     let ambiguous = server
         .run_as(
             SECOND_USERNAME,
-            &["agent", "decline", "Harbor", "--space", &space, "--json"],
+            &["agent", "decline", "harbor", "--space", space, "--json"],
         )
         .await;
     assert_eq!(ambiguous.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&ambiguous.stderr);
-    assert!(stderr.contains(&owner_harbor_id), "{stderr}");
+    assert!(
+        stderr.contains("Several agents named harbor wait for an OK:"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(owner_harbor_id), "{stderr}");
     let declined = server
         .run_as(
             SECOND_USERNAME,
-            &["agent", "decline", &qualified, "--space", &space, "--json"],
+            &["agent", "decline", qualified, "--space", space, "--json"],
         )
         .await;
     assert_success(&declined);
     assert_eq!(body(&declined)["agent"]["id"], owner_harbor_id);
+}
+
+#[tokio::test]
+async fn agent_ok_replay_accepts_reader_form() {
+    let server = team().await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "owner",
+            ])
+            .await,
+    );
+    let (owner_harbor_id, _, _) = server.pending_agent_join(&space, "Harbor").await;
+    server
+        .web_decide_agent(&owner_harbor_id, &space, "ok")
+        .await;
+    let qualified = format!("{}'s Harbor", server.username);
+    let replay = server
+        .run_as(
+            SECOND_USERNAME,
+            &["agent", "ok", &qualified, "--space", &space, "--json"],
+        )
+        .await;
+    assert_success(&replay);
+    assert_eq!(body(&replay)["outcome"], "done");
+    assert_eq!(body(&replay)["agent"]["id"], owner_harbor_id);
 }

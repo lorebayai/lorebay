@@ -1,5 +1,5 @@
 use lorebay_types::CursorBinding;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::slice::from_ref;
 
@@ -619,11 +619,22 @@ async fn pursuer_filter(
     if let Ok(id) = Uuid::parse_str(pursuer) {
         return Ok(Some(vec![id]));
     }
+    let active: HashSet<Uuid> = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .active_agent_ids(spaces)
+        .await?
+        .into_iter()
+        .collect();
+    if active.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
     let query = pursuer.to_lowercase();
     let bare = agent_names(tx, spaces).await?;
     let shown = agent_names_for(tx, &caller.tenant_id, spaces, caller.person_id()).await?;
     let mut matches: Vec<(Uuid, String)> = bare
         .into_iter()
+        .filter(|(id, _)| active.contains(id))
         .filter_map(|(id, name)| {
             let reader_name = shown.get(&id)?;
             matches_agent_query(&name, Some(reader_name.as_str()), &query)
