@@ -278,8 +278,11 @@
   }
   .item:not([data-review], [data-phone]) .menu {
     grid-column: 3;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     align-self: center;
+  }
+  .item:not([data-review], [data-phone]) :where(.layout:has(.meta)) .menu {
+    grid-row: 1 / span 2;
   }
 }
 @container file-list-row (inline-size < 19rem) {
