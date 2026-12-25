@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { ConnectedToolsProps } from "@lorebay/ui/connected-tools";
 import type { Request } from "../../spaces/requests/request";
 import type { HomeAgent, HomeChange, HomeGoal, HomeSpace } from "./model";
@@ -130,14 +131,28 @@ export function signInAgents({ agent, alsoUsedBy = [] }: HomeTool) {
 }
 
 // Listed in the order "Needs sign-in first" sorts them.
-export const toolStateWords: Record<SignIn["status"]["state"], string> = {
-  "needs-sign-in": "Needs sign-in",
-  "waiting-ok": "Waiting for OK",
-  unused: "Unused",
-  disconnected: "Disconnected",
-  live: "Connected",
-};
+export const toolStates: readonly SignIn["status"]["state"][] = [
+  "needs-sign-in",
+  "waiting-ok",
+  "unused",
+  "disconnected",
+  "live",
+];
 
-export const toolStates = Object.keys(
-  toolStateWords,
-) as SignIn["status"]["state"][];
+export function toolStateLabel(
+  t: Translate,
+  state: SignIn["status"]["state"],
+): string {
+  switch (state) {
+    case "needs-sign-in":
+      return t("web.home.widgetOrder.toolStates.needsSignIn");
+    case "waiting-ok":
+      return t("web.home.widgetOrder.toolStates.waitingOk");
+    case "unused":
+      return t("web.home.widgetOrder.toolStates.unused");
+    case "disconnected":
+      return t("web.home.widgetOrder.toolStates.disconnected");
+    case "live":
+      return t("web.home.widgetOrder.toolStates.live");
+  }
+}
