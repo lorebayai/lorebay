@@ -101,7 +101,7 @@ test("core/spaces/spaces: Refuse writes for a viewer and reads after removal", a
   });
 });
 
-test("core/spaces/spaces: Confirm making a person a Viewer with released and passing goals", async ({
+test("web/spaces/spaces: Confirm making a person a Viewer with released and passing goals", async ({
   target,
   discovery,
   page,

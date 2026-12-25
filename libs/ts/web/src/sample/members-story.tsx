@@ -493,7 +493,14 @@ function MembersScenario({
               { label: "1 request will be withdrawn" },
             ],
           })),
-          goals: [],
+          goals: world.goals
+            .filter((goal) => goal.space === "crew")
+            .slice(0, 2)
+            .map((goal) => ({
+              id: goal.key,
+              label: `${goal.key} ${goal.name}`,
+              defaultName: "Elena Vance",
+            })),
           requests: {
             id: "requests",
             label: "3 open requests passing on",

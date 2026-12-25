@@ -383,7 +383,17 @@ export function SpaceMembersClient({
   ) {
     const subject = roleSubject(target.id);
     if (!subject || target.role === role || inFlightRef.current) return;
-    if (role === "Viewer" && subject.member.sponsor === undefined) {
+    if (role === "Viewer") {
+      if (subject.member.sponsor !== undefined) {
+        confirmKeyRef.current = undefined;
+        setConfirmPending(false);
+        setConfirmError(undefined);
+        setReceipt(undefined);
+        setRefusal(undefined);
+        setRemoval({ agents: [], goals: [] });
+        setDialog({ kind: "viewer", id: subject.person.id });
+        return;
+      }
       void openViewerDialog(subject.person, subject.member);
       return;
     }
@@ -452,11 +462,6 @@ export function SpaceMembersClient({
           idempotencyKey,
         });
         if (answer.ok) {
-          if (answer.value.kind === "preview") {
-            confirmKeyRef.current = undefined;
-            setRemoval(buildRemovalData(answer.value, person));
-            return;
-          }
           clearConfirmationState();
           setRefusal(undefined);
           setReceipt(
