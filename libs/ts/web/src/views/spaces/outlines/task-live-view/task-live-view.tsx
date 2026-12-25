@@ -1438,7 +1438,8 @@ function ScopedTaskLive(
                   setOutlineOrder(order);
                   props.onOutlineOrderChange?.(order);
                 }}
-                onChapter={openChapter}
+                onChapter={changeChapter}
+                onOpenChapter={openChapter}
               />
             </div>
           )}

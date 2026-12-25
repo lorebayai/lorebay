@@ -55,6 +55,7 @@ Stories in Storybook
 - Goal live view outline on a phone
 - Goal live view chapter menu on a phone
 - Goal live view object menu on a phone
+- Goal live view waiting task menu on a phone
 
 ## History
 

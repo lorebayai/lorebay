@@ -26,7 +26,7 @@ import {
   MessageSquarePlus,
   StickyNote,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { copyText } from "../../../../shell/copy-text";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { fileDownload } from "../../tasks/task-page/file-download";
@@ -55,6 +55,7 @@ export function TaskOutline({
   active,
   atEarlier,
   onChapter,
+  onOpenChapter,
   order,
   onOrderChange,
   more,
@@ -73,6 +74,7 @@ export function TaskOutline({
   active?: string;
   atEarlier: boolean;
   onChapter: (id?: string) => void;
+  onOpenChapter: (id?: string) => void;
   spaceId?: string;
   webBase?: string;
   navigation?: SceneNavigation["navigation"];
@@ -87,6 +89,7 @@ export function TaskOutline({
     attempt: number;
   }>();
   const [copiedAttempt, setCopiedAttempt] = useState(0);
+  const skipChapterFocusReturn = useRef(false);
   const latest = scene.chapters.at(-1);
   // A phone reads one chapter at a time.
   const latestOpen =
@@ -353,6 +356,11 @@ export function TaskOutline({
         context={[chapter.time, checkpointTally(chapter)]
           .filter(Boolean)
           .join(" · ")}
+        skipFocusReturn={() => {
+          if (!skipChapterFocusReturn.current) return false;
+          skipChapterFocusReturn.current = false;
+          return true;
+        }}
       >
         {(getOrigin) => (
           <>
@@ -386,7 +394,8 @@ export function TaskOutline({
               <PhoneSheetAction
                 icon={ChevronLeft}
                 onClick={() => {
-                  onChapter(previous.id);
+                  skipChapterFocusReturn.current = true;
+                  onOpenChapter(previous.id);
                 }}
               >
                 {t("web.outlines.menu.previousChapter")}
@@ -396,11 +405,12 @@ export function TaskOutline({
               <PhoneSheetAction
                 icon={ChevronRight}
                 onClick={() => {
+                  skipChapterFocusReturn.current = true;
                   if (next.id === latest?.id) {
                     setExpanded(true);
-                    onChapter(undefined);
+                    onOpenChapter(undefined);
                   } else {
-                    onChapter(next.id);
+                    onOpenChapter(next.id);
                   }
                 }}
               >

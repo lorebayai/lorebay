@@ -14,11 +14,13 @@ export function OutlineActionMenu({
   label,
   title,
   context,
+  skipFocusReturn,
   children,
 }: {
   label: string;
   title: ReactNode;
   context?: ReactNode;
+  skipFocusReturn?: () => boolean;
   children:
     ReactNode | ((getOrigin: () => HTMLElement | undefined) => ReactNode);
 }) {
@@ -42,7 +44,7 @@ export function OutlineActionMenu({
         title={title}
         context={context}
         initialFocus="content"
-        finalFocus={() => trigger}
+        finalFocus={() => (skipFocusReturn?.() ? null : trigger)}
       >
         {typeof children === "function" ? children(getOrigin) : children}
       </PhoneSheetContent>

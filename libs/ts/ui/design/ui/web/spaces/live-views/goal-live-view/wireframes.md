@@ -177,6 +177,7 @@ Stories in Storybook
 - Pin a goal live view on a phone
 - Goal live view chapter menu on a phone
 - Goal live view object menu on a phone
+- Goal live view waiting task menu on a phone
 
 ## Live section on a goal's page
 
