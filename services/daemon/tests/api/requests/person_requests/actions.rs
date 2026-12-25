@@ -132,6 +132,15 @@ async fn review_ask_gives_no_sentence_or_address_to_shared_channel() {
         let worded = !answer["say"].is_null() || !answer["address"].is_null();
         assert!(!worded, "{answer}");
     }
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let task = create_task(&server, &agent, "team", "Ship notes").await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}/finish", tasks_path());
+    let finish = json!({"state":"done","reviewer":"bob","result":{"headline":"Done"}});
+    let response = request(&server, &agent, Method::POST, &path, finish).await;
+    let answer = body(response, StatusCode::OK).await;
+    let worded = answer["say"].is_string() && answer["address"].is_string();
+    assert!(worded, "{answer}");
     server.stop().await;
 }
 
@@ -146,9 +155,13 @@ async fn get_request_gives_no_question_sentence_to_shared_channel() {
     let input = json!({"space_id":server.space_id(),"to":to,"question":"Which?","wait":false});
     let asked = call(&server, &bot.tokens, "ask_question", input).await;
     let id = json!({"request_id":asked["id"]});
-    let read = call(&server, &bot.tokens, "get_request", id).await;
+    let read = call(&server, &bot.tokens, "get_request", id.clone()).await;
     assert_eq!(read["status"], "pending", "{read}");
     assert!(read["say"].is_null(), "{read}");
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let read = call(&server, &agent, "get_request", id).await;
+    let say = "This Question asks alice; only alice's own words answer it.";
+    assert_eq!(read["say"], say, "{read}");
     server.stop().await;
 }
 
