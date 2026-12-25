@@ -86,11 +86,15 @@ async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
     let state = &fixture.state;
     let owner_id = fixture.person.person_id();
 
+    let recipients = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: Some("carol".to_owned()),
+    };
     let preview = leave_space(
         state,
         &bob,
         SPACE,
-        &LeaveRecipients::default(),
+        &recipients,
         RemovalConfirmation::Preview,
     )
     .await
@@ -101,13 +105,9 @@ async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(preview.goals[0].key, goal_key);
     assert_eq!(preview.goals[0].recipient.id, owner_id);
     assert_eq!(preview.agents.len(), 1);
-    assert_eq!(preview.requests[0].recipient.id, owner_id);
+    assert_eq!(preview.requests[0].recipient.id, carol.person_id());
     assert!(read_space(state, &bob, SPACE).await.is_ok());
 
-    let recipients = LeaveRecipients {
-        goals: BTreeMap::from([(goal_key.clone(), "carol".to_owned())]),
-        requests: Some(owner_id.to_owned()),
-    };
     leave_space(
         state,
         &bob,
@@ -126,7 +126,7 @@ async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(agent_err.code(), "space.sponsor_removed");
     assert!(read_space(state, &bob, &other_id).await.is_ok());
     let moved_goal = get_goal(state, &fixture.person, SPACE, &goal_key, None).await?;
-    assert_eq!(moved_goal.goal.owner.id.to_string(), carol.person_id());
+    assert_eq!(moved_goal.goal.owner.id.to_string(), owner_id);
     let moved_req = read_person_request(state, &fixture.person, SPACE, &request_id).await?;
     assert_eq!(
         moved_req
@@ -134,7 +134,7 @@ async fn member_leaves(fixture: &Fixture) -> anyhow::Result<()> {
             .waits_on
             .as_ref()
             .map(|p| p.id.to_string()),
-        Some(owner_id.to_owned())
+        Some(carol.person_id().to_owned())
     );
     let left_event = |event: &Event| event.kind == MEMBER_LEFT.name;
     let events = wait_for_events(&fixture.database, 1, left_event).await?;

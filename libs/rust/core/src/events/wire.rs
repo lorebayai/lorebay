@@ -293,7 +293,7 @@ pub const MEMBER_REMOVED: EventKind = EventKind {
     name: "member.removed",
     version: 1,
 };
-/// A voluntary tenant departure ends this person's membership in the named space.
+/// A person left the named space, alone or by leaving the tenant.
 pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
@@ -1226,9 +1226,12 @@ async fn complete(
             }
             Ok(())
         }
-        // A role change passes on goals nobody chose to hand over, so their new owner hears.
+        // A role change or departure passes on goals nobody chose to hand over.
         GOAL_OWNER_CHANGED
-            if event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed") =>
+            if matches!(
+                event.metadata.get("cause").and_then(Value::as_str),
+                Some("role_changed" | "member_left")
+            ) =>
         {
             take_owner(event)
         }

@@ -92,7 +92,7 @@ pub async fn leave_space_in(
             &target,
             (account.name, space_name),
             (AgentMembershipEffect::Remove, resolved.requests),
-            &resolved.goals,
+            (None, &resolved.goals),
         )
         .await?;
         return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));

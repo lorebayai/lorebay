@@ -14,6 +14,7 @@ use super::{
 pub(crate) const SPACES_ADDED: &str = "spaces.added";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
 
+const CAUSE: &str = "cause";
 const GOAL_KEY: &str = "goal_key";
 const PERSON_ID: &str = "person_id";
 const ROLE: &str = "role";
@@ -67,8 +68,9 @@ impl TypeHandler for SpaceNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
         let made_viewer = event.metadata.get(ROLE).and_then(Value::as_str) == Some("viewer");
         let reach = event.metadata.get("reach") == Some(&Value::Bool(true));
-        // Only a role that stopped the last owner holding a goal is news of a new Viewer.
-        let passed = event.metadata.get("cause").and_then(Value::as_str) == Some("role_changed");
+        let cause = event.metadata.get("cause").and_then(Value::as_str);
+        // Only a role change or departure passes on goals without a direct handover.
+        let passed = matches!(cause, Some("role_changed" | "member_left"));
         match self {
             Self::Changed if !made_viewer && !reach => return None,
             Self::GoalsReceived if !passed => return None,
@@ -82,6 +84,7 @@ impl TypeHandler for SpaceNotice {
             fields.insert(ROLE.into(), json!("viewer"));
         }
         if *self == Self::GoalsReceived {
+            fields.insert(CAUSE.into(), json!(cause?));
             fields.insert(PERSON_ID.into(), event.metadata.get("from")?.clone());
             fields.insert(GOAL_KEY.into(), event.metadata.get("key")?.clone());
         }
@@ -138,8 +141,13 @@ impl TypeHandler for SpaceNotice {
                     .name(fields.uuid(PERSON_ID))
                     .unwrap_or("A former member");
                 let goal = fields.text(GOAL_KEY)?;
+                let sentence = if fields.text(CAUSE) == Some("member_left") {
+                    format!("{person} left {space}: {goal} passed to you")
+                } else {
+                    format!("{person} became a Viewer of {space}: {goal} passed to you")
+                };
                 Some(RenderedText::sentence(
-                    format!("{person} became a Viewer of {space}: {goal} passed to you"),
+                    sentence,
                     Action::button(context.space_page(space_id, "", format!("Open {space}"))),
                 ))
             }

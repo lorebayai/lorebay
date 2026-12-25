@@ -12,11 +12,15 @@ use crate::args::{
     AddedRole, JOIN_PROMPT_TOOLS, JoiningRole, OutputMode, Page, SpaceAdders, SpaceCommand,
     SpaceView, SpaceVisibility,
 };
-use crate::constants::{CLI_CANCELLED, NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
+use crate::constants::{
+    CLI_CANCELLED, CLI_CONNECTION, NAMESPACES, NOT_FOUND_GENERIC, SPACE_GROUP, SPACES,
+    VALIDATION_FAILED,
+};
 use crate::credentials::{CachedSpace, Store};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
+use crate::writes::WriteKey;
 
 use super::space_members::{print_preview, space_member_output};
 use super::{Listing, api_path, page_outcome, read_page};
@@ -328,17 +332,34 @@ async fn leave(
         .authorized_without_key(&space.session, Method::POST, &path, Some(&body))
         .await
     {
-        Ok(answer) => {
-            return Ok(Outcome::completion_with_body(answer, "Left the space."));
+        Ok(_) => {
+            return Err(Failure::local(
+                CLI_CONNECTION,
+                "The server did not return a confirmation preview.",
+            ));
         }
         Err(Failure::Server { body, .. })
             if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
-            body["preview"].clone()
+            Some(body["preview"].clone())
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == NOT_FOUND_GENERIC
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            None
         }
         Err(error) => return Err(error),
     };
-    super::space_members::confirm_list(preview, (mode, yes), " leaves", ("Leave", &space.slug))?;
+    if let Some(preview) = preview {
+        super::space_members::confirm_list(
+            preview,
+            (mode, yes),
+            " leaves",
+            ("Leave", &space.slug),
+        )?;
+    }
     body["confirm"] = json!(true);
     let answer = http
         .authorized(&space.session, Method::POST, &path, Some(&body))

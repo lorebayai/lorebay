@@ -1536,6 +1536,9 @@ fn record_removal(
     refs: Refs,
     (operation, mut metadata, remover): (WriteOperation, BTreeMap<String, Value>, Remover),
 ) {
+    if operation == WriteOperation::LeaveSpace {
+        metadata.insert("before_state".into(), json!("active"));
+    }
     let mut names = BTreeMap::new();
     if let Remover::Host(reason) = remover {
         metadata.insert("cause".into(), json!(reason.code));
@@ -2265,7 +2268,7 @@ pub(crate) async fn removal_preview(
         target,
         names,
         (membership, removing_lead),
-        &BTreeMap::new(),
+        (removing_lead, &BTreeMap::new()),
     )
     .await
 }
@@ -2275,17 +2278,16 @@ pub(super) async fn removal_preview_with_targets(
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
-    (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
-    goal_targets: &BTreeMap<Uuid, Uuid>,
+    (membership, request_target): (AgentMembershipEffect, Option<Uuid>),
+    (goal_default, goal_targets): (Option<Uuid>, &BTreeMap<Uuid, Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
     // Goals come before agents' work, so a list takes its locks in the write's order.
-    let departing = (target.account_id, removing_lead);
     let (tenant, space) = (&caller.tenant_id, target.space_id);
     let goals = preview_passing_goals_with_targets(
         write,
         tenant,
         space,
-        (departing.0, departing.1, goal_targets),
+        (target.account_id, goal_default, goal_targets),
         PlannedRoster::Departs,
     )
     .await?;
@@ -2303,7 +2305,7 @@ pub(super) async fn removal_preview_with_targets(
         (write, now),
         &caller.tenant_id,
         target.space_id,
-        departing,
+        (target.account_id, request_target),
         (
             &withdrawn,
             match membership {

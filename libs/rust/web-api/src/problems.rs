@@ -435,6 +435,7 @@ impl From<SpaceError> for ApiProblem {
                         "requests_withdrawn".into(),
                         preview.requests_withdrawn.into(),
                     ),
+                    ("goals_frozen".into(), preview.goals_frozen.into()),
                 ]);
                 problem.preview = Some(vec![PreviewItem::Record(record)]);
                 problem.into()
