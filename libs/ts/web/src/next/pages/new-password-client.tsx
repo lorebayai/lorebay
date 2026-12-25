@@ -51,6 +51,8 @@ export function NewPasswordClient({
     /** A newer mail may hold a link that works. */
     newerEmail?: boolean;
     webBase: string;
+    /** True when the action replaces or clears the sign-in before redirecting. */
+    replacesSession?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -83,7 +85,11 @@ export function NewPasswordClient({
           announceSignOut(basePath);
         return { ok: true as const, value };
       } catch (error) {
-        if (isRedirectError(error) && basePath !== undefined)
+        if (
+          recovery?.replacesSession &&
+          isRedirectError(error) &&
+          basePath !== undefined
+        )
           announceSignOut(basePath);
         throw error;
       }

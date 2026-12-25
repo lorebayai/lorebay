@@ -45,7 +45,7 @@ import { submissionKey } from "../auth/setup-link-submission";
 /** A save's answer, with the key to send again while its outcome is unknown. */
 export type NewPasswordResult = AuthState<AuthFlow> & {
   key?: string;
-  /** True when the action ended or replaced this browser's sign-in. */
+  /** True when other open tabs should drop the previous sign-in. */
   sessionEnded?: true;
 };
 
@@ -61,7 +61,12 @@ export async function newPasswordAction(
   const input = await passwordPair(form, mode);
   if (!input.success)
     return { ...validationFailure(input.error), key: previous?.key };
-  return savePassword(form, input.data.password, await requestAddress());
+  const result = await savePassword(
+    form,
+    input.data.password,
+    await requestAddress(),
+  );
+  return result.ok ? { ...result, sessionEnded: true } : result;
 }
 
 /** Saves a password from a hosted recovery link's page, using the link only then. */

@@ -54,6 +54,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: true,
           webBase: host.bases.web,
+          replacesSession: true,
         }}
       />
     );
