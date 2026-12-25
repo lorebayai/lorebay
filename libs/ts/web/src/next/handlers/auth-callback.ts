@@ -15,6 +15,7 @@ import {
   localAuthDestination,
   mergeCookieChanges,
   returnAddress,
+  setsSession,
   signedInAddress,
 } from "../auth/auth-action";
 import { privateHeaders, readFailure } from "./response";
@@ -26,12 +27,16 @@ export async function GET(request: Request): Promise<Response> {
     const snapshot = Object.fromEntries(
       incoming.getAll().map(({ name, value }) => [name, value]),
     );
+    const error = params.get("error");
+    const errorDescription = params.get("error_description");
     const { result, change } = await startDevice(() =>
       host.auth.exchangeOidcCode({
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
         cookies: snapshot,
         freshChallenge: takeFreshChallenge(snapshot),
+        ...(error !== null ? { error } : {}),
+        ...(errorDescription !== null ? { errorDescription } : {}),
       }),
     );
 
@@ -46,10 +51,9 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
-    const replaced =
-      result.kind === "signed_in"
-        ? await endReplacedSession(snapshot)
-        : undefined;
+    const replaced = setsSession(result)
+      ? await endReplacedSession(snapshot)
+      : undefined;
 
     const written = mergeCookieChanges(replaced, result.changes, change);
     const continuation =

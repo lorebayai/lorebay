@@ -91,6 +91,41 @@ async function confirmRecovery() {
 /** An account store on a hosted platform, which holds every sign-in until the address is confirmed. */
 export const hostedAccountAuth: WebAuth = {
   ...ossAuth,
+  async exchangeOidcCode(callback) {
+    await record("exchangeOidcCode", {
+      code: callback.code,
+      state: callback.state,
+      error: callback.error,
+      errorDescription: callback.errorDescription,
+    });
+    if (callback.state === "ok" && callback.error === "not_allowed")
+      return {
+        kind: "refused",
+        code: "sign_up.not_allowed",
+        sentence: "Ask your admin to let you in.",
+      };
+    if (callback.state === "ok" && callback.error === "unverified")
+      return {
+        kind: "refused",
+        code: "sign_up.provider_email_unverified",
+        sentence: "Verify your email with the provider.",
+      };
+    if (callback.state === "ok" && callback.code === "second-step")
+      return {
+        kind: "next_page",
+        page: "second_step",
+        address: webAddress(getConfig().bases, "/sign-in/second-step").href,
+        changes: {
+          cookies: encodeSessionCookies(linkTokens()) ?? [],
+          headers: {},
+        },
+      };
+    return {
+      kind: "refused",
+      code: "sign_in.not_finished",
+      sentence: "Sign-in didn't finish.",
+    };
+  },
   async handOffSignUp(form) {
     await record("handOffSignUp", { form });
     return {
@@ -154,6 +189,16 @@ export const hostedAccountAuth: WebAuth = {
     // The fixture's person is confirmed; every other address is not yet.
     if (form.method === "password" && form.login === "person@example.com")
       return ossAuth.signIn(form);
+    if (form.method === "password" && form.login === "second-step@example.com")
+      return {
+        kind: "next_page",
+        page: "second_step",
+        address: webAddress(getConfig().bases, "/sign-in/second-step").href,
+        changes: {
+          cookies: encodeSessionCookies(linkTokens()) ?? [],
+          headers: {},
+        },
+      };
     if (form.botCheck === "refused")
       return {
         kind: "refused",

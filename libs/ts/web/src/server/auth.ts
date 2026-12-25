@@ -52,6 +52,8 @@ export interface OidcCallback {
   state: string;
   cookies: SessionCookies;
   freshChallenge?: string;
+  error?: string;
+  errorDescription?: string;
 }
 
 type RunSignUpForm = {

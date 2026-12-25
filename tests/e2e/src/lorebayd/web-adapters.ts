@@ -43,6 +43,7 @@ export async function webAdapters(
   const endSession = `${env.WEB__API__URL}/v1/sign-in`;
 
   const {
+    clearConfig,
     deviceCookie,
     encodeSessionCookies,
     ossAuth,
@@ -77,11 +78,45 @@ export async function webAdapters(
   const session: WebSessionHarness = {
     adapter: {
       read: (cookies) => inRequest(() => ossSession.read(cookies), cookies),
-      refresh: (cookies) =>
-        inRequest(() => ossSession.refresh(cookies), cookies),
+      refresh: (cookies, requestHeaders) =>
+        inRequest(() => ossSession.refresh(cookies, requestHeaders), cookies),
       clear: (cookies) => inRequest(() => ossSession.clear(cookies), cookies),
     },
     signedIn,
+    async withRefreshCapture(trustedHops, run) {
+      const originalFetch = globalThis.fetch;
+      const previousHops = process.env.WEB__PROXY__TRUSTED_HOPS;
+      const refreshUrl = `${env.WEB__API__URL}/v1/me/sessions/refresh`;
+      let captured: Headers | undefined;
+      process.env.WEB__PROXY__TRUSTED_HOPS = String(trustedHops);
+      clearConfig();
+      globalThis.fetch = (input, init) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        const method =
+          init?.method ?? (input instanceof Request ? input.method : "GET");
+        if (method === "POST" && url === refreshUrl) {
+          captured = new Headers(
+            init?.headers ??
+              (input instanceof Request ? input.headers : undefined),
+          );
+        }
+        return originalFetch(input, init);
+      };
+      try {
+        await run();
+        if (!captured)
+          throw new Error(
+            "The refresh case needs to reach the refresh request",
+          );
+        return captured;
+      } finally {
+        globalThis.fetch = originalFetch;
+        if (previousHops === undefined)
+          delete process.env.WEB__PROXY__TRUSTED_HOPS;
+        else process.env.WEB__PROXY__TRUSTED_HOPS = previousHops;
+        clearConfig();
+      }
+    },
     async expiring() {
       const cookies = await signedIn();
       const chunks = Object.entries(cookies)

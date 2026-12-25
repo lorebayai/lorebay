@@ -53,7 +53,7 @@ export interface WebSession {
   /** Reads the session without refreshing it. */
   read(cookies: SessionCookies): Promise<SessionState>;
   /** Renews the session and leaves cookies intact if the store is unreachable. */
-  refresh(cookies: SessionCookies): Promise<SessionRefresh>;
+  refresh(cookies: SessionCookies, headers?: Headers): Promise<SessionRefresh>;
   /** Expires the session, tenant and recovery cookies observed on the request. */
   clear(cookies: SessionCookies): CookieChanges;
 }
@@ -118,6 +118,11 @@ function numberedChunkIndex(name: string): number | null {
   if (!name.startsWith(sessionPrefix)) return null;
   const suffix = name.slice(sessionPrefix.length);
   return /^\d+$/u.test(suffix) ? Number(suffix) : null;
+}
+
+/** Matches the unchunked session cookie or a numbered session chunk. */
+export function isSessionCookie(name: string): boolean {
+  return name === sessionCookie || numberedChunkIndex(name) !== null;
 }
 
 function decodeBase64UrlJson(encoded: string): unknown {
@@ -229,7 +234,7 @@ export const ossSession: WebSession = {
       userId: session.userId,
     });
   },
-  async refresh(cookies) {
+  async refresh(cookies, headers) {
     const session = readStoredSession(cookies);
     if (!session) return { kind: "refused" };
 
@@ -238,7 +243,7 @@ export const ossSession: WebSession = {
       answer = await writeProxy(
         refreshSession,
         { refresh_token: session.refreshToken },
-        { headers: new Headers(), device: cookies[deviceCookie] },
+        { headers: headers ?? new Headers(), device: cookies[deviceCookie] },
         null,
       );
     } catch (error) {

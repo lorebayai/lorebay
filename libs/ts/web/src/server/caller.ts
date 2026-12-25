@@ -201,6 +201,14 @@ function clientAgent(value: string): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
+/** Resolves the browser's address from incoming headers using the configured trusted proxy hops. */
+export function clientAddress(incoming: Headers): string | undefined {
+  const hops = getConfig().proxy.trustedHops;
+  if (hops <= 0) return undefined;
+  const address = incoming.get("x-forwarded-for")?.split(",").at(-hops)?.trim();
+  return address || undefined;
+}
+
 type ProxyCall = { headers: Headers; device?: string };
 
 async function send(
@@ -217,7 +225,7 @@ async function send(
   const config = getConfig();
   const { url, body } = addressAndBody(config.api.url, endpoint, parsed.data);
   const [incoming, device, token] = await Promise.all([
-    currentRequest()?.headers ?? proxy?.headers ?? headers(),
+    proxy?.headers ?? currentRequest()?.headers ?? headers(),
     proxy ? validDeviceId(proxy.device) : deviceId(),
     endpoint.caller === "web_session"
       ? options.token === undefined
@@ -236,15 +244,8 @@ async function send(
   if (device) requestHeaders.set("Lorebay-Device", device);
   const agent = incoming.get("user-agent");
   if (agent) requestHeaders.set("Lorebay-Client-Agent", clientAgent(agent));
-  const hops = config.proxy.trustedHops;
-  if (hops > 0) {
-    const address = incoming
-      .get("x-forwarded-for")
-      ?.split(",")
-      .at(-hops)
-      ?.trim();
-    if (address) requestHeaders.set("Lorebay-Client-Address", address);
-  }
+  const address = clientAddress(incoming);
+  if (address) requestHeaders.set("Lorebay-Client-Address", address);
   if (options.timeZone)
     requestHeaders.set("Lorebay-Time-Zone", options.timeZone);
   if (options.range) requestHeaders.set("Range", options.range);

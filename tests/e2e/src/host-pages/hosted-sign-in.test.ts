@@ -82,3 +82,100 @@ base(
     );
   },
 );
+
+function seedSession(web: string, sub: string) {
+  const session = {
+    accessToken: `e30.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.signature`,
+    refreshToken: "old-refresh",
+    expiresAt: Date.now() + 3_600_000,
+  };
+  return {
+    name: "__Host-lorebay-session.0",
+    value: Buffer.from(JSON.stringify(session)).toString("base64url"),
+    domain: new URL(web).hostname,
+    path: "/",
+    secure: true,
+    httpOnly: true,
+  };
+}
+
+test("web/account/accounts: Forward provider callback errors without showing provider text", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  const text = "provider-only-detail";
+  await page.goto(
+    `${web}/auth/callback?state=ok&error=not_allowed&error_description=${text}`,
+  );
+  await expect(page).toHaveURL(`${web}/sign-in?notice=sign_up.not_allowed`);
+  await expect(
+    page.getByText(
+      "Sign-up is open only to addresses this server’s admins added.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(text)).toHaveCount(0);
+  expect(hostRun.backend.calls).toContainEqual({
+    call: "exchangeOidcCode",
+    code: "",
+    state: "ok",
+    error: "not_allowed",
+    errorDescription: text,
+  });
+
+  for (const query of [
+    "",
+    "?state=wrong&error=not_allowed",
+    "?state=ok&error=unknown_error",
+  ]) {
+    await page.goto(`${web}/auth/callback${query}`);
+    await expect(page).toHaveURL(`${web}/sign-in?notice=sign_in.not_finished`);
+    await expect(
+      page.getByText("That sign-in didn't finish. Try again."),
+    ).toBeVisible();
+  }
+});
+
+test("web/account/accounts: End the replaced session at a second step and keep it on cancel", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  const oldCookie = seedSession(web, "old-viewer");
+  await page.context().addCookies([oldCookie]);
+
+  await page.goto(`${web}/auth/callback?state=ok&error=access_denied`);
+  await expect(page).toHaveURL(`${web}/sign-in?notice=sign_in.not_finished`);
+  expect(hostRun.backend.counts.signOut).toBe(0);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === oldCookie.name,
+    )?.value,
+  ).toBe(oldCookie.value);
+
+  await page.goto(`${web}/auth/callback?state=ok&code=second-step`);
+  await expect(page).toHaveURL(`${web}/sign-in/second-step`);
+  expect(hostRun.backend.counts.signOut).toBe(1);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === oldCookie.name,
+    )?.value,
+  ).not.toBe(oldCookie.value);
+
+  await page.context().addCookies([oldCookie]);
+  await page.goto(`${web}/sign-in`);
+  await page
+    .getByLabel("Email", { exact: true })
+    .fill("second-step@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("some-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${web}/sign-in/second-step`);
+  expect(hostRun.backend.counts.signOut).toBe(2);
+  expect(
+    (await page.context().cookies(web)).find(
+      ({ name }) => name === oldCookie.name,
+    )?.value,
+  ).not.toBe(oldCookie.value);
+});
