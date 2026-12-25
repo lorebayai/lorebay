@@ -35,6 +35,8 @@ import { ChapterBody, recordSelection } from "./chapter-body";
 import { fileAtVersion, resolveFileLinks } from "./files-panel";
 import {
   checkpointTally,
+  childStatusLabel,
+  isolateText,
   isStopped,
   type TaskLiveChapter,
   type TaskLiveChild,
@@ -155,7 +157,9 @@ export function TaskOutline({
       scene.canSuggest && !scene.terminal && record.kind !== "break";
     return (
       <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", { title: record.title })}
+        label={t("web.outlines.menu.actionsFor", {
+          title: isolateText(record.title),
+        })}
         title={record.title}
         context={[record.actor, record.when].filter(Boolean).join(" · ")}
       >
@@ -183,7 +187,9 @@ export function TaskOutline({
                   );
                 }}
               >
-                {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
+                {t("web.outlines.menu.suggestTo", {
+                  agent: isolateText(scene.agent),
+                })}
               </PhoneSheetAction>
             )}
             {files.map((file) => (
@@ -197,7 +203,9 @@ export function TaskOutline({
                   );
                 }}
               >
-                {t("web.outlines.menu.openNamed", { title: file.title })}
+                {t("web.outlines.menu.openNamed", {
+                  title: isolateText(file.title),
+                })}
               </PhoneSheetAction>
             ))}
             {related && (
@@ -208,7 +216,7 @@ export function TaskOutline({
                 }}
               >
                 {t("web.outlines.menu.openNamed", {
-                  title: related.record.title,
+                  title: isolateText(related.record.title),
                 })}
               </PhoneSheetAction>
             )}
@@ -232,9 +240,13 @@ export function TaskOutline({
     if (!phone) return undefined;
     return (
       <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", { title: child.title })}
+        label={t("web.outlines.menu.actionsFor", {
+          title: isolateText(child.title),
+        })}
         title={child.title}
-        context={[child.actor, child.status].filter(Boolean).join(" · ")}
+        context={[child.actor, childStatusLabel(t, child.status)]
+          .filter(Boolean)
+          .join(" · ")}
       >
         {(getOrigin) => (
           <>
@@ -273,7 +285,9 @@ export function TaskOutline({
     const download = file.url ? undefined : fileDownload(file);
     return (
       <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", { title: file.title })}
+        label={t("web.outlines.menu.actionsFor", {
+          title: isolateText(file.title),
+        })}
         title={file.title}
         context={file.summary || undefined}
       >
@@ -351,9 +365,11 @@ export function TaskOutline({
     const chapterAnchor = chapter.records.find(({ kind }) => kind !== "break");
     return (
       <OutlineActionMenu
-        label={t("web.outlines.menu.actionsFor", { title: chapter.title })}
+        label={t("web.outlines.menu.actionsFor", {
+          title: isolateText(chapter.title),
+        })}
         title={chapter.title}
-        context={[chapter.time, checkpointTally(chapter)]
+        context={[chapter.time, checkpointTally(t, chapter)]
           .filter(Boolean)
           .join(" · ")}
         skipFocusReturn={() => {
@@ -451,7 +467,9 @@ export function TaskOutline({
                   );
                 }}
               >
-                {t("web.outlines.menu.suggestTo", { agent: scene.agent })}
+                {t("web.outlines.menu.suggestTo", {
+                  agent: isolateText(scene.agent),
+                })}
               </PhoneSheetAction>
             )}
             {scene.files.length > 0 && (
@@ -487,7 +505,7 @@ export function TaskOutline({
     phone && scene.proposal ? (
       <OutlineActionMenu
         label={t("web.outlines.menu.actionsFor", {
-          title: scene.proposal.title,
+          title: isolateText(scene.proposal.title),
         })}
         title={scene.proposal.title}
         context={scene.proposal.target}
@@ -568,7 +586,7 @@ export function TaskOutline({
                     });
                   }}
                 >
-                  Suggest…
+                  {t("web.outlines.task.suggestEllipsis")}
                 </Button>
               )}
             </>
@@ -579,7 +597,10 @@ export function TaskOutline({
           },
           tally: (chapter) => {
             const record = byId.get(chapter.id);
-            return record ? checkpointTally(record) || "No records yet" : "";
+            return record
+              ? checkpointTally(t, record) ||
+                  t("web.outlines.task.noRecordsYet")
+              : "";
           },
           shelf: (
             <TaskShelf
