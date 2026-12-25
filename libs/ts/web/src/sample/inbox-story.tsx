@@ -317,8 +317,8 @@ const pick: Outcome = { verb: "Answered", answer: "Use the Rule as written" };
 const elsewhere: Outcome = {
   ...pick,
   actor: "Priya Nair",
-  channel: "In chat at 10:24",
-  message: "Priya answered in chat at 10:24",
+  channel: "In chat at 10:24 AM",
+  message: "Priya answered in chat at 10:24 AM",
 };
 
 function initialOutcomes(
@@ -330,7 +330,7 @@ function initialOutcomes(
     return {
       "R-31": {
         ...elsewhere,
-        message: "Already answered by Priya in chat at 10:24",
+        message: "Already answered by Priya in chat at 10:24 AM",
       },
     };
   return {};
@@ -989,7 +989,7 @@ export function InboxStory({
     },
     searchGroups: linkedFrame?.searchGroups ?? sample.searchGroups,
     appearance: linkedFrame?.appearance ?? recordSession.previewAppearance,
-    phoneNotificationsSummary: "Waiting on you · digest 8:00",
+    phoneNotificationsSummary: "Waiting on you · digest 8:00 AM",
     initialPanel,
     initialSearch,
   } satisfies Omit<InboxFrameOptions, "onSearchSelect"> &
@@ -1457,8 +1457,8 @@ const decidedElsewhere: Outcome = {
   verb: "Approved",
   answer: "Share launch material",
   actor: ownAgentViewer.name,
-  channel: "On the step-up page at 10:40",
-  message: `${ownAgentViewer.name} approved on the step-up page at 10:40`,
+  channel: "On the step-up page at 10:40 AM",
+  message: `${ownAgentViewer.name} approved on the step-up page at 10:40 AM`,
 };
 
 const creationUnavailable =

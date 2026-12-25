@@ -32,6 +32,10 @@ function externalHref(href: string): string | undefined {
   }
 }
 
+/** A bare web address, without the punctuation that ends its sentence. */
+const address = /https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+/.source;
+const punctuation = /[.,;:!?'"\]}。，、；：！？）」』】]/u;
+
 function link(text: string, target: string, entries: Entries | undefined) {
   if (target.startsWith("entry:")) {
     const slug = target.slice("entry:".length);
@@ -76,8 +80,10 @@ export function renderMarkdownInline(
   entries: Entries | undefined,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const marks =
-    /`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/g;
+  const marks = new RegExp(
+    `${/`([^`]+)`|\*\*(.+?)\*\*|(!?)\[([^\[\]]+)\]\(|\*([^*\s](?:[^*]*[^*\s])?)\*|(?<!\w)_([^_\s](?:[^_]*[^_\s])?)_(?!\w)/.source}|(${address})`,
+    "g",
+  );
   const linkDelimiter = /[)\s]/g;
   let delimiter = -1;
   let offset = 0;
@@ -92,6 +98,7 @@ export function renderMarkdownInline(
       label,
       starEmphasis,
       underscoreEmphasis,
+      bare,
     ] = match;
     const emphasis = starEmphasis ?? underscoreEmphasis;
     let end = marks.lastIndex;
@@ -125,6 +132,14 @@ export function renderMarkdownInline(
       ) : (
         <Fragment key={index}>{link(label, href, entries)}</Fragment>
       );
+    } else if (bare !== undefined) {
+      // Trimmed one by one: a `+$` pattern takes quadratic time on a long run.
+      let length = bare.length;
+      while (punctuation.test(bare.charAt(length - 1))) length--;
+      const url = bare.slice(0, length);
+      end = index + url.length;
+      marks.lastIndex = end;
+      node = <Fragment key={index}>{link(url, url, entries)}</Fragment>;
     } else if (emphasis !== undefined) {
       node = <em key={index}>{renderMarkdownInline(emphasis, entries)}</em>;
     }

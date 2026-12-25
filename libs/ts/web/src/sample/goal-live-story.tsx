@@ -496,10 +496,10 @@ const pendingForms: Readonly<Record<string, LiveViewAddress["open"]>> = {
   "waiting-other": { kind: "work" },
 };
 
-const sentAt = { label: "Nov 25, 10:00", dateTime: "2026-11-25T10:00:00" };
-const pickedUpAt = { label: "10:02", dateTime: "2026-11-25T10:02:00" };
-const readBackAt = { label: "10:03", dateTime: "2026-11-25T10:03:00" };
-const addressedAt = { label: "10:08", dateTime: "2026-11-25T10:08:00" };
+const sentAt = { label: "Nov 25, 10:00 AM", dateTime: "2026-11-25T10:00:00" };
+const pickedUpAt = { label: "10:02 AM", dateTime: "2026-11-25T10:02:00" };
+const readBackAt = { label: "10:03 AM", dateTime: "2026-11-25T10:03:00" };
+const addressedAt = { label: "10:08 AM", dateTime: "2026-11-25T10:08:00" };
 const verifiedReadBack = {
   text: "Understood as “I’ll verify the live Plans page against our signed sheet before the send.”",
   time: readBackAt,
@@ -593,7 +593,7 @@ function presentAnswer(answer: StoredAnswer): Answer {
     ...answer,
     time:
       answer.channel === "in chat"
-        ? "10:24"
+        ? "10:24 AM"
         : new Intl.DateTimeFormat("en-US", {
             hour: "numeric",
             minute: "2-digit",

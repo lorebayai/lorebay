@@ -450,6 +450,10 @@ impl From<SpaceMemberError> for ToolError {
         match error {
             SpaceMemberError::Caller(error) => Self::from_caller(&error),
             SpaceMemberError::Access(error) => Self::from_space_access(&error),
+            SpaceMemberError::NotFound => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "This member doesn't exist or you don't have access.".to_owned(),
+            ),
             SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
             SpaceMemberError::InvalidPageSize(_) => Self::invalid_limit(),
             SpaceMemberError::InvalidInput {
@@ -529,7 +533,9 @@ pub(super) fn timeout_response() -> Response {
 
 fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
     let object = match code {
-        "space.not_found" => "space",
+        "space.not_found" => {
+            return "This space doesn't exist or you don't have access. Call list_spaces for the IDs of spaces you can use.".to_owned();
+        }
         "task.not_found" => "task",
         "checkpoint.not_found" => "checkpoint",
         "verified_item.not_found" => "verified item",

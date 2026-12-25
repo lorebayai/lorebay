@@ -41,7 +41,7 @@ Stories in Storybook
 ## Your agent's request already decided
 
 The product's outcome, such as "Dispatch scheduled · Approved by Sam in
-Lorebay · 10:42" or "3 dispatches scheduled", replaces the actions.
+Lorebay · 10:42 AM" or "3 dispatches scheduled", replaces the actions.
 
 Stories in Storybook
 
@@ -53,7 +53,7 @@ Stories in Storybook
 ## Your agent's request decided on the step-up page
 
 When the step-up page records Sam's decision, its receipt,
-"Dispatch scheduled" and "by Sam on the step-up page · 10:42", takes the
+"Dispatch scheduled" and "by Sam on the step-up page · 10:42 AM", takes the
 place of the actions.
 
 Stories in Storybook
@@ -81,3 +81,103 @@ Stories in Storybook
 
 - Read only
 - Read only on a phone
+
+## Rule step-up: one change
+
+When `step_up` and `short_links` are released and a request read carries
+`step_up`, `/r/<token>` renders each Rule change in its own card in the
+focused page frame, with its claim separated from the evidence, who hears
+about the decision when someone else does, and quiet Decline or Dismiss
+beside Continue to approval.
+
+Stories in Storybook
+
+- One Change
+- One Change Phone
+
+## Rule step-up: password step
+
+Confirmation opened after the server asked for a password, with the inline
+password field, Approve Rule, and Back.
+
+Stories in Storybook
+
+- Password Step
+- Password Step Phone
+
+## Rule step-up: wrong password
+
+The server refused the password: its sentence and "Nothing was sent. This
+request is still open." sit above the cleared password field and actions.
+
+Stories in Storybook
+
+- Wrong Password
+- Wrong Password Phone
+
+## Rule step-up: locked
+
+Too many wrong passwords: one sentence states when the person can try again
+in local time above the password field and actions.
+
+Stories in Storybook
+
+- Locked
+- Locked Phone
+
+## Rule step-up: two changes
+
+Two pending Rule changes in one request, each decided independently on its
+own card.
+
+Stories in Storybook
+
+- Two Changes
+- Two Changes Phone
+
+## Rule step-up: one decided of two
+
+One Rule change shows its receipt with no channel words while the second
+change stays open and decidable.
+
+Stories in Storybook
+
+- One Decided Of Two
+
+## Rule step-up: receipt
+
+A resolved Rule change showing its receipt ("by Sam on the step-up page ·
+10:42" when resolved with a channel; no "by" line when unnamed, stale, or
+withdrawn).
+
+Stories in Storybook
+
+- Receipt
+- Receipt Phone
+
+## Rule step-up: revised
+
+A change revised since the page opened shows the server's sentence above
+its closed confirmation and updated evidence.
+
+Stories in Storybook
+
+- Revised
+
+## Rule step-up: out of date
+
+A change written for an earlier entry version warns that it cannot be
+approved while keeping Decline available.
+
+Stories in Storybook
+
+- Out Of Date
+
+## Rule step-up: read only
+
+A pending Rule change the reader may not decide shows its evidence and
+"This request is read-only."
+
+Stories in Storybook
+
+- Read Only

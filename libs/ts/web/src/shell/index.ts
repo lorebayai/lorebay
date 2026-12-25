@@ -3,6 +3,7 @@ export {
   AppFrame,
   FrameSpaceScope,
   spaceActivityAddress,
+  useNamespaceMenuButton,
   type AppFrameProps,
   type Area,
   type FramePersonalLinks,

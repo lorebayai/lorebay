@@ -33,6 +33,7 @@ export const agentVendors = [
   { code: "cursor", name: "Cursor" },
   { code: "copilot-cli", name: "Copilot CLI" },
   { code: "gemini-cli", name: "Gemini CLI" },
+  { code: "antigravity", name: "Antigravity" },
   { code: "chatgpt", name: "ChatGPT" },
   { code: "devin", name: "Devin" },
 ] as const;
@@ -43,6 +44,7 @@ export const agentVendorCode = z.enum([
   "cursor",
   "copilot-cli",
   "gemini-cli",
+  "antigravity",
   "chatgpt",
   "devin",
 ]);
@@ -161,7 +163,7 @@ const resolvedAgentRequest = z.object({
       kind: z.literal("agent"),
       id: z.string(),
       name: z.string(),
-      sponsor: z.string(),
+      sponsor: z.object({ id: z.string(), name: z.string() }),
     }),
     z.object({
       kind: z.literal("person"),

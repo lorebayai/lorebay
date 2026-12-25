@@ -1741,7 +1741,7 @@ export function ownAgentApproval(
       ? {
           actor: ownAgentViewer.name,
           channel,
-          time: "10:42",
+          time: "10:42 AM",
           words,
         }
       : undefined,

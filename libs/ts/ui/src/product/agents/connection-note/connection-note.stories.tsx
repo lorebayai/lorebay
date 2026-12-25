@@ -324,8 +324,11 @@ function AgentScene({
           <div>
             <h2>{name}</h2>
             <div className={styles.harnessLine}>
-              <HarnessLogo harness={isHarbor ? harbor.harness : "Codex"} /> your
-              agent in {organization.name}
+              <HarnessLogo
+                harness={isHarbor ? harbor.harness : "Codex"}
+                namedBy={name}
+              />{" "}
+              your agent in {organization.name}
             </div>
           </div>
         </div>

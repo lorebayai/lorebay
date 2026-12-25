@@ -117,6 +117,7 @@ const taskSummaryFields = {
   planner_agent_vendor: vendor.optional(),
   last_activity_at: z.string(),
   review_request: taskWaitingRequest.nullable(),
+  claim: z.object({ lapses_at: z.string(), lapsed: z.boolean() }).nullish(),
   flags: taskFlags,
   waiting_request: taskWaitingRequest.nullish(),
   latest_checkpoint: z
@@ -205,6 +206,8 @@ const resultDeliverableFile = z.object({
 const resultDeliverableTombstone = z.object({
   key: z.string(),
   tombstone: z.string(),
+  tombstone_code: z.string().optional(),
+  tombstone_values: z.record(z.string(), z.unknown()).optional(),
   name: z.string(),
   role: z.enum(["requested", "supporting", "link"]),
 });

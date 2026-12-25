@@ -40,7 +40,7 @@ export const notificationExample: NotificationExample = {
   organization: world.org.name,
   recipient: world.me.name,
   space: spaceNames[request.target.spaceId],
-  blockingSince: "14:35 Berlin time",
+  blockingSince: "2:35 PM Berlin time",
 };
 
 export const notificationPreferences: NotificationPreferences = {

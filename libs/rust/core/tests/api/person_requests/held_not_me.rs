@@ -478,7 +478,7 @@ fn undo_receipt(request: &Value, noun: &str, deadline: DateTime<Utc>, person: &V
         "Nothing new was recorded. {} took back {}'s {noun} (Not me) on the web at {}.",
         person.as_str().unwrap(),
         request["key"].as_str().unwrap(),
-        deadline.format("%H:%M")
+        deadline.format("%-I:%M %p")
     )
 }
 

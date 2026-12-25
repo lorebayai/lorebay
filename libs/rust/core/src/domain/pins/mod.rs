@@ -129,7 +129,7 @@ impl PinError {
             Self::InvalidLimit => message!(messages, "core-validation-failed-pin-limit"),
             Self::InvalidTarget(detail) => detail.clone(),
             Self::InvalidVersion => message!(messages, "core-validation-failed-pin-version"),
-            Self::NotFound => message!(messages, "core-not-found-generic-pin"),
+            Self::NotFound => message!(messages, "core-not-found-generic-record"),
             Self::NotOffered => message!(messages, "pin-not-offered"),
             Self::NotPinned { target, space } => message!(
                 messages,

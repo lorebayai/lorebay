@@ -284,7 +284,7 @@ function InboxStage({
       : receipt
         ? {
             options: options.options,
-            initialState: { kind: "recorded", pick: receipt, time: "10:24" },
+            initialState: { kind: "recorded", pick: receipt, time: "10:24 AM" },
           }
         : {
             options: options.options,

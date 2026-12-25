@@ -202,7 +202,11 @@ function WaitingPersonRow({
             {agent.harness && (
               <>
                 {" "}
-                <HarnessLogo harness={agent.harness} presentation="nested" />
+                <HarnessLogo
+                  harness={agent.harness}
+                  namedBy={agent.name}
+                  presentation="nested"
+                />
               </>
             )}
             {agent.sponsor && (

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { formats } from "../../format";
 import type { Translate } from "../../../messages";
 import type { DotStripAppearance } from "../dot-strip";
 import type { FigureTableData } from "../figure";
@@ -183,6 +184,7 @@ export function resolveItem(
   item: TimelineChartItem,
   today: number,
   labels: TimelineChartLabels,
+  locale: string,
 ) {
   const ends =
     item.kind === "weekly"
@@ -198,7 +200,7 @@ export function resolveItem(
         : calendarDay(item.due);
   const date =
     item.kind === "point"
-      ? `${formatDay(due)} ${item.time}`
+      ? `${formatDay(due)} ${formats(locale).clockTime(item.time)}`
       : item.kind === "recurring" && !item.next
         ? ""
         : formatDay(due);
@@ -249,8 +251,10 @@ export function timelineChartTable(
     today,
     caption,
     labels,
+    locale,
   }: {
     today: string;
+    locale: string;
     caption?: string;
     labels?: Partial<TimelineChartLabels>;
   },
@@ -265,7 +269,7 @@ export function timelineChartTable(
       { id: "owner", label: text.columns.owner },
     ],
     rows: items.map((item) => {
-      const entry = resolveItem(item, calendarDay(today), text);
+      const entry = resolveItem(item, calendarDay(today), text, locale);
       const weekly = item.kind === "weekly";
       const name = itemName(item);
       return {

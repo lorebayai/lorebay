@@ -4,7 +4,11 @@ import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
-import { HarnessLogo, resolveHarness } from "../../agents/harness-logo";
+import {
+  HarnessLogo,
+  harnessNamedBy,
+  resolveHarness,
+} from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import { IconButton } from "../../../primitives/icon-button";
 import {
@@ -101,6 +105,7 @@ function actorName(actor: ProvenanceActor) {
           <HarnessLogo
             className={styles.harness}
             harness={actor.harness}
+            namedBy={actor.name}
             presentation="nested"
           />
         </>
@@ -110,7 +115,9 @@ function actorName(actor: ProvenanceActor) {
 }
 
 function actorLabel({ name, harness }: ProvenanceActor) {
-  return harness ? `${name} (${resolveHarness(harness).name})` : name;
+  return harness && !harnessNamedBy(name, harness)
+    ? `${name} (${resolveHarness(harness).name})`
+    : name;
 }
 
 function provenanceLabel(provenance: readonly ProvenanceRow[]) {

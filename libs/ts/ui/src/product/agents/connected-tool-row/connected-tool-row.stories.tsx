@@ -167,7 +167,7 @@ function AgentScreen({
           <div>
             <h2>{name}</h2>
             <div className={styles.harnessLine}>
-              <HarnessLogo harness={mark.harness} />{" "}
+              <HarnessLogo harness={mark.harness} namedBy={name} />{" "}
               {shared
                 ? "your agent in Rowanfield"
                 : "Priya’s agent in Rowanfield"}
@@ -342,6 +342,7 @@ function AgentRows({
                     {harborMark.name}{" "}
                     <HarnessLogo
                       harness={harborMark.harness}
+                      namedBy={harborMark.name}
                       presentation="nested"
                     />
                   </b>

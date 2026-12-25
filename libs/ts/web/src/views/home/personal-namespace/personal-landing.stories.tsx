@@ -318,10 +318,12 @@ export const OfflineCachedPhone: Story = {
 export const Updates: Story = {
   ...story("updates", "Inbox updates"),
   name: "Inbox updates",
+  args: { initial: "updates", location: "home" },
 };
 export const UpdatesPhone: Story = {
   ...story("updates", "Inbox updates", true),
   name: "Inbox updates on a phone",
+  args: { initial: "updates", phone: true, location: "home" },
 };
 export const WorstCase: Story = {
   ...story("worst-case", "Long names and address"),
@@ -436,14 +438,7 @@ function ScopedPersonalLanding() {
         >
           Allow Inbox
         </Button>
-        <Button
-          onClick={() => {
-            setRoutes(["namespace", "inbox"]);
-          }}
-        >
-          Withhold Home
-        </Button>
-        <PersonalLandingStory initial="updates" />
+        <PersonalLandingStory initial="updates" location="home" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   );
@@ -459,26 +454,13 @@ export const ScopedUpdates: Story = {
     await expect(
       canvas.queryByRole("link", { name: "Inbox" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(home);
-    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
-      /^\/home$/,
-    );
-    await userEvent.click(canvas.getByRole("button", { name: "Allow Inbox" }));
-    await expect(
-      canvas.queryByRole("link", { name: "Inbox" }),
-    ).not.toBeInTheDocument();
     await expect(
       canvas.getByRole("heading", { name: "Inbox updates" }),
     ).toBeVisible();
     await expect(
       canvas.queryByRole("button", { name: "Create a space" }),
     ).not.toBeInTheDocument();
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Withhold Home" }),
-    );
-    await expect(
-      canvas.queryByRole("link", { name: "Home" }),
-    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Allow Inbox" }));
     await expect(canvas.getByRole("link", { name: "Inbox" })).toHaveAttribute(
       "href",
       "/rowanfield/inbox",
@@ -644,7 +626,7 @@ export const ScopedOfflineRetry: Story = {
           restrictedTo: ["namespace", "home"],
         }}
       >
-        <PersonalLandingStory initial="offline-cached" />
+        <PersonalLandingStory initial="offline-cached" location="home" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   ),

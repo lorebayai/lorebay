@@ -189,7 +189,7 @@ jobs:
       - name: Setup Moon
         uses: $/.github/actions/setup-moon
       - name: Build Web Projects
-        run: moon exec :build --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec :build :build-storybook --query "language!=rust" --ci --affected --on-failure continue --summary detailed --downstream none
       - name: Install Lock Extension
         env:
           GH_TOKEN: ${{ github.token }}

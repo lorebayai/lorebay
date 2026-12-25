@@ -10,6 +10,7 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use lorebay_http::SERVER_FEATURE_UNSUPPORTED;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
+use lorebay_messages::{Catalogs, message};
 use lorebay_problem::Problem;
 use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
@@ -22,7 +23,7 @@ use lorebay_types::{Clock, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -31,6 +32,7 @@ use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
     agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
+use super::file_gone::{erased_values, gone_code, gone_line};
 use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -57,7 +59,7 @@ use crate::{
     AgentFileCompleted, AgentFileError, CallTarget, Caller, Entitlements, EventLog, FileStreams,
     FileVersionState, INLINE_STORE_LIMIT, LibraryState, NewAgentFile, OperationHandle,
     PART_MIN_SIZE, PART_SIZE_LIMIT, STORE_SIZE_LIMIT, Settings, StorageOrigin, TargetKind,
-    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write,
+    TaskTarget, UPLOADS_SURFACE, Write, WriteOperation, lock_tenant_for_write, messages,
 };
 
 // Until publication, version erasure relies on the prepared text's bytes row.
@@ -263,9 +265,10 @@ pub fn store_start_upload_refusal(state: &LibraryState, has_inline: bool) -> Opt
     Some(
         Problem::builder()
             .code(SERVER_FEATURE_UNSUPPORTED)
-            .detail(
-                "This Lorebay server doesn't support uploads past 1 MiB. Record a link instead.",
-            )
+            .detail(message!(
+                messages,
+                "core-server-feature-unsupported-uploads"
+            ))
             .build(),
     )
 }
@@ -371,7 +374,7 @@ pub async fn read_started_agent_file(
                     ));
                 }
                 if row.refused_at.is_some() {
-                    return Err(ended_store_error(&row, caller));
+                    return Err(ended_store_error(&row, caller, &state.settings().catalogs));
                 }
                 part_open(&row, received(&row)?)?;
                 let store =
@@ -466,7 +469,7 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (parent, row) = read_report_store(state, caller, &report).await?;
-    report_ready(&row, caller, report.sent)?;
+    report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
     let content = if row.completed_at.is_some() {
         None
     } else {
@@ -528,7 +531,12 @@ pub async fn complete_agent_file(
         true,
     )
     .await?;
-    report_ready(&row, caller, report.sent)?;
+    report_ready(
+        &row,
+        caller,
+        &write.state().settings().catalogs,
+        report.sent,
+    )?;
     if row.completed_at.is_some() {
         write.finish_without_record();
         return replayed(
@@ -912,7 +920,7 @@ pub(super) async fn resolve_file_version(
         .first()
     {
         return Err(AgentFileError::VersionDeleted {
-            tombstone: version_tombstone(tombstone.cause).to_owned(),
+            tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
         });
     }
     if parent.link_address.is_some() && selected.is_none() {
@@ -942,19 +950,32 @@ pub(super) async fn erased_version(
     let number = row.version_number.ok_or(StorageError::Corrupt)? as u64;
     Ok(version_erasure(tx, row)
         .await?
-        .map(|tombstone| ErasedFileVersion { number, tombstone }))
+        .map(|(tombstone_code, erased_at)| {
+            let tombstone_values = erased_values(erased_at);
+            ErasedFileVersion {
+                number,
+                tombstone: gone_line(&tombstone_code, &tombstone_values).english(),
+                tombstone_code,
+                tombstone_values,
+            }
+        }))
 }
 
 async fn version_erasure(
     db: &impl ConnectionTrait,
     row: &version::Model,
-) -> Result<Option<String>, StorageError> {
-    Ok(match &row.tombstone {
-        Some(line) => Some(line.clone()),
+) -> Result<Option<(String, Option<DateTime<FixedOffset>>)>, StorageError> {
+    Ok(match &row.tombstone_code {
+        Some(code) => Some((code.clone(), row.erased_at)),
         None => covering_tombstones(db, &version_scopes(row))
             .await?
             .first()
-            .map(|tombstone| version_tombstone(tombstone.cause).to_owned()),
+            .map(|tombstone| {
+                (
+                    gone_code(tombstone.cause).to_owned(),
+                    Some(tombstone.created_at),
+                )
+            }),
     })
 }
 
@@ -1382,15 +1403,20 @@ async fn purge_versions(
     let versions = AgentFileVersionRepository::builder().connection(tx).build();
     let rows = versions.lock_ids(ids).await.map_err(storage_db)?;
     check_version_owners(keys, &parents, &rows)?;
+    let now = purge_time(tx).await?;
+    let mut erased_at = now;
     if request.scope.kind == ScopeKind::Version
         && let (Some(row), Some(parent)) = (rows.first(), parents.into_iter().next())
         && row.completed_at.is_some()
         && row.erased_at.is_none()
-        && !prepare_version_scrub(tx, &files, parent, row, rule).await?
     {
-        return Ok(0);
+        let Some(at) =
+            prepare_version_scrub(tx, &files, (parent, row), (rule, *request.scope), now).await?
+        else {
+            return Ok(0);
+        };
+        erased_at = at;
     }
-    let now = purge_time(tx).await?;
     cleanup_versions(tx, settlement, &rows, request.class, (now.into(), now))
         .await
         .map_err(|error| StorageError::Other(error.into()))?;
@@ -1401,12 +1427,22 @@ async fn purge_versions(
             .map_err(storage_db)?;
         return Ok(keys.len());
     }
+    finish_version_purge(&versions, rows, erased_at, rule.cause).await?;
+    Ok(keys.len())
+}
+
+async fn finish_version_purge(
+    versions: &AgentFileVersionRepository<'_, DatabaseTransaction>,
+    rows: Vec<version::Model>,
+    erased_at: DateTime<FixedOffset>,
+    cause: ErasureCause,
+) -> Result<(), StorageError> {
     let Some(row) = rows
         .into_iter()
         .next()
         .filter(|row| row.erased_at.is_none())
     else {
-        return Ok(keys.len());
+        return Ok(());
     };
     if row.completed_at.is_none() {
         versions
@@ -1415,11 +1451,25 @@ async fn purge_versions(
             .map_err(storage_db)?;
     } else {
         versions
-            .scrub_erased(row, now, version_tombstone(rule.cause).to_owned())
+            .scrub_erased(row, erased_at, gone_code(cause).to_owned())
             .await
             .map_err(storage_db)?;
     }
-    Ok(keys.len())
+    Ok(())
+}
+
+async fn matching_tombstone_at(
+    tx: &DatabaseTransaction,
+    scopes: &[Scope],
+    target: Scope,
+    cause: ErasureCause,
+    fallback: DateTime<FixedOffset>,
+) -> Result<DateTime<FixedOffset>, StorageError> {
+    Ok(covering_tombstones(tx, scopes)
+        .await?
+        .into_iter()
+        .find(|tombstone| tombstone.scope == target && tombstone.cause == cause)
+        .map_or(fallback, |tombstone| tombstone.created_at))
 }
 
 fn check_version_owners(
@@ -1452,20 +1502,21 @@ fn check_version_owners(
 async fn prepare_version_scrub(
     tx: &DatabaseTransaction,
     files: &AgentFileRepository<'_, DatabaseTransaction>,
-    parent: file::Model,
-    row: &version::Model,
-    rule: FilePurgeRule,
-) -> Result<bool, StorageError> {
+    (parent, row): (file::Model, &version::Model),
+    (rule, target): (FilePurgeRule, Scope),
+    now: DateTime<FixedOffset>,
+) -> Result<Option<DateTime<FixedOffset>>, StorageError> {
+    let at = matching_tombstone_at(tx, &version_scopes(row), target, rule.cause, now).await?;
     let remaining = purge_deliverable_references(
         tx,
         &[parent.id],
         Some(row.version_number.ok_or(StorageError::Corrupt)?),
         ScopeKind::Version,
-        rule,
+        (rule, Some(at)),
     )
     .await?;
     if remaining.is_some() {
-        return Ok(false);
+        return Ok(None);
     }
     if parent.latest_version == row.version_number {
         let mut active = parent.into_active_model();
@@ -1475,7 +1526,7 @@ async fn prepare_version_scrub(
         active.completed_at = Set(None);
         files.update(active).await.map_err(storage_db)?;
     }
-    Ok(true)
+    Ok(Some(at))
 }
 
 async fn purge_file_parents(
@@ -1507,7 +1558,13 @@ async fn purge_file_parents(
         .position(|id| held.contains(id))
         .unwrap_or(ids.len());
     let ids = &ids[..ready];
-    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, rule).await?;
+    let at = if scope.kind == ScopeKind::Tenant {
+        None
+    } else {
+        let now = purge_time(tx).await?;
+        Some(matching_tombstone_at(tx, from_ref(scope), *scope, rule.cause, now).await?)
+    };
+    let remaining = purge_deliverable_references(tx, ids, None, scope.kind, (rule, at)).await?;
     let ready = remaining.map_or(ids.len(), |file| ids.partition_point(|id| *id < file));
     files
         .delete_ids(ids[..ready].to_vec())
@@ -1521,7 +1578,7 @@ async fn purge_deliverable_references(
     file_ids: &[Uuid],
     version: Option<i64>,
     kind: ScopeKind,
-    rule: FilePurgeRule,
+    (rule, at): (FilePurgeRule, Option<DateTime<FixedOffset>>),
 ) -> Result<Option<Uuid>, StorageError> {
     let deliverables = TaskResultDeliverableRepository::builder()
         .connection(tx)
@@ -1537,8 +1594,10 @@ async fn purge_deliverable_references(
     if kind == ScopeKind::Tenant {
         deliverables.delete_ids(&ids).await.map_err(storage_db)?;
     } else {
+        let values = erased_values(at);
+        let values = (!values.is_empty()).then_some(Value::Object(values));
         deliverables
-            .tombstone_ids(&ids, version_tombstone(rule.cause))
+            .tombstone_ids(&ids, gone_code(rule.cause), values)
             .await
             .map_err(storage_db)?;
     }
@@ -1547,14 +1606,6 @@ async fn purge_deliverable_references(
 
 fn storage_db(error: DbErr) -> StorageError {
     StorageError::Other(error.into())
-}
-
-pub(super) fn version_tombstone(cause: ErasureCause) -> &'static str {
-    match cause {
-        ErasureCause::Deletion => "File version deleted.",
-        ErasureCause::Erasure => "File version erased.",
-        ErasureCause::Removal => "File version removed.",
-    }
 }
 
 async fn purge_time(tx: &DatabaseTransaction) -> Result<DateTime<FixedOffset>, StorageError> {
@@ -1736,8 +1787,10 @@ pub(super) async fn check_scopes<C: ConnectionTrait>(
     db: &C,
     row: &version::Model,
 ) -> Result<(), AgentFileError> {
-    if let Some(tombstone) = version_erasure(db, row).await? {
-        return Err(AgentFileError::VersionDeleted { tombstone });
+    if let Some((code, _)) = version_erasure(db, row).await? {
+        return Err(AgentFileError::VersionDeleted {
+            tombstone: gone_line(&code, &Map::new()),
+        });
     }
     Ok(())
 }
@@ -2011,13 +2064,20 @@ fn part_open(row: &version::Model, offset: u64) -> Result<bool, AgentFileError> 
     Ok(offset == received(row)?)
 }
 
-fn ended_store_error(row: &version::Model, caller: &Caller) -> AgentFileError {
+fn ended_store_error(row: &version::Model, caller: &Caller, catalogs: &Catalogs) -> AgentFileError {
     if caller.agent_id() != row.agent_id {
         return AgentFileError::StoreEnded;
     }
-    match (row.end_code.as_deref(), row.end_detail.clone()) {
-        (Some(SECRET_FOUND_CODE), Some(detail)) => AgentFileError::SecretFound { detail },
-        (Some(SCAN_UNFINISHED_CODE), Some(detail)) => AgentFileError::ScanUnfinished { detail },
+    match (
+        row.end_code.as_deref(),
+        row.end_values.as_ref().and_then(Value::as_object),
+    ) {
+        (Some(SECRET_FOUND_CODE), Some(values)) => AgentFileError::SecretFound {
+            detail: catalogs.stored(SECRET_FOUND_CODE, values),
+        },
+        (Some(SCAN_UNFINISHED_CODE), Some(values)) => AgentFileError::ScanUnfinished {
+            detail: catalogs.stored(SCAN_UNFINISHED_CODE, values),
+        },
         (Some(code), _) if code == AgentFileError::LargerThanDeclared.code() => {
             AgentFileError::LargerThanDeclared
         }
@@ -2025,9 +2085,14 @@ fn ended_store_error(row: &version::Model, caller: &Caller) -> AgentFileError {
     }
 }
 
-fn report_ready(row: &version::Model, caller: &Caller, sent: u64) -> Result<(), AgentFileError> {
+fn report_ready(
+    row: &version::Model,
+    caller: &Caller,
+    catalogs: &Catalogs,
+    sent: u64,
+) -> Result<(), AgentFileError> {
     if row.refused_at.is_some() {
-        return Err(ended_store_error(row, caller));
+        return Err(ended_store_error(row, caller, catalogs));
     }
     if row.completed_at.is_some() {
         return Ok(());
@@ -2245,11 +2310,16 @@ async fn end_scan_refusal(
                 write.finish_without_record();
                 return Ok::<_, AgentFileError>(row);
             }
+            let values = match &error {
+                AgentFileError::SecretFound { detail }
+                | AgentFileError::ScanUnfinished { detail } => detail.values().map(Value::Object),
+                _ => None,
+            };
             end_store(
                 write,
                 &row,
                 &caller.tenant_id,
-                (error.code(), Some(error.to_string())),
+                (error.code(), values),
                 WriteOperation::RefuseAgentFile,
             )
             .await?;
@@ -2265,7 +2335,7 @@ async fn end_scan_refusal(
         tracing::warn!(%error, "ended store deletion failed");
     }
     Err(if row.refused_at.is_some() {
-        ended_store_error(&row, caller)
+        ended_store_error(&row, caller, &state.settings().catalogs)
     } else {
         error
     })
@@ -2377,13 +2447,13 @@ async fn end_store(
     write: &mut Write<'_>,
     row: &version::Model,
     tenant: &str,
-    refusal: (&str, Option<String>),
+    refusal: (&str, Option<Value>),
     operation: WriteOperation,
 ) -> Result<(), AgentFileError> {
     let mut model = row.clone().into_active_model();
     model.refused_at = Set(Some(stored_time(now_millis()?)?));
     model.end_code = Set(Some(refusal.0.to_owned()));
-    model.end_detail = Set(refusal.1);
+    model.end_values = Set(refusal.1);
     AgentFileVersionRepository::builder()
         .connection(write.transaction())
         .build()

@@ -1,5 +1,6 @@
 "use server";
 
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { changeProfile, deleteSession } from "../../api/accounts";
@@ -12,6 +13,7 @@ import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
+import { digestTime } from "../../views/catch-up/notifications/notification-settings/model";
 import { answerAction } from "./answer-action";
 
 export type ProfileActionResult =
@@ -236,11 +238,14 @@ export async function changeNotificationSettingsAction(
     const hourInvalid = parsed.error.issues.some(
       (issue) => issue.path[0] === "digest" && issue.path[1] === "hour",
     );
+    const example = hourInvalid
+      ? digestTime(8 * 60, await getLocale())
+      : undefined;
     return {
       ok: false,
       code: "validation.failed",
-      detail: hourInvalid
-        ? "Pick a whole hour, such as 08:00."
+      detail: example
+        ? `Pick a whole hour, such as ${example}.`
         : "Check your changes and try again.",
     };
   }

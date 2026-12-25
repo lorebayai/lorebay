@@ -48,6 +48,7 @@ export function RecordHarness({ actor }: { actor: RoadActor }) {
     <HarnessLogo
       className={styles.harness}
       harness={actor.harness}
+      namedBy={actor.name}
       presentation="nested"
     />
   ) : null;

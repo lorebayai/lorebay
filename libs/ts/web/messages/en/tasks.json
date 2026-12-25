@@ -26,5 +26,8 @@
   "notChecked": "Not checked yet",
   "seeTested": "See what was tested",
   "alsoDecide": "You can also decide",
-  "tasksShown": "Tasks shown"
+  "tasksShown": "Tasks shown",
+  "claimLapsedLabel": "Agent",
+  "claimLapsed": "Not at work on it",
+  "claimLapsedSince": "Not at work on it since {when}"
 }

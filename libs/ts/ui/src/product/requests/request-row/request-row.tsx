@@ -217,6 +217,7 @@ export function RequestRow({
                     className={styles.harness}
                     harness={asker.harness}
                     provenance={asker.provenance}
+                    namedBy={asker.name}
                   />{" "}
                 </>
               )}

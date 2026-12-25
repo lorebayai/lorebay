@@ -2,6 +2,16 @@
 
 import { Button } from "@lorebay/ui/button";
 import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+  ComboboxValue,
+} from "@lorebay/ui/combobox";
+import {
   Field,
   FieldDescription,
   FieldError,
@@ -11,17 +21,21 @@ import { Input } from "@lorebay/ui/input";
 import { SlugInput } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
-import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { usernameWebBase } from "../sign-in/username-view";
 import { usernameRule } from "../sign-up/account-validation";
 import { profileFields, type ProfileField, type ProfileSave } from "./model";
+import {
+  buildTimeZoneOptions,
+  sameTimeZone,
+  timeZoneLabel,
+} from "./time-zones";
 import styles from "./profile-view.module.css";
 
 const letters = new Intl.Segmenter();
@@ -43,6 +57,7 @@ export function ProfileEditor({
   initialValue,
   value,
   timeZones,
+  deviceZone,
   webBase,
   hasTokens,
   hasWebhooks,
@@ -56,6 +71,7 @@ export function ProfileEditor({
   initialValue?: string;
   value: string;
   timeZones: readonly string[];
+  deviceZone?: string;
   webBase: string;
   hasTokens: boolean;
   hasWebhooks: boolean;
@@ -69,11 +85,27 @@ export function ProfileEditor({
   const control = useRef<HTMLInputElement | HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(
-    initialValue ?? (field === "email" ? "" : value),
+    initialValue ??
+      (field === "email"
+        ? ""
+        : field === "zone"
+          ? deviceZone && !sameTimeZone(deviceZone, value)
+            ? deviceZone
+            : value
+          : value),
   );
   const [error, setError] = useState<string>();
   const [edited, setEdited] = useState(false);
   const [zoneOpen, setZoneOpen] = useState(false);
+  const [zoneQuery, setZoneQuery] = useState("");
+  const [zoneButton, setZoneButton] = useState<HTMLButtonElement | null>(null);
+  const zoneOptions = useMemo(
+    () =>
+      field === "zone"
+        ? buildTimeZoneOptions([value, deviceZone ?? "", ...timeZones])
+        : [],
+    [deviceZone, field, timeZones, value],
+  );
   const saving = save?.state === "saving";
   const message =
     error ?? (!edited && save?.state === "error" ? save.message : undefined);
@@ -147,36 +179,68 @@ export function ProfileEditor({
       {field === "zone" ? (
         <div className={styles.zoneField}>
           <VisuallyHidden id={id}>{label}</VisuallyHidden>
-          <Select
+          <Combobox
             value={draft}
             open={zoneOpen}
-            onOpenChange={setZoneOpen}
+            onOpenChange={(open) => {
+              setZoneOpen(open);
+              if (!open) setZoneQuery("");
+            }}
+            query={zoneQuery}
+            onQueryChange={(next, details) => {
+              if (details.reason === "input-change") setZoneQuery(next);
+            }}
+            itemToLabel={timeZoneLabel}
+            presentation={compact ? "sheet" : "auto"}
             disabled={saving}
             onValueChange={(next) => {
               if (typeof next === "string") change(next);
             }}
           >
-            <SelectTrigger
+            <ComboboxTrigger
               ref={(node) => {
                 control.current = node;
+                setZoneButton(node);
               }}
-              className={styles.control}
-              aria-labelledby={id}
+              className={[styles.control, styles.zoneTrigger]
+                .filter(Boolean)
+                .join(" ")}
+              aria-labelledby={`${id} ${id}-value`}
               aria-describedby={message ? `${id}-error` : undefined}
               aria-invalid={!!message || undefined}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectList>
-                {[...new Set([draft, ...timeZones])].map((zone) => (
-                  <SelectItem value={zone} key={zone}>
-                    {zone}
-                  </SelectItem>
+              <span id={`${id}-value`} className={styles.zoneValue}>
+                <ComboboxValue />
+              </span>
+            </ComboboxTrigger>
+            <ComboboxContent anchor={zoneButton} aria-label={label}>
+              <ComboboxInput
+                autoFocus
+                aria-label="Find a time zone"
+                placeholder="Search by city or region…"
+              />
+              <ComboboxList aria-label={label}>
+                {zoneOptions.map((option) => (
+                  <ComboboxItem
+                    key={option.value}
+                    value={option.value}
+                    label={option.label}
+                    keywords={option.keywords}
+                    trailing={
+                      option.offset ? (
+                        <span className={styles.zoneOffset}>
+                          {option.offset}
+                        </span>
+                      ) : undefined
+                    }
+                  />
                 ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
+              </ComboboxList>
+              <ComboboxEmpty>
+                {`No time zone matches “${zoneQuery.trim()}”.`}
+              </ComboboxEmpty>
+            </ComboboxContent>
+          </Combobox>
           {message && (
             <p id={`${id}-error`} className={styles.fieldError} role="alert">
               {message}

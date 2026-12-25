@@ -1,4 +1,4 @@
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value, message};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -21,14 +21,30 @@ pub const TITLE_MAX_CHARACTERS: usize = 200;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskTextError {
-    #[error("Must not be empty.")]
+    #[error("{}", self.message().english())]
     Empty,
-    #[error("Must be a single line.")]
+    #[error("{}", self.message().english())]
     Newline,
-    #[error("Must not contain NUL bytes.")]
+    #[error("{}", self.message().english())]
     NulByte,
-    #[error("Must be at most {0} characters.")]
+    #[error("{}", self.message().english())]
     TooLong(usize),
+}
+
+impl TaskTextError {
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Empty => message!(messages, "core-validation-failed-empty"),
+            Self::Newline => message!(messages, "core-validation-failed-single-line"),
+            Self::NulByte => message!(messages, "core-validation-failed-nul-byte"),
+            Self::TooLong(max) => message!(
+                messages,
+                "core-validation-failed-too-many-chars",
+                max = Value::Count(i64::try_from(*max).unwrap_or(i64::MAX))
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,8 +121,15 @@ pub struct CheckpointSteps {
 }
 
 #[derive(Debug, Error)]
-#[error("Steps must satisfy 0 <= done <= of and of >= 1.")]
+#[error("{}", self.message().english())]
 pub struct CheckpointStepsError;
+
+impl CheckpointStepsError {
+    /// The field refusal's words.
+    pub fn message(&self) -> Message {
+        message!(messages, "core-validation-failed-checkpoint-steps")
+    }
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
