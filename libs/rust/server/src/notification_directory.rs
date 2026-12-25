@@ -103,7 +103,7 @@ impl ServerNotificationDirectory {
             )
             .await?;
         }
-        for candidate in &comments {
+        for candidate in comments {
             let current = reads
                 .remove(&candidate.id)
                 .map_or(CurrentNotification::Denied, |read| {
@@ -123,7 +123,6 @@ impl ServerNotificationDirectory {
                 });
             out.insert(candidate.id, current);
         }
-        name_agent_sponsors(tx, &comments, &mut out).await?;
         Ok(out)
     }
 
