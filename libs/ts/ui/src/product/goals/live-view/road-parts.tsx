@@ -1,19 +1,13 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Icon } from "../../../icon";
 import { CheckPip } from "../../../product/goals/check-pips";
 import { Check, ChevronRight, Circle, Layers3 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { RecordMark, type RoadActor } from "./record-mark";
 import { chapterSymbol, Pier, StationGlyph } from "./station-art";
-import {
-  count,
-  type Chapter,
-  type CheckState,
-  type GoalRoad,
-  type Step,
-  type Thing,
-} from "./records";
+import type { Chapter, CheckState, GoalRoad, Step, Thing } from "./records";
 import type { NowCanvasLayout } from "./now-chapter-card";
 import css from "./road.module.css";
 
@@ -56,6 +50,7 @@ export function ChapterStation({
     count?: string;
   };
 }) {
+  const t = useTranslations();
   const label =
     task && chapter.name.length > 70
       ? chapter.name.slice(0, compactCaption ? 22 : 52).replace(/\s+\S*$/, "") +
@@ -84,11 +79,21 @@ export function ChapterStation({
       title={chapter.name}
       aria-label={
         task?.kind === "earlier"
-          ? chapter.name + ". Open Outline."
+          ? t("ui.goals.roadParts.earlierLabel", { name: chapter.name })
           : task
-            ? [task.incoming && "New", label, chapter.dates]
-                .filter(Boolean)
-                .join(" ")
+            ? chapter.dates
+              ? task.incoming
+                ? t("ui.goals.roadParts.taskNewLabel", {
+                    name: label,
+                    dates: chapter.dates,
+                  })
+                : t("ui.goals.roadParts.taskLabel", {
+                    name: label,
+                    dates: chapter.dates,
+                  })
+              : task.incoming
+                ? t("ui.goals.roadParts.taskNewNoDates", { name: label })
+                : label
             : active || hideCaption
               ? chapter.name
               : undefined
@@ -97,12 +102,24 @@ export function ChapterStation({
         task
           ? label === chapter.name
             ? task.count
-            : [chapter.name, task.count].filter(Boolean).join(". ")
+            : task.count
+              ? t("ui.goals.roadParts.nameAndCount", {
+                  name: chapter.name,
+                  count: task.count,
+                })
+              : chapter.name
           : period
             ? active || hideCaption
-              ? `${count(chapter.tasksDone, "task")} ended. ${chapter.spend ?? "Spend not reported"}`
+              ? chapter.spend
+                ? t("ui.goals.roadParts.periodDescriptionSpend", {
+                    count: chapter.tasksDone,
+                    spend: chapter.spend,
+                  })
+                : t("ui.goals.roadParts.periodDescriptionNoSpend", {
+                    count: chapter.tasksDone,
+                  })
               : undefined
-            : count(chapter.tasksDone, "task") + " done"
+            : t("ui.goals.roadParts.tasksDone", { count: chapter.tasksDone })
       }
       onClick={open}
     >
@@ -119,7 +136,9 @@ export function ChapterStation({
           <ChapterMark chapter={chapter} />
         )}
       </span>
-      {task?.incoming && <span className={css.taskNew}>New</span>}
+      {task?.incoming && (
+        <span className={css.taskNew}>{t("ui.goals.roadParts.new")}</span>
+      )}
       {!active && (
         <>
           {task && " "}
@@ -131,9 +150,11 @@ export function ChapterStation({
             <span className={css.date}>{chapter.dates}</span>
             {period && (
               <span className={css.periodTally}>
-                {count(chapter.tasksDone, "task")} ended
+                {t("ui.goals.roadParts.tasksEnded", {
+                  count: chapter.tasksDone,
+                })}
                 <br />
-                {chapter.spend ?? "Spend not reported"}
+                {chapter.spend ?? t("ui.goals.roadParts.spendNotReported")}
               </span>
             )}
           </span>
@@ -150,6 +171,7 @@ export function ChapterMark({ chapter }: { chapter: Chapter }) {
 }
 
 function TaskFigure({ thing }: { thing: Thing }) {
+  const t = useTranslations();
   if (thing.amount)
     return <strong className={css.amount}>{thing.amount}</strong>;
   if (thing.days)
@@ -165,16 +187,14 @@ function TaskFigure({ thing }: { thing: Thing }) {
   return (
     <span
       className={css.steps}
-      aria-label={String(done) + " of " + String(total) + " steps done"}
+      aria-label={t("ui.goals.roadParts.stepsDoneLabel", { done, total })}
     >
       <span aria-hidden="true" className={css.bars}>
         {Array.from({ length: total }, (_, at) => (
           <i key={at} data-filled={at < done || undefined} />
         ))}
       </span>
-      <span>
-        {done} of {total}
-      </span>
+      <span>{t("ui.goals.roadParts.stepsTally", { done, total })}</span>
     </span>
   );
 }
@@ -200,6 +220,7 @@ export function TaskRow({
   canvas?: NowCanvasLayout;
   approver?: RoadActor;
 }) {
+  const t = useTranslations();
   return (
     <button
       type="button"
@@ -212,8 +233,16 @@ export function TaskRow({
       onClick={onClick}
       data-story-task={thing.id}
       data-other-owner={approver ? "" : undefined}
-      title={approver ? approver.name + " decides" : undefined}
-      aria-description={approver ? approver.name + " decides" : undefined}
+      title={
+        approver
+          ? t("ui.goals.roadParts.decides", { name: approver.name })
+          : undefined
+      }
+      aria-description={
+        approver
+          ? t("ui.goals.roadParts.decides", { name: approver.name })
+          : undefined
+      }
     >
       {outcome ? (
         <span className={css.taskWords}>
@@ -232,7 +261,13 @@ export function TaskRow({
             <RecordMark actor={approver} size="sm" />
           </>
         ) : answeredDate ? (
-          <span aria-label={"Answered · " + answeredDate}>{answeredDate}</span>
+          <span
+            aria-label={t("ui.goals.roadParts.answered", {
+              date: answeredDate,
+            })}
+          >
+            {answeredDate}
+          </span>
         ) : receipt ? (
           <span className={css.rowReceipt}>{receipt}</span>
         ) : detail && !thing.amount && !thing.days?.length && !thing.steps ? (
@@ -266,6 +301,7 @@ export function NextStation({
   enlarged?: boolean;
   chapters?: boolean;
 }) {
+  const t = useTranslations();
   const kind = stepSymbol(step);
   return (
     <button
@@ -289,7 +325,7 @@ export function NextStation({
     >
       {first && (
         <strong aria-hidden="true" className={css.nextLabel}>
-          Next
+          {t("ui.goals.roadParts.next")}
         </strong>
       )}
       <span className={css.nextDisc} data-proposed={step.proposed || undefined}>
@@ -333,10 +369,12 @@ export function Finish({
     enlargedText: boolean;
   };
 }) {
-  const failed = scene.checks.find((check) => check.state === "failed");
+  const t = useTranslations();
+  const failedCount = scene.checks.filter(
+    (check) => check.state === "failed",
+  ).length;
   const yours = scene.checks.find(
-    (check) =>
-      check.state === "unchecked" && check.words.includes("You decide"),
+    (check) => check.state === "unchecked" && check.viewerDecides,
   );
   const measureTerminal = Boolean(
     compact && !smallPier && canvas && !canvas.enlargedText && scene.ended,
@@ -407,11 +445,13 @@ export function Finish({
       >
         <span className={css.periodBoundary} aria-hidden="true" />
         <strong>
-          Period ends
-          <br />
-          <span className={css.dueDate}>{scene.periodEnd}</span>
+          {t.rich("ui.goals.roadParts.periodEnds", {
+            date: scene.periodEnd,
+            br: () => <br />,
+            d: (chunks) => <span className={css.dueDate}>{chunks}</span>,
+          })}
         </strong>
-        <span>Next week follows</span>
+        <span>{t("ui.goals.roadParts.nextWeekFollows")}</span>
       </button>
     );
 
@@ -447,7 +487,12 @@ export function Finish({
       data-small-pier={smallPier || undefined}
       ref={pin}
       aria-description={scene.checks
-        .map((check) => check.name + ": " + check.words)
+        .map((check) =>
+          t("ui.goals.roadParts.checkDescription", {
+            name: check.name,
+            words: check.words,
+          }),
+        )
         .join(". ")}
     >
       {
@@ -462,11 +507,11 @@ export function Finish({
         />
       }
       <strong>
-        {scene.ended ?? (
-          <>
-            Due <span className={css.dueDate}>{scene.due}</span>
-          </>
-        )}
+        {scene.ended ??
+          t.rich("ui.goals.roadParts.due", {
+            date: scene.due,
+            d: (chunks) => <span className={css.dueDate}>{chunks}</span>,
+          })}
       </strong>
       {measureTerminal && (
         <span className={css.terminalMeasure} aria-hidden="true">
@@ -482,16 +527,12 @@ export function Finish({
       </span>
       {!compact && (
         <span className={css.finishWords} data-finish-words="">
-          {failed && (
+          {failedCount > 0 && (
             <span>
-              {scene.checks.filter((check) => check.state === "failed")
-                .length === 1
-                ? (scene.finishException ?? "1 failed check")
-                : count(
-                    scene.checks.filter((check) => check.state === "failed")
-                      .length,
-                    "failed check",
-                  )}
+              {failedCount === 1
+                ? (scene.finishException ??
+                  t("ui.goals.roadParts.failedChecks", { count: failedCount }))
+                : t("ui.goals.roadParts.failedChecks", { count: failedCount })}
             </span>
           )}
           {yours && scene.finishDecision && <span>{scene.finishDecision}</span>}

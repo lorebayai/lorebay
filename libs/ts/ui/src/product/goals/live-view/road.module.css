@@ -1380,9 +1380,19 @@
     [data-small-pier],
     [data-enlarged-text],
     [data-fit-terminal]
+  ) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.finish[data-pinned][data-compact]:not(
+    [data-small-pier],
+    [data-enlarged-text],
+    [data-fit-terminal]
   )
   > strong {
-  white-space: nowrap;
+  justify-self: center;
+  inline-size: max-content;
+  max-inline-size: calc(100% + var(--space-lg));
 }
 
 .finish[data-fit-terminal] > strong {

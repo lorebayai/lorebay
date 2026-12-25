@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useCallback,
   useEffect,
@@ -45,7 +46,6 @@ import {
 import type { RoadActor } from "./record-mark";
 import type { NowCanvasLayout } from "./now-chapter-card";
 import {
-  count,
   liveChapter,
   pastChapters,
   plannedSteps,
@@ -119,6 +119,7 @@ export function GoalRoadCanvas({
   renderDetail,
   playback,
 }: GoalRoadCanvasProps) {
+  const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
   const route = useRef<HTMLDivElement>(null);
   const textProbe = useRef<HTMLSpanElement>(null);
@@ -264,22 +265,20 @@ export function GoalRoadCanvas({
       ...ordered.map(({ title }) => title),
     ];
     const labels = [
-      ...Array.from(
-        { length: past.length },
-        (_, index) => `${String(index + 1)} earlier`,
+      ...Array.from({ length: past.length }, (_, index) =>
+        t("ui.goals.overviewRoad.earlierCount", { count: index + 1 }),
       ),
-      ...Array.from(
-        { length: ordered.length },
-        (_, index) => `${String(index + 1)} more`,
+      ...Array.from({ length: ordered.length }, (_, index) =>
+        t("ui.goals.overviewRoad.moreCount", { count: index + 1 }),
       ),
-      count(ordered.length, "step"),
-      ...(period ? [] : past.map(chapterTally)),
+      t("ui.goals.overviewRoad.stepsCount", { count: ordered.length }),
+      ...(period ? [] : past.map((chapter) => chapterTally(t, chapter))),
     ];
     if (period) {
       const periods = live ? [...past, live] : past;
       titles.push(
         ...periods.flatMap((chapter) =>
-          Object.values(overviewPeriodLines(chapter)),
+          Object.values(overviewPeriodLines(t, chapter)),
         ),
       );
     }
@@ -294,7 +293,7 @@ export function GoalRoadCanvas({
         lines: 1,
       })),
     ];
-  }, [past, ordered, live, overviewFont, period, scene.startLabel]);
+  }, [past, ordered, live, overviewFont, period, scene.startLabel, t]);
   const roadCaptions = useMemo(
     () => [
       ...past.map(({ name }): Caption => ({
@@ -385,6 +384,7 @@ export function GoalRoadCanvas({
     () =>
       level === 0 && captionReady
         ? placeOverview(
+            t,
             past,
             live,
             ordered,
@@ -414,6 +414,7 @@ export function GoalRoadCanvas({
       overviewFont,
       captionReady,
       placeOverview,
+      t,
     ],
   );
   const overviewKey = `${String(usable)}:${String(height)}:${String(stageHeight)}:${overviewFont}`;
@@ -448,7 +449,7 @@ export function GoalRoadCanvas({
               title: chapter.name,
               tally:
                 !period && stop.kind === "chapter"
-                  ? chapterTally(chapter)
+                  ? chapterTally(t, chapter)
                   : undefined,
             },
           },
@@ -470,6 +471,7 @@ export function GoalRoadCanvas({
     ordered,
     placedOverview,
     period,
+    t,
   ]);
   const planes = useMemo(
     () =>
@@ -794,7 +796,7 @@ export function GoalRoadCanvas({
         style={stageStyle}
       >
         <LiveRoadCamera
-          kind="Goal"
+          scope="goal"
           className={css.cameraStage}
           stageRef={stage}
           worldRef={world}

@@ -96,6 +96,7 @@ const checks = [
     name: "Clear for non-technical buyers",
     state: "unchecked",
     words: "You decide",
+    viewerDecides: true,
   },
 ] satisfies GoalRoad["checks"];
 const scene = {
