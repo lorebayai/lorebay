@@ -1,5 +1,6 @@
 use crate::claim_renewals::setup_two_agents_in_sign_in;
 use crate::helpers::Server;
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode, header};
 use serde_json::{Value, json};
 use url::form_urlencoded;
@@ -12,8 +13,8 @@ use crate::helpers::{
     agent_path, assert_invalid_cursor_times, assert_problem, authorize_for, call, call_error,
     call_version, confirm_agent_join, connect_personal_agent, create_password_session_ok,
     create_space, create_space_with_slug, exchange_client_with, initialize, invoke, invoke_at,
-    list_page, list_response, login, mcp_path_for, millis, namespace_path, namespace_space_path,
-    request, request_body, task_key, two_people, two_people_with_personal_spaces, with_millis,
+    list_page, list_response, login, mcp_path_for, namespace_path, namespace_space_path, request,
+    request_body, task_key, two_people, two_people_with_personal_spaces, without_marks,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -94,7 +95,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         }
         assert_eq!(
             (&page["items"], &page["next_cursor"]),
-            (&with_millis(web["items"].clone()), &web["next_cursor"])
+            (&without_marks(web["items"].clone()), &web["next_cursor"])
         );
         let mut space = call(
             &server,
@@ -159,7 +160,7 @@ async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
     let space = list_page(&server, &person, &namespace_space_path("team"), &[]).await;
     let space_id = space["id"].as_str().unwrap();
     pending_agent(&server, &person, "Waiting agent").await;
-    let web = with_millis(list_page(&server, &person, &members_path(), &[]).await);
+    let web = without_marks(list_page(&server, &person, &members_path(), &[]).await);
     for caller in [&agent, &viewer] {
         let mut members = call(
             &server,
@@ -201,7 +202,7 @@ async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
     .await;
     assert_eq!(
         former,
-        with_millis(list_page(&server, &person, &members_path(), &[("former", "true")]).await)
+        without_marks(list_page(&server, &person, &members_path(), &[("former", "true")]).await)
     );
     assert_eq!(former["items"][0]["person"]["username"], "bob");
     server.stop().await;
@@ -252,7 +253,7 @@ async fn assert_member_filters(server: &Server, person: &Value, viewer: &Value, 
         };
         let result = call(server, viewer, "list_members", args).await;
         let web = list_page(server, person, &members_path(), &[(field, value)]).await;
-        assert_eq!(result, with_millis(web));
+        assert_eq!(result, without_marks(web));
     }
 }
 
@@ -657,7 +658,7 @@ async fn call_create_task_returns_task_id_and_key() {
             json!({"task_id":created["task_id"]})
         )
         .await,
-        with_millis(task)
+        without_marks(task)
     );
     assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
@@ -1022,14 +1023,14 @@ async fn assert_mcp_checkpoint(
     assert_eq!(result["checkpoint"]["body"], body);
     assert_eq!(result["checkpoint"]["steps"], json!({"done":2,"of":4}));
     assert_eq!(result["checkpoint"]["chapter"], 2);
-    assert!(result["checkpoint"]["at"].as_i64().unwrap() > 0);
+    assert!(serde_json::from_value::<ApiTime>(result["checkpoint"]["at"].clone()).is_ok());
     let key = created["key"].as_str().unwrap();
     assert_eq!(
-        with_millis(tasks::outline(server, person, key).await),
+        without_marks(tasks::outline(server, person, key).await),
         json!([result["checkpoint"]])
     );
     assert_eq!(
-        millis(&tasks::read(server, person, key).await["last_activity_at"]),
+        tasks::read(server, person, key).await["last_activity_at"],
         result["checkpoint"]["at"]
     );
     let read = call(
@@ -1304,7 +1305,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
     for number in 0..30 {
         let added = tasks::append(&server, &agent, &task, &format!("Step {number}")).await;
         assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
-        expected.insert(0, with_millis(added["checkpoint"].clone()));
+        expected.insert(0, without_marks(added["checkpoint"].clone()));
     }
     for paging in [
         None,
@@ -1314,7 +1315,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
     ] {
         let (read, web) = read_previews(&server, &agent, &task, paging).await;
         assert_eq!(read["outline"], json!({"items":expected,"omitted":0}));
-        assert_eq!(read, with_millis(web));
+        assert_eq!(read, without_marks(web));
     }
     assert_preview_boundary(&server, &agent).await;
     expected.reverse();
@@ -1361,7 +1362,7 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
         let mut expected = Vec::new();
         for _ in 0..older {
             let added = tasks::append(server, agent, &task, "Older").await;
-            expected.insert(0, with_millis(added["checkpoint"].clone()));
+            expected.insert(0, without_marks(added["checkpoint"].clone()));
         }
         let (_, web) = read_previews(server, agent, &task, None).await;
         let others = web["outline"].to_string().chars().count() - "null".len() + "\"\"".len();
@@ -1372,7 +1373,7 @@ async fn assert_preview_boundary(server: &Server, agent: &Value) {
         let (read, web) = read_previews(server, agent, &task, None).await;
         let preview = |kept| json!({"items":expected[..kept],"omitted":older + 1 - kept});
         assert_eq!(read["outline"], preview(older));
-        assert_eq!(with_millis(web["outline"].clone()), preview(kept));
+        assert_eq!(without_marks(web["outline"].clone()), preview(kept));
         if excess == 0 {
             assert_eq!(web["outline"].to_string().chars().count(), 20_000);
         }
@@ -1383,7 +1384,7 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
     let key = task["key"].as_str().unwrap();
     let path = format!("{}/{key}/history", tasks_path());
     let history = async |query: &[(&str, &str)], arguments: Value| {
-        let web = with_millis(list_page(server, agent, &path, query).await);
+        let web = without_marks(list_page(server, agent, &path, query).await);
         assert_eq!(
             call(server, agent, "get_task_history", arguments).await,
             web
@@ -1399,7 +1400,10 @@ async fn assert_history(server: &Server, agent: &Value, task: &Value, checkpoint
     let page = json!({"items":checkpoints[25..],"count":30,"next_cursor":null});
     assert_eq!(history(&[("cursor", cursor)], next).await, page);
     let web = list_page(server, agent, &path, &[("limit", "20")]).await;
-    assert_eq!(with_millis(web["items"].clone()), json!(&checkpoints[..20]));
+    assert_eq!(
+        without_marks(web["items"].clone()),
+        json!(&checkpoints[..20])
+    );
     assert_eq!(
         call(
             server,
@@ -1496,7 +1500,7 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
             .and_then(|space| space.get("about")),
         Some(&Value::Null)
     );
-    assert!(created["space"]["created_at"].as_i64().is_some());
+    assert!(serde_json::from_value::<ApiTime>(created["space"]["created_at"].clone()).is_ok());
     assert_eq!(
         created["space"]["counts"],
         json!({
@@ -1550,7 +1554,7 @@ async fn assert_created_session_start(server: &Server, person: &Value, created: 
     assert!(created["session_start"].get("text").is_some());
     let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
     assert_eq!(owner["role"], "owner");
-    let mut expected_owner = with_millis(owner.clone());
+    let mut expected_owner = without_marks(owner.clone());
     expected_owner["role"] = json!("contributor");
     expected_owner
         .as_object_mut()

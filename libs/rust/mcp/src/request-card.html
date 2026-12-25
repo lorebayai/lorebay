@@ -421,7 +421,12 @@
 
       /** @param {unknown} value */
       function timestamp(value) {
+        if (typeof value === "string") {
+          const parsed = Date.parse(value);
+          return Number.isFinite(parsed) ? parsed : undefined;
+        }
         return typeof value === "number" &&
+          Number.isFinite(value) &&
           !Number.isNaN(new Date(value).getTime())
           ? value
           : undefined;

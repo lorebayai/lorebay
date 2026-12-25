@@ -20,7 +20,7 @@ use lorebay_core::{
     TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
     VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
-use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
+use lorebay_http::{ApiTime, DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
@@ -65,6 +65,21 @@ impl Arguments {
                     }
                 })?),
             );
+        }
+        if let Some(by) = values
+            .get_mut("if_no_answer")
+            .and_then(Value::as_object_mut)
+            .and_then(|object| object.get_mut("by"))
+            && let Some(raw) = by.as_str()
+        {
+            let time = ApiTime::parse_utc(raw).ok_or_else(|| {
+                ToolError::validation_field(
+                    "if_no_answer.by",
+                    "invalid",
+                    "`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z.",
+                )
+            })?;
+            *by = json!(time.wire_value());
         }
         serde_json::from_value(Value::Object(values)).map_err(|error| {
             ToolError::validation_field("arguments", "invalid", &error.to_string())

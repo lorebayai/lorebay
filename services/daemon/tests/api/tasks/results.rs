@@ -235,7 +235,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
     .await;
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
-    let mut expected = with_millis(web["items"].clone());
+    let mut expected = without_marks(web["items"].clone());
     for item in expected.as_array_mut().unwrap() {
         item["agent_name"] = json!("alice's Research agent");
     }
