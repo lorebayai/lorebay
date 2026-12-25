@@ -5,6 +5,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Toggle, ToggleGroup } from "@ui-sdk/react/toggle";
 import type { ReactNode } from "react";
+import { useTranslations } from "#translator";
 import { Delayed } from "../../primitives/delayed";
 import { Skeleton } from "../../primitives/skeleton";
 import { partClassName } from "../../styles/part-class-name";
@@ -48,12 +49,13 @@ export function PageHeader({
   presets,
   toolbar,
   loading,
-  loadingLabel = "Loading the page header",
+  loadingLabel,
   children,
   render,
   className,
   ...props
 }: PageHeaderProps) {
+  const t = useTranslations();
   const hasRecordContext =
     recordKey != null ||
     status != null ||
@@ -88,7 +90,11 @@ export function PageHeader({
     "data-variant": variant,
     children: variant ? (
       loading ? (
-        <div className={styles.loading} role="status" aria-label={loadingLabel}>
+        <div
+          className={styles.loading}
+          role="status"
+          aria-label={loadingLabel ?? t("ui.patterns.pageHeader.loading")}
+        >
           <Delayed>
             <div className={styles.loadingLines}>
               <Skeleton className={styles.loadingKey} />

@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { useTranslations } from "#translator";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { cx } from "../../styles/cx";
 import { diffLines, type LineRow } from "./diff";
@@ -14,7 +15,11 @@ export type PlainTextDiffProps = {
 
 type ChangedSpans = Extract<LineRow, { kind: "changed" }>["spans"];
 
-function renderChangedLine(spans: ChangedSpans, beforeSide: boolean) {
+function renderChangedLine(
+  spans: ChangedSpans,
+  beforeSide: boolean,
+  blankLineLabel: string,
+) {
   const mark = beforeSide ? "removal" : "addition";
   const hasVisibleText = spans.some((span) =>
     "same" in span
@@ -26,7 +31,7 @@ function renderChangedLine(spans: ChangedSpans, beforeSide: boolean) {
   if (!hasVisibleText) {
     return (
       <DiffMark kind={mark}>
-        <VisuallyHidden>blank line</VisuallyHidden>
+        <VisuallyHidden>{blankLineLabel}</VisuallyHidden>
       </DiffMark>
     );
   }
@@ -52,6 +57,8 @@ export function PlainTextDiff({
   side,
   className,
 }: PlainTextDiffProps) {
+  const t = useTranslations();
+  const blankLineLabel = t("ui.patterns.diffView.blankLine");
   const rows = diffLines(before, after);
   const beforeSide = side === "before";
 
@@ -74,7 +81,7 @@ export function PlainTextDiff({
         const change = beforeSide ? "removed" : "added";
         const content =
           row.kind === "changed" ? (
-            renderChangedLine(row.spans, beforeSide)
+            renderChangedLine(row.spans, beforeSide, blankLineLabel)
           ) : (
             <DiffMark kind={row.kind === "removed" ? "removal" : "addition"}>
               {row.text.trim() ? (
@@ -82,7 +89,7 @@ export function PlainTextDiff({
               ) : (
                 <>
                   {row.text}
-                  <VisuallyHidden>blank line</VisuallyHidden>
+                  <VisuallyHidden>{blankLineLabel}</VisuallyHidden>
                 </>
               )}
             </DiffMark>

@@ -13,9 +13,9 @@ pub struct Model {
     pub account_id: Uuid,
     pub agent_sign_in_id: Uuid,
     pub agent_id: Option<Uuid>,
-    pub space_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub join_code: String,
+    pub space_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub join_code: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub name: String,
     #[sea_orm(column_type = "Text")]

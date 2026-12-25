@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, join_space_key, named_space_key};
+use lorebay_auth::{
+    AuthState, CreateSpaceOutcome, JoinSpaceInput, NamedAgentError, join_space_key, named_space_key,
+};
 use lorebay_core::{
     Caller, CreatedAgentSpace, NamespaceIdentity, NewSpace, SessionStart, SpaceVisibility,
     TenantKind,
@@ -215,7 +217,11 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
         Some(name) => create_named_space(state, caller, (name, session), input, keyed).await,
         None => create_default_space(state, caller, session, input, keyed).await,
     };
-    let (space, session_start, notice) = created.map_err(|error| create_failure(state, error))?;
+    let (space, session_start, notice) =
+        match created.map_err(|error| create_failure(state, error))? {
+            SpaceOutcome::Created(created) => *created,
+            SpaceOutcome::Waiting(waiting) => return Ok(serde_json::to_value(waiting)?),
+        };
     let namespace = &session_start.namespace.identity;
     let mut answer = json!({
         "outcome": "done",
@@ -238,7 +244,10 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     Ok(answer)
 }
 
-type SpaceOutcome = Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError>;
+enum SpaceOutcome {
+    Created(Box<(CreatedAgentSpace, SessionStart, Option<String>)>),
+    Waiting(Box<lorebay_auth::NamedJoin>),
+}
 
 fn create_keyed(
     state: &AuthState,
@@ -272,17 +281,14 @@ async fn create_default_space(
     session: Option<&str>,
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> SpaceOutcome {
+) -> Result<SpaceOutcome, NamedAgentError> {
     let caller = Caller {
         agent_session_key: session.map(str::to_owned),
         ..caller
     };
-    let (space, fresh_caller, notice) =
+    let outcome =
         lorebay_auth::create_space_without_agent_name(state, &caller, input, keyed).await?;
-    let delivery = (session, true);
-    let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
-    Ok((space, session_start, notice))
+    finish_space_outcome(state, outcome, (session, true)).await
 }
 
 async fn create_named_space(
@@ -291,17 +297,37 @@ async fn create_named_space(
     (agent_name, session): (&str, Option<&str>),
     input: NewSpace,
     keyed: Option<KeyedWrite>,
-) -> Result<(CreatedAgentSpace, SessionStart, Option<String>), NamedAgentError> {
+) -> Result<SpaceOutcome, NamedAgentError> {
     let caller = Caller {
         agent_session_key: session.map(str::to_owned),
         ..caller
     };
-    let (space, fresh_caller, notice) =
+    let outcome =
         lorebay_auth::create_space_as_named(state, &caller, agent_name, input, keyed).await?;
-    let delivery = (session, true);
-    let session_start =
-        created_session_start(state, &fresh_caller, &space.space.id, delivery).await?;
-    Ok((space, session_start, notice))
+    finish_space_outcome(state, outcome, (session, true)).await
+}
+
+async fn finish_space_outcome(
+    state: &AuthState,
+    outcome: CreateSpaceOutcome,
+    delivery: (Option<&str>, bool),
+) -> Result<SpaceOutcome, NamedAgentError> {
+    match outcome {
+        CreateSpaceOutcome::Created {
+            space,
+            caller,
+            notice,
+        } => {
+            let session_start =
+                created_session_start(state, &caller, &space.space.id, delivery).await?;
+            Ok(SpaceOutcome::Created(Box::new((
+                *space,
+                session_start,
+                notice,
+            ))))
+        }
+        CreateSpaceOutcome::Waiting(waiting) => Ok(SpaceOutcome::Waiting(waiting)),
+    }
 }
 
 /// A create's session start, which asks for a first goal as a join's does, replayed or not.

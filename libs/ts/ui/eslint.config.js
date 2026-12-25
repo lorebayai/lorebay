@@ -8,7 +8,7 @@ import { interfaceText } from "./eslint.interface-text.js";
 const unconverted = [
   //
   //
-  "src/patterns/**",
+  "src/patterns/{age-histogram,bar-list,bar-series,count-strip,dot-strip,figure,line-chart,map-graph,period-grid,stacked-bar,stat-figure,timeline-chart,widget-frame,widget-gallery,widget-grid}/**",
   //
   //
   //
