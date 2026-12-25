@@ -956,7 +956,14 @@ export function projectTask(
       ...task.waiting_requests
         .filter((req) => req.id !== task.review_request?.id)
         .map((req) =>
-          waitFact(t, req, reader, clock, requestHref?.(req.key), true),
+          waitFact(
+            t,
+            req,
+            reader,
+            clock,
+            requestHref?.(req.key),
+            task.state === "done",
+          ),
         ),
       ...parentFacts(task, linkHrefs),
     ];

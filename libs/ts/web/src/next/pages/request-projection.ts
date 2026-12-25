@@ -301,7 +301,9 @@ function buildResolvedState(
       detail: t("web.requests.channel.words", where),
       when,
       trail:
-        req.kind === "question" && pickedUp
+        req.kind === "question" &&
+        res.decision !== "decline_request" &&
+        pickedUp
           ? {
               answered: when,
               pickedUp,

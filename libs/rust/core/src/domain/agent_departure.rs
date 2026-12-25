@@ -1443,7 +1443,8 @@ impl DepartureRows {
 
     fn retain_locked(&mut self, locked: &BTreeSet<Uuid>) {
         self.requests.retain(|row| {
-            row.from_task_id.is_some()
+            row.from_task_id
+                .is_some_and(|id| self.tasks.iter().any(|task| task.id == id))
                 || row.kind == "agent_join"
                 || row.space_id.is_some_and(|id| locked.contains(&id))
         });
@@ -1615,16 +1616,21 @@ async fn locked_departure_rows(
         tasks, pursuits, ..
     } = &after_members;
     lock_departure_goals(transaction, tasks, pursuits, &[]).await?;
+    let task_ids: BTreeSet<_> = after_members
+        .tasks
+        .iter()
+        .map(|row| row.id)
+        .chain(
+            after_members
+                .requests
+                .iter()
+                .filter_map(|row| row.from_task_id),
+        )
+        .collect();
     TaskRepository::builder()
         .connection(transaction)
         .build()
-        .lock_ids(
-            &after_members
-                .tasks
-                .iter()
-                .map(|row| row.id)
-                .collect::<Vec<_>>(),
-        )
+        .lock_ids(&task_ids.into_iter().collect::<Vec<_>>())
         .await?;
     let mut after_tasks = departure_rows(transaction, tenant, input).await?;
     after_tasks.retain_locked(&locked);

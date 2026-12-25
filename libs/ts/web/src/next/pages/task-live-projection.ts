@@ -12,7 +12,7 @@ import type {
   TaskLiveScene,
 } from "../../views/spaces/outlines/task-live-view/model";
 import { initials } from "../../views/people/members/model";
-import { operationVerb } from "./inbox-projection";
+import { verbForRequest } from "./inbox-projection";
 import {
   age,
   projectTested,
@@ -65,8 +65,9 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
-export function decided({ resolution, decided_by }: OutlineRequest) {
-  const mark = (resolution && operationVerb(resolution.decision)) ?? "Resolved";
+export function decided({ kind, resolution, decided_by }: OutlineRequest) {
+  const mark =
+    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,

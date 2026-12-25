@@ -386,7 +386,12 @@ export function questionReceiptTrail(
   timeZone: string,
   focus?: Extract<InboxDetail, { kind: "request" }>,
 ): Receipt["trail"] {
-  if (row.verb !== "answer" || !row.resolution) return;
+  if (
+    row.verb !== "answer" ||
+    !row.resolution ||
+    row.resolution.decision === "decline_request"
+  )
+    return;
   const clock = (at: string) =>
     activityTime(locale, readAt, (readAt - Date.parse(at)) / minute, timeZone)
       .clock;

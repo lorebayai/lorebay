@@ -1069,42 +1069,46 @@ impl RequestProjection<'_> {
                     .is_some_and(|role| role != SpaceRole::Viewer)
             })
         {
-            if let Some(kind) = row
-                .host_kind
-                .as_deref()
-                .and_then(|name| self.settings.request_kinds.get(name))
-            {
-                return kind
-                    .decisions()
-                    .into_iter()
-                    .map(|decision| RequestDecision {
-                        required_parts: decision.required_parts,
-                        ..request_decision(
-                            decision.operation.as_str(),
-                            &decision.label.english(),
-                            row.target_version,
-                        )
-                    })
-                    .collect();
-            }
-            match row.kind.as_str() {
-                "question" if self.task_finished(row) => vec![
-                    request_decision("answer_request", "Answer", row.target_version),
-                    request_decision("decline_request", "Dismiss", row.target_version),
-                ],
-                "question" => vec![request_decision(
-                    "answer_request",
-                    "Answer",
-                    row.target_version,
-                )],
-                "approval" => vec![
-                    request_decision("approve_request", "Approve", row.target_version),
-                    request_decision("decline_request", "Decline", row.target_version),
-                ],
-                _ => Vec::new(),
-            }
+            self.decider_decisions(row)
         } else {
             Vec::new()
+        }
+    }
+
+    fn decider_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
+        if let Some(kind) = row
+            .host_kind
+            .as_deref()
+            .and_then(|name| self.settings.request_kinds.get(name))
+        {
+            return kind
+                .decisions()
+                .into_iter()
+                .map(|decision| RequestDecision {
+                    required_parts: decision.required_parts,
+                    ..request_decision(
+                        decision.operation.as_str(),
+                        &decision.label.english(),
+                        row.target_version,
+                    )
+                })
+                .collect();
+        }
+        match row.kind.as_str() {
+            "question" if self.task_finished(row) => vec![
+                request_decision("answer_request", "Answer", row.target_version),
+                request_decision("decline_request", "Dismiss", row.target_version),
+            ],
+            "question" => vec![request_decision(
+                "answer_request",
+                "Answer",
+                row.target_version,
+            )],
+            "approval" => vec![
+                request_decision("approve_request", "Approve", row.target_version),
+                request_decision("decline_request", "Decline", row.target_version),
+            ],
+            _ => Vec::new(),
         }
     }
 

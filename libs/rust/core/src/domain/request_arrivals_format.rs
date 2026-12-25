@@ -846,6 +846,7 @@ fn voided_relay_words(
     let verb = match relay.operation.as_str() {
         "answer_request" => "answered",
         "approve_request" => "approved",
+        "decline_request" if request.kind == "question" => "dismissed",
         _ => "declined",
     };
     let decider = person_name(lookups.names, row.actor_person_id.or(Some(relay.person_id)));
