@@ -835,7 +835,7 @@ async fn cancel(state: &LibraryState, caller: &Caller, key: &str) {
     state
         .run_write(async |w| cancel_task(w, caller, task_at(key), input.clone()).await)
         .await
-        .unwrap_or_else(|error| panic!("cancel {key}: {error:?}"));
+        .unwrap();
 }
 
 fn notes_of(heard: &[(String, String)], key: &str) -> usize {
