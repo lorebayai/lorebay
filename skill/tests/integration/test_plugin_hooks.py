@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -5514,10 +5515,10 @@ class UnattendedRunCommandTest(unittest.TestCase):
             server.state["token_responder"] = token_responder
             yield server, env, root
 
-    def _type(self, harness, env, root, prompt=None):
+    def _type(self, harness, env, root, prompt=None, run=_run_hook):
         sigil = "$" if harness == "codex" else "/"
         payload = {"session_id": "s1", "cwd": str(root), "prompt": prompt or f"{sigil}lorebay:unattended-run {RUN_CODE}"}
-        proc = _run_hook("user-prompt-submit", payload, env)
+        proc = run("user-prompt-submit", payload, env)
         answer = json.loads(proc.stdout or "{}")
         fields = {"decision": "block", "reason": answer.get("reason")}
         # Claude Code would quote the prompt; Codex lets it through on a field it doesn't know.
@@ -5568,15 +5569,29 @@ class UnattendedRunCommandTest(unittest.TestCase):
                 self._assert_kept_private(proc, root)
 
     def test_unattended_run_stays_blocked_when_no_answer_comes(self):
-        release = threading.Event()
+        sent, release = threading.Event(), threading.Event()
 
-        def answer_late(handler):
+        def hold_answer(_handler):
+            sent.set()
             release.wait(5)
-            _issue_run_credential(handler)
 
-        with self._tool("claude", answer_late) as (_, env, root):
+        def run_into_deadline(mode, payload, env):
+            pipe = subprocess.PIPE
+            with subprocess.Popen([str(RUN_SH), mode], stdin=pipe, stdout=pipe, stderr=pipe, text=True, env=env) as hook:
+                try:
+                    hook.stdin.write(json.dumps(payload))
+                    hook.stdin.close()
+                    self.assertTrue(sent.wait(5))
+                    # The hook's deadline ends its wait with this signal; sending it now spares the test 2.5 s.
+                    hook.send_signal(signal.SIGALRM)
+                    hook.wait(5)
+                    return subprocess.CompletedProcess(hook.args, hook.returncode, hook.stdout.read(), hook.stderr.read())
+                finally:
+                    hook.kill()
+
+        with self._tool("claude", hold_answer) as (_, env, root):
             try:
-                proc, reason = self._type("claude", env, root)
+                proc, reason = self._type("claude", env, root, run=run_into_deadline)
             finally:
                 release.set()
 
