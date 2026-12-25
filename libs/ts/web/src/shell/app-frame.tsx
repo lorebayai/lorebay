@@ -127,6 +127,16 @@ export interface FrameSpace {
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
 export const FrameWebBase = createContext("");
 
+const FrameNamespaceMenuButton = createContext<
+  (() => HTMLElement | null) | null
+>(null);
+
+/** Returns the visible namespace menu button, for a dialog's `finalFocus`. */
+export function useNamespaceMenuButton(): () => HTMLElement | null {
+  const getter = useContext(FrameNamespaceMenuButton);
+  return useCallback(() => getter?.() ?? null, [getter]);
+}
+
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
@@ -178,6 +188,8 @@ export interface AppFrameProps {
   pageKey?: string;
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
+  /** Mounted outside the app frame's menus, for dialogs opened from a frame menu. */
+  frameDialogs?: ReactNode;
   rail?: readonly Area[];
   namespace: {
     name: string;
@@ -425,6 +437,7 @@ export function AppFrame({
   spacePageHrefs,
   filteredPageSearch = false,
   namespaceMenuEnd,
+  frameDialogs,
   rail,
   namespace,
   counts,
@@ -560,6 +573,16 @@ export function AppFrame({
   const searchOrigin = useRef<HTMLElement>(null);
   const phoneSearchTrigger = useRef<HTMLButtonElement>(null);
   const phoneNamespaceTrigger = useRef<HTMLButtonElement>(null);
+  const desktopNamespaceTrigger = useRef<HTMLButtonElement>(null);
+  const namespaceMenuButton = useCallback(() => {
+    for (const node of [
+      phoneNamespaceTrigger.current,
+      desktopNamespaceTrigger.current,
+    ]) {
+      if (node?.isConnected && node.getClientRects().length > 0) return node;
+    }
+    return null;
+  }, []);
   const namespaceDismissedOutside = useRef(false);
   const personalLinks = accountLinks?.personal;
   const meLinks = resolvePersonalLinks(
@@ -1118,7 +1141,7 @@ export function AppFrame({
         }
       >
         <MenuTrigger
-          ref={compact ? phoneNamespaceTrigger : undefined}
+          ref={compact ? phoneNamespaceTrigger : desktopNamespaceTrigger}
           aria-label={`${namespace.initial} ${namespace.name} menu`}
           className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
           data-compact={compact || undefined}
@@ -1600,6 +1623,9 @@ export function AppFrame({
             : undefined
         }
       />
+      <FrameNamespaceMenuButton.Provider value={namespaceMenuButton}>
+        {frameDialogs}
+      </FrameNamespaceMenuButton.Provider>
     </div>
   );
 }

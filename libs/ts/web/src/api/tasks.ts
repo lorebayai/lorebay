@@ -206,6 +206,8 @@ const resultDeliverableFile = z.object({
 const resultDeliverableTombstone = z.object({
   key: z.string(),
   tombstone: z.string(),
+  tombstone_code: z.string().optional(),
+  tombstone_values: z.record(z.string(), z.unknown()).optional(),
   name: z.string(),
   role: z.enum(["requested", "supporting", "link"]),
 });

@@ -17,7 +17,9 @@ pub struct Model {
     pub file_number: i64,
     pub file_version_number: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
-    pub tombstone_line: Option<String>,
+    pub tombstone_code: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub tombstone_values: Option<Json>,
     #[sea_orm(column_type = "Text", nullable)]
     pub deleted_name: Option<String>,
     #[sea_orm(column_type = "Text")]

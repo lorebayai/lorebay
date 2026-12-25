@@ -159,7 +159,7 @@ export function settingsStoryData(
     spaces: sharedFrame.spaces.map((space) => ({ ...space, changed: false })),
     released: released ?? everySurface,
     personalLinks: personalSettingsLinks,
-    phoneNotificationsSummary: "Waiting on you · daily digest at 08:00",
+    phoneNotificationsSummary: "Waiting on you · daily digest at 8:00 AM",
     settingsNamespace: {
       slug: world.org.slug,
       kind: "org",

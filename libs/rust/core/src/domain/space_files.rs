@@ -1,19 +1,20 @@
 use std::collections::{BTreeSet, HashMap};
 use std::slice::from_ref;
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::AgentMark;
-use super::agent_file_stores::{
-    file_scopes, read_file_detail, read_file_text, version_scopes, version_tombstone,
-};
+use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_agent, link_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::file_gone::{erased_values, gone_code, gone_line};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -107,6 +108,8 @@ pub enum FileDetailBody {
 pub struct ErasedFileVersion {
     pub number: u64,
     pub tombstone: String,
+    pub tombstone_code: String,
+    pub tombstone_values: Map<String, Value>,
 }
 
 pub type FileVersionActor = KnowledgeProposalActor;
@@ -375,7 +378,13 @@ async fn history_tombstones<'a>(
     tx: &DatabaseTransaction,
     file: &space_agent_file::Model,
     rows: &'a [FileVersionHistoryRow],
-) -> Result<Vec<(&'a FileVersionHistoryRow, Option<&'a str>)>, DbErr> {
+) -> Result<
+    Vec<(
+        &'a FileVersionHistoryRow,
+        Option<(&'a str, Option<DateTime<FixedOffset>>)>,
+    )>,
+    DbErr,
+> {
     let parents = file_scopes(file.tenant_id, file);
     let version_scope = |row: &FileVersionHistoryRow| Scope {
         kind: ScopeKind::Version,
@@ -389,15 +398,24 @@ async fn history_tombstones<'a>(
             .chain(rows.iter().map(version_scope)),
     )
     .await?;
-    let parent_tombstone = parents.iter().find_map(|scope| covered.get(scope).copied());
+    let parent_tombstone = parents
+        .iter()
+        .find_map(|scope| covered.get(scope).copied())
+        .map(|(code, at)| (code, Some(at)));
     Ok(rows
         .iter()
         .map(|row| {
             let tombstone = row
-                .tombstone
+                .tombstone_code
                 .as_deref()
+                .map(|code| (code, row.erased_at))
                 .or(parent_tombstone)
-                .or_else(|| covered.get(&version_scope(row)).copied());
+                .or_else(|| {
+                    covered
+                        .get(&version_scope(row))
+                        .copied()
+                        .map(|(code, at)| (code, Some(at)))
+                });
             (row, tombstone)
         })
         .collect())
@@ -406,17 +424,20 @@ async fn history_tombstones<'a>(
 impl FileVersion {
     fn from_row(
         row: &FileVersionHistoryRow,
-        tombstone: Option<&str>,
+        tombstone: Option<(&str, Option<DateTime<FixedOffset>>)>,
         names: &HashMap<Uuid, String>,
         people: &HashMap<String, String>,
         marks: &HashMap<Uuid, AgentVendorMark>,
     ) -> Result<Self, AgentFileError> {
         let missing = || DbErr::Type("Incomplete file version".into());
         let number = row.version_number as u64;
-        if let Some(tombstone) = tombstone {
+        if let Some((code, erased_at)) = tombstone {
+            let tombstone_values = erased_values(erased_at);
             return Ok(Self::Erased(ErasedFileVersion {
                 number,
-                tombstone: tombstone.to_owned(),
+                tombstone: gone_line(code, &tombstone_values).english(),
+                tombstone_code: code.to_owned(),
+                tombstone_values,
             }));
         }
         let agent = file_agent(row.agent_id)?;
@@ -676,7 +697,7 @@ fn task_file_group(
 
 pub(super) struct FileVisibility {
     versions: HashMap<Uuid, space_agent_file_version::Model>,
-    covered: HashMap<Scope, &'static str>,
+    covered: HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
 }
 
 impl FileVisibility {
@@ -703,7 +724,7 @@ impl FileVisibility {
     pub(super) async fn load_covered(
         tx: &impl ConnectionTrait,
         scopes: impl IntoIterator<Item = Scope>,
-    ) -> Result<HashMap<Scope, &'static str>, DbErr> {
+    ) -> Result<HashMap<Scope, (&'static str, DateTime<FixedOffset>)>, DbErr> {
         let scopes = scopes.into_iter().collect::<Vec<_>>();
         let mut covered = HashMap::new();
         for group in scopes.chunks(RESULT_BATCH) {
@@ -711,7 +732,10 @@ impl FileVisibility {
                 .await
                 .map_err(tombstone_read_error)?
             {
-                covered.insert(tombstone.scope, version_tombstone(tombstone.cause));
+                covered.insert(
+                    tombstone.scope,
+                    (gone_code(tombstone.cause), tombstone.created_at),
+                );
             }
         }
         Ok(covered)
@@ -722,18 +746,29 @@ impl FileVisibility {
     }
 
     pub(super) fn tombstone(&self, file: &space_agent_file::Model) -> Option<&str> {
-        Self::tombstone_at(file, self.version(file.id), &self.covered)
+        Self::tombstone_at(file, self.version(file.id), &self.covered).map(|(code, _)| code)
     }
 
     pub(super) fn tombstone_at<'a>(
         file: &space_agent_file::Model,
         version: Option<&'a space_agent_file_version::Model>,
-        covered: &HashMap<Scope, &'static str>,
-    ) -> Option<&'a str> {
+        covered: &HashMap<Scope, (&'static str, DateTime<FixedOffset>)>,
+    ) -> Option<(&'a str, Option<DateTime<FixedOffset>>)> {
         let scopes = version.map_or_else(|| file_scopes(file.tenant_id, file), version_scopes);
         version
-            .and_then(|row| row.tombstone.as_deref())
-            .or_else(|| scopes.iter().find_map(|scope| covered.get(scope).copied()))
+            .and_then(|row| {
+                row.tombstone_code
+                    .as_deref()
+                    .map(|code| (code, row.erased_at))
+            })
+            .or_else(|| {
+                scopes.iter().find_map(|scope| {
+                    covered
+                        .get(scope)
+                        .copied()
+                        .map(|(code, at)| (code, Some(at)))
+                })
+            })
     }
 
     pub(super) fn visible(&self, file: &space_agent_file::Model) -> bool {

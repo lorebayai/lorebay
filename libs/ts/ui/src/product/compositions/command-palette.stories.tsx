@@ -250,6 +250,7 @@ function namedGroups(worst: boolean): CommandPaletteGroup[] {
           titleEnd: (
             <HarnessLogo
               harness={agent.harness}
+              namedBy={agent.name}
               presentation="nested"
               size="row"
             />

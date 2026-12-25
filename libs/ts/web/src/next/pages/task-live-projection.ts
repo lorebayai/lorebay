@@ -83,20 +83,9 @@ function elapsed(from: string, to: number) {
   return `${String(minutes)} min`;
 }
 
-const formats = new Map<string, Intl.DateTimeFormat>();
-
 function moment(at: string, { locale, timeZone, now }: TaskClock) {
-  let format = formats.get(timeZone);
-  if (!format) {
-    format = new Intl.DateTimeFormat("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZone,
-    });
-    formats.set(timeZone, format);
-  }
-  return `${readerFormats(locale, timeZone).date(at, now)}, ${format.format(new Date(at))}`;
+  const format = readerFormats(locale, timeZone);
+  return `${format.date(at, now)}, ${format.time(at)}`;
 }
 
 function status(task: TaskDetail): TaskLiveScene["status"] {

@@ -34,6 +34,9 @@ pub struct McpTool {
     /// The surface whose release lists the tool; `None` for a tool no surface gates.
     #[builder(default = None)]
     pub surface: Option<Surface>,
+    /// Alternate description and input schema listed for callers in a Personal namespace.
+    #[builder(default = None)]
+    pub personal_listing: Option<(String, Map<String, Value>)>,
     #[builder(setter(!into))]
     pub handler: McpToolHandler,
 }

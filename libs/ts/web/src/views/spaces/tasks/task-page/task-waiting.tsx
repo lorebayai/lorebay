@@ -4,7 +4,7 @@ import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
 import { Dock } from "@lorebay/ui/dock";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { resolveHarness } from "@lorebay/ui/harness-logo";
+import { harnessNamedBy, resolveHarness } from "@lorebay/ui/harness-logo";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { TaskLink as Link } from "./frame";
@@ -339,7 +339,7 @@ function MarkedName({ name, harness }: { name: string; harness?: string }) {
   return (
     <>
       {name}
-      {harness && (
+      {harness && !harnessNamedBy(name, harness) && (
         <VisuallyHidden>, {resolveHarness(harness).name}</VisuallyHidden>
       )}
     </>

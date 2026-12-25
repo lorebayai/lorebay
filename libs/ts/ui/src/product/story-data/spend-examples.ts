@@ -51,14 +51,14 @@ export const reports = {
 export const scoutInterval = {
   id: "scout-nov-9-11",
   amount: 30,
-  from: { dayId: "2026-11-09", label: "Mon 16:00" },
-  to: { dayId: "2026-11-11", label: "Wed 09:00" },
+  from: { dayId: "2026-11-09", label: "Mon 4:00 PM" },
+  to: { dayId: "2026-11-11", label: "Wed 9:00 AM" },
 };
 
 export const quillInterval = {
   id: "quill-nov-16",
   amount: 30,
-  from: { dayId: "2026-11-16", label: "Mon 16:00" },
+  from: { dayId: "2026-11-16", label: "Mon 4:00 PM" },
 };
 
 export const worstSpendSamples = [

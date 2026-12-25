@@ -275,7 +275,7 @@ const checklist: Chapter = {
   notes: 2,
   plan: "Plan set",
   tasksOpen: 7,
-  spend: "$2.10 as of Nov 13, 4:30 pm",
+  spend: "$2.10 as of Nov 13, 4:30 PM",
   events: [
     event(
       "terms",
@@ -387,7 +387,7 @@ const disagree: Chapter = {
   tasksFailed: 1,
   tasksOpen: 6,
   plan: "Plan changed: +0 · 1 moved",
-  spend: "$6.80 as of Nov 20, 5:10 pm",
+  spend: "$6.80 as of Nov 20, 5:10 PM",
   events: [
     event(
       "plan",
@@ -501,7 +501,7 @@ const correcting: Chapter = {
   notes: 3,
   plan: "Plan changed: +2 · 1 moved",
   tasksOpen: 8,
-  spend: "$12.20 as of Nov 24, 4:45 pm",
+  spend: "$12.20 as of Nov 24, 4:45 PM",
   events: [
     event(
       "read-back",
@@ -1415,7 +1415,7 @@ const ready: Chapter = {
   ...live,
   name: "Waiting for launch confirmation",
   tasksOpen: 3,
-  spend: "$16.40 as of Nov 25, 11:20 am",
+  spend: "$16.40 as of Nov 25, 11:20 AM",
   events: [
     event(
       "check",
@@ -2630,7 +2630,7 @@ const examples: Record<string, SampleScene> = {
     ...base,
     answerRace: {
       ask: "question",
-      words: "Already answered by Elena Ortiz in chat at 10:24",
+      words: "Already answered by Elena Ortiz in chat at 10:24 AM",
     },
   },
   quiet,
