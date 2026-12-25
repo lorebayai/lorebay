@@ -47,6 +47,16 @@ Story: Task page, waiting on a person.
 - Waiting on a question and an approval
 - Waiting on a question and an approval on a phone
 
+## Open non-blocking questions on a working task
+
+A question asked from a task without blocking leaves the task Working. Every
+open request asked from the task is listed, blocking ones first; the first is
+shown as the ask (labeled "Open question" when non-blocking) and any other
+requests appear in Facts marked "Doesn’t block task".
+
+- Working task with open non-blocking question
+- Working task with open non-blocking question · phone
+
 ## Task page, a result waiting for review
 
 The result is the page. T-19 opens Crew FAQ in Changes, with one row of files above it: each file is a tab with its count of asks, and Changes | Whole file sits at the row's end. Harbor's asks sit in a 300px margin beside the passages they are about, each with the same number as the mark on its passage; where the column is narrower than 964px, they sit under their passage. Under the title, one review bar holds Harbor's line and how long ago it asked, the asks count, the checks summary and `Review`. The asks count brings the next ask into view and focuses it. `Review` opens one review sheet: a popover under Review on a computer, a tall sheet on a phone. Its heading names the version, a line with the pips and count opens Tested, and the verdicts sit as choice rows (`Looks good`, or `Accept version N` once there is more than one version, `Request changes`, `Decline`) for an eligible decider, with the acceptance rule in place of Accept when a Contributor's own agent produced the result. Request changes opens a reason with the tags Incomplete, Needs evidence and Has errors and requires words; Decline opens a reason choice and a duplicate task key for Duplicate of…. One submit names the chosen verdict (`Looks good` or `Accept version N`, `Send changes`, `Decline`) and stays hidden until a verdict is chosen. Details and History sit at the end of the title row; Details opens a drawer with the record, reviewer notes, earlier verdicts and every file, and History opens How it got here.

@@ -2213,6 +2213,7 @@ pub(crate) struct TaskWaitingRequestResponse {
     id: String,
     key: String,
     kind: String,
+    blocking: bool,
     #[schema(required = true)]
     waits_on: Option<TaskWaitingPersonResponse>,
     asked_at: ApiTime,
@@ -2226,6 +2227,7 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
             id: request.id,
             key: request.key,
             kind: request.kind,
+            blocking: request.blocking,
             asked_at: request.asked_at,
             short_link: request.short_link,
             waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {

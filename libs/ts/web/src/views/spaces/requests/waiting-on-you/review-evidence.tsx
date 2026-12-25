@@ -684,7 +684,7 @@ function proposalFacts(
   if (!entry) return facts;
   const parents = segments(entry.path).slice(0, -1);
   const folder = parents.length
-    ? folderPathLabel(undefined, parents)
+    ? folderPathLabel(undefined, parents, topLevel)
     : topLevel;
   if (!before)
     return {

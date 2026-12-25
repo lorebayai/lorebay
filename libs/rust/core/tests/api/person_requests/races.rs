@@ -380,18 +380,7 @@ async fn holding_request_race(fixture: &Fixture, resolve_first: bool, other: QaW
     held.release();
     first_write.await.unwrap().unwrap();
     let result = second_write.await.unwrap();
-    if matches!(other, QaWrite::End) && !resolve_first {
-        assert_eq!(
-            result
-                .unwrap_err()
-                .downcast_ref::<PersonRequestError>()
-                .unwrap()
-                .code(),
-            "request.already_withdrawn"
-        );
-    } else {
-        result.unwrap();
-    }
+    result.unwrap();
     let read = fixture.read(&task).await;
     assert_eq!(
         read.task.state.as_str(),

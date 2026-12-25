@@ -68,6 +68,7 @@ const taskWaitingRequest = z.object({
   id: z.string(),
   key: z.string(),
   kind: z.string(),
+  blocking: z.boolean().default(true),
   waits_on: z.object({ id: z.string(), name: z.string() }).nullable(),
   asked_at: z.string(),
 });

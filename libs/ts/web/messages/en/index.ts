@@ -7,6 +7,7 @@ import files from "./files.json";
 import goals from "./goals.json";
 import home from "./home.json";
 import knowledge from "./knowledge.json";
+import library from "./library.json";
 import outlines from "./outlines.json";
 import people from "./people.json";
 import requests from "./requests.json";
@@ -24,6 +25,7 @@ export default {
   goals,
   home,
   knowledge,
+  library,
   outlines,
   people,
   requests,

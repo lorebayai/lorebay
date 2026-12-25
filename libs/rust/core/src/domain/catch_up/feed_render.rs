@@ -779,6 +779,7 @@ fn relay_outcome(request: &request::Model, relay: &relay::Model) -> String {
         "decline_knowledge" => knowledge_decision_outcome("rejected", None).1,
         "not_yet_goal" => "Not yet".into(),
         "return_task" => "Returned".into(),
+        "decline_request" if request.kind == "question" => "Dismissed".into(),
         _ => "Declined".into(),
     }
 }

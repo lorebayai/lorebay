@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { isReleased } from "../../../../capabilities";
 import {
   FrameWebBase,
@@ -19,7 +21,7 @@ import {
 } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import { thrownWrite } from "../../../../shell/action-result";
+import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
@@ -56,6 +58,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { channelArguments, type ProvenanceChannel } from "../library/channel";
 import type { Entry, KnowledgeFolderOption } from "../library/model";
 import {
   hasDraftChanges,
@@ -75,8 +78,8 @@ export interface EntryVersion {
   from?: number;
   /** Who wrote an approved version; unset when no one did. */
   writer?: { name: string; forWhom?: string };
-  /** How an approval was given, such as "on the web"; unset when unknown. */
-  channel?: string;
+  /** How an approval was given; unset when unknown. */
+  channel?: ProvenanceChannel;
   ownParty?: string;
   relayedBy?: string;
   reply?: string;
@@ -92,28 +95,40 @@ export type EntryDialog =
   | "erase-version"
   | "erase-proposal";
 
-function versionWords(revision: EntryVersion) {
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
+function versionWords(t: Translate, revision: EntryVersion) {
   switch (revision.kind) {
     case "removed":
-      return "Removed";
+      return t("web.library.history.removed");
     case "restored":
-      return `Restored by ${revision.person} from v${String(revision.from)}`;
+      return t("web.library.history.restoredBy", {
+        person: isolate(revision.person),
+        from: revision.from ?? "",
+      });
     case "voided":
-      return `v${String(revision.from)} taken back by ${revision.person} (Not me)`;
+      return t("web.library.history.voidedBy", {
+        person: isolate(revision.person),
+        from: revision.from ?? "",
+      });
     case "erased":
-      return `Erased by ${revision.person}`;
+      return t("web.library.history.erasedBy", {
+        person: isolate(revision.person),
+      });
     case "written":
-      return "Written";
+      return t("web.library.history.written");
     default:
-      return approvedWords(revision);
+      return approvedWords(t, revision);
   }
 }
 
-function approvedWords({ channel, writer }: EntryVersion) {
-  const approval = channel ? `Approved ${channel}` : "Approved";
-  if (!writer) return approval;
-  const forWhom = writer.forWhom ? ` for ${writer.forWhom}` : "";
-  return `${approval} · Written by ${writer.name}${forWhom}`;
+function approvedWords(t: Translate, { channel, writer }: EntryVersion) {
+  return t("web.library.history.approved", {
+    ...channelArguments(channel),
+    written: writer ? (writer.forWhom ? "for" : "self") : "none",
+    writer: writer ? isolate(writer.name) : "",
+    forWhom: writer?.forWhom ? isolate(writer.forWhom) : "",
+  });
 }
 
 function EntryFold({
@@ -164,6 +179,7 @@ export function EntryHistoryActions({
   disabled,
   onDialog,
 }: EntryHistoryActionsProps) {
+  const t = useTranslations();
   if (!restore && !takeBack) return null;
   const size = phone ? "touch" : "lg";
   const className = phone ? css.historyTouchAction : undefined;
@@ -174,12 +190,15 @@ export function EntryHistoryActions({
           className={className}
           size={size}
           variant={asProposal ? "secondary" : "primary"}
+          data-confirm="restore"
           disabled={disabled}
           onClick={() => {
             onDialog("restore");
           }}
         >
-          {asProposal ? "Propose restore" : "Restore"}
+          {asProposal
+            ? t("web.library.history.proposeRestore")
+            : t("web.library.history.restore")}
         </Button>
       )}
       {takeBack && (
@@ -187,12 +206,13 @@ export function EntryHistoryActions({
           className={className}
           size={size}
           variant="secondary"
+          data-confirm="not-me"
           disabled={disabled}
           onClick={() => {
             onDialog("not-me");
           }}
         >
-          Not me
+          {t("web.library.history.notMe")}
         </Button>
       )}
     </>
@@ -202,7 +222,7 @@ export function EntryHistoryActions({
       <div
         className={css.phoneDock}
         role="group"
-        aria-label="Knowledge history actions"
+        aria-label={t("web.library.history.actionsLabel")}
       >
         <Dock>
           <div className={css.phoneDockActions}>{actions}</div>
@@ -246,6 +266,8 @@ export function EntryHistory({
   onDialog,
   ...scope
 }: EntryHistoryProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   if (!entry.id || !knowledgeAddress({ ...scope, webBase }))
@@ -276,16 +298,16 @@ export function EntryHistory({
         <Row
           key={item.n}
           leading={<Icon icon={FileText} />}
-          title={`v${String(item.n)}`}
-          reason={`${versionWords(item)} · ${item.date}`}
+          title={t("web.library.history.versionShort", { version: item.n })}
+          reason={`${versionWords(t, item)} · ${item.date}`}
           wholeReason
           status={
             item.kind === "removed"
-              ? "Removed"
+              ? t("web.library.history.statusRemoved")
               : item.kind === "erased"
-                ? "Erased"
+                ? t("web.library.history.statusErased")
                 : item.n === current?.n
-                  ? "Current"
+                  ? t("web.library.history.statusCurrent")
                   : undefined
           }
           selected={item.n === chosen?.n}
@@ -310,20 +332,31 @@ export function EntryHistory({
           leadingIcon={ArrowLeft}
           onClick={onBack}
         >
-          Back to entry
+          {t("web.library.history.backToEntry")}
         </Button>
       )}
       {(phone || entry.removed) && (
         <div className={css.historyHeading}>
           {phone && (
             <h2 className={css.historyTitle}>
-              {entry.removed ? "Removed entry" : "History"}
+              {entry.removed
+                ? t("web.library.history.removedEntry")
+                : t("web.library.history.title")}
             </h2>
           )}
           {entry.removed && (
             <p className={css.byline}>
-              Removed by <Face name={entry.removed.name} /> {entry.removed.name}{" "}
-              <span>{entry.removed.date}</span>
+              {t.rich("web.library.history.removedBy", {
+                name: entry.removed.name,
+                date: entry.removed.date,
+                person: (chunks) => (
+                  <>
+                    <Face name={entry.removed?.name ?? ""} />{" "}
+                    <bdi>{chunks}</bdi>
+                  </>
+                ),
+                when: (chunks) => <span>{chunks}</span>,
+              })}
             </p>
           )}
         </div>
@@ -331,7 +364,10 @@ export function EntryHistory({
       <div className={css.history}>
         {phone ? (
           <EntryFold
-            title={`Version ${String(chosen?.n ?? selected)} of ${String(versions.length)}`}
+            title={t("web.library.history.versionOf", {
+              version: chosen?.n ?? selected,
+              total: format.number(versions.length),
+            })}
           >
             {rows}
           </EntryFold>
@@ -341,7 +377,9 @@ export function EntryHistory({
         {chosen && (
           <section
             className={css.historyPaper}
-            aria-label={`Version ${String(chosen.n)} details`}
+            aria-label={t("web.library.history.versionDetailsLabel", {
+              version: chosen.n,
+            })}
           >
             <div className={css.versionByline}>
               <div className={css.versionIdentity}>
@@ -349,8 +387,10 @@ export function EntryHistory({
                 <div>
                   <strong>{chosen.person}</strong>
                   <p>
-                    v{chosen.n} · {versionWords(chosen)} ·{" "}
-                    <span>{chosen.date}</span>
+                    {t("web.library.history.versionShort", {
+                      version: chosen.n,
+                    })}{" "}
+                    · {versionWords(t, chosen)} · <span>{chosen.date}</span>
                   </p>
                 </div>
               </div>
@@ -371,7 +411,10 @@ export function EntryHistory({
                   <Menu presentation={phone ? "sheet" : "popover"}>
                     <MenuTrigger
                       render={
-                        <IconButton icon={Ellipsis} label="Version actions" />
+                        <IconButton
+                          icon={Ellipsis}
+                          label={t("web.library.history.versionActionsLabel")}
+                        />
                       }
                     />
                     <MenuContent>
@@ -381,7 +424,7 @@ export function EntryHistory({
                           onDialog("erase-version");
                         }}
                       >
-                        Erase version for good
+                        {t("web.library.history.eraseVersionForGood")}
                       </MenuItem>
                     </MenuContent>
                   </Menu>
@@ -396,10 +439,18 @@ export function EntryHistory({
                 <Agent
                   name={chosen.relayedBy}
                   label
-                  suffix={
+                  labelContent={
                     relayTool
-                      ? `relayed the reply from ${relayTool}.`
-                      : "relayed the reply."
+                      ? t.rich("web.library.history.relayedReplyFrom", {
+                          agent: chosen.relayedBy,
+                          tool: relayTool,
+                          who: (chunks) => <bdi>{chunks}</bdi>,
+                          from: (chunks) => <bdi>{chunks}</bdi>,
+                        })
+                      : t.rich("web.library.history.relayedReply", {
+                          agent: chosen.relayedBy,
+                          who: (chunks) => <bdi>{chunks}</bdi>,
+                        })
                   }
                 />
                 <q>{chosen.reply}</q>
@@ -408,8 +459,10 @@ export function EntryHistory({
             {chosenDraft &&
               (chosen.kind === "removed" ? (
                 <p>
-                  This entry left {chosenDraft.folder}. Its History is still
-                  here.
+                  {t.rich("web.library.history.leftFolder", {
+                    folder: chosenDraft.folder,
+                    value: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
                 </p>
               ) : prior?.draft ? (
                 <DiffView
@@ -495,6 +548,7 @@ export function EntryEditorPage({
   onDialog,
   ...scope
 }: EntryEditorPageProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   const { navigation, spaceId } = scope;
@@ -538,11 +592,11 @@ export function EntryEditorPage({
     return (
       <FullScreenView
         active
-        title={creating ? "New entry" : base.name}
+        title={creating ? t("web.library.history.newEntry") : base.name}
         closeAction={
           <IconButton
             icon={ArrowLeft}
-            label="Back"
+            label={t("web.library.history.back")}
             size="touch"
             onClick={onBack}
           />
@@ -597,7 +651,7 @@ export function EntryEditorActions({
         onClose(dirty);
       }}
     >
-      Cancel
+      {t("web.library.history.cancel")}
     </Button>
   );
   const publish = (
@@ -606,17 +660,22 @@ export function EntryEditorActions({
       size={size}
       type="submit"
       form={formId}
+      data-confirm="publish"
       disabled={!dirty || Boolean(restriction) || Boolean(conflict)}
     >
-      {contributor ? "Ask for approval" : "Publish"}
+      {contributor
+        ? t("web.library.history.askForApproval")
+        : t("web.library.history.publish")}
     </Button>
   );
   const contributorNote = contributor && (
-    <p className={css.approvalNote}>{t("web.knowledge.contributorApproval")}</p>
+    <p className={css.approvalNote}>
+      {t("web.library.history.contributorApproval")}
+    </p>
   );
   const ruleNote = contributor && Boolean(draft.rule || base.rule) && (
     <p role="status" className={css.approvalNote}>
-      {t("web.knowledge.ruleEditorUnapprovable")}
+      {t("web.library.history.ruleEditorUnapprovable")}
     </p>
   );
   const reason = restriction && (
@@ -704,6 +763,8 @@ export function EntryConfirmation({
   revision,
   ...scope
 }: EntryConfirmationProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
   const { namespace, spaceId, navigation } = scope;
@@ -764,7 +825,13 @@ export function EntryConfirmation({
           })) ?? undefined
         );
       } catch (error) {
-        return thrownWrite(error);
+        const answer = thrownWrite(error);
+        return answer.kind === "refused"
+          ? {
+              kind: "refused",
+              message: refusalText(t, answer) ?? answer.message,
+            }
+          : answer;
       }
     });
   }
@@ -776,6 +843,8 @@ export function EntryConfirmation({
   if (erasing) {
     const versionOnly = dialog === "erase-version";
     const proposal = dialog === "erase-proposal";
+    const brand = t("brand");
+    const eraseVerb = t("web.library.confirm.eraseVerb");
     return (
       <ConfirmDialog
         key={key}
@@ -785,37 +854,38 @@ export function EntryConfirmation({
         presentation={presentation}
         onOpenChange={close}
         variant="type-to-confirm"
-        title="Erase for good?"
+        title={t("web.library.confirm.eraseTitle")}
         description={
           disabled
-            ? "This entry is read-only."
+            ? t("web.library.confirm.eraseReadOnly")
             : proposal
-              ? "Lorebay erases the proposal’s text, rationale and difference. Its decision record stays."
+              ? t("web.library.confirm.eraseProposalDescription", { brand })
               : undefined
         }
         consequences={
           <p>
-            {versionOnly
-              ? "This version’s text and difference are erased. The newest remaining version stays in force."
-              : !proposal &&
-                "This entry, every version, History, its proposals and the copies Lorebay gives people and serves to agents are erased."}{" "}
-            What agents hold in their own tools and email Lorebay already sent
-            can’t be recalled.
+            {t("web.library.confirm.eraseConsequences", {
+              kind: versionOnly ? "version" : proposal ? "proposal" : "entry",
+              brand,
+            })}
           </p>
         }
         confirmationText={name}
         exactConfirmation
-        confirmationLabel={`Type ${name} to confirm`}
-        mismatchMessage="Enter the entry’s name as shown."
-        blockedLabel="Erase for good"
-        confirmLabel="Erase for good"
+        confirmationLabel={t.rich("web.library.confirm.typeToConfirm", {
+          name,
+          value: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+        mismatchMessage={t("web.library.confirm.mismatchMessage")}
+        blockedLabel={eraseVerb}
+        confirmLabel={eraseVerb}
         confirmDisabled={cannotSubmit}
         cancelLabel={
           proposal
-            ? "Keep proposal"
+            ? t("web.library.confirm.keepProposal")
             : versionOnly
-              ? "Keep version"
-              : "Keep entry"
+              ? t("web.library.confirm.keepVersion")
+              : t("web.library.confirm.keepEntry")
         }
         tone="danger"
         onConfirm={() => {
@@ -834,14 +904,26 @@ export function EntryConfirmation({
         {...presence}
         presentation={presentation}
         onOpenChange={close}
-        title={removing ? "Remove this entry?" : "Discard unsaved changes?"}
+        title={
+          removing
+            ? t("web.library.confirm.removeTitle")
+            : t("web.library.confirm.discardTitle")
+        }
         description={
           removing
-            ? "The entry leaves Knowledge. Its History stays at this address."
-            : "Your edits have not been saved."
+            ? t("web.library.confirm.removeDescription")
+            : t("web.library.confirm.discardDescription")
         }
-        confirmLabel={removing ? "Remove" : "Discard changes"}
-        cancelLabel={removing ? "Keep entry" : "Keep editing"}
+        confirmLabel={
+          removing
+            ? t("web.library.confirm.removeVerb")
+            : t("web.library.confirm.discardVerb")
+        }
+        cancelLabel={
+          removing
+            ? t("web.library.confirm.keepEntry")
+            : t("web.library.confirm.keepEditing")
+        }
         tone="danger"
         confirmDisabled={cannotSubmit}
         onConfirm={() => {
@@ -851,8 +933,12 @@ export function EntryConfirmation({
         {removing && (
           <>
             {incoming?.length ? (
-              <section aria-label="Links that will break">
-                <h3>Links that will break · {incoming.length}</h3>
+              <section aria-label={t("web.library.confirm.linksThatWillBreak")}>
+                <h3>
+                  {t("web.library.confirm.linksThatWillBreakCount", {
+                    count: format.number(incoming.length),
+                  })}
+                </h3>
                 <RowGroup>
                   {incoming.map((item) => (
                     <Row
@@ -865,11 +951,9 @@ export function EntryConfirmation({
                 </RowGroup>
               </section>
             ) : (
-              <p>No other entry links to this one.</p>
+              <p>{t("web.library.confirm.noOtherLinks")}</p>
             )}
-            {base.rule && (
-              <p>Agents stop getting this Rule at session start.</p>
-            )}
+            {base.rule && <p>{t("web.library.confirm.ruleStops")}</p>}
           </>
         )}
         <OutcomeLine outcome={outcome} />
@@ -882,6 +966,8 @@ export function EntryConfirmation({
   const takingBack = dialog === "not-me";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const impact = ruleImpact(
+    t,
+    format,
     ruleLimit.used,
     ruleLimit.max,
     base.rule ? base.body : "",
@@ -889,31 +975,39 @@ export function EntryConfirmation({
   );
   const normalizedPath = path.trim();
   const collision = Boolean(pathTaken && pathConflict?.(normalizedPath));
-  let title = "Take back this approval?";
+  let title = t("web.library.confirm.notMeTitle");
   let description = relayedHasLater
-    ? "The current version stays in place. A proposal to reverse this change waits for you."
-    : `Restores v${String((version?.n ?? 2) - 1)} and reopens the change for you to review.`;
-  let verb = "Not me";
+    ? t("web.library.confirm.notMeDescriptionLater")
+    : t("web.library.confirm.notMeDescriptionRestore", {
+        version: (version?.n ?? 2) - 1,
+      });
+  let verb = t("web.library.confirm.notMeVerb");
   if (publishing) {
-    title = contributor ? "Ask for approval?" : "Publish this change?";
+    title = contributor
+      ? t("web.library.confirm.askApprovalTitle")
+      : t("web.library.confirm.publishTitle");
     description = contributor
-      ? "A space lead gets the change in their Inbox. Readers keep the current version until it’s approved."
-      : "The new version is current as soon as you publish. Agents get it on their next read.";
-    verb = contributor ? "Ask for approval" : "Publish";
+      ? t("web.library.confirm.askApprovalDescription")
+      : t("web.library.confirm.publishDescription");
+    verb = contributor
+      ? t("web.library.confirm.askForApproval")
+      : t("web.library.confirm.publish");
   } else if (restoring) {
-    title = "Restore this version?";
+    title = t("web.library.confirm.restoreTitle");
     description = pathTaken
-      ? "This folder already has an entry with this title. Choose another title."
+      ? t("web.library.confirm.restorePathTaken")
       : contributor
-        ? "A lead gets the restore in their Inbox. Readers keep the current version until it’s approved."
-        : "This makes a new current version. The versions that followed it stay in History.";
-    verb = contributor ? "Ask for approval" : "Restore";
+        ? t("web.library.confirm.restoreAskDescription")
+        : t("web.library.confirm.restoreDescription");
+    verb = contributor
+      ? t("web.library.confirm.askForApproval")
+      : t("web.library.confirm.restore");
   }
 
   const size = phone ? "touch" : "lg";
   const cancel = (
     <Button variant="ghost" size={size} onClick={onClose}>
-      Cancel
+      {t("web.library.confirm.cancel")}
     </Button>
   );
   const decide = (
@@ -960,7 +1054,7 @@ export function EntryConfirmation({
       {publishing && (
         <div className={css.revision}>
           <b>
-            {target.folder} › {target.name}
+            <bdi>{target.folder}</bdi> › <bdi>{target.name}</bdi>
           </b>
           <p dir="auto">{target.summary}</p>
         </div>
@@ -973,7 +1067,12 @@ export function EntryConfirmation({
       )}
       {pathTaken && (
         <Field className={css.rename}>
-          <FieldLabel>New title in {target.folder}</FieldLabel>
+          <FieldLabel>
+            {t.rich("web.library.confirm.newTitleIn", {
+              folder: target.folder,
+              value: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </FieldLabel>
           <Input
             aria-invalid={collision || undefined}
             aria-describedby={collision ? collisionId : undefined}
@@ -982,7 +1081,9 @@ export function EntryConfirmation({
               setPath({ key, path: event.target.value });
             }}
           />
-          {collision && <span id={collisionId}>This title is taken.</span>}
+          {collision && (
+            <span id={collisionId}>{t("web.library.confirm.titleTaken")}</span>
+          )}
         </Field>
       )}
       {(publishing || (restoring && contributor)) && (
@@ -1007,9 +1108,16 @@ export function EntryConfirmation({
       {!takingBack && ruleLimit.max > 0 && (base.rule || target.rule) && (
         <p dir="auto">{impact.text}</p>
       )}
-      {!takingBack && target.attachment && <p>Attaches {target.attachment}</p>}
+      {!takingBack && target.attachment && (
+        <p>
+          {t.rich("web.library.confirm.attaches", {
+            name: target.attachment,
+            file: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
+      )}
       {!takingBack && contributor && (
-        <EntryFold title="Preview as approved">
+        <EntryFold title={t("web.library.confirm.previewAsApproved")}>
           <MarkdownView markdown={target.body} />
         </EntryFold>
       )}
@@ -1053,6 +1161,7 @@ function InlineConfirmation({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
@@ -1073,7 +1182,11 @@ function InlineConfirmation({
         <h3 id={id} tabIndex={-1} ref={heading}>
           {title}
         </h3>
-        <IconButton label="Close" icon={X} onClick={onClose} />
+        <IconButton
+          label={t("web.library.confirm.close")}
+          icon={X}
+          onClick={onClose}
+        />
       </div>
       <p>{description}</p>
       {children}

@@ -61,6 +61,8 @@
   "decision": {
     "unavailable": "{brand} couldn’t record that decision. Try again."
   },
+  "taskFinished": "Task finished",
+  "dismissQuestion": "Dismiss",
   "read": {
     "unavailable": "{brand} couldn’t load this request. Try again."
   },
