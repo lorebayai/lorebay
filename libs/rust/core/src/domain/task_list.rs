@@ -13,7 +13,6 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::join_prompt_connect::{JOIN_PROMPT_TOOLS, connect_step};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::short_links::{LinkKind, short_link_address};
 use super::space_access::{AuthorizedSpace, SpaceRole};
@@ -36,16 +35,31 @@ use crate::{
     CallTarget, Caller, LibrarySettings, LibraryState, OperationHandle, SHORT_LINKS_SURFACE,
 };
 
+/// The sole eligible connected writing agent named by a copy prompt.
+#[derive(Clone, Debug, Serialize)]
+pub struct TaskListPromptAgent {
+    pub id: String,
+    pub name: String,
+}
+
 /// The action the Tasks list offers its reader for starting work in the space.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TaskListPrompt {
-    /// Copy the space's prompt for one or more connected agents that may write here.
-    Copy { label: String, text: String },
     /// Connect a tool while the reader sponsors no connected agent that may write here.
     Connect {
-        label: String,
+        connect_message: Option<String>,
         connect_step: Option<String>,
+        connected_tool: Option<String>,
+        join_prompt: Option<String>,
+        label: String,
+    },
+    /// Copy the space's prompt for one or more connected agents that may write here.
+    Copy {
+        /// The sole eligible agent, or null when there are several.
+        agent: Option<TaskListPromptAgent>,
+        label: String,
+        text: String,
     },
 }
 
@@ -122,24 +136,6 @@ pub async fn list_task_groups(
         .await
 }
 
-/// Renders the join-instruction connect step for a live tool in the caller's namespace.
-pub async fn task_list_connect_step(
-    state: &LibraryState,
-    caller: &Caller,
-    tool: &str,
-) -> Result<Option<String>, anyhow::Error> {
-    if !JOIN_PROMPT_TOOLS.contains(&tool) {
-        return Ok(None);
-    }
-    state
-        .run_server_read(async |handle| {
-            let namespace = space_namespace(handle.transaction(), &caller.tenant_id).await?;
-            let address = state.settings().mcp_address(&namespace.slug);
-            Ok(Some(connect_step(state, tool, &namespace.slug, &address)))
-        })
-        .await
-}
-
 async fn run_list_task_groups(
     state: &LibraryState,
     handle: OperationHandle<'_>,
@@ -159,7 +155,11 @@ async fn run_list_task_groups(
     let group = selected_group(query.group, after.as_ref())?;
     let now = state.now_millis()?;
     let now_utc = stored_time(now)?.with_timezone(&Utc);
-    let prompt = task_list_prompt((state, handle), caller, &authorized, now_utc).await?;
+    let prompt = if group.is_none() {
+        task_list_prompt((state, handle), caller, &authorized, now_utc).await?
+    } else {
+        None
+    };
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(TaskGroups {
             space: Some(identity),
@@ -207,6 +207,16 @@ async fn run_list_task_groups(
     })
 }
 
+fn connect_prompt() -> TaskListPrompt {
+    TaskListPrompt::Connect {
+        connect_message: None,
+        connect_step: None,
+        connected_tool: None,
+        join_prompt: None,
+        label: "Connect your tool".into(),
+    }
+}
+
 async fn task_list_prompt(
     (state, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
@@ -234,31 +244,30 @@ async fn task_list_prompt(
         })
         .filter_map(|row| row.agent_id)
         .collect();
-    if writable_ids.is_empty() {
-        return Ok(Some(TaskListPrompt::Connect {
-            label: "Connect your tool".into(),
-            connect_step: None,
-        }));
-    }
-    let eligible: Vec<String> = state
-        .connected_agents_for_sponsor(tx, tenant_id, reader_id, now)
-        .await?
-        .into_iter()
-        .filter(|(id, _)| writable_ids.contains(id))
-        .map(|(_, name)| name)
-        .collect();
-    let label = match eligible.as_slice() {
-        [] => {
-            return Ok(Some(TaskListPrompt::Connect {
-                label: "Connect your tool".into(),
-                connect_step: None,
-            }));
-        }
-        [name] => format!("Copy a prompt for {name}"),
-        _ => "Copy a prompt for your agent".into(),
+    let eligible: Vec<(Uuid, String)> = if writable_ids.is_empty() {
+        Vec::new()
+    } else {
+        state
+            .connected_agents_for_sponsor(tx, tenant_id, reader_id, now)
+            .await?
+            .into_iter()
+            .filter(|(id, _)| writable_ids.contains(id))
+            .collect()
+    };
+    let (agent, label) = match eligible.as_slice() {
+        [] => return Ok(Some(connect_prompt())),
+        [(id, name)] => (
+            Some(TaskListPromptAgent {
+                id: id.to_string(),
+                name: name.clone(),
+            }),
+            format!("Copy a prompt for {name}"),
+        ),
+        _ => (None, "Copy a prompt for your agent".into()),
     };
     let link = prompt_link(state.settings(), tx, &caller.tenant_id, authorized).await?;
     Ok(Some(TaskListPrompt::Copy {
+        agent,
         label,
         text: format!("Start a task in {}: {link}", authorized.slug),
     }))

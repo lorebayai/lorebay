@@ -1489,7 +1489,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       )}
       {!sidePanel && (
         <TaskPromptAction
-          prompt={!phone && tasks.length && !mapped ? prompt : undefined}
+          prompt={!phone && hasRows && !mapped ? prompt : undefined}
           phone={phone}
           primary={false}
           hidden={unavailable}
@@ -1550,7 +1550,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       {layout}
       {!sidePanel &&
         phone &&
-        !!tasks.length &&
+        hasRows &&
         !selected &&
         !workspaceDock &&
         availablePrompt && (

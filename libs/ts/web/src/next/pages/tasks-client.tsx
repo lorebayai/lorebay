@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterOption } from "@lorebay/ui/filter-bar";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -201,6 +201,7 @@ export function TasksClient({
   spaceBanner?: ReactNode;
 }) {
   const locale = useLocale();
+  const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
   const { key: openTask } = useParams<{ key?: string }>();
@@ -358,7 +359,12 @@ export function TasksClient({
     serverPrompt?.kind === "copy"
       ? {
           kind: "copy" as const,
-          label: serverPrompt.label,
+          label: serverPrompt.agent
+            ? t.markup("ui.shared.samplePromptAction.copyFor", {
+                agent: serverPrompt.agent.name,
+                v: (text) => text,
+              })
+            : t("ui.shared.samplePromptAction.copy"),
           text: serverPrompt.text,
         }
       : serverPrompt?.kind === "connect" && agents

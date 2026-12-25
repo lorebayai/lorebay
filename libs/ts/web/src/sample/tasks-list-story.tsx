@@ -584,12 +584,12 @@ function TasksListScenario({
         : {
             kind: "copy" as const,
             label: "Copy a prompt for Lark",
-            text: `Start a task in ${selectedSpace?.name ?? "Crew launch"}: lorebay.example.com/s/5pg7cm3w`,
+            text: `Start a task in ${matchRoute(selectedSpace?.href ?? "")?.params.space ?? "crew"}: lorebay.example.com/s/5pg7cm3w`,
           };
   const target = {
     id: space,
     name: selectedSpace?.name ?? "Crew launch",
-    prompt: "Start a task in Crew launch: lorebay.example.com/s/5pg7cm3w",
+    prompt: "Start a task in crew: lorebay.example.com/s/5pg7cm3w",
   };
 
   function recordTested(
