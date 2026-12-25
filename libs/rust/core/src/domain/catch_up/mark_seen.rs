@@ -1,7 +1,6 @@
 use std::cmp::max;
 use std::collections::{BTreeSet, HashSet};
 use std::slice::from_ref;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
@@ -126,7 +125,7 @@ pub async fn mark_seen_and_drain(
                 .ok_or(CallerError::AccountDeleted)?,
         )?,
     };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + state.settings().core.quick_request_timeout;
     let (marked, published) = timeout_at(deadline, writer.run(&mark))
         .await
         .map_err(|_| FeedError::Timeout)??;

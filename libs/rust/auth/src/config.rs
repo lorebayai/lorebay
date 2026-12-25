@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group};
+use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
 use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
@@ -124,6 +126,18 @@ pub struct Settings {
     pub setup_link_space_limit: usize,
     /// From `timers`: `TimersConfig::check` sets it over the default.
     pub oauth_client_unused: Duration,
+    /// From `capacity`: the time for a short call. The server sets it over the default.
+    pub quick_request_timeout: Duration,
+    /// From `capacity`: `CapacityConfig::check` sets it over the default.
+    pub(crate) ipv6_group: u8,
+}
+
+/// The `capacity` keys auth reads, as written.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct CapacityConfig {
+    /// The leading bits of an IPv6 address that count as one client, 48 to 64; 64 by default.
+    pub ipv6_group: Option<i64>,
 }
 
 /// The `timers` keys auth reads, as written; each `1s` to `3650d`.
@@ -185,6 +199,15 @@ pub struct ClaimsConfig {
     pub username: Vec<String>,
 }
 
+impl Settings {
+    /// How long one change of an email or password holds its account.
+    pub(crate) fn change_claim_millis(&self) -> i64 {
+        // A claim has to outlive the call to the account store that it covers.
+        let claim = MIN_CHANGE_CLAIM.max(self.quick_request_timeout * 3);
+        i64::try_from(claim.as_millis()).unwrap_or(i64::MAX)
+    }
+}
+
 impl Config {
     /// Checks identity settings through `group` without revealing secret values, and builds the numbers.
     pub fn check(&self, group: &mut Group<'_>) -> Settings {
@@ -234,6 +257,8 @@ impl Config {
             agent_use_saved_every,
             setup_link_space_limit,
             oauth_client_unused: DEFAULT_OAUTH_CLIENT_UNUSED,
+            quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
+            ipv6_group: DEFAULT_IPV6_GROUP,
         }
     }
 
@@ -481,6 +506,20 @@ impl TimersConfig {
     }
 }
 
+impl CapacityConfig {
+    /// Checks the keys through the `capacity` group and sets them in `settings`.
+    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        let mut advanced = group.group("advanced");
+        let ipv6_group = advanced.count(
+            "ipv6_group",
+            self.ipv6_group,
+            DEFAULT_IPV6_GROUP,
+            IPV6_GROUP_RANGE,
+        );
+        settings.ipv6_group = ipv6_group.value;
+    }
+}
+
 impl Default for ClaimsConfig {
     fn default() -> Self {
         Self::builder().build()
@@ -556,6 +595,9 @@ const DEFAULT_SIGN_UP_RATE_LIMIT: u32 = 10;
 const DEFAULT_SIGN_UP_RATE_WINDOW_SECONDS: u64 = 3600;
 const DEFAULT_CLI_CODE_SIGN_IN_WITHIN: Duration = Duration::from_secs(12 * 3600);
 const DEFAULT_AGENT_USE_SAVED_EVERY: Duration = Duration::from_secs(60);
+const DEFAULT_IPV6_GROUP: u8 = 64;
+const IPV6_GROUP_RANGE: RangeInclusive<u8> = 48..=64;
+const MIN_CHANGE_CLAIM: Duration = Duration::from_secs(30);
 const NONQUALIFYING_METHODS: &[&str] = &[
     "agent_sign_in",
     "anonymous",

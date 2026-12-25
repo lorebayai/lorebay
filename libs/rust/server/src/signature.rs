@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use futures_util::future::poll_fn;
 use http_body::Body as HttpBody;
 use lorebay_http::{
-    ProblemResponse, RouteLimits, malformed, missing_content_type, payload_too_large,
-    request_timeout, server_timeout, unsupported_media_type,
+    ProblemResponse, RequestLimits, RouteLimits, malformed, missing_content_type,
+    payload_too_large, request_timeout, server_timeout, unsupported_media_type,
 };
 use lorebay_problem::Problem;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -75,9 +75,10 @@ async fn verify(
         .is_some_and(|length| !matches!(length, Ok(0)))
         || request.headers().contains_key(TRANSFER_ENCODING)
         || !request.body().is_end_stream();
+    let held = limits.resolve(request.extensions());
     let (parts, body) = request.into_parts();
     let checked = async {
-        let bytes = read_body(body, &limits, started, declared).await?;
+        let bytes = read_body(body, &held, started, declared).await?;
         (signature.0)(&parts.headers, &bytes)?;
         let mut request = Request::from_parts(parts, Body::from(bytes));
         if media_required {
@@ -94,7 +95,7 @@ async fn verify(
 
 async fn read_body(
     mut body: Body,
-    limits: &RouteLimits,
+    limits: &RequestLimits,
     started: Instant,
     declared: Option<Result<usize, ParseIntError>>,
 ) -> Result<Vec<u8>, ProblemResponse> {
@@ -179,8 +180,9 @@ async fn run_handler(
     {
         return problem.into_response();
     }
+    let held = limits.resolve(request.extensions());
     timeout(
-        limits.timeout.saturating_sub(started.elapsed()),
+        held.timeout.saturating_sub(started.elapsed()),
         next.run(request),
     )
     .await

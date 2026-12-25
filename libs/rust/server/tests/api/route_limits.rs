@@ -5,7 +5,7 @@ use anyhow::Result;
 use axum::Router;
 use axum::body::Bytes;
 use axum::routing::{get, post};
-use lorebay_http::{DEFAULT_BODY_LIMIT, RouteLimits};
+use lorebay_http::{BodyWhole, HttpLimits, RouteLimits};
 use lorebay_server::{HostRoute, Listener, Server};
 use lorebay_types::Surface;
 use serde_json::Value;
@@ -21,7 +21,8 @@ use crate::listeners::{configure, request, serve};
 
 #[tokio::test]
 async fn host_groups_keep_independent_size_and_media_limits() {
-    let large = format!("\"{}\"", "x".repeat(DEFAULT_BODY_LIMIT));
+    let default_limit = HttpLimits::default().body_limit;
+    let large = format!("\"{}\"", "x".repeat(default_limit));
     for listener in [Listener::Public, Listener::Internal] {
         let mut fixture = Fixture::new().await;
         let routes = vec![
@@ -38,8 +39,8 @@ async fn host_groups_keep_independent_size_and_media_limits() {
                 Some(Surface("web_api")),
                 Some(
                     RouteLimits::builder()
-                        .body_limit(2 * DEFAULT_BODY_LIMIT)
-                        .body_whole(None)
+                        .body_limit(2 * default_limit)
+                        .body_whole(BodyWhole::Unbounded)
                         .build(),
                 ),
             ),
@@ -118,7 +119,7 @@ async fn host_groups_keep_independent_handler_timeouts() {
 #[tokio::test]
 async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.registration_body_limit_bytes = Some(DEFAULT_BODY_LIMIT);
+    fixture.config.identity.registration_body_limit_bytes = Some(HttpLimits::default().body_limit);
     let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
     let large = "x".repeat(64_001);
     let form = "application/x-www-form-urlencoded";

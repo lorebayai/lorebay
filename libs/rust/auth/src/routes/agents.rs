@@ -19,8 +19,8 @@ use lorebay_core::{
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
-    malformed, payload_too_large, server_internal,
+    ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed,
+    payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
@@ -2298,10 +2298,11 @@ async fn read_optional_json_object(
     state: &AuthState,
 ) -> Result<Map<String, Value>, AuthProblem> {
     let headers = request.headers().clone();
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let limits = HttpLimits::of(request.extensions());
+    DefaultBodyLimit::max(limits.body_limit).apply(&mut request);
     let bytes = Bytes::from_request(request, state).await.map_err(|error| {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            AuthProblem::from(payload_too_large(DEFAULT_BODY_LIMIT))
+            AuthProblem::from(payload_too_large(limits.body_limit))
         } else {
             AuthProblem::from(malformed())
         }
@@ -2311,6 +2312,7 @@ async fn read_optional_json_object(
     }
     let mut inner = Request::new(Body::from(bytes));
     *inner.headers_mut() = headers;
+    inner.extensions_mut().insert(limits);
     let body: Option<Map<String, Value>> = read_json(inner, state).await?;
     Ok(body.unwrap_or_default())
 }

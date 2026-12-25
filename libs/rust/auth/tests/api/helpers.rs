@@ -1692,7 +1692,7 @@ pub(super) async fn auth_request_inner(
 pub(super) fn auth_router(state: &AuthState) -> Router {
     apply_problems(
         routes()
-            .merge(oauth_routes())
+            .merge(oauth_routes(state))
             .merge(session_routes())
             .merge(lorebay_auth::setup_link_routes(state))
             .route(

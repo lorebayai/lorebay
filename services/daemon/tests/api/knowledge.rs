@@ -2665,7 +2665,7 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
     }
     let body = padded_body(
         json!({"name":"Space"}).to_string(),
-        lorebay_http::DEFAULT_BODY_LIMIT + 1,
+        lorebay_http::HttpLimits::default().body_limit + 1,
     );
     assert_problem(
         raw(

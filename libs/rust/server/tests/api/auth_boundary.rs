@@ -1443,7 +1443,7 @@ pub(super) async fn credential_request_with_device(
         .build();
     Ok(apply_problems(
         lorebay_auth::routes()
-            .merge(lorebay_auth::oauth_routes())
+            .merge(lorebay_auth::oauth_routes(auth))
             .merge(lorebay_auth::session_routes())
             .route("/me/sessions", lorebay_auth::create_session_route())
             .merge(lorebay_auth::cli_sign_in_routes())

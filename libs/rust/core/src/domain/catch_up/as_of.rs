@@ -75,9 +75,6 @@ impl AsOf {
     }
 
     pub fn open(access: &FeedAccess<'_>, person: Uuid, encoded: &str) -> Result<Self, FeedError> {
-        if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
-            return Err(invalid_position());
-        }
         let decoded = URL_SAFE_NO_PAD.decode(encoded).ok();
         let token = decoded.and_then(|mut data| {
             let at = data.len().checked_sub(NONCE_LEN)?;

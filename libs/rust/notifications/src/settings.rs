@@ -17,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
-    Claim, DEFAULT_BODY_LIMIT, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
+    Claim, HttpLimits, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     NOT_FOUND_GENERIC, RecordedOutcome, RequestDigest, RouteCall, claim_write, feature_unsupported,
     malformed, missing_content_type, payload_too_large, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
@@ -313,7 +313,8 @@ pub(crate) async fn read_json_map(mut request: Request) -> Result<Map<String, Va
                 .map(|s| s.trim().to_ascii_lowercase())
         })
         .filter(|s| !s.is_empty());
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let limit = HttpLimits::of(request.extensions()).body_limit;
+    DefaultBodyLimit::max(limit).apply(&mut request);
     match Json::<Map<String, Value>>::from_request(request, &()).await {
         Ok(Json(value)) => Ok(value),
         Err(JsonRejection::MissingJsonContentType(_)) => Err(media
@@ -321,7 +322,7 @@ pub(crate) async fn read_json_map(mut request: Request) -> Result<Map<String, Va
             .map_or_else(missing_content_type, unsupported_media_type)
             .into()),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
+            Err(payload_too_large(limit).into())
         }
         Err(_) => Err(malformed().into()),
     }

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
@@ -8,6 +9,7 @@ use lorebay_config::{
 };
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
+use lorebay_http::HttpLimits;
 use lorebay_jobs::{LeaseBackend, ProcessRole};
 use lorebay_live::{LiveBusBackend, Replay};
 use lorebay_messages::{Catalogs, Locale};
@@ -20,7 +22,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
-use crate::{Timers, bases, catalogs};
+use crate::{Capacity, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -65,6 +67,8 @@ pub struct ServerConfig {
     pub identity: lorebay_auth::Config,
     pub bot_check: lorebay_auth::BotCheckConfig,
     pub core: lorebay_core::Config,
+    /// How much the server takes on at once, and how long it gives each thing.
+    pub capacity: Capacity,
     pub http: lorebay_http::Config,
     pub jobs: lorebay_jobs::Config,
     /// How long tasks and goals wait, and how many are shown.
@@ -158,14 +162,34 @@ impl ServerConfig {
         self.check_parts(group, &catalogs(None));
     }
 
+    /// The checked `capacity.advanced.readiness_timeout`, for `readiness`.
+    pub fn readiness_timeout(&self) -> Duration {
+        let mut checks = Checks::new(Vec::new());
+        let mut root = checks.root();
+        let (http, _) = self.capacity.http().check(&mut root.group("capacity"));
+        http.readiness_timeout
+    }
+
     /// Runs `check`, returning the settings each crate built.
     pub(crate) fn check_parts(&self, group: &mut Group<'_>, catalogs: &Catalogs) -> Built {
-        let database = DatabaseOptions::check(self.database_url.as_ref(), group);
+        let (http, request_timeout) = self.capacity.http().check(&mut group.group("capacity"));
+        let (database, write_time) = DatabaseOptions::check(
+            self.database_url.as_ref(),
+            &self.capacity.database(),
+            &request_timeout,
+            group,
+        );
         let mut identity = self.identity.check(&mut group.group("identity"));
+        self.capacity
+            .auth()
+            .check(&mut group.group("capacity"), &mut identity);
+        identity.quick_request_timeout = http.quick_request_timeout;
         let replay = self.live.check(&mut group.group("live"));
         let mut core = self.core.check(&mut group.group("core"));
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
+        core.write_time = write_time.value;
+        core.quick_request_timeout = http.quick_request_timeout;
         self.http.check(&mut group.group("http"));
         let mut timers = group.group("timers");
         let digest = DigestTimer::check(self.timers.digest.as_ref(), &mut timers);
@@ -175,7 +199,7 @@ impl ServerConfig {
         if self.roles.is_empty() {
             group.refuse("roles", "serve, work, or both");
         }
-        if let Some(database) = database {
+        if let Some(database) = &database {
             self.check_process_layout(database.backend(), group);
         }
         self.check_host_paths_and_admins(group);
@@ -185,7 +209,9 @@ impl ServerConfig {
         Built {
             agent_timers,
             core,
+            database,
             digest,
+            http: http.limits,
             identity,
             replay,
             tab_renewed_every,
@@ -381,7 +407,9 @@ impl ServerConfig {
 pub(crate) struct Built {
     agent_timers: AgentSignInTimers,
     core: lorebay_core::Settings,
+    database: Option<DatabaseOptions>,
     digest: DigestTimer,
+    http: HttpLimits,
     identity: lorebay_auth::Settings,
     replay: Replay,
     tab_renewed_every: TabRenewedEvery,
@@ -391,7 +419,12 @@ impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
         parts.insert(self.agent_timers);
         parts.insert(self.core);
+        // Unset only when the check refused `database_url`, which ends startup.
+        if let Some(database) = self.database {
+            parts.insert(database);
+        }
         parts.insert(self.digest);
+        parts.insert(self.http);
         parts.insert(self.identity);
         parts.insert(self.replay);
         parts.insert(self.tab_renewed_every);

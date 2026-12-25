@@ -12,7 +12,7 @@ use lorebay_core::{
     require_space_layouts, resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::{
-    DEFAULT_BODY_LIMIT, malformed, missing_content_type, payload_too_large, unsupported_media_type,
+    HttpLimits, malformed, missing_content_type, payload_too_large, unsupported_media_type,
 };
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -44,9 +44,11 @@ pub(crate) struct ApiPath<T>(pub T);
 #[derive(Clone, Debug)]
 pub(crate) struct ApiQuery<T>(pub T);
 
-/// A JSON body of at most `LIMIT` bytes; 415 without a JSON content type, 413 past the limit, 400 when it doesn't deserialize.
+/// A JSON body of at most `LIMIT` bytes, or the server's `body.limit` when the route sets none; 415 without a JSON content type, 413 past the limit, 400 when it doesn't deserialize.
 #[derive(Clone, Debug)]
-pub(crate) struct ApiJson<T, const LIMIT: usize = DEFAULT_BODY_LIMIT>(pub T);
+pub(crate) struct ApiJson<T, const LIMIT: usize = SERVER_BODY_LIMIT>(pub T);
+
+const SERVER_BODY_LIMIT: usize = 0;
 
 impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
     type Rejection = Response;
@@ -161,7 +163,11 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
                     .to_ascii_lowercase()
             })
             .filter(|value| !value.is_empty());
-        DefaultBodyLimit::max(LIMIT).apply(&mut request);
+        let limit = match LIMIT {
+            SERVER_BODY_LIMIT => HttpLimits::of(request.extensions()).body_limit,
+            own => own,
+        };
+        DefaultBodyLimit::max(limit).apply(&mut request);
         match Json::<T>::from_request(request, state).await {
             Ok(Json(value)) => Ok(Self(value)),
             Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
@@ -169,7 +175,7 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
                 .map_or_else(missing_content_type, unsupported_media_type)
                 .into()),
             Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-                Err(payload_too_large(LIMIT).into())
+                Err(payload_too_large(limit).into())
             }
             Err(_) => Err(malformed().into()),
         }
