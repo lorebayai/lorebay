@@ -861,7 +861,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
 
     pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
         let exact_key = group.filter.keyword.and_then(task_key_number);
-        let mut query = self
+        let query = self
             .query()
             .filter(Column::SpaceId.eq(group.space_id))
             .filter(Expr::expr(group_expression()).eq(group.group.as_str()))
@@ -871,20 +871,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     .condition(self.connection.get_database_backend()),
             )
             .limit(group.limit);
-        let after = if let Some(number) = exact_key {
-            if group.after.is_some() {
-                query = query.filter(Column::Number.ne(number));
-            } else {
-                let exact_first: Expr = CaseStatement::new()
-                    .case(Column::Number.eq(number), 0)
-                    .finally(1)
-                    .into();
-                query = query.order_by_asc(exact_first);
-            }
-            group.after.filter(|position| position.number != number)
-        } else {
-            group.after
-        };
+        let (query, after) = apply_exact_key(query, exact_key, group.after);
         if matches!(
             group.group,
             TaskGroup::WaitingOnPeople | TaskGroup::ToReview | TaskGroup::Returned
@@ -1490,6 +1477,26 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
         );
     }
     select.filter(listed)
+}
+
+fn apply_exact_key(
+    mut query: Select<Entity>,
+    exact_key: Option<i64>,
+    after: Option<&GroupPosition>,
+) -> (Select<Entity>, Option<&GroupPosition>) {
+    let Some(number) = exact_key else {
+        return (query, after);
+    };
+    if after.is_some() {
+        query = query.filter(Column::Number.ne(number));
+    } else {
+        let exact_first: Expr = CaseStatement::new()
+            .case(Column::Number.eq(number), 0)
+            .finally(1)
+            .into();
+        query = query.order_by_asc(exact_first);
+    }
+    (query, after.filter(|position| position.number != number))
 }
 
 fn task_key_number(keyword: &str) -> Option<i64> {
