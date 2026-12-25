@@ -576,6 +576,7 @@ export async function readLostAccessNotice(
   try {
     const { items } = await call(listInbox, {
       namespace: namespace.slug,
+      kind: "people_and_spaces",
       limit: 20,
     });
     const match = items.find((item) => item.org?.id === lostId);

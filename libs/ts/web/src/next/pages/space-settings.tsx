@@ -1,6 +1,11 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
+import { pageTitleMetadata } from "../page-metadata";
+
+export const generateMetadata = pageTitleMetadata(
+  "web.shell.pageNames.space_settings",
+);
 
 import { getExportByScope, type ExportRecord } from "../../api/exports";
 import { requestAddress } from "../../server/address";

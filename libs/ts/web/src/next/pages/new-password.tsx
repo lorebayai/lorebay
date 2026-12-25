@@ -10,7 +10,11 @@ import { AuthLinkNotice, withAuthPageRetry } from "../auth/auth-page";
 import { withAreas } from "../messages";
 import { NewPasswordClient } from "./new-password-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata(
+  "web.shell.pageNames.new_password",
+);
 
 const Page = withAuthPageRetry(async function NewPasswordPage() {
   const access = await gate("new_password");

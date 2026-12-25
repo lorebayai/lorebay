@@ -99,10 +99,17 @@ export function MembersClient({
 
   useEffect(() => {
     if (!selectedMember) return;
-    const current = new URL(window.location.href);
-    if (current.searchParams.get("person") === selectedMember.id) return;
-    current.searchParams.set("person", selectedMember.id);
-    window.history.replaceState(window.history.state, "", current.href);
+    // On a document load Next patches replaceState in an effect that runs after this one.
+    const timer = window.setTimeout(() => {
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("person") === selectedMember.id) return;
+      current.searchParams.set("person", selectedMember.id);
+      // Pass null, not history.state, or Next's router never learns the URL.
+      window.history.replaceState(null, "", current);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [selectedMember]);
 
   useLayoutEffect(() => {
@@ -144,7 +151,7 @@ export function MembersClient({
           if (!targetUrl.search && window.location.search) {
             targetUrl.search = window.location.search;
           }
-          if (isList) targetUrl.searchParams.delete("person");
+          targetUrl.searchParams.delete("person");
           router.push(targetUrl.href, { scroll: false });
           return;
         }

@@ -18,7 +18,7 @@ import {
   FieldLabel,
 } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
-import { SlugInput, slugShape } from "@lorebay/ui/slug-field";
+import { SlugInput, slugFromName, slugShape } from "@lorebay/ui/slug-field";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useEffect,
@@ -46,7 +46,12 @@ function validate(field: ProfileField, value: string, invalidEmail: boolean) {
     (!value || Array.from(letters.segment(value)).length > 100)
   )
     return "Enter a name of 1 to 100 characters.";
-  if (field === "username" && !slugShape.test(value)) return usernameRule;
+  if (field === "username" && !slugShape.test(value)) {
+    const suggested = slugFromName(value);
+    return suggested && suggested !== value
+      ? `${usernameRule} Try ${suggested}.`
+      : usernameRule;
+  }
   if (field === "email" && (!value || invalidEmail))
     return "Enter a valid email address.";
 }

@@ -1,14 +1,18 @@
 import { host } from "@host";
 import type { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
 
-export const metadata: Metadata = { title: "Profile" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.settings_profile") };
+}
 
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
 import { readProfile } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { personalPageNamespace } from "../../server/namespace";
+import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { SettingsReadFailure } from "../../shell/settings-section";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -29,7 +33,7 @@ export async function renderProfileSettingsPage(
     const [profile, discovery, namespace] = await Promise.all([
       readProfile(),
       readDiscovery(),
-      personalPageNamespace(),
+      pageNamespace(),
     ]);
     return {
       kind: "open" as const,

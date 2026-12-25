@@ -1,1 +1,4 @@
-export { default, metadata } from "@lorebay/web/next/pages/namespace-settings";
+export {
+  default,
+  generateMetadata,
+} from "@lorebay/web/next/pages/namespace-settings";

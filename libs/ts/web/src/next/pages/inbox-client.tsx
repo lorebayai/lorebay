@@ -2104,9 +2104,16 @@ export function InboxClient({
     return undefined;
   }
 
-  const lostBanner = lostAccess ? (
-    <LostAccessBanner message={lostAccess.message} />
-  ) : null;
+  const [lostClosed, setLostClosed] = useState(false);
+  const lostBanner =
+    lostAccess && !lostClosed ? (
+      <LostAccessBanner
+        message={lostAccess.message}
+        onDismiss={() => {
+          setLostClosed(true);
+        }}
+      />
+    ) : null;
   const combinedBanner =
     lostBanner && inboxBanner ? (
       <>

@@ -349,9 +349,9 @@ export function TwoStepSignIn({
 }
 
 const waitingOnYou = {
-  label: "Email me at once",
+  label: "Request emails",
   value: "When something waits on me",
-  hint: "When off, requests still show in your Inbox and the digest.",
+  hint: "When off, requests still show in Inbox and summary emails.",
 };
 const sendDigest = {
   label: "Send the summary email",

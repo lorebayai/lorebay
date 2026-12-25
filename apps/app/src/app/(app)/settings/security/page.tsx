@@ -1,1 +1,4 @@
-export { default, metadata } from "@lorebay/web/next/pages/settings-security";
+export {
+  default,
+  generateMetadata,
+} from "@lorebay/web/next/pages/settings-security";

@@ -1,4 +1,4 @@
 export {
   default,
-  metadata,
+  generateMetadata,
 } from "@lorebay/web/next/pages/settings-notifications";

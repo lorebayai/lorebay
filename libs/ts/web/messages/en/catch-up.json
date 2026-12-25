@@ -120,8 +120,6 @@
   "notificationSettings": {
     "loading": "Loading notification preferences",
     "defaultAlwaysSent": "Security notices, answers to your requests and changes to your access, your exports and copies of decisions recorded in your name.",
-    "wholeHourRangeError": "Enter a whole hour, from {from} to {to}.",
-    "wholeHourExampleError": "Pick a whole hour, such as {example}.",
     "heading": "Email preferences",
     "description": "These choices apply everywhere.",
     "previewEmail": "Preview email",

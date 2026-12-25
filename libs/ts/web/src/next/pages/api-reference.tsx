@@ -3,7 +3,10 @@ import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
-export const metadata: Metadata = { title: "API reference" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.api_reference") };
+}
 
 import { getOpenApi } from "../../api/openapi";
 import { isReleased } from "../../capabilities";

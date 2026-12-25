@@ -4,7 +4,10 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 
-export const metadata: Metadata = { title: "Spaces" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.spaces") };
+}
 
 import { getNamespacePersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";

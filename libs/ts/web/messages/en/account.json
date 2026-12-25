@@ -10,5 +10,10 @@
     "continue": "Continue",
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment."
+  },
+  "sessions": {
+    "todayAt": "today at {time}",
+    "yesterdayAt": "yesterday at {time}",
+    "dateAt": "{date} at {time}"
   }
 }

@@ -11,10 +11,10 @@ reader may open in the computer's order, and each opens full screen with Back.
 Settings lists only the sections the server shows, with the settings
 navigation's place before Developer. Settings
 that few people need sit last, under Developer: Tokens, Webhooks,
-"API reference ›", which links the reference for what a token reads and
-writes, and "Plugin commands ›". On a phone the Me index shows the same order:
+and "Plugin commands ›". On a phone the Me index shows the same order:
 the person's sections and the server's entries, then Developer with each link
-only where the server shows it, then Help and Sign out. No note tells the
+only where the server shows it, then Help (with "API reference ›" where the
+server shows it) and Sign out. No note tells the
 reader to use a computer.
 
 Stories: Profile · Me on a phone.
@@ -35,10 +35,10 @@ Phone Me index:
 │ DEVELOPER                     │
 │ Tokens                        │
 │ Webhooks                      │
-│ API reference ›               │
 │ Plugin commands ›             │
 ├───────────────────────────────┤
 │ Help                          │
+│ API reference ›               │
 │ Sign out                      │
 └───────────────────────────────┘
 ```

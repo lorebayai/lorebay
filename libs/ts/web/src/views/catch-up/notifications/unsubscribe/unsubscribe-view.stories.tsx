@@ -71,11 +71,11 @@ export const LoadingPhone: Story = {
 
 export const Digest: Story = {
   ...story("digest"),
-  name: "Turn off the digest",
+  name: "Turn off the summary email",
 };
 export const DigestPhone: Story = {
   ...story("digest", true),
-  name: "Turn off the digest on a phone",
+  name: "Turn off the summary email on a phone",
 };
 
 export const DigestOff: Story = {
@@ -145,6 +145,6 @@ export const KeepRequestsAndRetry: Story = {
 
 export const KeepDigestAndRetry: Story = {
   ...story("digest"),
-  name: "Keep the digest, then retry turning it off",
+  name: "Keep the summary email, then retry turning it off",
   play: async (context) => keepAndRetry(context, "digest"),
 };

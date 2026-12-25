@@ -71,31 +71,31 @@ Stories in Storybook
 - Loading
 - Loading on a phone
 
-## Digest
+## Summary email
 
-“Turn off the digest?” asks about the digest alone. Updates still show in
+“Turn off the summary email?” asks about the summary email alone. Updates still show in
 Lorebay.
 
 Stories in Storybook
 
-- Turn off the digest
-- Turn off the digest on a phone
+- Turn off the summary email
+- Turn off the summary email on a phone
 
-## Digest is off
+## Summary email is off
 
-The page confirms that the digest is off and points to email settings.
+The page confirms that the summary email is off and points to email settings.
 
 Stories in Storybook
 
-- Digest is off
-- Digest is off on a phone
+- Summary email is off
+- Summary email is off on a phone
 
-## Digest settings are unchanged
+## Summary email settings are unchanged
 
 After Keep it on, the page says “Your email settings are unchanged.”
-The person can turn the digest off or open All your email settings.
+The person can turn the summary email off or open All your email settings.
 
 Stories in Storybook
 
-- Digest settings are unchanged
+- Summary email settings are unchanged
 - Digest settings are unchanged on a phone

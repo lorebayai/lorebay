@@ -2,9 +2,13 @@ import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
 import type { Metadata } from "next";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
 
-export const metadata: Metadata = { title: "Sign-in & security" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.settings_security") };
+}
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
@@ -12,7 +16,7 @@ import { requestAddress } from "../../server/address";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { personalPageNamespace } from "../../server/namespace";
+import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
@@ -68,6 +72,7 @@ function formatLastSignIn(
   iso: string,
   timeZone: string,
   nowMs: number,
+  t: Translate,
 ): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -76,9 +81,13 @@ function formatLastSignIn(
   const yesterday = yesterdayKey(today);
   const target = format.isoDay(date);
   const time = format.time(iso);
-  if (target === today) return `today at ${time}`;
-  if (yesterday !== null && target === yesterday) return `yesterday at ${time}`;
-  return `${format.date(iso, nowMs)} at ${time}`;
+  if (target === today) return t("web.account.sessions.todayAt", { time });
+  if (yesterday !== null && target === yesterday)
+    return t("web.account.sessions.yesterdayAt", { time });
+  return t("web.account.sessions.dateAt", {
+    date: format.date(iso, nowMs),
+    time,
+  });
 }
 
 function deviceName(device: SessionDevice): string {
@@ -104,6 +113,7 @@ function toBrowserSession(
   index: number,
   timeZone: string,
   nowMs: number,
+  t: Translate,
 ): BrowserSession {
   const live = device.current || device.session !== null;
   const id = device.current
@@ -118,6 +128,7 @@ function toBrowserSession(
       device.last_signed_in_at,
       timeZone,
       nowMs,
+      t,
     ),
     current: device.current,
     mobile: device.system ? mobileSystemPattern.test(device.system) : false,
@@ -129,12 +140,13 @@ function mapBrowserSessions(
   locale: string,
   devices: readonly SessionDevice[],
   timeZone: string,
+  t: Translate,
 ): readonly BrowserSession[] {
   const nowMs = Date.now();
   return devices
     .filter((device) => device.current || device.session !== null)
     .map((device, index) =>
-      toBrowserSession(locale, device, index, timeZone, nowMs),
+      toBrowserSession(locale, device, index, timeZone, nowMs, t),
     );
 }
 
@@ -208,7 +220,7 @@ async function SettingsSecurityPage() {
         readDiscovery(),
         readSessionDevices(),
         readSignInMethods(),
-        personalPageNamespace(),
+        pageNamespace(),
         readFrameTimeZone(),
         readTwoStep(),
       ]);
@@ -240,14 +252,14 @@ async function SettingsSecurityPage() {
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
   const { supported, state } = result.value.twoStep;
-  const locale = await getLocale();
+  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
   const methods = mapSignInMethods(
     locale,
     signInMethods,
     discovery.capabilities.sign_in_methods.oidc,
     timeZone,
   );
-  const browsers = mapBrowserSessions(locale, devices, timeZone);
+  const browsers = mapBrowserSessions(locale, devices, timeZone, t);
   const showSecurityEmails =
     discovery.capabilities.notifier_channels.includes("email");
 

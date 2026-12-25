@@ -56,13 +56,6 @@
   max-inline-size: 100%;
 }
 
-.fieldError {
-  color: var(--color-danger);
-  font: var(--type-body-sm);
-  flex-basis: 100%;
-  margin: 0;
-}
-
 .previewRow {
   padding-block-start: var(--space-sm);
   border-block-start: var(--space-border) solid var(--color-outline-subtle);

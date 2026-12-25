@@ -2,7 +2,10 @@ import { host } from "@host";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
-export const metadata: Metadata = { title: "Inbox" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.inbox") };
+}
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased, releasedSurfaces } from "../../capabilities";

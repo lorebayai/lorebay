@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 import { Link } from "@lorebay/ui/link";
@@ -343,6 +344,7 @@ export function MeSheet({
   onHelp: () => void;
   onSignOut: () => void;
 }) {
+  const t = useTranslations();
   const [live, setLive] = useState<MeTabData>();
   const [prevOpen, setPrevOpen] = useState(open);
   const cycleRef = useRef(0);
@@ -435,7 +437,7 @@ export function MeSheet({
               onNavigate(event, apiReferenceHref);
             }}
           >
-            API reference
+            {t("web.shell.apiReference.title")}
           </Link>
         )}
       </>

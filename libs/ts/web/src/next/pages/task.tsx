@@ -1,6 +1,9 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
+
+export const generateMetadata = pageTitleMetadata("web.shell.pageNames.task");
 
 import {
   getNamespacePersonRequest,

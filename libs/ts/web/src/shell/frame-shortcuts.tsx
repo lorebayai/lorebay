@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Dialog,
   DialogBackdrop,
@@ -35,6 +36,7 @@ export function FrameShortcuts({
   onOpenChange: (open: boolean) => void;
   onSingleKeys?: (enabled: boolean) => void;
 }) {
+  const t = useTranslations();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogBackdrop />
@@ -74,7 +76,9 @@ export function FrameShortcuts({
         {helpEmail && <EmailUs address={helpEmail} />}
         {apiReferenceHref && (
           <p className={css.apiLink}>
-            <Link href={apiReferenceHref}>API reference</Link>
+            <Link href={apiReferenceHref}>
+              {t("web.shell.apiReference.title")}
+            </Link>
           </p>
         )}
       </DialogContent>

@@ -1,5 +1,10 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
+import { pageTitleMetadata } from "../page-metadata";
+
+export const generateMetadata = pageTitleMetadata(
+  "web.shell.pageNames.audit_log",
+);
 
 import {
   listAuditEvents,

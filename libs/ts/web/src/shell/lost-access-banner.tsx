@@ -16,18 +16,17 @@ export function clearLostAccessParams() {
     }
   }
   if (changed) {
-    window.history.replaceState(window.history.state, "", current.href);
+    // Pass null, not history.state, or Next's router never learns the URL.
+    window.history.replaceState(null, "", current);
   }
 }
 
 export function LostAccessBanner({
   message,
   onDismiss,
-  dismissFocusTarget,
 }: {
   message?: string;
   onDismiss?: () => void;
-  dismissFocusTarget?: () => HTMLElement | null;
 }) {
   const t = useTranslations();
   const [fallbackFocus] = useState(() => () => null);
@@ -39,7 +38,7 @@ export function LostAccessBanner({
       className={css.banner}
       dismissLabel={t("web.shell.stateView.lostAccessClose")}
       dismissedAnnouncement={t("web.shell.stateView.lostAccessDismissed")}
-      dismissFocusTarget={dismissFocusTarget ?? fallbackFocus}
+      dismissFocusTarget={fallbackFocus}
       onDismiss={() => {
         clearLostAccessParams();
         onDismiss?.();

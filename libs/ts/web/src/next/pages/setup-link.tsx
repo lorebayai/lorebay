@@ -34,7 +34,11 @@ import { NewPasswordClient, SetupLinkRefused } from "./new-password-client";
 import { SetupLinkClient } from "./setup-link-client";
 import { SignUpPageContent } from "./sign-up";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata(
+  "web.shell.pageNames.sign_in_setup",
+);
 
 const Page = withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");

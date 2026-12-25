@@ -18,6 +18,18 @@ export function generateMetadata(): Metadata {
   return { referrer: "strict-origin" };
 }
 
+import type { PageNameKey } from "../page-metadata";
+
+export function authPageMetadata(
+  key: `web.shell.pageNames.${PageNameKey}`,
+): () => Promise<Metadata> {
+  return async () => {
+    const { getTranslations } = await import("next-intl/server");
+    const t = await getTranslations();
+    return { title: t(key), referrer: "strict-origin" };
+  };
+}
+
 export function withAuthPageRetry<Args extends unknown[]>(
   render: (...args: Args) => Promise<ReactElement>,
 ) {

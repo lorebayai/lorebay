@@ -1,5 +1,6 @@
 import { host } from "@host";
 import type { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { webAddress } from "../../server/address";
@@ -25,8 +26,9 @@ import {
 import { withAreas } from "../messages";
 import { SignInClient } from "./sign-in-client";
 
-export function generateMetadata(): Metadata {
-  return { title: "Sign in", referrer: "strict-origin" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations();
+  return { title: t("web.shell.pageNames.sign_in"), referrer: "strict-origin" };
 }
 
 function exportAsking(

@@ -96,10 +96,6 @@ export function slugFromName(value: string): string {
     .replace(/-+$/g, "");
 }
 
-function normalizeSlug(slug: string) {
-  return slugFromName(slug);
-}
-
 type Draft = { slug: string; verified?: true };
 
 type CheckResult =
@@ -229,7 +225,7 @@ export function SlugField({
       publish({ status: "checking" });
       const invalid = validationMessage(draft.slug);
       if (invalid) {
-        const fixed = normalizeSlug(draft.slug);
+        const fixed = slugFromName(draft.slug);
         let suggestion: string | undefined;
         if (!validationMessage(fixed)) {
           try {

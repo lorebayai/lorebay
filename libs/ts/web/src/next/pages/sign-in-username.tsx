@@ -15,7 +15,11 @@ import {
 import { withAreas } from "../messages";
 import { SignInUsernameClient } from "./sign-in-username-client";
 
-export { generateMetadata } from "../auth/auth-page";
+import { authPageMetadata } from "../auth/auth-page";
+
+export const generateMetadata = authPageMetadata(
+  "web.shell.pageNames.sign_in_username",
+);
 
 const Page = withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");
