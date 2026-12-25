@@ -139,6 +139,8 @@ export const knowledgeProposalReview = requestKnowledgeReview
     mine: z.enum(["person", "agent"]).optional(),
     mayTakeBack: z.boolean().optional(),
     leftToAdmin: z.boolean().optional(),
+    /** Set on a pending change that the proposals list keeps from this reader. */
+    unlisted: z.enum(["rule", "viewer"]).optional(),
     /** A reversal that no longer fits, which can only be dismissed. */
     unfit: z.boolean().optional(),
     similar: lines.optional(),

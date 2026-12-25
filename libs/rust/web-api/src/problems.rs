@@ -196,6 +196,18 @@ pub(crate) const TASK_PASSAGE_OUT_OF_RANGE: ErrorCode = ErrorCode {
     title: "Passage lines out of range",
     exit_code: 2,
 };
+pub(crate) const TASK_PASSAGE_QUOTE_MISSING: ErrorCode = ErrorCode {
+    code: "task.passage_quote_missing",
+    status: 422,
+    title: "Passage quote not found",
+    exit_code: 2,
+};
+pub(crate) const TASK_PASSAGE_AMBIGUOUS: ErrorCode = ErrorCode {
+    code: "task.passage_ambiguous",
+    status: 422,
+    title: "Passage quote ambiguous",
+    exit_code: 2,
+};
 
 pub(crate) const PREVIEWS_NOT_READY: ErrorCode = ErrorCode {
     code: "previews.not_ready",
@@ -591,6 +603,8 @@ impl From<TaskError> for ApiProblem {
                     "task.passage_not_text" => TASK_PASSAGE_NOT_TEXT,
                     "task.passage_version_mismatch" => TASK_PASSAGE_VERSION_MISMATCH,
                     "task.passage_out_of_range" => TASK_PASSAGE_OUT_OF_RANGE,
+                    "task.passage_quote_missing" => TASK_PASSAGE_QUOTE_MISSING,
+                    "task.passage_ambiguous" => TASK_PASSAGE_AMBIGUOUS,
                     _ => return Self::internal(&error),
                 };
                 Self::new(code, error.to_string())
@@ -623,7 +637,7 @@ impl From<KnowledgeInputError> for ApiProblem {
             KnowledgeInputError::RollbackVersion => "from",
             _ => error.field(),
         };
-        Self::invalid(field, "invalid", error.to_string())
+        Self::invalid(field, "invalid", error.message())
     }
 }
 
@@ -634,15 +648,15 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::Caller(error) => error.into(),
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_cursor().into(),
-            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.to_string()),
+            KnowledgeError::InvalidFilter => Self::invalid("keyword", "invalid", error.message()),
             KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
-            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
+            KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.message()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
             KnowledgeError::RulesLimitReached { .. } => {
-                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.to_string())
+                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.message())
             }
             KnowledgeError::VersionChanged { .. } => {
-                Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
+                Self::new(KNOWLEDGE_VERSION_CHANGED, error.message())
             }
             error => Self::internal(&error),
         }
@@ -665,6 +679,7 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::StalePlan => Self(server_timeout().into(), true),
             PersonRequestError::Caller(error) => error.into(),
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::Space(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
             error @ (PersonRequestError::TooManyCharacters { .. }

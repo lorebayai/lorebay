@@ -1,7 +1,17 @@
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, NewAgentFile, NewAgentFileStore,
-    NotePassageInput, OpenNoteInput, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
-    finish_task, read_task, start_agent_file_store,
+    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, NewAgentFile,
+    NewAgentFileStore, NotePassageInput, OpenNoteInput, StoreReport, TaskEnding, TaskFinishInput,
+    TaskResultDraft, TaskResultInput, WriteOperation, finish_task, read_task, report_agent_file,
+    resolve_result_passages, start_agent_file_store,
+};
+use lorebay_storage::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
 };
 
 use super::helpers::{self, Fixture, SPACE, target, with_sqlite};
@@ -62,12 +72,234 @@ async fn deleted_file_leaves_note_without_passage() {
     .await;
 }
 
+#[tokio::test]
+async fn resolve_result_passages_reads_file_once_for_three_quotes() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Single read for three quotes").await;
+        let file = upload_markdown(fixture, &task).await;
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counting = FileStreams::new(
+            Arc::new(CountingBlobs {
+                inner: fixture.streams.blobs.clone(),
+                reads: reads.clone(),
+            }),
+            fixture.streams.keys.clone(),
+            fixture.streams.root.clone(),
+        );
+        let mut result = TaskResultInput::try_new(
+            TaskResultDraft::builder()
+                .headline(Some("Done".to_owned()))
+                .open(
+                    ["a", "b", "c"]
+                        .into_iter()
+                        .map(|quote| {
+                            OpenNoteInput::builder()
+                                .text(format!("Check {quote}"))
+                                .passage(Some(
+                                    NotePassageInput::builder()
+                                        .file(file.key.clone())
+                                        .quote(quote)
+                                        .build(),
+                                ))
+                                .build()
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .build(),
+        )
+        .unwrap();
+        resolve_result_passages(
+            (&fixture.state, &counting),
+            &fixture.agent,
+            WriteOperation::ChangeTask,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap();
+        // `read_texts_stream` opens 3 ranged `content_bytes` streams (header, hidden runs, body),
+        // and each ranged read issues 2 `BlobStore::read` calls (envelope header + frames).
+        assert_eq!(reads.load(Ordering::SeqCst), 6);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_result_passages_matches_ten_thousand_one_letter_quotes_on_large_file() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Ten thousand quotes").await;
+        let mut content = "x".repeat(3_000_000);
+        content.push('\n');
+        let quotes: Vec<String> = (0..10_000_u32)
+            .map(|offset| {
+                let ch = char::from_u32(0x4E00 + offset).unwrap();
+                content.push(ch);
+                ch.to_string()
+            })
+            .collect();
+        let file = upload_content(fixture, &task, content.as_bytes()).await;
+        let mut result = quote_result(&file.key, &quotes, None);
+        resolve_result_passages(
+            (&fixture.state, &fixture.streams),
+            &fixture.agent,
+            WriteOperation::ChangeTask,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resolve_result_passages_matches_nested_quotes_on_long_line() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Nested quotes").await;
+        let mut content = "a".repeat(3_000_000);
+        content.push_str("\nb");
+        let quotes: Vec<String> = (1..=150).map(|len| "a".repeat(len)).collect();
+        let file = upload_content(fixture, &task, content.as_bytes()).await;
+        let mut result = quote_result(&file.key, &quotes, None);
+        let expected = quote_result(&file.key, &quotes, Some(1));
+        resolve_result_passages(
+            (&fixture.state, &fixture.streams),
+            &fixture.agent,
+            WriteOperation::ChangeTask,
+            target(&task),
+            &mut result,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, expected);
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario helper builds quote passages for lookup tests"
+)]
+fn quote_result(file_key: &str, quotes: &[String], line: Option<i64>) -> TaskResultInput {
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Done".to_owned()))
+            .open(
+                quotes
+                    .iter()
+                    .map(|quote| {
+                        let passage = match line {
+                            Some(line) => NotePassageInput::builder()
+                                .file(file_key.to_owned())
+                                .version(1)
+                                .start(line)
+                                .end(line)
+                                .quote(quote.clone())
+                                .build(),
+                            None => NotePassageInput::builder()
+                                .file(file_key.to_owned())
+                                .quote(quote.clone())
+                                .build(),
+                        };
+                        OpenNoteInput::builder()
+                            .text(".")
+                            .passage(Some(passage))
+                            .build()
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .build(),
+    )
+    .unwrap()
+}
+
+struct CountingBlobs {
+    inner: Arc<dyn BlobStore>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl BlobStore for CountingBlobs {
+    fn capabilities(&self) -> BlobStoreCapabilities {
+        self.inner.capabilities()
+    }
+    fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.abort(upload)
+    }
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.append_journal(name, entry)
+    }
+    fn complete<'a>(
+        &'a self,
+        upload: &'a Upload,
+        parts: Vec<Part>,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.complete(upload, parts)
+    }
+    fn create<'a>(
+        &'a self,
+        location: &'a str,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.create(location, bytes)
+    }
+    fn create_multipart<'a>(
+        &'a self,
+        location: &'a str,
+    ) -> BoxFuture<'a, Result<Upload, StorageError>> {
+        self.inner.create_multipart(location)
+    }
+    fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        self.inner.delete(location)
+    }
+    fn list<'a>(
+        &'a self,
+        prefix: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<BlobPage, StorageError>> {
+        self.inner.list(prefix, cursor)
+    }
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        self.inner.list_journal(after, cursor)
+    }
+    fn put_part<'a>(
+        &'a self,
+        upload: &'a Upload,
+        number: u32,
+        bytes: Bytes,
+    ) -> BoxFuture<'a, Result<Part, StorageError>> {
+        self.inner.put_part(upload, number, bytes)
+    }
+    fn read<'a>(
+        &'a self,
+        location: &'a str,
+        range: Option<Range<u64>>,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.read(location, range, max_bytes)
+    }
+}
+
+async fn upload_markdown(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
+    upload_content(fixture, task, b"a\nb\nc\n").await
+}
+
 #[expect(
     clippy::unwrap_used,
     reason = "scenario helper stores a markdown file with fixture content"
 )]
-async fn upload_markdown(fixture: &Fixture, task: &CreatedTask) -> AgentFileStore {
-    let content = b"a\nb\nc\n";
+async fn upload_content(fixture: &Fixture, task: &CreatedTask, content: &[u8]) -> AgentFileStore {
     let file = fixture
         .state
         .run_write(async |write| {
@@ -89,12 +321,15 @@ async fn upload_markdown(fixture: &Fixture, task: &CreatedTask) -> AgentFileStor
         .await
         .unwrap();
     helpers::put(fixture, &file, content).await;
-    helpers::complete(
+    report_agent_file(
         &fixture.state,
         &fixture.streams,
         &fixture.agent,
-        target(task),
-        &file.id,
+        StoreReport {
+            at: None,
+            store: &file.id,
+            sent: content.len() as u64,
+        },
     )
     .await
     .unwrap();

@@ -12,6 +12,7 @@ export default defineConfig({
       name: "story-sweep",
       use: {
         ...devices["Desktop Chrome"],
+        locale: "en-US",
         // Playwright's Chromium refuses clipboard writes unless granted; browsers allow them on a click.
         permissions: ["clipboard-write"],
       },

@@ -96,7 +96,7 @@ const hidesRule = (req: SpaceRequest) =>
 const harnessOf = (req: SpaceRequest) =>
   req.asker.kind === "agent" ? req.asker.vendor?.name : undefined;
 
-function whoseChange(
+export function whoseChange(
   req: SpaceRequest,
   viewerPersonId: string | undefined,
 ): ReviewProposal["mine"] {
@@ -129,7 +129,10 @@ const leafOf = (path: string | null | undefined) =>
 const derivedNameOf = (path: string | null | undefined) =>
   deriveFolderName(leafOf(path));
 
-function namesOf(item: KnowledgeProposalItem, baseEntry?: KnowledgeEntry) {
+export function namesOf(
+  item: KnowledgeProposalItem,
+  baseEntry?: KnowledgeEntry,
+) {
   const basePath = item.base_path ?? item.target.path;
   const baseName = item.base_name ?? baseEntry?.name ?? item.target.title;
   const proposedPath = item.new_path ?? basePath;

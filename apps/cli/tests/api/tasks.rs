@@ -1128,15 +1128,7 @@ async fn task_review_opens_request_lists_to_review_and_refuses_open() {
 )]
 async fn assert_cli_review_asks(server: &Server, space: &str) {
     let human = server
-        .run(&[
-            "task",
-            "review",
-            "T-1",
-            "--reviewer",
-            SECOND_USERNAME,
-            "--space",
-            space,
-        ])
+        .run(&["task", "review", "T-1", "--space", space])
         .await;
     assert_success(&human);
     let human_out = String::from_utf8_lossy(&human.stdout);

@@ -56,6 +56,9 @@ function takes(message: unknown): string {
   return [...found].sort().join(" ") || "nothing";
 }
 
+/** A message that asks a person to type a `lorebay` command. */
+export const namesCommand = /(?<![\w./-])lorebay [a-z]/;
+
 /**
  * Compares each locale's catalogs with English under every `messages/` folder.
  * Returns one line per problem, so an empty list passes.
@@ -87,6 +90,11 @@ export function checkCatalogs(
         if (!messages.has(key)) report(`${key} is missing`);
       for (const [key, message] of messages) {
         if (message === "") report(`${key} is empty`);
+        // The CLI's own pages are the one place a command stands.
+        const command =
+          typeof message === "string" && namesCommand.test(message);
+        if (command && !/^account\.cli(?:\.|[A-Z])/.test(key))
+          report(`${key} asks a person to run a command`);
         if (!english.has(key)) {
           report(`${key} has no English message`);
           continue;

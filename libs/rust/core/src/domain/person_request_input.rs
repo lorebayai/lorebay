@@ -11,7 +11,7 @@ use super::{KnowledgeProposal, KnowledgeTarget, StepUpWait};
 
 use super::{
     CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
-    PageSizeError, SpaceAccessError, TaskAccessError, TaskKeyword, TaskTarget,
+    PageSizeError, SpaceAccessError, SpaceError, TaskAccessError, TaskKeyword, TaskTarget,
     VersionedKnowledgeTarget,
 };
 
@@ -323,6 +323,9 @@ pub enum PersonRequestError {
         tool_name: String,
         detail: String,
     },
+    /// A control operation's own refusal, at the ask or at the approval.
+    #[error(transparent)]
+    Space(#[from] SpaceError),
     #[error("The request’s attached spaces changed while the operation was being planned")]
     StalePlan,
     #[error(transparent)]
@@ -371,6 +374,7 @@ impl PersonRequestError {
             Self::Outdated { .. } => "knowledge.proposal_out_of_date",
             Self::ProposalChanged { .. } => "knowledge.proposal_changed",
             Self::ProposalStale => "knowledge.proposal_stale",
+            Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
             Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
                 "validation.failed"
@@ -393,6 +397,7 @@ impl PersonRequestError {
             Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::Space(error) => error.message(),
             Self::Task(error) => error.message(),
             Self::AlreadyDecided(_)
             | Self::AlreadyStale(_)

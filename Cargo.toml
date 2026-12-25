@@ -3,6 +3,7 @@ resolver = "3"
 members = ["libs/rust/*", "services/daemon", "apps/cli"]
 
 [workspace.dependencies]
+aho-corasick = "1.1.5"
 anyhow = "1.0.104"
 argon2 = "0.6.0"
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }

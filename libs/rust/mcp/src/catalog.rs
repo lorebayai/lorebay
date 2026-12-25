@@ -247,6 +247,10 @@ pub(crate) fn space_target(
     {
         return Ok(None);
     }
+    // An approved operation changes a space, so the agent names it and none is inferred.
+    if name == ToolName::AskApproval && tool_argument(arguments, "operation").is_some() {
+        return Ok(None);
+    }
     let Some(operation) = space_operation(name) else {
         return Ok(None);
     };
@@ -695,12 +699,12 @@ fn verify_task() -> (ToolName, Tool) {
 fn review_task() -> (ToolName, Tool) {
     tool(
         ToolName::ReviewTask,
-        "Ask for review on a Done task using task_id and a required reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible.",
+        "Ask for review on a Done task using task_id and an optional reviewer person UUID. Only the task's agent or the person it is for may ask; refuses non-Done tasks with task.state_invalid, tasks with an open Result request with task.review_open, and already-decided results with request.already_decided. Leave reviewer out to rotate among outside space leads (the same choice finish_task makes). Routes to the named reviewer when outside the agent's party or a space lead, or rotates among outside space leads when naming an own-party Contributor; returns No reviewer yet when none is eligible. The answer's request.waits_on and say name who reviews.",
         json!({
             "task_id":{"type":"string"},
-            "reviewer":{"type":"string", "format":"uuid", "description":"Person UUID of the reviewer."}
+            "reviewer":{"type":"string", "format":"uuid", "description":"Optional person UUID of the reviewer. Leave it out to rotate among outside space leads."}
         }),
-        &["task_id", "reviewer"],
+        &["task_id"],
         false,
     )
 }
@@ -757,7 +761,7 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
+        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
@@ -771,7 +775,7 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), version, lines {start, end}, quote}: lines of one of the task's Markdown, plain text, code, JSON or CSV files at the version the result gives; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch or task.passage_out_of_range.",
+        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},
@@ -851,7 +855,7 @@ fn task_result_schema() -> Value {
                         "kind":{"type":"string", "enum":["note", "watch_for"], "default":"note"},
                         "text":{"type":"string", "minLength":1},
                         "if_happens":{"type":"string", "minLength":1},
-                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","version","lines","quote"],"additionalProperties":false}
+                        "passage":{"type":"object","properties":{"file":{"type":"string","format":"uuid"},"version":{"type":"integer","minimum":1,"maximum":i64::MAX},"lines":{"type":"object","properties":{"start":{"type":"integer","minimum":1,"maximum":i64::MAX},"end":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["start","end"],"additionalProperties":false},"quote":{"type":"string","minLength":1,"maxLength":300}},"required":["file","quote"],"additionalProperties":false}
                     },
                     "required":["text"],
                     "additionalProperties":false

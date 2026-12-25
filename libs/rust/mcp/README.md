@@ -51,12 +51,12 @@ of the person the agent acts for. Leave `to` out on `ask_question` and
 `ask_approval` to ask that person; pass `space_id` only when the agent has
 more than one space (active or waiting) and no task, proposal, entry or goal
 in the call names one (Personal context tools and `list_goals` have their own
-`space_id` rules). A Question with `task_id` and
-`wait: true`, or an Approval with `task_id`, holds the task Waiting when
-raised by its holder. Task reads list `waiting_requests`; resolving the last
-resumes it. `change_task` cannot set or clear Waiting; `finish_task` and
-`cancel_task` end a task. Knowledge proposals take no `wait` and leave task
-state alone.
+`space_id` rules, and `ask_approval` with `operation` needs it). A Question
+with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
+Waiting when raised by its holder. Task reads list `waiting_requests`;
+resolving the last resumes it. `change_task` cannot set or clear Waiting;
+`finish_task` and `cancel_task` end a task. Knowledge proposals take no `wait`
+and leave task state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
@@ -87,12 +87,12 @@ refusing Planned tasks with `task.state_invalid`). `finish_task` ends a held
 task as `done` (with optional `review` or `reviewer`) or `failed`, and
 `cancel_task` records cancellation with an agent reason. Creation and updates
 return the committed task projection with `outcome: done` and `task_title`.
-`verify_task` records an outcome on one Verified item, and `review_task` asks for
-review on a Done task. `accept_task`, `return_task` and `decline_task` record
-review verdicts (agents never give a verdict of their own, and relay their
-person's only with that person's exact words in `quote`), `list_tasks` exposes
-the `returned` group, and `claim_task` lets the same sponsor claim a returned
-task for its next attempt.
+`verify_task` checks one Verified item; `review_task` asks for review on a Done
+task (no `reviewer` rotates outside leads). Open-note `passage` takes `file`
+and `quote`, resolving omitted `version` and `lines`. `accept_task`,
+`return_task` and `decline_task` relay review verdicts (only with your
+person's exact `quote`), `list_tasks` exposes `returned`, and `claim_task`
+reclaims a returned task for the same sponsor.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request

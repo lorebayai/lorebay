@@ -4,8 +4,8 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::{
-    DecisionInput, DecisionItem, OpenNote, OpenNoteInput, OpenNoteKind, ResultConfidence,
-    ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
+    DecisionInput, DecisionItem, NotePassageInput, OpenNote, OpenNoteInput, OpenNoteKind,
+    ResultConfidence, ResultDeliverable, ResultSection, TaskError, VerifiedItem, VerifiedItemInput,
     empty_sections_for, validate_nonempty_no_nul,
 };
 use crate::messages;
@@ -181,6 +181,23 @@ impl TaskResultInput {
         self.headline.as_deref()
     }
 
+    pub(super) fn open(&self) -> &[OpenNoteInput] {
+        &self.open
+    }
+
+    pub(super) fn open_mut(&mut self) -> &mut [OpenNoteInput] {
+        &mut self.open
+    }
+
+    /// Whether any open note carries a quote-only passage to look up.
+    pub fn needs_passage_lookup(&self) -> bool {
+        self.open.iter().any(|note| {
+            note.passage.as_ref().is_some_and(|passage| {
+                passage.version.is_none() && passage.start.is_none() && passage.end.is_none()
+            })
+        })
+    }
+
     pub(super) fn into_draft(self) -> TaskResultDraft {
         TaskResultDraft {
             headline: self.headline,
@@ -233,31 +250,62 @@ fn validate_draft_items(draft: &TaskResultDraft) -> Result<(), TaskError> {
             validate_nonempty_no_nul(if_happens, "result.open")?;
         }
         if let Some(passage) = &note.passage {
-            if note.kind == OpenNoteKind::WatchFor {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: message!(messages, "core-validation-failed-passage-notes-only"),
-                });
-            }
-            if passage.version < 1 || passage.start < 1 || passage.end < 1 {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: message!(messages, "core-validation-failed-passage-min"),
-                });
-            }
-            if passage.start > passage.end {
-                return Err(TaskError::Validation {
-                    field: "result.open",
-                    code: "invalid",
-                    detail: message!(messages, "core-validation-failed-passage-line-order"),
-                });
-            }
-            validate_nonempty_no_nul(&passage.file, "result.open")?;
+            validate_note_passage(note, passage)?;
         }
     }
     Ok(())
+}
+
+fn validate_note_passage(
+    note: &OpenNoteInput,
+    passage: &NotePassageInput,
+) -> Result<(), TaskError> {
+    if note.kind == OpenNoteKind::WatchFor {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: message!(messages, "core-validation-failed-passage-notes-only"),
+        });
+    }
+    if passage.version.is_some_and(|version| version < 1) {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: message!(messages, "core-validation-failed-passage-min"),
+        });
+    }
+    match (passage.start, passage.end) {
+        (Some(start), Some(end)) if start < 1 || end < 1 => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-passage-min"),
+            });
+        }
+        (Some(start), Some(end)) if start > end => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-passage-line-order"),
+            });
+        }
+        (Some(_), Some(_)) | (None, None) => {}
+        _ => {
+            return Err(TaskError::Validation {
+                field: "result.open",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-passage-lines-both"),
+            });
+        }
+    }
+    if passage.version.is_some() != passage.start.is_some() {
+        return Err(TaskError::Validation {
+            field: "result.open",
+            code: "invalid",
+            detail: message!(messages, "core-validation-failed-passage-version-and-lines"),
+        });
+    }
+    validate_nonempty_no_nul(&passage.file, "result.open")
 }
 
 impl TaskReason {
