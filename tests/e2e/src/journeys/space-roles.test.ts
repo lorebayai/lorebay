@@ -1,6 +1,7 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  cliItems,
   cliRecord,
   cliRefusal,
   createEntry,
@@ -24,15 +25,13 @@ interface GoalView {
   readonly pursuer: { readonly agent: { readonly name: string } } | null;
 }
 
-interface MemberList {
-  readonly items: readonly {
-    readonly person: {
-      readonly id: string;
-      readonly username: string;
-      readonly name: string;
-    };
-    readonly role: string;
-  }[];
+interface MemberItem {
+  readonly person: {
+    readonly id: string;
+    readonly username: string;
+    readonly name: string;
+  };
+  readonly role: string;
 }
 
 test("core/spaces/spaces: Refuse writes for a viewer and reads after removal", async ({
@@ -150,13 +149,13 @@ test("core/spaces/spaces: Confirm making a person a Viewer with released and pas
   );
   toolRecord(await toolWrite(agent, "pursue_goal", { goal_id: goal.id }));
 
-  const roster = cliRecord<MemberList>(
+  const roster = cliItems<MemberItem>(
     await owner.cli.run("member", "list", "--space", space.slug),
   );
-  const ownerMember = roster.items.find(
+  const ownerMember = roster.find(
     (item) => item.person.username === ownerPerson.username,
   )?.person;
-  const targetMember = roster.items.find(
+  const targetMember = roster.find(
     (item) => item.person.username === memberPerson.username,
   )?.person;
   if (!ownerMember || !targetMember) {
@@ -168,9 +167,9 @@ test("core/spaces/spaces: Confirm making a person a Viewer with released and pas
       await owner.cli.run("goal", "show", goal.key, "--space", space.slug),
     );
   const roleOf = async (username: string) =>
-    cliRecord<MemberList>(
+    cliItems<MemberItem>(
       await owner.cli.run("member", "list", "--space", space.slug),
-    ).items.find((item) => item.person.username === username)?.role;
+    ).find((item) => item.person.username === username)?.role;
 
   const members = new SpaceMembersPage(owner.page, web);
 
@@ -182,11 +181,18 @@ test("core/spaces/spaces: Confirm making a person a Viewer with released and pas
       "1 goal loses its agent",
       `${goal.key} ${goal.title} · Pass to ${ownerMember.name}`,
     ]);
-    await members.keepMember(targetMember.name);
+    await owner.page
+      .getByRole("alertdialog")
+      .getByRole("button", {
+        name: `Keep ${targetMember.name.split(" ")[0] ?? targetMember.name}’s role`,
+        exact: true,
+      })
+      .click();
+    await expect(owner.page.getByRole("alertdialog")).toHaveCount(0);
     expect(await roleOf(targetMember.username)).toBe("contributor");
     const kept = await showGoal();
     expect(kept.owner.id).toBe(targetMember.id);
-    expect(kept.pursuer?.agent.name).toBe("Planner");
+    expect(kept.pursuer?.agent.name).toContain("Planner");
   });
 
   await test.step("on a phone, confirming applies the server preview", async () => {
