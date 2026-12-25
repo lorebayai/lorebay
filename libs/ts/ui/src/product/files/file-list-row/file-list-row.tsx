@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -15,17 +16,21 @@ import { FileThumbnail, type FileCoverPreview } from "../file-thumbnail";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import css from "./file-list-row.module.css";
 
+export type FileStatusTone = "checked" | "accepted" | "returned" | "to-review";
+
 export function FileStatus({
   children,
   warning,
+  tone,
 }: {
   children: string;
   warning?: boolean;
+  tone?: FileStatusTone;
 }) {
   return (
     <span
       className={css.mark}
-      data-mark={children}
+      data-mark={tone ?? children}
       data-warning={warning || undefined}
     >
       <i aria-hidden="true" />
@@ -41,6 +46,7 @@ export interface FileListRowProps {
   reviewAge?: string;
   cover: FileCoverPreview;
   mark?: string;
+  markTone?: FileStatusTone;
   warning?: boolean;
   phone?: boolean;
   action?: { label: string; icon: LucideIcon; onSelect: () => void };
@@ -55,12 +61,14 @@ export function FileListRow({
   reviewAge,
   cover,
   mark,
+  markTone,
   warning,
   phone,
   action,
   secondaryLink,
   onOpen,
 }: FileListRowProps) {
+  const t = useTranslations();
   const words = useId();
   const facts = useId();
   const menu = useRef<HTMLButtonElement>(null);
@@ -71,7 +79,9 @@ export function FileListRow({
           <IconButton
             className={css.menu}
             icon={Ellipsis}
-            label={`More actions for ${title}`}
+            label={t("ui.files.fileListRow.moreActions", {
+              title: `\u2068${title}\u2069`,
+            })}
             ref={menu}
           />
         }
@@ -135,7 +145,11 @@ export function FileListRow({
         <div className={css.trailing}>
           <span className={css.meta} id={facts}>
             {reviewAge && <small>{reviewAge}</small>}
-            {mark && <FileStatus warning={Boolean(warning)}>{mark}</FileStatus>}
+            {mark && (
+              <FileStatus warning={Boolean(warning)} tone={markTone}>
+                {mark}
+              </FileStatus>
+            )}
           </span>
           {!secondaryLink && more}
         </div>
