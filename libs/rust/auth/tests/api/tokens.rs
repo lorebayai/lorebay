@@ -34,7 +34,7 @@ use lorebay_core::{
     TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
     get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
 };
-use lorebay_database::{Backend, WRITE_BOUND};
+use lorebay_database::{Backend, DEFAULT_WRITE_TIME};
 use lorebay_http::{
     ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
     RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
@@ -6083,7 +6083,7 @@ async fn rotate_signing_key_succeeds_when_write_lock_outlasts_one_attempt() -> R
                     Ok(wrapped.is_some().then_some(()))
                 })
                 .await?;
-                sleep(WRITE_BOUND * 2).await;
+                sleep(DEFAULT_WRITE_TIME * 2).await;
                 lock.rollback().await?;
                 anyhow::Ok(())
             }

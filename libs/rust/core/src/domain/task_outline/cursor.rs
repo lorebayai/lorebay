@@ -215,9 +215,6 @@ fn open<T: DeserializeOwned>(
     purpose: &[u8],
     encoded: &str,
 ) -> Option<T> {
-    if encoded.len() > lorebay_http::DEFAULT_BODY_LIMIT {
-        return None;
-    }
     let mut bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
     let at = bytes.len().checked_sub(NONCE_LEN)?;
     let (body, nonce) = bytes.split_at_mut(at);

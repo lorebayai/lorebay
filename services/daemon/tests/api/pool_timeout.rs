@@ -13,10 +13,11 @@ use tokio::time::timeout;
 use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_USERNAME, VERSION_HEADER, assert_problem,
-    file_url, mcp_path, namespace_path, oauth, pause_postgres_event_log, read_headers, request,
-    request_body, upload_ok, wait_for_postgres_locks,
+    create_password_session_ok, file_url, mcp_path, namespace_path, oauth,
+    pause_postgres_event_log, read_headers, request, request_body, upload_ok,
+    wait_for_postgres_locks,
 };
-use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
+use crate::tasks::helpers::{SPACE, create, setup_on, tasks_path};
 
 #[tokio::test]
 #[expect(
@@ -24,7 +25,8 @@ use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
     reason = "SeaQuery has no LOCK TABLE statement"
 )]
 async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres() {
-    let (server, person, agent) = setup().await;
+    let capacity = json!({"database_connections": 3, "advanced": {"database": {"wait": "1s"}}});
+    let (server, person, agent) = setup_with_pool(capacity).await;
     let database = server.open_database().await;
     if database.get_database_backend() != DbBackend::Postgres {
         database.close().await.unwrap();
@@ -44,7 +46,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     .unwrap();
     let mut blockers = block_pool(&server, &agent);
     let observer = server.open_database().await;
-    wait_for_postgres_locks(&observer, 10).await;
+    wait_for_postgres_locks(&observer, 3).await;
     let probes = join_all(
         timeout_requests(&server, &person, &agent, &download)
             .into_iter()
@@ -71,6 +73,107 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     observer.close().await.unwrap();
     database.close().await.unwrap();
     server.stop().await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE statement"
+)]
+async fn request_timeout_answers_calls_held_by_lock_and_by_pool_on_postgres() {
+    let capacity = json!({"database_connections": 3, "request_timeout": "1s"});
+    let (server, person, agent) = setup_with_pool(capacity).await;
+    let database = server.open_database().await;
+    if database.get_database_backend() != DbBackend::Postgres {
+        database.close().await.unwrap();
+        server.stop().await;
+        return;
+    }
+    let task = create(&server, &agent, SPACE, "Contended task").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let _event_log_visibility = pause_postgres_event_log().await;
+    let lock = database.begin().await.unwrap();
+    lock.execute_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "LOCK TABLE space_task IN ACCESS EXCLUSIVE MODE",
+    ))
+    .await
+    .unwrap();
+    let mut held = JoinSet::new();
+    for (exit_code, call) in task_reads(&server, &agent, &browser, &task) {
+        held.spawn(async move { assert_timeout(call.send().await.unwrap(), exit_code).await });
+    }
+    let observer = server.open_database().await;
+    wait_for_postgres_locks(&observer, 3).await;
+    let spaces = namespace_path("/spaces");
+    let queued = request(&server, &person, Method::GET, &spaces, Value::Null).await;
+    assert_timeout(queued, json!(8)).await;
+    while let Some(answered) = held.join_next().await {
+        answered.unwrap();
+    }
+    lock.rollback().await.unwrap();
+    let response = request(&server, &agent, Method::GET, &tasks_path(), Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    observer.close().await.unwrap();
+    database.close().await.unwrap();
+    server.stop().await;
+}
+
+/// A team on a server that, on Postgres, takes `capacity`.
+async fn setup_with_pool(capacity: Value) -> (Server, Value, Value) {
+    let server = Server::configured(|config| {
+        let url = config["database_url"].as_str();
+        if url.is_some_and(|url| url.starts_with("postgres")) {
+            config["capacity"] = capacity;
+        }
+    })
+    .await;
+    setup_on(server).await
+}
+
+/// A Web API, an MCP and a browser read of the task, each with the exit code its refusal holds.
+fn task_reads(
+    server: &Server,
+    agent: &Value,
+    browser: &Value,
+    task: &Value,
+) -> [(Value, RequestBuilder); 3] {
+    let agent = agent["access_token"].as_str().unwrap();
+    let mut list = request_body("tools/call", NEWEST_VERSION);
+    list["params"]["name"] = json!("list_tasks");
+    list["params"]["arguments"] = json!({"space_id": server.space_id()});
+    let seen = format!(
+        "/v1/namespaces/team/since-you-looked?read=live_view&space={}&task={}",
+        server.space_id(),
+        task["task_id"].as_str().unwrap()
+    );
+    [
+        (
+            json!(8),
+            server
+                .client
+                .get(format!("{}{}", server.api_base(), tasks_path()))
+                .bearer_auth(agent),
+        ),
+        (
+            json!(8),
+            server
+                .client
+                .post(format!("http://{}{}", server.address, mcp_path()))
+                .bearer_auth(agent)
+                .header("accept", ACCEPT_TYPES)
+                .header(VERSION_HEADER, NEWEST_VERSION)
+                .header("mcp-method", "tools/call")
+                .header("mcp-name", "list_tasks")
+                .json(&list),
+        ),
+        (
+            Value::Null,
+            server
+                .internal(Method::GET, &seen, "127.0.0.1")
+                .bearer_auth(browser["access_token"].as_str().unwrap()),
+        ),
+    ]
 }
 
 async fn assert_timeout(response: Response, exit_code: Value) {
@@ -163,7 +266,7 @@ async fn refuse_operations(operations: Vec<(TcpStream, Vec<u8>)>) {
 
 fn block_pool(server: &Server, agent: &Value) -> JoinSet<Response> {
     let mut requests = JoinSet::new();
-    for _ in 0..10 {
+    for _ in 0..3 {
         let request = server
             .client
             .get(format!("{}{}", server.api_base(), tasks_path()))
@@ -181,7 +284,6 @@ fn timeout_requests(
     download: &Value,
 ) -> Vec<(u64, Value, RequestBuilder)> {
     let origin = format!("http://{}", server.address);
-    // Waits under the 30-second pool wait hold registration and device start to their deadline.
     vec![
         (40, json!(8), server.client.get(format!("{}{}", server.api_base(), namespace_path("/spaces")))
             .bearer_auth(person["access_token"].as_str().unwrap())),

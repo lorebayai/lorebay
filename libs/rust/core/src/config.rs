@@ -3,6 +3,8 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use lorebay_config::{DURATION_RANGE, DurationText, Group};
+use lorebay_database::DEFAULT_WRITE_TIME;
+use lorebay_http::DEFAULT_QUICK_REQUEST_TIMEOUT;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
@@ -94,6 +96,10 @@ pub struct Settings {
     /// From `tasks`: `TasksConfig::check` sets it.
     pub tasks: TaskSettings,
     pub upload_store_lifetime: Duration,
+    /// From `capacity`: the time a write's work may take. The server sets it.
+    pub write_time: Duration,
+    /// From `capacity`: the time for a short call. The server sets it.
+    pub quick_request_timeout: Duration,
 }
 
 impl Config {
@@ -294,6 +300,8 @@ impl Default for Settings {
             requests: RequestSettings::default(),
             tasks: TaskSettings::default(),
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
+            write_time: DEFAULT_WRITE_TIME,
+            quick_request_timeout: DEFAULT_QUICK_REQUEST_TIMEOUT,
         }
     }
 }

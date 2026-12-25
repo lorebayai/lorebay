@@ -6,7 +6,7 @@ use lorebay_core::{
     AccountCall, ActorChannel, Event, OperationWriteRecord, RecordRef, Refs, TenantError,
     WriteOperation, WriteScope, lock_tenant_for_person_change,
 };
-use lorebay_database::{DatabaseTimeout, WRITE_BOUND};
+use lorebay_database::DatabaseTimeout;
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyKey, KeyedWrite, RateLimitReservation,
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
@@ -61,7 +61,7 @@ pub(crate) async fn create_confirm_link(
         .begin_write()
         .await
         .map_err(SetupLinkError::from)?;
-    let deadline = Instant::now() + WRITE_BOUND;
+    let deadline = Instant::now() + state.database.write_time();
     let state = state.clone();
     // Let rollback and reservation release finish even if the request goes away.
     let write = tokio::spawn(async move {

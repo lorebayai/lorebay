@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use lorebay_database::DEFAULT_WRITE_TIME;
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 
 use super::key_rows::KeyPurge;
+use super::tombstones::CLOCK_MARGIN;
 use crate::{ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
 
 /// Keys order as byte strings; exclusive at `from`, inclusive at `to`, with `None` unbounded.
@@ -62,8 +65,8 @@ pub trait PurgeFunction: Send + Sync {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>>;
 
-    /// Re-applies this part inside the replay's 1-second write; functions registered under
-    /// one name share this replay.
+    /// Re-applies this part inside the replay's write, bounded by the write time; functions
+    /// registered under one name share this replay.
     fn replay<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -89,6 +92,7 @@ pub struct ErasureRegistry {
     pub(super) owners: Vec<Arc<dyn LocationOwner>>,
     replays: BTreeMap<String, Arc<dyn PurgeFunction>>,
     personal_context: Option<&'static str>,
+    purge_delay: Duration,
 }
 
 impl ErasureRegistry {
@@ -128,7 +132,14 @@ impl ErasureRegistry {
             owners,
             replays,
             personal_context: None,
+            purge_delay: purge_delay(DEFAULT_WRITE_TIME),
         })
+    }
+
+    /// Sets the server's `database.write_time`, which the wait before a purge follows.
+    pub fn with_write_time(mut self, write_time: Duration) -> Self {
+        self.purge_delay = purge_delay(write_time);
+        self
     }
 
     /// Registers Core's reserved `personal_context` purge function once.
@@ -172,6 +183,10 @@ impl ErasureRegistry {
         self.functions.get(&(scope.kind, cause))
     }
 
+    pub(super) fn purge_delay(&self) -> Duration {
+        self.purge_delay
+    }
+
     pub(super) fn personal_context_name(&self) -> Option<&'static str> {
         self.personal_context
     }
@@ -179,6 +194,11 @@ impl ErasureRegistry {
     pub(super) fn replay(&self, name: &str) -> Option<&Arc<dyn PurgeFunction>> {
         self.replays.get(name)
     }
+}
+
+// A purge waits out the erasing write and a write that raced it, on servers whose clocks differ.
+fn purge_delay(write_time: Duration) -> Duration {
+    write_time * 2 + CLOCK_MARGIN
 }
 
 /// Storage's key-row purges, registered alongside consumers' functions for each pair.

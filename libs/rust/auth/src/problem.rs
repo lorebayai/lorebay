@@ -11,7 +11,7 @@ use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, DEFAULT_BODY_LIMIT, IDEMPOTENCY_IN_PROGRESS,
+    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, HttpLimits, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
     ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED, browser_only_detail,
     feature_unsupported, invalid_cursor, invalid_limit, malformed, missing_content_type,
@@ -577,7 +577,8 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
                 .to_ascii_lowercase()
         })
         .filter(|value| !value.is_empty());
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut request);
+    let limit = HttpLimits::of(request.extensions()).body_limit;
+    DefaultBodyLimit::max(limit).apply(&mut request);
     match Json::<T>::from_request(request, state).await {
         Ok(Json(value)) => Ok(value),
         Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
@@ -585,7 +586,7 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
             .map_or_else(missing_content_type, unsupported_media_type)
             .into()),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
+            Err(payload_too_large(limit).into())
         }
         Err(_) => Err(malformed().into()),
     }

@@ -461,7 +461,7 @@ impl Recipients {
             .collect();
         let deleted = deleted_scopes(transaction, &rows).await?;
         let (requests, accounts) = self.prefix_requests(after, &deleted);
-        // Storage's PURGE_DELAY outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
+        // Storage's purge wait outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
         lock_code_accounts(transaction, &accounts, now).await?;
         let codes = assign_codes(transaction, &requests, now).await?;
         Ok((deleted, codes))
