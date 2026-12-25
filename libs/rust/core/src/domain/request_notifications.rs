@@ -8,9 +8,10 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::join_approval_action;
+use super::person_request_list::{AchievementWords, join_approval_action};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::spaces::space_address;
 use crate::HostTarget;
@@ -421,6 +422,11 @@ fn build_open_facts(
                 context.space_names.get(&space_id)?,
             )
         }
+        // The stored prompt is the server's label, which an email would quote as the asker's.
+        "achievement" => AchievementWords::builder()
+            .checks(AchievementValues::read(row).ok()?.checks)
+            .build()
+            .wordings(),
         _ => row.prompt.clone().unwrap_or_default(),
     };
     let identical_open = if row.kind == "question" {
@@ -453,7 +459,7 @@ fn build_open_facts(
 fn is_relayable(row: &spr::Model) -> bool {
     let kind_ok = matches!(row.kind.as_str(), "knowledge" | "question" | "approval")
         || (row.kind == "achievement"
-            && super::goals::AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
+            && AchievementValues::read(row).is_ok_and(|values| values.claimed == 0));
     kind_ok && row.host_kind.is_none() && row.operation.is_none() && row.space_id.is_some()
 }
 
