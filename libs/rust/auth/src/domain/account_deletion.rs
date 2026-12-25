@@ -37,6 +37,7 @@ use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
+use crate::repository::setup_link::SetupLinkRepository;
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
 use crate::{AuthState, OutsideIdentity};
 
@@ -58,7 +59,7 @@ impl From<DbErr> for AccountDeletionError {
     }
 }
 
-/// Starts deleting an account, ending its sessions and refusing its sign-ins at once.
+/// Starts deleting an account, ending its sessions and setup links and refusing its sign-ins at once.
 pub async fn delete_account(
     state: &AuthState,
     account_id: Uuid,
@@ -310,6 +311,11 @@ async fn record_deletion_start(
             }
             .into_active_model(),
         )
+        .await?;
+    SetupLinkRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_for_account(account_id, now)
         .await?;
     copy_and_delete_identities(transaction, change_id, account_id, now).await?;
     AccountPasswordRepository::builder()
@@ -580,6 +586,11 @@ async fn delete_account_rows(
         connection: transaction,
     }
     .delete_by_account(account_id)
+    .await?;
+    SetupLinkRepository {
+        connection: transaction,
+    }
+    .delete_for_account(account_id)
     .await?;
     accounts.delete(account_id).await?;
     Ok(())

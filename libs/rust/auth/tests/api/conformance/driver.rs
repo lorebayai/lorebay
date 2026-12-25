@@ -19,8 +19,9 @@ use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, RequestKinds,
     Tenant,
 };
+use lorebay_jobs::RunningJobs;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Released, Secret};
+use lorebay_types::{Released, Secret, Surface};
 use sea_orm::DatabaseTransaction;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -261,6 +262,16 @@ impl IdentityDriver {
     pub fn state_without_recovery(&self) -> Result<AuthState> {
         let nothing = Released::builder().surfaces(HashSet::new()).build();
         self.harness.with_released(self.state(), nothing)
+    }
+
+    pub async fn start_account_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
+        self.harness.start_job(db).await
+    }
+
+    pub fn state_releasing(&self, surfaces: &[&'static str]) -> Result<AuthState> {
+        let surfaces = HashSet::from_iter(surfaces.iter().copied().map(Surface));
+        let released = Released::builder().surfaces(surfaces).build();
+        self.harness.with_released(self.state(), released)
     }
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {

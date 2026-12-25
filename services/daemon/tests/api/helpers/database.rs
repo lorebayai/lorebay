@@ -218,7 +218,8 @@ async fn migrate_daemon(url: &str) -> Result<()> {
         json!({
             "data_directory": directory.path().join("data"),
             "database_url": url,
-            "identity": {"hash_key": Server::TEST_HASH_KEY}
+            "identity": {"hash_key": Server::TEST_HASH_KEY},
+            "org": {"bootstrap": false}
         })
         .to_string(),
     )?;
