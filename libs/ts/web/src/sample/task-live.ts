@@ -203,7 +203,7 @@ const pull: LiveFile = {
   group: "links",
   title: "Help center update",
   summary: "Pull request open",
-  asOf: "Nov 25, 10:20",
+  asOf: "Nov 25, 10:20 AM",
   sourceMark: "R",
   versions: [],
   url: "https://github.com/",
@@ -213,10 +213,10 @@ const workChapters: Chapter[] = [
   {
     id: "1",
     title: "Found where readers look for plan limits",
-    time: "09:58",
+    time: "9:58 AM",
     records: [
       record("E-1", "Harbor started the task", "event", "Harbor", {
-        when: "09:58",
+        when: "9:58 AM",
       }),
     ],
     notes: ["Plans and billing is the existing help-center section."],
@@ -224,27 +224,27 @@ const workChapters: Chapter[] = [
   {
     id: "2",
     title: "Checked the help center against the plan",
-    time: "10:16",
+    time: "10:16 AM",
     records: [picked],
     notes: ["The plan sheet uses the name Fleet."],
   },
   {
     id: "3",
     title: "Writing how to change plans",
-    time: "10:41",
+    time: "10:41 AM",
     records: [
       record("E-4", "Harbor opened the draft", "event", "Harbor", {
-        when: "10:41",
+        when: "10:41 AM",
         detail: help.summary,
       }),
-      record("B-1", "Time break", "break", "Harbor", { when: "11:20" }),
+      record("B-1", "Time break", "break", "Harbor", { when: "11:20 AM" }),
       record(
         "FND-1",
         "The regional limits still need a source",
         "finding",
         "Harbor",
         {
-          when: "11:23",
+          when: "11:23 AM",
           mark: "No evidence linked",
           detail: "Harbor found a difference but has not linked evidence.",
         },
@@ -395,7 +395,7 @@ const working: Scene = {
   review: undefined,
   status: "Working",
   elapsed: "1 h 25 min",
-  started: "09:58",
+  started: "9:58 AM",
   updated: "4 min ago",
   liveAge: "42 min",
   attempt: 1,
@@ -422,7 +422,7 @@ const ended: Scene = {
   terminal: "done",
   verdict: "accepted",
   verdictBy: "Elena Ortiz",
-  verdictWhen: "Nov 25, 10:24",
+  verdictWhen: "Nov 25, 10:24 AM",
   canReview: false,
 };
 const returned: Scene = {
@@ -433,7 +433,7 @@ const returned: Scene = {
   canReview: false,
   verdict: "returned",
   verdictBy: "Elena Ortiz",
-  verdictWhen: "Nov 25, 10:24",
+  verdictWhen: "Nov 25, 10:24 AM",
   verdictReason:
     "Link the plan sheet from answer 9, so support can show where it says Fleet only.",
 };
@@ -513,8 +513,8 @@ const first: Scene = {
   chapters: [
     {
       id: "1",
-      title: "Starting · since 9:58",
-      time: "09:58",
+      title: "Starting · since 9:58 AM",
+      time: "9:58 AM",
       records: [],
       notes: [],
     },
@@ -725,7 +725,7 @@ const sources: Partial<Record<TaskLiveState, Scene>> = {
       {
         id: "2",
         title: "Checkpoint removed",
-        time: "10:16",
+        time: "10:16 AM",
         records: [],
         notes: [],
       },
@@ -1059,7 +1059,7 @@ export function initialTaskAnswer(
       text: state === "answer-race" ? "Publish separately" : "Publish together",
       status: state === "held" ? "held" : "recorded",
       remainingSeconds: state === "held" ? 10 : undefined,
-      when: "10:24",
+      when: "10:24 AM",
       channel: state === "answer-race" ? "in their own chat" : "on the web",
     },
   };
@@ -1080,15 +1080,15 @@ export function initialTaskSuggestion(
   const status = suggestionStatuses[state];
   if (!status) return undefined;
   const receipts: TaskLiveSuggestion["receipts"][number][] = [
-    { stage: "Sent", when: "10:24" },
+    { stage: "Sent", when: "10:24 AM" },
   ];
   if (status !== "Sent" && status !== "Outdated")
-    receipts.push({ stage: "Picked up", when: "10:29" });
+    receipts.push({ stage: "Picked up", when: "10:29 AM" });
   const changed = workChapters[2]?.records[0];
   if (status === "Addressed")
-    receipts.push({ stage: "Addressed", when: "10:41", changed });
+    receipts.push({ stage: "Addressed", when: "10:41 AM", changed });
   if (status === "Declined")
-    receipts.push({ stage: "Declined", when: "10:41" });
+    receipts.push({ stage: "Declined", when: "10:41 AM" });
   return {
     ...workScope,
     id: "help-center-suggestion",

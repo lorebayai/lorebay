@@ -260,7 +260,7 @@ export function SettingsSectionExample({
           />
           <EditableRow
             label="Hours"
-            initial="09:00 to 17:30"
+            initial="9:00 AM to 5:30 PM"
             hint="Your time zone, Europe/Lisbon"
             fields={["Start", "End"]}
             saved="Working hours saved"

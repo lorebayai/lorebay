@@ -144,8 +144,8 @@ function fromPick(pick: AnswerPick, source: Decision["source"]): Decision {
 
 function recorded(decision: Decision) {
   return decision.status.state === "not-me"
-    ? `${decision.detail} asks someone else · 10:24`
-    : `You ${decision.verb.toLowerCase()} ${decision.detail} · on the web · 10:24`;
+    ? `${decision.detail} asks someone else · 10:24 AM`
+    : `You ${decision.verb.toLowerCase()} ${decision.detail} · on the web · 10:24 AM`;
 }
 
 function recordedOutcome(progress: Progress | undefined) {
@@ -1103,7 +1103,7 @@ export function RequestStates() {
           variant="inbox"
           result={
             <Outcome status={{ object: "request", state: "approved" }}>
-              You approved $1,240 · on the web · 10:24
+              You approved $1,240 · on the web · 10:24 AM
             </Outcome>
           }
         />,
@@ -1118,7 +1118,7 @@ export function RequestStates() {
               <Icon icon={MessageSquare} />
               <div>
                 <p>
-                  <strong>Already answered by you in chat at 10:24</strong>
+                  <strong>Already answered by you in chat at 10:24 AM</strong>
                 </p>
                 <p>“Keep 20%” · your pick, Lower to 15%, wasn't recorded</p>
               </div>
@@ -1179,7 +1179,7 @@ export function RequestStates() {
           result={
             withdrawn ? (
               <Outcome status={{ object: "request", state: "withdrawn" }}>
-                <span role="status">You withdrew it · 10:24</span>
+                <span role="status">You withdrew it · 10:24 AM</span>
               </Outcome>
             ) : (
               <Outcome

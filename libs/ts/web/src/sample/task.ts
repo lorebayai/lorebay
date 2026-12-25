@@ -432,7 +432,7 @@ Object.assign(variants, {
     word: "Working",
     why: "Send date confirmed",
     ask: undefined,
-    answerAlready: "Already answered by you in chat at 10:24",
+    answerAlready: "Already answered by you in chat at 10:24 AM",
   },
   "retry-started": retriedTask,
   "follow-up-started": followedUpTask,
@@ -454,11 +454,11 @@ const interviewEmails: NowContent = {
   elapsed: "1 h 12 min",
   emails: { sent: 9, total: 14 },
   chapters: [
-    { number: 1, when: "09:20", headline: "Gathered 14 interview notes" },
-    { number: 2, when: "09:49", headline: "Drafted all 14 follow-ups" },
+    { number: 1, when: "9:20 AM", headline: "Gathered 14 interview notes" },
+    { number: 2, when: "9:49 AM", headline: "Drafted all 14 follow-ups" },
     {
       number: 3,
-      when: "10:12",
+      when: "10:12 AM",
       headline: "Sent 9 of 14",
       state: "live",
       counts: { files: 1 },
@@ -482,15 +482,15 @@ const refundSteps: NowContent = {
   steps: { current: 4, total: 7 },
   looking: ["Dana Brooks"],
   chapters: [
-    { number: 1, when: "09:42", headline: "Opened the store export" },
+    { number: 1, when: "9:42 AM", headline: "Opened the store export" },
     {
       number: 2,
-      when: "09:56",
+      when: "9:56 AM",
       headline: "Separated orders that need a second look",
     },
     {
       number: 3,
-      when: "10:16",
+      when: "10:16 AM",
       headline: "Matched 18 of 24 orders",
       state: "live",
     },
@@ -512,10 +512,10 @@ const supportMacros: NowContent = {
   elapsed: "6 h 40 min",
   quietPrompt: `Continue T-46 or end it with a reason: ${taskShortLink("T-46")}`,
   chapters: [
-    { number: 1, when: "03:30", headline: "Read the support notes" },
+    { number: 1, when: "3:30 AM", headline: "Read the support notes" },
     {
       number: 2,
-      when: "04:10",
+      when: "4:10 AM",
       headline: supportMacrosHeadline,
       state: "live",
     },
@@ -726,9 +726,9 @@ function taskRecordFor(scene: Scene): TaskPageViewProps["taskRecord"] {
 const suggestion = {
   id: "S-1",
   words: "Give dispatchers one clear next step in each email.",
-  sent: "Nov 25, 07:12",
+  sent: "Nov 25, 7:12 AM",
 };
-const pickedUpSuggestion = { ...suggestion, pickedUp: "Nov 25, 09:49" };
+const pickedUpSuggestion = { ...suggestion, pickedUp: "Nov 25, 9:49 AM" };
 
 export function taskSample(
   state: string,
@@ -808,7 +808,7 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
             ...pickedUpSuggestion,
             addressed: {
               chapter: 3,
-              when: "Nov 25, 10:12",
+              when: "Nov 25, 10:12 AM",
               label: "Sent 9 of 14",
               href:
                 routePath("task_live", {
@@ -824,7 +824,7 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
         number: index + 1,
         when: `Nov 25, ${when}`,
         headline,
-        dateTime: `2026-11-25T${when}:00+01:00`,
+        dateTime: `2026-11-25T${["09:20", "09:49", "10:12"][index] ?? "09:20"}:00+01:00`,
         path:
           routePath("task_live", {
             namespace: "rowanfield",
@@ -852,7 +852,7 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
           {
             ...pickedUpSuggestion,
             declined: {
-              when: "Nov 25, 10:12",
+              when: "Nov 25, 10:12 AM",
               words:
                 "These emails confirm what we heard. Dispatchers get the next step once we agree on it.",
             },
@@ -891,10 +891,14 @@ const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
         brief: "Write one guide partners can use to get started with Crew.",
         elapsed: "34 min",
         chapters: [
-          { number: 1, when: "10:06", headline: "Read the Crew setup notes" },
+          {
+            number: 1,
+            when: "10:06 AM",
+            headline: "Read the Crew setup notes",
+          },
           {
             number: 2,
-            when: "10:24",
+            when: "10:24 AM",
             headline: "Drafted the setup checklist",
             state: "live",
           },

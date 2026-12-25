@@ -51,7 +51,7 @@ const refunds = task("T-41");
 const invoice = task("T-38");
 const calls = task("T-48");
 const partnerKit = task("T-29");
-const answerTime = "10:24";
+const answerTime = "10:24 AM";
 
 function taskDetails(entry: {
   key: string;

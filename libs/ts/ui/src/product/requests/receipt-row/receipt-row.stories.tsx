@@ -58,8 +58,8 @@ function clock(label: string): ReceiptTime {
   return { label, dateTime: label };
 }
 
-const sent = clock("10:12");
-const pickedUp = clock("10:20");
+const sent = clock("10:12 AM");
+const pickedUp = clock("10:20 AM");
 const readBack = {
   text: "Understood as: re-check order #4790 before the others",
 };
@@ -69,7 +69,7 @@ const takenUp: SuggestionReceipt = {
   sent,
   pickedUp,
   readBack,
-  time: clock("10:26"),
+  time: clock("10:26 AM"),
   result: { label: "Re-pulled #4790", href: "#ref-T-41" },
 };
 
@@ -78,14 +78,14 @@ const declined = {
   sent,
   pickedUp,
   readBack: {},
-  time: clock("10:21"),
+  time: clock("10:21 AM"),
   reason:
     "Order #4790 is already matched; checking it again would redo all 14 orders.",
 } satisfies SuggestionReceipt;
 
 const waiting = {
   stage: "not-picked-up",
-  sent: clock("07:20"),
+  sent: clock("7:20 AM"),
   wait: { label: "3 h", dateTime: "PT3H" },
   lastCall: {
     summary: "Quill's last call 4 h ago",
@@ -169,7 +169,7 @@ function LiveSuggestion({
         setReceipt({ stage: "sent", sent });
       }}
       onWithdraw={() => {
-        setReceipt({ stage: "withdrawn", sent, time: clock("10:14") });
+        setReceipt({ stage: "withdrawn", sent, time: clock("10:14 AM") });
       }}
       onCorrect={() => {
         setReceipt((current) =>

@@ -13,7 +13,7 @@ import styles from "./timeline-chart-stories.module.css";
 export function TimelineChartExample({
   chart,
   title = "Timeline",
-  takeaway = "A request is due today, by 17:00.",
+  takeaway = "A request is due today, by 5:00 PM.",
   continuation = "Then Q4 customer stories, in 6 d.",
   size = "wide",
 }: {
