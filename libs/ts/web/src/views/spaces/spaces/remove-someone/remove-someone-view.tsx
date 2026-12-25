@@ -31,6 +31,7 @@ export interface MemberHandoff {
   label: string;
   defaultId?: string;
   defaultName?: string;
+  note?: string;
   records?: readonly { id: string; title: string }[];
   recipients?: readonly { id: string; name: string }[];
 }
@@ -332,6 +333,7 @@ export function RemoveSomeoneView({
                       </ul>
                     )}
                     {recipient(handoff)}
+                    {handoff.note && <p>{handoff.note}</p>}
                   </ConsequenceGroup>
                 ))
               ) : (

@@ -70,9 +70,12 @@ import {
   startSpaceExportAction,
 } from "../actions/space-exports";
 import {
+  archiveSpaceAction,
   changeSpaceAction,
   deleteSpaceAction,
+  restoreSpaceAction,
   rotateJoinCodeAction,
+  type SpaceArchivePreview,
   type SpaceDeletionPreview,
 } from "../actions/space-settings";
 import { StartMove } from "../layouts/moved-address";
@@ -145,6 +148,9 @@ type PendingOp =
   | { readonly kind: "reset"; readonly id: string }
   | { readonly kind: "code" }
   | { readonly kind: "connect" }
+  | { readonly kind: "archive-preview" }
+  | { readonly kind: "archive" }
+  | { readonly kind: "restore" }
   | { readonly kind: "delete-preview" }
   | { readonly kind: "delete" }
   | { readonly kind: "export" };
@@ -152,6 +158,12 @@ type PendingOp =
 type ConfirmationState =
   | { readonly kind: "code"; readonly error?: string }
   | { readonly kind: "export"; readonly error?: string }
+  | {
+      readonly kind: "archive";
+      readonly id: number;
+      readonly counts: SpaceArchivePreview;
+      readonly error?: string;
+    }
   | {
       readonly kind: "delete";
       readonly id: number;
@@ -469,6 +481,8 @@ export function SpaceSettingsClient({
   const [now, setNow] = useState(readAt);
 
   const inFlightRef = useRef(false);
+  const archiveConfirmationRef = useRef({ id: 0, open: false });
+  const archiveButton = useRef<HTMLButtonElement>(null);
   const resumedRef = useRef(false);
   const deleteConfirmationRef = useRef({ id: 0, open: false });
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -822,6 +836,8 @@ export function SpaceSettingsClient({
 
   const archived = space.state === "archived";
   const isOwner = space.role === "owner";
+  const mayArchive = !archived && isOwner;
+  const mayRestore = archived && !space.held && isOwner;
   const mayDelete = archived && isOwner;
   const runningExportId =
     isOwner && spaceExport?.state === "running" ? spaceExport.id : undefined;
@@ -1005,6 +1021,116 @@ export function SpaceSettingsClient({
     }
     void startExportRef.current(entry);
   }, [isOwner, namespace.id, space.id]);
+
+  async function requestArchive(confirmed?: { id: number }) {
+    if (!mayArchive || inFlightRef.current) return;
+    const active = archiveConfirmationRef.current;
+    if (confirmed && (!active.open || active.id !== confirmed.id)) return;
+    inFlightRef.current = true;
+    const confirm = confirmed !== undefined;
+    const slot = confirm ? "archive" : "archive-preview";
+    setPending({ kind: slot });
+    setRefusal(undefined);
+    setReceipt(undefined);
+    setConfirmation((current) =>
+      current?.kind === "archive" ? { ...current, error: undefined } : current,
+    );
+    const payload = {
+      namespace: namespace.slug,
+      space: space.id,
+      confirm,
+    };
+    try {
+      const result = await networkResult(() =>
+        archiveSpaceAction({
+          ...payload,
+          idempotencyKey: keyForWrite(slot, payload),
+        }),
+      );
+      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
+      if (!result.ok) {
+        const detail = result.detail ?? unavailableMessage;
+        if (confirm) {
+          setConfirmation((current) =>
+            current?.kind === "archive"
+              ? { ...current, error: detail }
+              : current,
+          );
+        } else setRefusal(detail);
+      } else if (result.value.kind === "preview") {
+        const id = archiveConfirmationRef.current.id + 1;
+        archiveConfirmationRef.current = { id, open: true };
+        setConfirmation({
+          kind: "archive",
+          id,
+          counts: result.value.counts,
+        });
+      } else {
+        archiveConfirmationRef.current.open = false;
+        const updated = result.value.space;
+        setSpace((current) => ({
+          ...current,
+          state: updated.state ?? "archived",
+          archivedBy:
+            updated.archived_by === undefined
+              ? current.archivedBy
+              : updated.archived_by,
+          archivedAt:
+            updated.archived_at === undefined
+              ? current.archivedAt
+              : updated.archived_at,
+        }));
+        setConfirmation(undefined);
+        setReceipt(
+          t("web.spaces.archive.archivedReceipt", { space: updated.name }),
+        );
+        router.refresh();
+      }
+    } finally {
+      inFlightRef.current = false;
+      setPending(null);
+    }
+  }
+
+  async function requestRestore() {
+    if (!mayRestore || inFlightRef.current) return;
+    inFlightRef.current = true;
+    const slot = "restore";
+    setPending({ kind: slot });
+    setRefusal(undefined);
+    setReceipt(undefined);
+    const payload = {
+      namespace: namespace.slug,
+      space: space.id,
+    };
+    try {
+      const result = await networkResult(() =>
+        restoreSpaceAction({
+          ...payload,
+          idempotencyKey: keyForWrite(slot, payload),
+        }),
+      );
+      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
+      if (!result.ok) {
+        setRefusal(result.detail ?? unavailableMessage);
+        return;
+      }
+      const updated = result.value;
+      setSpace((current) => ({
+        ...current,
+        state: updated.state ?? "active",
+        archivedBy: null,
+        archivedAt: null,
+      }));
+      setReceipt(
+        t("web.spaces.archive.restoredReceipt", { space: updated.name }),
+      );
+      router.refresh();
+    } finally {
+      inFlightRef.current = false;
+      setPending(null);
+    }
+  }
 
   function requestDeletion(confirmed?: { id: number; name: string }) {
     if (!mayDelete || inFlightRef.current) return;
@@ -1376,7 +1502,71 @@ export function SpaceSettingsClient({
   };
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
-  if (confirmation?.kind === "delete" && mayDelete) {
+  if (confirmation?.kind === "archive" && mayArchive) {
+    const { id, counts, error } = confirmation;
+    viewConfirmation = {
+      kind: "danger",
+      dialogKey: id,
+      dialog: {
+        tone: "danger",
+        title: t("web.spaces.archive.confirmTitle", { space: space.name }),
+        description: personal
+          ? t("web.spaces.archive.descriptionPersonal")
+          : t("web.spaces.archive.descriptionOrg"),
+        confirmLabel: t("web.spaces.archive.confirmLabel"),
+        cancelLabel: t("web.spaces.archive.cancelLabel"),
+        confirmLoading: pending?.kind === "archive" || undefined,
+        confirmLoadingLabel: t("web.spaces.archive.confirmLoadingLabel"),
+        finalFocus: () => archiveButton.current,
+        onOpenChange: (open, details) => {
+          if (open) return;
+          if (inFlightRef.current || details.returnValue === "confirm") {
+            details.cancel();
+          }
+          if (details.returnValue === "confirm") {
+            void requestArchive({ id });
+          }
+        },
+        consequences: (
+          <ul>
+            <li>
+              {t("web.spaces.archive.agentsDisconnected", {
+                count: counts.agents_disconnected,
+              })}
+            </li>
+            <li>
+              {t("web.spaces.archive.tasksCanceled", {
+                count: counts.tasks_canceled,
+              })}
+            </li>
+            {counts.planned_tasks_returned > 0 && (
+              <li>
+                {t("web.spaces.archive.plannedTasksReturned", {
+                  count: counts.planned_tasks_returned,
+                })}
+              </li>
+            )}
+            <li>
+              {t("web.spaces.archive.requestsWithdrawn", {
+                count: counts.requests_withdrawn,
+              })}
+            </li>
+            <li>
+              {t("web.spaces.archive.goalsFrozen", {
+                count: counts.goals_frozen,
+              })}
+            </li>
+            {!personal && <li>{t("web.spaces.archive.notified")}</li>}
+          </ul>
+        ),
+        children: error && (
+          <Notice role="alert" tone="danger" variant="tinted">
+            {error}
+          </Notice>
+        ),
+      },
+    };
+  } else if (confirmation?.kind === "delete" && mayDelete) {
     const { id, counts, name, error } = confirmation;
     const instruction = `Type ${name} exactly to confirm.`;
     viewConfirmation = {
@@ -1717,6 +1907,26 @@ export function SpaceSettingsClient({
         agents={joinPrompt ? agentRows : []}
         danger={[
           ...(exportRow ? [exportRow] : []),
+          ...(!archived
+            ? [
+                {
+                  id: "archive",
+                  label: t("web.spaces.archive.rowLabel"),
+                  value: t("web.spaces.archive.rowValue"),
+                  action: mayArchive ? (
+                    <Button
+                      ref={archiveButton}
+                      loading={pending?.kind === "archive-preview"}
+                      onClick={() => {
+                        void requestArchive();
+                      }}
+                    >
+                      {t("web.spaces.archive.button")}
+                    </Button>
+                  ) : undefined,
+                },
+              ]
+            : []),
           {
             id: "delete",
             label: "Delete",
@@ -1744,6 +1954,7 @@ export function SpaceSettingsClient({
         confirmation={viewConfirmation}
         onCloseConfirmation={() => {
           if (inFlightRef.current) return;
+          archiveConfirmationRef.current.open = false;
           deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");
           idempotencyKeysRef.current.delete("export");
@@ -1777,6 +1988,12 @@ export function SpaceSettingsClient({
                     )}
                   </>
                 ),
+                restore:
+                  mayRestore && pending?.kind !== "restore"
+                    ? () => {
+                        void requestRestore();
+                      }
+                    : undefined,
               }
             : undefined
         }

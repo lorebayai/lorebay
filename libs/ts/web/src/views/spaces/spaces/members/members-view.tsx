@@ -120,6 +120,7 @@ export interface MembersViewProps {
   spaceMembersEnd?: ReactNode;
   addPeopleOutside?: AddPeopleFill;
   recordUnavailableReason?: string;
+  spaceHeld?: boolean;
   workspaceDock?: boolean;
   rows: readonly RosterPerson[];
   address: MembersAddress;
@@ -349,6 +350,7 @@ function Roster({
   visibility,
   state = "ready",
   unavailableReason,
+  spaceHeld,
   spaceBanner,
   personalSpaceLineEnd,
   spaceMembersEnd,
@@ -425,6 +427,9 @@ function Roster({
   const offline = state === "offline";
   const held = offline ? "You’re offline." : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
+  const canRemove = Boolean(
+    !offline && navigation.permissions?.has("write_content"),
+  );
   const canWrite = Boolean(
     !held && navigation.permissions?.has("write_content"),
   );
@@ -1034,7 +1039,7 @@ function Roster({
     (dialog.kind === "leave"
       ? leaveId === changingPerson.id
       : dialog.kind === "remove"
-        ? canWrite && changingPerson.mayRemove
+        ? (spaceHeld ? canRemove : canWrite) && changingPerson.mayRemove
         : canWrite &&
           changingPerson.role !== "Viewer" &&
           changingPerson.roleChoices?.some(
@@ -1141,7 +1146,7 @@ function Roster({
             returnFocus={origin}
             actions={
               !personal &&
-              canWrite &&
+              (spaceHeld ? canRemove : canWrite) &&
               selectedPerson?.mayRemove && (
                 <Menu presentation={phone ? "sheet" : "popover"}>
                   <MenuTrigger
@@ -1373,11 +1378,17 @@ function Roster({
           changingPerson &&
           removal &&
           (permittedChange || Boolean(removal.refusal)) &&
-          (!held || dialog.kind === "leave")
+          (!held ||
+            dialog.kind === "leave" ||
+            (Boolean(spaceHeld) && !offline && dialog.kind === "remove"))
             ? {
                 dialog,
                 person: changingPerson,
-                data: held ? { ...removal, refusal: held } : removal,
+                data:
+                  held &&
+                  !(Boolean(spaceHeld) && !offline && dialog.kind === "remove")
+                    ? { ...removal, refusal: held }
+                    : removal,
                 confirm: onChange,
               }
             : undefined

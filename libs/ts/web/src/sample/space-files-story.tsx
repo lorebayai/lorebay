@@ -1242,7 +1242,7 @@ function SpaceFilesStory({
       href: scopedFileHref(file),
       kind: existing?.kind ?? fileType[file.kind],
       description: file.description,
-      role: file.role ? "Supporting" : "Requested",
+      role: file.role ? "Supporting" : undefined,
       task: file.task
         ? {
             key: file.task,

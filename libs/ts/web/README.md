@@ -27,6 +27,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 | `/sign-in?next=…` | `sign-in` |
 | `/sign-in/second-step` | `second-step` |
 | `/sign-in/username` | `sign-in-username` |
+| `/sign-in/download?next=…` | `sign-in-download` |
 | `/sign-in/code?code=…` | `cli-code` |
 | `/sign-in/setup?code=…` | `setup-link` |
 | `/sign-up` | `sign-up` |
