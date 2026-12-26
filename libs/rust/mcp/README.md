@@ -64,10 +64,10 @@ accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
 returns whole-space active member counts on every page. The counts and `role`
 filter use the role a person's `space_role_cap` allows. Times are RFC 3339.
 
-On protocol versions with an initialization handshake, `initialize.instructions`
-introduces Lorebay and its rules on requests, decisions, writes and Personal
-context. On 2026-07-28, each successful `get_session_start` result opens with
-the same introduction as its first text content block.
+On protocol versions with an initialization handshake, `initialize.instructions` introduces Lorebay and
+its rules on requests, decisions, writes and Personal context. On 2026-07-28, each successful
+`get_session_start` result opens with the same introduction as its first text content block.
+An answer to a call that names no `session_id` leaves out `binding.session`, inside `session_start` too, and keeps `binding.connection`.
 
 `get_personal_context`, `set_personal_context` and `propose_personal_context`
 read, directly save or propose private Personal context per person and space,
