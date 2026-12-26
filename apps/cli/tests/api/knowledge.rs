@@ -890,9 +890,7 @@ async fn knowledge_restore_restores_prior_content() {
         &server,
         &[
             "restore",
-            &knowledge_key(1),
-            "--space",
-            &space,
+            original["short_link"].as_str().unwrap(),
             "--version",
             "1",
         ],
@@ -1391,4 +1389,45 @@ async fn knowledge_proposals_prints_person_proposer_without_doubling() {
         !stdout.contains(&format!("{SECOND_USERNAME}'s {SECOND_USERNAME}")),
         "{stdout}"
     );
+}
+
+#[tokio::test]
+async fn open_removed_entry_link_says_removed() {
+    let (server, space) = knowledge_context().await;
+    let original = create_entry(&server, &space, "guide.md", "Summary", "First body").await;
+    let short_link = format!("{}?r=1", original["short_link"].as_str().unwrap());
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let address = format!("{web}/team/{space}/knowledge/guide.md?r=1");
+    assert_success(
+        &server
+            .run(&[
+                "knowledge",
+                "remove",
+                &knowledge_key(1),
+                "--space",
+                &space,
+                "--yes",
+                "--version",
+                "1",
+            ])
+            .await,
+    );
+    let mut bodies = Vec::new();
+    for link in [&address, &short_link] {
+        let opened = server.run(&["open", link, "--json"]).await;
+        assert_success(&opened);
+        let entry = body(&opened).clone();
+        assert!(entry["removed"].is_object(), "{entry}");
+        assert!(entry.get("latest_version").is_none(), "{entry}");
+        bodies.push(entry);
+    }
+    assert_eq!(bodies[0], bodies[1]);
+    let human = server.run(&["open", &short_link]).await;
+    assert_success(&human);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Removed by"), "{text}");
+    assert!(!text.contains("A later version exists"), "{text}");
 }

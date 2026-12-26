@@ -1387,7 +1387,7 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
     assert_link_refusals(proxy, space).await;
     assert_eq!(
         proxy.calls.load(Ordering::SeqCst),
-        calls + 3,
+        calls + 4,
         "A versioned child link checks membership before refusing the version."
     );
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -1491,10 +1491,11 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
     for (link, exit, code) in [
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),
         (
-            format!("{base}/files/F-1?v=2"),
+            format!("{base}/files/F-1?compare=1..2"),
             7,
             "server.feature_unsupported",
         ),
+        (format!("{base}/tasks/T-1?v=2"), 4, "not_found.generic"),
         (format!("{}/g/3vb8yt6c", proxy.url), 4, "not_found.generic"),
         (
             format!("{}/settings/profile", proxy.url),
