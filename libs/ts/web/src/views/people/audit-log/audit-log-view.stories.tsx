@@ -151,7 +151,7 @@ function AuditStory({
     availability === "ready" ||
     availability === "stale";
   const pagerVisible = ready && pageState.count > 1;
-  const showExport = !ready || pageEvents.length > 0;
+  const showExport = ready && pageEvents.length > 0;
   function handleExport(selected: AuditFilters) {
     const csvRecords = newestAuditEvents(
       records.filter((event) => matches(event, selected)),
@@ -198,6 +198,7 @@ function AuditStory({
         ) : undefined
       }
       headerAction={({ compact }) =>
+        ready &&
         !compact &&
         !settings && (
           <AuditLogExport
@@ -322,14 +323,25 @@ export const LongNames: Story = {
   args: { records: longEvents, withPrivate: false },
 };
 
+const expectExportUnavailable: NonNullable<Story["play"]> = async ({
+  canvasElement,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  await expect(
+    page.queryByRole("button", { name: "Export CSV" }),
+  ).not.toBeInTheDocument();
+};
+
 export const Loading: Story = {
   name: "The audit log loading",
   args: { availability: "loading" },
+  play: expectExportUnavailable,
 };
 
 export const LoadFailed: Story = {
   name: "The audit log can’t load",
   args: { availability: "failed" },
+  play: expectExportUnavailable,
 };
 
 export const Offline: Story = {
@@ -430,6 +442,7 @@ export const LoadFailedPhone: Story = {
   name: "The audit log can’t load on a phone",
   args: { phone: true, availability: "failed" },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: expectExportUnavailable,
 };
 
 export const LongNamesPhone: Story = {

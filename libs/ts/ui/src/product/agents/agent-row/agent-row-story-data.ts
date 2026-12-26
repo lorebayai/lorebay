@@ -73,7 +73,7 @@ const tide: RosterAgent = {
   activity: activity(
     [3, 4, 2, 2, 1, 0, 0],
     [
-      { value: "9%", text: " of its Claude usage allowance" },
+      { value: "9%", text: " of its Claude allowance used" },
       { text: "1 h ago" },
     ],
   ),
@@ -128,7 +128,7 @@ export const rosterStates = {
     activity: activity(
       [2, 1, 0, 0, 0, 0, 0],
       [
-        { value: "9%", text: " of its Claude usage allowance" },
+        { value: "9%", text: " of its Claude allowance used" },
         { text: "6 h ago" },
       ],
     ),
