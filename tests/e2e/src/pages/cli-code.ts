@@ -38,7 +38,9 @@ export class CliCodePage {
   async submit(worksIn: string): Promise<void> {
     const group = this.worksIn();
     if (await group.isVisible()) {
-      await group.getByRole("radio", { name: worksIn, exact: true }).check();
+      await group
+        .getByRole("radio", { name: `\u2068${worksIn}\u2069`, exact: true })
+        .check();
     }
     await this.confirmButton().click();
   }

@@ -19,15 +19,15 @@ import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import type {
-  BrowserSession,
-  SecurityMethod,
-} from "../../views/account/accounts/sign-in-and-security/security-model";
+import type { SecurityMethod } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import { SettingsSecurityClient } from "./settings-security-client";
+import {
+  SettingsSecurityClient,
+  type SecurityBrowser,
+} from "./settings-security-client";
 
 export const generateMetadata = pageTitleMetadata("settings_security");
 
@@ -90,23 +90,6 @@ function formatLastSignIn(
   });
 }
 
-function deviceName(device: SessionDevice): string {
-  const browser =
-    device.browser && Object.hasOwn(browserLabels, device.browser)
-      ? browserLabels[device.browser]
-      : null;
-  const system =
-    device.system && Object.hasOwn(systemLabels, device.system)
-      ? systemLabels[device.system]
-      : null;
-  if (browser && system) {
-    return `${browser} on ${system}`;
-  }
-  if (browser) return `${browser} on an unknown system`;
-  if (system) return `An unknown browser on ${system}`;
-  return "An unknown browser";
-}
-
 function toBrowserSession(
   locale: string,
   device: SessionDevice,
@@ -114,7 +97,7 @@ function toBrowserSession(
   timeZone: string,
   nowMs: number,
   t: Translate,
-): BrowserSession {
+): SecurityBrowser {
   const live = device.current || device.session !== null;
   const id = device.current
     ? (device.session ?? "current")
@@ -122,7 +105,14 @@ function toBrowserSession(
       `signed-out:${String(index)}:${device.last_signed_in_at}`);
   return {
     id,
-    name: deviceName(device),
+    browser:
+      device.browser && Object.hasOwn(browserLabels, device.browser)
+        ? browserLabels[device.browser]
+        : undefined,
+    system:
+      device.system && Object.hasOwn(systemLabels, device.system)
+        ? systemLabels[device.system]
+        : undefined,
     lastSignIn: formatLastSignIn(
       locale,
       device.last_signed_in_at,
@@ -141,7 +131,7 @@ function mapBrowserSessions(
   devices: readonly SessionDevice[],
   timeZone: string,
   t: Translate,
-): readonly BrowserSession[] {
+): readonly SecurityBrowser[] {
   const nowMs = Date.now();
   return devices
     .filter((device) => device.current || device.session !== null)
