@@ -66,15 +66,11 @@ import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
 import { AskedByYou } from "../widgets/asked-by-you";
 import { storyAskedByYouInput } from "../widgets/asked-by-you/asked-by-you.fixtures";
-import { Goals } from "../widgets/goals";
-import { storyGoalsInput } from "../widgets/goals/goals.fixtures";
-import { GoalWidget, MyGoals } from "../widgets/my-goals";
-import { storyViewerId } from "../widgets/my-goals/my-goals.fixtures";
+import { AtWorkNow } from "../widgets/at-work-now";
+import { storyAtWorkNowInput } from "../widgets/at-work-now/at-work-now.fixtures";
+import { HomeGoals } from "../widgets/goals/home-content";
 import { ThisWeek } from "../widgets/this-week";
 import { storyThisWeekHome } from "../widgets/this-week/this-week.fixtures";
-import { WaitingOnPeople } from "../widgets/waiting-on-people";
-import { WaitingOnYou } from "../widgets/waiting-on-you";
-import { storyWaitingOnYouInput } from "../widgets/waiting-on-you/waiting-on-you.fixtures";
 
 const areas = [
   { id: "home", label: "Home", icon: House },
@@ -117,19 +113,21 @@ const person = {
 };
 // Goals has no linked-row prop yet, so the story marks the row the link names.
 function MarkLinkedGoal({
-  name,
+  goalKey,
   children,
 }: {
-  name?: string;
+  goalKey?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const rows = [...(root.current?.querySelectorAll("li") ?? [])];
-    const linked = name
-      ? rows.find((row) => row.textContent.includes(name))
-      : undefined;
-    for (const row of rows) row.toggleAttribute("data-linked", row === linked);
+    const rows = [
+      ...(root.current?.querySelectorAll<HTMLElement>("li[data-goal-key]") ??
+        []),
+    ];
+    for (const row of rows) {
+      row.toggleAttribute("data-linked", row.dataset.goalKey === goalKey);
+    }
   });
   return (
     <div ref={root} className={styles.linkedGoal}>
@@ -257,15 +255,28 @@ function ShellSpecimen({
   const [palette, setPalette] = useState(opening === "search");
   const [theme, setTheme] = useState<UserMenuTheme>("system");
   const [changed, setChanged] = useState(true);
-  const [resolved, setResolved] = useState<string[]>([]);
-  const records = ["r1", "r2", "r3"].flatMap((id) =>
-    storyWaitingOnYouInput.records.filter(
-      (record) => record.id === id && !resolved.includes(id),
-    ),
+  const sampleSpaces = world.spaces.map(({ id, name }) => ({
+    id,
+    name,
+    href: `/${world.org.slug}/${id}`,
+  }));
+  const sampleGoals = world.goals
+    .filter((goal) => goal.state !== "achieved")
+    .map((goal) => ({
+      key: goal.key,
+      name: goal.name,
+      space: goal.space,
+      state: goal.state,
+      owner: goal.owner,
+      passed: goal.passed,
+      total: goal.total,
+      checks: "checks" in goal ? goal.checks : undefined,
+      reason: "reason" in goal ? goal.reason : undefined,
+    }));
+  const requests = ["r1", "r2", "r3"].flatMap((id) =>
+    world.requests.filter((request) => request.id === id),
   );
-  const deadlines = storyThisWeekHome.deadlines.filter(
-    ({ id, kind }) => kind !== "request" || !resolved.includes(id),
-  );
+  const deadlines = storyThisWeekHome.deadlines;
   const appearance = { value: theme, onValueChange: setTheme };
 
   function navigate(next: Route, from?: Route) {
@@ -302,14 +313,14 @@ function ShellSpecimen({
     tone: spaceTones[space.tint],
     count: worstCase
       ? 184
-      : records.filter((record) => record.space.id === space.id).length,
+      : requests.filter((request) => request.space === space.id).length,
     changed: changed && space.id === "ops",
   }));
   const selectedScope = scopes.find(({ id }) => id === scopeId) ?? scopes[0];
   if (!selectedScope)
     throw new Error("The shell specimen requires at least one space.");
   const currentScope = selectedScope;
-  const count = worstCase ? 184 : records.length;
+  const count = worstCase ? 184 : requests.length;
   const navigation: AppShellItem[] = areas.map((area) => ({
     ...area,
     current: route.area === area.id,
@@ -476,8 +487,8 @@ function ShellSpecimen({
       currentSpace &&
       currentSection?.id === "goals"
     ) {
-      const spaceGoals = storyGoalsInput.filter(
-        ({ space }) => space?.id === currentSpace.id,
+      const spaceGoals = sampleGoals.filter(
+        ({ space }) => space === currentSpace.id,
       );
       const goalCount = spaceGoals.length;
       return (
@@ -486,15 +497,17 @@ function ShellSpecimen({
             {goalCount} {goalCount === 1 ? "goal" : "goals"} in{" "}
             {currentSpace.name}
           </Header>
-          <MarkLinkedGoal name={route.goal}>
-            <GoalWidget
-              title="Goals"
+          <MarkLinkedGoal
+            goalKey={sampleGoals.find(({ name }) => name === route.goal)?.key}
+          >
+            <HomeGoals
+              variant="check-progress"
+              detail
+              phone={compact}
+              limit={goalCount}
+              day="2026-11-25"
+              spaces={sampleSpaces}
               goals={spaceGoals}
-              size={compact ? "phone" : "L"}
-              marker="owner"
-              showSpace={false}
-              phoneRows={goalCount}
-              headingLevel={2}
             />
           </MarkLinkedGoal>
         </>
@@ -502,35 +515,19 @@ function ShellSpecimen({
     }
     if (route.area === "home" || overview) {
       const wait = (
-        <WaitingOnYou
-          {...storyWaitingOnYouInput}
-          records={records}
+        <AtWorkNow
+          {...storyAtWorkNowInput}
           size={overview ? small : medium}
           headingLevel={2}
           scopeIds={currentSpace ? [currentSpace.id] : undefined}
           seeAll={{
             onClick: () => {
-              navigate({ area: "inbox" });
+              navigate({ area: "agents" });
             },
-          }}
-          onOpen={() => {
-            navigate({ area: "inbox" });
-          }}
-          onAnswer={({ requestId }) => {
-            setResolved((ids) => [...ids, requestId]);
           }}
         />
       );
-      const asked = currentSpace ? (
-        <WaitingOnPeople
-          records={[]}
-          reader={{ id: "elena", name: person.name }}
-          today="2026-11-21"
-          space={currentSpace}
-          size={small}
-          headingLevel={2}
-        />
-      ) : (
+      const asked = (
         <AskedByYou
           {...storyAskedByYouInput}
           records={[]}
@@ -538,26 +535,21 @@ function ShellSpecimen({
           headingLevel={2}
         />
       );
-      const goalsDestination = {
-        onClick: () => {
-          navigate(spaceRoute(destinationSpaceId, "goals"), route);
-        },
-      };
-      const goals = currentSpace ? (
-        <Goals
-          goals={storyGoalsInput}
-          spaceId={currentSpace.id}
-          size={overview ? medium : small}
-          headingLevel={2}
-          seeAll={goalsDestination}
-        />
-      ) : (
-        <MyGoals
-          goals={storyGoalsInput}
-          ownerId={storyViewerId}
-          size={small}
-          headingLevel={2}
-          seeAll={goalsDestination}
+      const goals = (
+        <HomeGoals
+          variant={currentSpace ? "check-progress" : undefined}
+          detail={overview}
+          phone={compact}
+          day="2026-11-25"
+          spaces={sampleSpaces}
+          goals={
+            currentSpace
+              ? sampleGoals.filter(({ space }) => space === currentSpace.id)
+              : sampleGoals
+          }
+          onOpen={() => {
+            navigate(spaceRoute(destinationSpaceId, "goals"), route);
+          }}
         />
       );
       return (
@@ -774,12 +766,12 @@ export const InboxRoute: Story = { args: { initial: { area: "inbox" } } };
 export const Feed: Story = { args: { initial: { area: "feed" } } };
 export const Me: Story = { args: { initial: { area: "me" } } };
 export const NamespaceMenu: Story = {
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", {
-        name: `${world.org.initial} ${world.org.name} menu`,
-      }),
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>(
+      "[data-namespace-menu-trigger]",
     );
+    if (!trigger) throw new Error("Expected namespace menu trigger");
+    await userEvent.click(trigger);
   },
 };
 export const Account: Story = { args: { opening: "account" } };

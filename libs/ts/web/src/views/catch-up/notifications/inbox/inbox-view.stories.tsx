@@ -3,12 +3,17 @@ import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { rightToLeft, world } from "@lorebay/ui/story-data";
-import type { InboxStoryState } from "../../../../sample/inbox";
+import {
+  serverTaskResults,
+  type InboxStoryState,
+} from "../../../../sample/inbox";
 import {
   relayedAnswerActivity,
   relayedAnswerId,
   relayedTakenBackVerdictActivity,
   relayedTakenBackVerdictId,
+  taskQuestionAskers,
+  taskRequestActivities,
 } from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
 
@@ -68,14 +73,125 @@ export const AllReadPhone = {
   name: "All · after Mark all read · phone",
 };
 
-export const AllServerUpdates = {
+export const AllServerUpdates: Story = {
   ...scenario("all-server"),
   name: "All · server updates",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getAllByRole("button", {
+        name: /^Result · .* · .* delivered a result · /,
+      }),
+    ).toHaveLength(2);
+    for (const { title, taskActivity } of serverTaskResults) {
+      if (!title || !taskActivity) throw new Error("Expected a titled result");
+      const button = canvas.getByRole("button", {
+        name: (name) =>
+          name.startsWith(`Result · ${title} · ${taskActivity} · `),
+      });
+      const row = button.closest("li");
+      if (!row) throw new Error("Expected a result row");
+      const headline = within(row).getByText(title, {
+        exact: true,
+        selector: "strong",
+      });
+      await expect(headline).toBeVisible();
+      await expect(
+        within(row).getByText(
+          (_, element) => element?.textContent === taskActivity,
+          {
+            selector: '[aria-hidden="true"] span',
+          },
+        ),
+      ).toBeVisible();
+    }
+  },
 };
 
 export const AllServerUpdatesPhone = {
+  ...AllServerUpdates,
   ...scenario("all-server", true),
   name: "All · server updates · phone",
+};
+
+const taskRequests = taskRequestActivities();
+
+export const AllTaskRequests: Story = {
+  ...scenario("all-server"),
+  name: "All · requests from a task",
+  args: { state: "all-server", served: taskRequests },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
+    const { title, agent, sponsor } = taskQuestionAskers;
+    for (const label of [agent, `${sponsor}'s ${agent}`]) {
+      await expect(
+        canvas.getByRole("button", {
+          name: (name) =>
+            unisolate(name).startsWith(
+              `Question · ${title} · ${label} asks · `,
+            ),
+        }),
+      ).toBeVisible();
+    }
+    for (const item of taskRequests) {
+      const detail = item.taskRequest;
+      if (!detail) throw new Error("Expected a source task and request words");
+      const button = canvas.getByRole("button", {
+        name: (name) =>
+          name.includes(` · ${detail.title} · `) && name.includes(detail.words),
+      });
+      const row = button.closest("li");
+      if (!row) throw new Error("Expected a request row");
+      const view = within(row);
+      await expect(
+        view.getByText(detail.title, { selector: "strong", exact: true }),
+      ).toBeVisible();
+      await expect(
+        view.getByText(detail.words, {
+          selector: '[aria-hidden="true"] bdi',
+          exact: true,
+        }),
+      ).toBeVisible();
+      if (item.actor) {
+        const label = unisolate(item.actor);
+        const name = unisolate(button.textContent);
+        await expect(name).toContain(label);
+        await expect(name.split(detail.title)).toHaveLength(2);
+        if (item.receipt) {
+          if (item.receipt.verb === "Declined") {
+            await expect(name.match(/declined/giu)).toHaveLength(1);
+            await expect(name).toContain(`${world.me.name} declined v1`);
+            await expect(name).toContain("wrong approach");
+            await expect(name).toContain("relayed by Lark");
+            await expect(name.match(/taken back/giu)).toHaveLength(1);
+          } else {
+            await expect(name.match(/approved/giu)).toHaveLength(1);
+          }
+          await expect(name).toContain(`Asked by ${unisolate(detail.asker)}`);
+        }
+      }
+    }
+    const decline = canvas.getByRole("button", {
+      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
+    });
+    await userEvent.click(decline);
+    const pane =
+      canvas.queryByRole("region", { name: "Selected record" }) ??
+      (await within(canvasElement.ownerDocument.body).findByRole("dialog"));
+    const receipt = within(pane).getByText(
+      (_, element) =>
+        !!element?.textContent &&
+        unisolate(element.textContent) ===
+          `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
+    );
+    await expect(receipt).toBeVisible();
+  },
+};
+
+export const AllTaskRequestsPhone: Story = {
+  ...AllTaskRequests,
+  ...scenario("all-server", true),
+  name: "All · requests from a task · phone",
+  args: { ...AllTaskRequests.args, phone: true },
 };
 
 export const InYourName = {

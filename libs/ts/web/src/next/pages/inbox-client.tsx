@@ -21,6 +21,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
+import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   requiresInboxHandoff,
@@ -28,7 +29,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { matchRoute, routePath } from "../../routes";
+import { routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissingKey,
@@ -525,7 +526,7 @@ export function InboxClient({
     until: number;
   }>();
   const [agentChoices, setAgentChoices] = useState(
-    () => new Map<string, string>(),
+    () => new Map<string, InboxAgent>(),
   );
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>(
     {},
@@ -664,9 +665,9 @@ export function InboxClient({
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
   if (agentsFrom !== current) {
     setAgentsFrom(current);
-    const next = new Map<string, string>();
-    function rememberAgent({ id, name }: { id: string; name: string }) {
-      next.set(id, name);
+    const next = new Map<string, InboxAgent>();
+    function rememberAgent(agent: InboxAgent) {
+      next.set(agent.id, agent);
     }
     for (const item of current.items) {
       if ("row" in item && item.row.asker.kind === "agent")
@@ -1422,8 +1423,16 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
+        const taskDecision =
+          intent.operation === "accept_task" ||
+          intent.operation === "return_task" ||
+          intent.operation === "decline_task";
         const terminal = {
-          outcome: { ...outcome, message: outcome.message ?? value.detail },
+          outcome: {
+            ...outcome,
+            message:
+              outcome.message ?? (taskDecision ? undefined : value.detail),
+          },
         };
         if (
           intent.operation === "approve_knowledge" ||
@@ -1653,6 +1662,7 @@ export function InboxClient({
       scope,
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
+      reader,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>
@@ -1753,6 +1763,7 @@ export function InboxClient({
         canReverse,
         outcomeOf(actual),
         t,
+        reader,
       ),
       actual.resolution?.not_me,
       canReverse,
@@ -1977,13 +1988,6 @@ export function InboxClient({
     alsoDecide: waiting.also_decide_count,
     resolved: resolved.length,
   };
-  const spaceOptions = frame.spaces.flatMap(({ href, name }) => {
-    const path = new URL(href).pathname.slice(
-      new URL(webBase).pathname.replace(/\/+$/u, "").length,
-    );
-    const slug = matchRoute(path)?.params.space;
-    return slug ? [{ slug, name }] : [];
-  });
   const failedGoal = goalConsent
     ? failedWrites.findLast(
         ({ accepted: { intent, row } }) =>
@@ -2214,9 +2218,10 @@ export function InboxClient({
       filterChoices={inboxFilterChoices(
         t,
         query.tab,
-        spaceOptions,
+        frame.spaces,
         agentChoices,
         notificationGroups,
+        reader,
       )}
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}

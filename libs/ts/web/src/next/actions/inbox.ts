@@ -419,13 +419,21 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
-    const row = await readFocusedRequest(scope.namespaceId, input.request);
     const canRead =
-      !row.space || access.namespace.permissions.includes("read_content");
+      !input.request.space ||
+      access.namespace.permissions.includes("read_content");
+    const row = await readFocusedRequest(
+      scope.namespaceId,
+      input.request,
+      canRead,
+    );
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;
-    const canDecide = !!navigation && routeIsVisible(navigation, "inbox");
+    const canDecide =
+      !!navigation &&
+      routeIsVisible(navigation, "inbox") &&
+      !(row.state === "open" && row.kind === "result" && !row.task?.title);
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),

@@ -38,7 +38,12 @@ import { withAreas } from "../messages";
 import { readConnect } from "./connect-ai-data";
 import { attempt, readLostAccessNotice } from "./home-data";
 import { InboxClient } from "./inbox-client";
-import { type InboxFilters, readInbox, readLinkedRequest } from "./inbox-data";
+import {
+  type InboxFilters,
+  readInbox,
+  readInboxSpaceFilter,
+  readLinkedRequest,
+} from "./inbox-data";
 import { noticeWayBack } from "./notice-namespace";
 
 export const generateMetadata = pageTitleMetadata("inbox");
@@ -51,6 +56,8 @@ async function inboxPage(query: Search) {
     return { kind: "notice" as const, address: access.address };
   if (access.kind === "denied") notFound();
   const { viewer, namespace } = access;
+  const space = await readInboxSpaceFilter(namespace.id, query.space);
+  if (space === null) notFound();
   const tab = query.view === "all" ? "all" : "waiting";
   const order =
     query.sort === "oldest" ||
@@ -60,8 +67,7 @@ async function inboxPage(query: Search) {
   const filters: InboxFilters = {
     tab,
     order,
-    space:
-      typeof query.space === "string" && query.space ? query.space : undefined,
+    space,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
   const addressed =
@@ -69,7 +75,11 @@ async function inboxPage(query: Search) {
   const [data, linked, { frame, spacesComplete }, displayTimeZone] =
     await Promise.all([
       readInbox(namespace.slug, namespace.id, filters),
-      readLinkedRequest(namespace.slug, addressed),
+      readLinkedRequest(
+        namespace.id,
+        addressed,
+        namespace.permissions.has("read_content"),
+      ),
       readFrameProjection(),
       readFrameTimeZone(),
     ]);

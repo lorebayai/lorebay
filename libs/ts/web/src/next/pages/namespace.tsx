@@ -159,6 +159,7 @@ async function PersonalUpdates({
             false,
             resolutionOutcome(t, item.row, namespace.person_id),
             t,
+            namespace.person_id,
           )
         : updateActivity(
             item.update,

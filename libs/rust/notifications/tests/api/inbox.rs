@@ -800,6 +800,31 @@ async fn registered_updates(
 }
 
 #[tokio::test]
+async fn list_inbox_returns_not_found_when_space_id_is_noncanonical() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let space = harness.space("alice").await?;
+        let (status, _) = harness
+            .get_uri(
+                &format!("/namespaces/team/inbox?space={space}"),
+                "password:alice",
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK);
+        let (status, error) = harness
+            .get_uri(
+                &format!("/namespaces/team/inbox?space={}", space.simple()),
+                "password:alice",
+            )
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+        assert_eq!(error["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn inbox_list_and_show_enforce_visibility_paging_and_errors() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
