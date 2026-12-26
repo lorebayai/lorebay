@@ -1392,3 +1392,39 @@ async fn assert_proposal_search(server: &Server, person: &Value, goal: &Value) {
         "{matches}"
     );
 }
+
+#[tokio::test]
+async fn person_cannot_propose_goal_with_or_without_a_key() {
+    let (server, person, _) = setup().await;
+    for key in [None, Some(Uuid::now_v7().to_string())] {
+        let proposed = json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"}]},
+            "checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+        let response = if let Some(key) = key {
+            send(
+                &server,
+                &person,
+                (Method::POST, &format!("{GOALS}/propose"), &key),
+                proposed,
+            )
+            .await
+        } else {
+            request(
+                &server,
+                &person,
+                Method::POST,
+                &format!("{GOALS}/propose"),
+                proposed,
+            )
+            .await
+        };
+        let refused =
+            assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+        assert_eq!(
+            refused["detail"],
+            "Only agents propose goals. Set yours with lorebay goal set."
+        );
+    }
+    let goals = list_page(&server, &person, GOALS, &[]).await;
+    assert!(goals["items"].as_array().unwrap().is_empty());
+    server.stop().await;
+}

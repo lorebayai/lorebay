@@ -2095,7 +2095,10 @@ enum RepeatAccess {
     clippy::too_many_lines,
     reason = "exhaustive write-operation registry keeps every operation explicit"
 )]
-fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAccess, CallerError> {
+fn repeat_roles(
+    caller: &Caller,
+    operation: WriteOperation,
+) -> Result<RepeatAccess, SpaceAccessError> {
     use super::personal_context::PersonalContextAction;
     use WriteOperation::{
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddHomeOpen,
@@ -2179,6 +2182,12 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
         WriteOperation::ProposeGoal => {
+            if !caller.is_agent() {
+                return Err(SpaceAccessError::GoalDecisionOwnerRequired(message!(
+                    messages,
+                    "goal-propose-agent-only"
+                )));
+            }
             caller.agent()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
