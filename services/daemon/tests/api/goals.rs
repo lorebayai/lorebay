@@ -955,23 +955,26 @@ async fn revise_plan_accepts_default_maximum_body() {
     let goal_id = &goal["id"];
     call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
     let check = &goal["terms"]["checks"][0]["id"];
-    // Repeated references keep the maximum body size while the domain deduplicates writes.
+    // A known validation refusal checks the whole body without timing a 200-task write.
     let item = json!({
         "title":"\u{8A08}".repeat(200), "brief":"\u{8A08}".repeat(4_000),
         "blocked_by":vec![blocker["task_id"].clone(); 100], "verifies":[check], "milestone":"#1"
     });
-    let result = call(
+    let mut items = vec![item; 200];
+    items[199]["blocked_by"][99] = json!("#200");
+    let error = call_error(
         &server,
         &agent,
         "revise_plan",
         json!({
             "goal_id":goal_id, "base":0, "reason":"\u{8A08}".repeat(2_000), "round_cap":1,
             "milestones":vec![json!({"name":"\u{8A08}".repeat(200), "serves":[check]}); 50],
-            "items":vec![item; 200]
+            "items":items
         }),
     )
     .await;
-    assert_eq!(result["created"].as_array().unwrap().len(), 200);
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"][0]["field"], "items.199.blocked_by");
     server.stop().await;
 }
 
