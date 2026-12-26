@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters, NewSpace,
-    PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem, PersonRequestStatus,
-    PersonRequestTarget, RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError,
-    SpaceMemberFilters, SpaceRole, WaitingRequestFilters, WriteOperation, add_space_member,
-    ask_question, change_agent_member_role, change_person, change_space, create_space_as_owner,
-    get_goal, list_arrivals, list_inbox_requests, list_person_requests, list_space_members,
-    list_waiting_requests, read_person_request, read_person_request_by_id, read_space,
-    read_space_agent_member, read_space_member, remove_agent, remove_space_member,
-    request_notifications_in, resolve_tenant_person_id, set_goal, withdraw_person_request,
+    AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters,
+    NewSpace, PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestStatus, PersonRequestTarget, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceMemberFilters, SpaceRole, WaitingRequestFilters, WriteOperation,
+    add_space_member, ask_question, change_agent_member_role, change_person, change_space,
+    create_space_as_owner, get_goal, list_arrivals, list_inbox_requests, list_person_requests,
+    list_space_members, list_waiting_requests, read_person_request, read_person_request_by_id,
+    read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 use super::super::goals;
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, new_task, next_pid,
-    rm_person, wait_for_events, with_postgres, with_sqlite,
+    notification_reads, rm_person, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::pins::RefuseWrite;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
@@ -76,11 +76,9 @@ async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
     for item in listed.items.iter().chain(&waiting.items) {
         assert_private(item)?;
     }
-    let notifications = request_notifications_in(
-        &fixture.database,
-        "https://lorebay.example",
-        Uuid::parse_str(TENANT_ID)?,
-        Uuid::parse_str(fixture.person.person_id())?,
+    let notifications = notification_reads(
+        fixture,
+        (&AllowAll, &fixture.person),
         &[Uuid::parse_str(&id)?],
     )
     .await?;

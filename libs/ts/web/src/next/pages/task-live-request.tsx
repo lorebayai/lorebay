@@ -49,8 +49,7 @@ const unused = {
   onLatest: noop,
   onReview: noop,
   onCancel: noop,
-  onVerdict: () =>
-    Promise.resolve({ ok: false, error: "Review this result on the task." }),
+  onVerdict: () => false,
 } as const;
 
 /** The task page's decision controls for one request, as a phone dock or a card. */

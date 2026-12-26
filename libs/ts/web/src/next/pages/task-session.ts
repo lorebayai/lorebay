@@ -898,6 +898,7 @@ function formatBeatenBy(
   beatenBy: {
     by: { id?: string; name: string };
     channel: string;
+    channel_code?: string | null;
     at: string;
   },
   timeZone: string,
@@ -906,7 +907,7 @@ function formatBeatenBy(
   const at = formatClockTime(beatenBy.at, locale, timeZone);
   const rawChannel = beatenBy.channel.trim();
   const channel =
-    rawChannel.toLowerCase() === "on the web"
+    beatenBy.channel_code === "web"
       ? t("web.tasks.taskPage.onTheWeb")
       : rawChannel;
   const who =

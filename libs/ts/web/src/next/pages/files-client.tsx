@@ -36,6 +36,7 @@ import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { workState } from "../../views/spaces/files/file-view/work-state";
+import { FilesListView } from "../../views/spaces/files/files-page/files-list-view";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
 import { widgetName, widgets } from "../../widgets";
@@ -66,6 +67,8 @@ import { useSources } from "./use-sources";
 import type { OverviewAnswers } from "./overview-data";
 
 const noop = () => {};
+// Small spaces show the file list directly instead of the shelf and "All files" link.
+const fewFilesThreshold = 5;
 const filesLayout = (pinsReleased: boolean): SpaceLayout => ({
   items: [
     { id: "latest", kind: "latest", size: "L" },
@@ -674,6 +677,100 @@ export function FilesClient({
     ...pin,
     space: { id: scene.spaceId, name: space.name },
   }));
+
+  const allItemsCount = first.items.reduce(
+    (sum, group) => sum + group.files.length,
+    0,
+  );
+  const fewFiles =
+    first.next_cursor === null &&
+    allItemsCount > 0 &&
+    allItemsCount <= fewFilesThreshold;
+  // Never show "No results yet" above files that exist (for example, links or files without a result card).
+  const listInsteadOfShelf =
+    !query.all && allItemsCount > 0 && (fewFiles || latestCards.length === 0);
+
+  if (listInsteadOfShelf) {
+    const showAllButton =
+      !fewFiles && isReleased("space_pages", scene.navigation.released);
+    const toReviewFileIds = new Set(
+      first.results.flatMap((result) =>
+        result.to_review ? result.files.map((file) => file.id) : [],
+      ),
+    );
+    const rows = current.groups.flatMap(({ task, files }) => {
+      const duplicateNames = duplicateStoredFileNames(files);
+      return files.map((file) => {
+        const targetPath = spaceFileTargetPath(file, duplicateNames);
+        const href = spaceFileHref(webBase, scene, targetPath, file.version);
+        const coverKind = file.link
+          ? ("link" as const)
+          : fileNameKind(file.title);
+        const unscanned = !file.link && file.scanned === false;
+        const waitingReview = !file.link && toReviewFileIds.has(file.id);
+        const description = [
+          workState(t, file.state, true),
+          task.title,
+          file.agent_name,
+          file.link ? linkHost(file.link.address) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return {
+          id: file.id,
+          title: file.title,
+          description,
+          cover: {
+            kind: coverKind,
+            image:
+              !file.link && (file.kind === "image" || coverKind === "image")
+                ? spaceFileDownloadHref(webBase, scene, file.id, file.version)
+                : undefined,
+          },
+          mark: file.link
+            ? spaceFileRoleLabel(t, file, t("web.files.filesClient.link"))
+            : unscanned
+              ? t("web.files.filesClient.notScanned")
+              : waitingReview
+                ? t("web.files.fileView.verdictToReview")
+                : spaceFileRoleLabel(t, file),
+          markTone:
+            !file.link && !unscanned && waitingReview
+              ? ("to-review" as const)
+              : undefined,
+          warning: unscanned,
+          selected:
+            activeFileId !== undefined
+              ? activeFileId === file.id
+              : activeFilePath !== undefined && activeFilePath === targetPath,
+          onOpen: href
+            ? () => {
+                openFileRoute(href);
+              }
+            : undefined,
+        };
+      });
+    });
+
+    return (
+      <FilesListView
+        spaceId={scene.spaceId}
+        count={count}
+        rows={rows}
+        phone={phone}
+        onAllFiles={showAllButton ? openAllFiles : undefined}
+        pinned={
+          pinsReleased
+            ? {
+                records: pinnedRecords,
+                failed: pinUnanswered.pins === "failed",
+                onRetry: refreshPins,
+              }
+            : undefined
+        }
+      />
+    );
+  }
 
   return (
     <FilesPageView

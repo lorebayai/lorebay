@@ -4841,6 +4841,9 @@ async fn assert_delete_task_clears_request_task_links(fixture: &Fixture) -> anyh
     answer(&fixture.state, &fixture.person, &resolved_q, "Yes").await?;
     let (prop_req_id, _) =
         submit_task_proposal(&fixture.state, &fixture.agent, &task, "Task cleared entry").await?;
+    let (same_request, _) =
+        submit_task_proposal(&fixture.state, &fixture.agent, &task, "Another entry").await?;
+    assert_eq!(same_request, prop_req_id);
     let pending_q = fixture
         .state
         .run_write(async |write| {
@@ -4890,6 +4893,8 @@ async fn assert_cleared_task_requests_and_decide(
         let req = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
         assert_eq!(req.details.status, expected);
         assert!(req.details.task.is_none());
+        assert_eq!(req.details.source_task_deleted, id != prop_req_id);
+        assert!(req.details.target.is_none());
     }
     let answered = answer(&fixture.state, &fixture.person, pending_q, "Answered").await?;
     assert_eq!(

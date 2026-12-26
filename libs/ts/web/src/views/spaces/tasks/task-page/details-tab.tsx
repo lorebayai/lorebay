@@ -119,11 +119,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
   const { details } = view;
   const reviewerQuestion = view.reading?.places
     .flatMap(({ notes }) => notes)
-    .find(
-      (note) =>
-        Boolean(note.reviewLine) ||
-        note.label === `${view.scene.agent} asks you:`,
-    )?.words;
+    .find((note) => Boolean(note.reviewLine))?.words;
   const noteCount =
     Number(Boolean(reviewerQuestion)) + (details?.notes.length ?? 0);
   const recorded = details

@@ -15,7 +15,7 @@ import {
 /** Runs an action's work: a refusal becomes its answer, and an ended session leaves the page. */
 export async function answerAction<T, K extends string = never>(
   run: () => Promise<T>,
-  unavailable: string | { detail: string; messageKey: K },
+  unavailable: string | { detail?: string; messageKey: K },
 ): Promise<
   ActionResult<T, NoInfer<K> | WebMessageKey> & {
     fieldErrors?: WebApiFieldError[];

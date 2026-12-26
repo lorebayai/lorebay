@@ -2282,6 +2282,18 @@ impl<'a> Write<'a> {
         Ok(allowed)
     }
 
+    /// Asks the policy whether this removal needs a fresh sign-in, on this write's transaction.
+    pub async fn removal_needs_fresh_sign_in(
+        &self,
+        caller: &Caller,
+        person_id: &str,
+    ) -> InterfaceResult<bool> {
+        self.state
+            .caller_policy()
+            .removal_needs_fresh_sign_in(self.transaction(), caller, person_id)
+            .await
+    }
+
     fn take_tenant_deletion_approval(
         &mut self,
         caller: &Caller,

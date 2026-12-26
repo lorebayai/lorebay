@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageFacts, FocusedPageLead } from "@lorebay/ui/focused-page";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   NativeRadioGroup,
   RadioGroup,
@@ -20,11 +22,12 @@ import {
 import styles from "./cli-sign-in-view.module.css";
 import { unnamedComputer } from "./unnamed-computer";
 
-const cliCodeRefusal =
-  "That code doesn't match a waiting sign-in, or it lapsed. Run lorebay login again.";
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
-function computerWords(device: string) {
-  return device === unnamedComputer ? "an unnamed computer" : device;
+function computerWords(t: Translate, device: string) {
+  return device === unnamedComputer
+    ? t("web.accountAccess.cliCode.unnamedComputer")
+    : device;
 }
 
 export type CliNamespace = {
@@ -83,6 +86,8 @@ export function CliSignInView({
   controls,
   native,
 }: CliSignInViewProps) {
+  const t = useTranslations();
+  const brand = t("brand");
   const namespaceLabel = useId();
   const formId = useId();
   const available = step ? [] : namespaces.filter((option) => !option.disabled);
@@ -93,9 +98,19 @@ export function CliSignInView({
   return (
     <AccountFocused
       title={
-        step
-          ? step.question
-          : `Sign in the Lorebay CLI on ${computerWords(device)}? Code ${code}`
+        step ? (
+          step.question
+        ) : (
+          <>
+            {t.rich("web.accountAccess.cliCode.title", {
+              brand,
+              device: () => <bdi>{computerWords(t, device)}</bdi>,
+            })}{" "}
+            {t.rich("web.accountAccess.cliCode.titleCode", {
+              code: () => <bdi dir="ltr">{code}</bdi>,
+            })}
+          </>
+        )
       }
       titleSize="section"
       primaryAction={
@@ -103,7 +118,11 @@ export function CliSignInView({
           size="lg"
           variant="primary"
           loading={busy}
-          loadingLabel={step ? "Confirming…" : "Signing in…"}
+          loadingLabel={t(
+            step
+              ? "web.accountAccess.cliCode.confirming"
+              : "web.accountAccess.cliCode.signingIn",
+          )}
           disabled={(!step && !selected && !native) || offline}
           type={controls ? "submit" : "button"}
           form={controls ? formId : undefined}
@@ -118,7 +137,7 @@ export function CliSignInView({
                 }
           }
         >
-          Confirm
+          {t("web.accountAccess.cliCode.confirm")}
         </Button>
       }
       secondaryAction={
@@ -131,7 +150,7 @@ export function CliSignInView({
           value={controls ? "decline" : undefined}
           onClick={controls ? undefined : onCancel}
         >
-          Cancel
+          {t("web.accountAccess.cliCode.cancel")}
         </Button>
       }
     >
@@ -154,20 +173,54 @@ export function CliSignInView({
         </form>
       )}
       <div className={styles.code}>
-        <strong>{code}</strong>
-        <span>Check that your terminal shows this code.</span>
+        <strong>
+          <bdi dir="ltr">{code}</bdi>
+        </strong>
+        <span>{t("web.accountAccess.cliCode.checkTerminal")}</span>
       </div>
       <FocusedPageFacts
         rows={[
-          ["Device", device],
-          ...(asked ? ([["Asked", asked]] as const) : []),
-          ...(expires ? ([["Expires", expires]] as const) : []),
-          ...(email ? ([["Signed in as", email]] as const) : []),
+          [
+            t("web.accountAccess.cliCode.facts.device"),
+            <bdi key="device">{device}</bdi>,
+          ],
+          ...(asked
+            ? ([
+                [
+                  t("web.accountAccess.cliCode.facts.asked"),
+                  <bdi key="asked" dir="ltr">
+                    {asked}
+                  </bdi>,
+                ],
+              ] as const)
+            : []),
+          ...(expires
+            ? ([
+                [
+                  t("web.accountAccess.cliCode.facts.expires"),
+                  <bdi key="expires" dir="ltr">
+                    {expires}
+                  </bdi>,
+                ],
+              ] as const)
+            : []),
+          ...(email
+            ? ([
+                [
+                  t("web.accountAccess.cliCode.facts.signedInAs"),
+                  <bdi key="email" dir="ltr">
+                    {email}
+                  </bdi>,
+                ],
+              ] as const)
+            : []),
         ]}
       />
       {available.length > 1 && (
         <fieldset className={styles.namespaces} disabled={busy || offline}>
-          <legend id={namespaceLabel}>Works in</legend>
+          <legend id={namespaceLabel}>
+            {t("web.accountAccess.cliCode.worksIn")}
+          </legend>
           {native ? (
             <NativeRadioGroup
               aria-labelledby={namespaceLabel}
@@ -175,7 +228,7 @@ export function CliSignInView({
               form={formId}
               options={available.map((option) => ({
                 value: option.id,
-                label: option.name,
+                label: isolate(option.name),
                 description: namespaceDescription(option.address),
               }))}
               defaultValue={selected}
@@ -198,7 +251,7 @@ export function CliSignInView({
                 <RadioOption
                   key={option.id}
                   value={option.id}
-                  label={option.name}
+                  label={isolate(option.name)}
                   description={namespaceDescription(option.address)}
                 />
               ))}
@@ -229,13 +282,16 @@ export function CliCodeView({
   getHref,
   notice,
 }: CliCodeViewProps) {
+  const t = useTranslations();
   const id = useId();
   const [code, setCode] = useState(initialCode);
-  const error = invalid ? cliCodeRefusal : undefined;
+  const error = invalid
+    ? `${t("web.accountAccess.cliCode.refusal")} ${t("web.accountAccess.cliCode.refusalAction")}`
+    : undefined;
 
   return (
     <AccountFocused
-      title="Sign the CLI in"
+      title={t("web.accountAccess.cliCode.enterTitle")}
       titleSize="section"
       primaryAction={
         <Button
@@ -245,9 +301,9 @@ export function CliCodeView({
           form={id}
           loading={busy}
           disabled={offline}
-          loadingLabel="Checking the code…"
+          loadingLabel={t("web.accountAccess.cliCode.checkingCode")}
         >
-          Continue
+          {t("web.accountAccess.cliCode.continue")}
         </Button>
       }
     >
@@ -256,19 +312,20 @@ export function CliCodeView({
         id={id}
         busy={busy || offline}
         errors={error}
+        focusKey={invalid}
         getHref={getHref}
         onSubmit={() => {
           onSubmit(code);
         }}
       >
         <AccountTextField
-          label="Code"
+          label={t("web.accountAccess.cliCode.codeLabel")}
           name="code"
           autoComplete="one-time-code"
           value={code}
           onChange={setCode}
           error={error}
-          hint="Your terminal shows it."
+          hint={t("web.accountAccess.cliCode.codeHint")}
           readOnly={busy}
           code
         />
@@ -278,22 +335,29 @@ export function CliCodeView({
 }
 
 export function CliCodeLapsedView() {
+  const t = useTranslations();
   return (
     <AccountFocused
-      title="This code has lapsed"
+      title={t("web.accountAccess.cliCode.lapsedTitle")}
       titleSize="section"
-      description={<FocusedPageLead>{cliCodeRefusal}</FocusedPageLead>}
+      description={
+        <FocusedPageLead>
+          {t("web.accountAccess.cliCode.refusal")}{" "}
+          {t("web.accountAccess.cliCode.refusalAction")}
+        </FocusedPageLead>
+      }
     />
   );
 }
 
 export function CliNotSignedInView({ step }: { step?: CliStep } = {}) {
+  const t = useTranslations();
   return (
     <AccountFocused
       title={
         step
-          ? "Not confirmed. The Lorebay CLI won't go on."
-          : "The Lorebay CLI is not signed in"
+          ? `${t("web.accountAccess.cliCode.declinedStep")} ${t("web.accountAccess.cliCode.declinedStepLead", { brand: t("brand") })}`
+          : t("web.accountAccess.cliCode.declined", { brand: t("brand") })
       }
       titleSize="section"
     />
@@ -303,12 +367,22 @@ export function CliNotSignedInView({ step }: { step?: CliStep } = {}) {
 export type CliSignedInViewProps = { device: string; freshSignIn?: boolean };
 
 export function CliSignedInView({ device, freshSignIn }: CliSignedInViewProps) {
+  const t = useTranslations();
+  const brand = t("brand");
   return (
     <AccountFocused
       title={
-        freshSignIn
-          ? "Confirmed. Go back to the Lorebay CLI."
-          : `The Lorebay CLI on ${computerWords(device)} is signed in. You can close this.`
+        freshSignIn ? (
+          `${t("web.accountAccess.cliCode.signedInStep")} ${t("web.accountAccess.cliCode.signedInStepLead", { brand })}`
+        ) : (
+          <>
+            {t.rich("web.accountAccess.cliCode.signedIn", {
+              brand,
+              device: () => <bdi>{computerWords(t, device)}</bdi>,
+            })}{" "}
+            {t("web.accountAccess.cliCode.closeThis")}
+          </>
+        )
       }
       trust={<Seal pose="approved" size="moment" />}
     />

@@ -55,7 +55,7 @@ export function OrgPick({
           {picked && (
             <Tile letter={picked.letter} tone={picked.tone} size="sm" />
           )}
-          <SelectValue>{picked?.name}</SelectValue>
+          <SelectValue>{picked && <bdi>{picked.name}</bdi>}</SelectValue>
         </SelectTrigger>
         <SelectContent size="lg" sheetTitle={label}>
           <SelectList>
@@ -69,7 +69,9 @@ export function OrgPick({
               >
                 <span className={styles.option}>
                   <Tile letter={option.letter} tone={option.tone} size="sm" />
-                  <span>{option.name}</span>
+                  <span>
+                    <bdi>{option.name}</bdi>
+                  </span>
                 </span>
               </SelectItem>
             ))}

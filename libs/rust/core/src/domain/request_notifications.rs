@@ -1,9 +1,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -11,18 +13,21 @@ use uuid::Uuid;
 
 use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
+use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::{AchievementWords, join_approval_action};
+use super::person_request_list::{AchievementWords, join_approval_action, request_targets_task};
 use super::request_ask::{inbox_destination, inbox_with_request};
+use super::space_access::readable_space_roles;
 use super::spaces::space_address;
-use crate::HostTarget;
 use crate::entity::{
-    space as sspace, space_person_request as spr, space_request_assignment as sra,
+    space as sspace, space_goal, space_person_request as spr, space_request_assignment as sra,
     space_slug as spslug, space_task as stask,
 };
 use crate::repository::{
-    GoalRepository, PersonRequestRepository, WaitingRequestRepository, WaitingSelection,
+    GoalRepository, PersonRequestRepository, TaskRepository, WaitingRequestRepository,
+    WaitingSelection,
 };
+use crate::{Caller, CallerPolicy, HostTarget, TargetKind};
 
 const READ_BATCH: usize = 500;
 
@@ -54,7 +59,11 @@ pub struct RequestNotificationFacts {
     pub words: String,
     pub options: Vec<String>,
     pub target_key: Option<String>,
+    /// A title the reader may see, or the request's Host target label.
     pub target_title: Option<String>,
+    /// A target removed since the request was written.
+    #[builder(default = None)]
+    pub missing_target: Option<TargetKind>,
     pub blocking_since: Option<DateTime<Utc>>,
     pub waiting_since: DateTime<Utc>,
     pub passed_from: Option<Uuid>,
@@ -76,14 +85,16 @@ struct OpenContext<'a> {
     web_base: &'a str,
     tenant_id: String,
     namespace_slug: Option<String>,
-    tasks: HashMap<Uuid, (i64, String)>,
-    goals: HashMap<Uuid, (i64, String)>,
+    tasks: TargetNames,
+    goals: TargetNames,
     assignments: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)>,
     space_slugs: HashMap<Uuid, String>,
     space_names: HashMap<Uuid, String>,
     agent_names: HashMap<Uuid, String>,
     identical_counts: HashMap<QuestionKey, u32>,
 }
+
+type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
 
 /// Returns the `(request_id, person_id)` pairs whose question is identical to one of their
 /// earlier open questions waiting on that person.
@@ -145,27 +156,29 @@ fn as_pending(row: &mut spr::Model, pending: &HashMap<Uuid, Option<Uuid>>) -> bo
     true
 }
 
-/// Reads the current request facts for each ID, filtered by tenant.
+/// Reads current request facts and titles the recipient may read.
 pub async fn request_notifications_in(
-    c: &impl ConnectionTrait,
+    tx: &DatabaseTransaction,
+    reader: (&dyn CallerPolicy, &Caller),
     web_base: &str,
-    tenant_id: Uuid,
-    person_id: Uuid,
     request_ids: &[Uuid],
-) -> Result<HashMap<Uuid, RequestNotificationRead>, DbErr> {
+) -> Result<HashMap<Uuid, RequestNotificationRead>> {
     let ids = unique_ids(request_ids);
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let now = super::live_database_now(c).await?;
-    let repo = PersonRequestRepository::builder().connection(c).build();
+    let (_, caller) = reader;
+    let tenant_id = caller.tenant_id.parse::<Uuid>()?;
+    let person_id = caller.person_id().parse::<Uuid>()?;
+    let now = super::live_database_now(tx).await?;
+    let repo = PersonRequestRepository::builder().connection(tx).build();
     let mut out = HashMap::new();
     let mut open = Vec::new();
     for chunk in ids.chunks(READ_BATCH) {
         let rows = spr::Entity::find()
             .filter(spr::Column::TenantId.eq(tenant_id))
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
-            .all(c)
+            .all(tx)
             .await?;
         let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
         for mut row in rows {
@@ -179,7 +192,8 @@ pub async fn request_notifications_in(
     if open.is_empty() {
         return Ok(out);
     }
-    let context = load_open_context(c, web_base, (tenant_id, person_id), &open, now).await?;
+    let context =
+        load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
     for row in open {
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
@@ -215,21 +229,22 @@ pub async fn waiting_agent_sponsors_in(
 }
 
 async fn load_open_context<'a>(
-    c: &impl ConnectionTrait,
+    tx: &DatabaseTransaction,
     web_base: &'a str,
     (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
-    now: DateTime<Utc>,
-) -> Result<OpenContext<'a>, DbErr> {
-    let namespace_slug = namespace_slugs_in(c, &[tenant_id])
+    (now, reader): (DateTime<Utc>, (&dyn CallerPolicy, &Caller)),
+) -> Result<OpenContext<'a>> {
+    let namespace_slug = namespace_slugs_in(tx, &[tenant_id])
         .await?
         .remove(&tenant_id);
-    let tasks = load_task_targets(c, tenant_id, open).await?;
-    let goals = load_goal_targets(c, open).await?;
-    let assignments = load_assignments(c, tenant_id, person_id, open).await?;
-    let space_slugs = load_space_slugs(c, tenant_id, open).await?;
-    let (space_names, agent_names) = load_join_names(c, (tenant_id, person_id), open).await?;
-    let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
+    let tasks = load_task_targets(tx, tenant_id, open).await?;
+    let goals = load_goal_targets(tx, open).await?;
+    let (tasks, goals) = target_names(tx, reader, tasks, goals).await?;
+    let assignments = load_assignments(tx, tenant_id, person_id, open).await?;
+    let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
+    let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
+    let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -248,33 +263,60 @@ async fn load_task_targets(
     c: &impl ConnectionTrait,
     tenant_id: Uuid,
     open: &[spr::Model],
-) -> Result<HashMap<Uuid, (i64, String)>, DbErr> {
+) -> Result<Vec<stask::Model>, DbErr> {
     let task_ids: Vec<Uuid> = open
         .iter()
         .filter(|row| row.host_target.is_none())
-        .filter(|row| matches!(row.kind.as_str(), "question" | "approval" | "result"))
+        .filter(|row| !row.from_task_deleted)
+        .filter(|row| request_targets_task(&row.kind))
         .filter_map(|row| row.from_task_id)
         .collect();
-    let mut tasks = HashMap::new();
-    for chunk in unique_ids(&task_ids).chunks(READ_BATCH) {
-        let rows: Vec<(Uuid, i64, String)> = stask::Entity::find()
-            .select_only()
-            .columns([
-                stask::Column::Id,
-                stask::Column::Number,
-                stask::Column::Title,
-            ])
-            .filter(stask::Column::TenantId.eq(tenant_id))
-            .filter(stask::Column::Id.is_in(chunk.iter().copied()))
-            .into_tuple()
-            .all(c)
-            .await?;
-        tasks.extend(
-            rows.into_iter()
-                .map(|(id, number, title)| (id, (number, title))),
-        );
-    }
+    let mut tasks = TaskRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&task_ids)
+        .await?;
+    tasks.retain(|task| task.tenant_id == tenant_id);
     Ok(tasks)
+}
+
+async fn target_names(
+    tx: &DatabaseTransaction,
+    (policy, caller): (&dyn CallerPolicy, &Caller),
+    tasks: Vec<stask::Model>,
+    goals: Vec<space_goal::Model>,
+) -> Result<(TargetNames, TargetNames)> {
+    if tasks.is_empty() && goals.is_empty() {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
+    let spaces: Vec<_> = tasks
+        .iter()
+        .map(|task| task.space_id)
+        .chain(goals.iter().map(|goal| goal.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let roles = readable_space_roles(tx, caller, &spaces).await?;
+    let candidates: Vec<_> = tasks
+        .iter()
+        .filter(|task| roles.contains_key(&task.space_id))
+        .cloned()
+        .collect();
+    let readable_tasks =
+        readable_live_tasks_by_policy(policy, tx, Some(caller), &candidates).await?;
+    let candidates = goals
+        .iter()
+        .filter(|goal| roles.contains_key(&goal.space_id));
+    let readable_goals = readable_live_goals(policy, tx, Some(caller), candidates).await?;
+    let tasks = tasks.into_iter().map(|task| {
+        let readable = readable_tasks.contains(&task.id);
+        (task.id, (task.number, readable.then_some(task.title)))
+    });
+    let goals = goals.into_iter().map(|goal| {
+        let readable = readable_goals.contains(&goal.id);
+        (goal.id, (goal.number, readable.then_some(goal.title)))
+    });
+    Ok((tasks.collect(), goals.collect()))
 }
 
 async fn load_assignments(
@@ -418,7 +460,7 @@ fn build_open_facts(
     row: &spr::Model,
     context: &OpenContext<'_>,
 ) -> Option<RequestNotificationFacts> {
-    let (target_key, target_title) = target(row, context);
+    let (target_key, target_title, missing_target) = target(row, context);
     let link = open_link(row, context)?;
     let (waiting_since, passed_from) = context
         .assignments
@@ -461,6 +503,7 @@ fn build_open_facts(
         options: option_labels(row),
         target_key,
         target_title,
+        missing_target,
         blocking_since: row.blocking.then(|| row.created_at.with_timezone(&Utc)),
         waiting_since,
         passed_from,
@@ -480,42 +523,47 @@ fn is_relayable(row: &spr::Model) -> bool {
 async fn load_goal_targets(
     c: &impl ConnectionTrait,
     open: &[spr::Model],
-) -> Result<HashMap<Uuid, (i64, String)>, DbErr> {
-    let ids: Vec<Uuid> = open.iter().filter_map(|row| row.goal_id).collect();
-    let goals = GoalRepository::builder()
+) -> Result<Vec<space_goal::Model>, DbErr> {
+    let ids: Vec<_> = open
+        .iter()
+        .filter(|row| row.host_target.is_none())
+        .filter_map(|row| row.goal_id)
+        .collect();
+    GoalRepository::builder()
         .connection(c)
         .build()
         .by_ids(&unique_ids(&ids))
-        .await?;
-    Ok(goals
-        .into_iter()
-        .map(|goal| (goal.id, (goal.number, goal.title)))
-        .collect())
+        .await
 }
 
-fn target(row: &spr::Model, context: &OpenContext<'_>) -> (Option<String>, Option<String>) {
+fn target(
+    row: &spr::Model,
+    context: &OpenContext<'_>,
+) -> (Option<String>, Option<String>, Option<TargetKind>) {
     if let Some(value) = &row.host_target {
         let title = serde_json::from_value::<HostTarget>(value.clone())
             .ok()
             .map(|target| target.title);
-        return (None, title);
+        return (None, title, None);
     }
-    if let Some((number, title)) = row.goal_id.and_then(|id| context.goals.get(&id)) {
-        return (
-            Some(format_key(KeyKind::Goal, *number)),
-            Some(title.clone()),
-        );
+    let (key, kind, name) = if let Some(id) = row.goal_id {
+        (KeyKind::Goal, TargetKind::Goal, context.goals.get(&id))
+    } else if request_targets_task(&row.kind)
+        && (row.from_task_deleted || row.from_task_id.is_some())
+    {
+        let task = row.from_task_id.filter(|_| !row.from_task_deleted);
+        (
+            KeyKind::Task,
+            TargetKind::Task,
+            task.and_then(|id| context.tasks.get(&id)),
+        )
+    } else {
+        return (None, None, None);
+    };
+    match name {
+        Some((number, title)) => (Some(format_key(key, *number)), title.clone(), None),
+        None => (None, None, Some(kind)),
     }
-    if matches!(row.kind.as_str(), "question" | "approval" | "result") {
-        let task = row.from_task_id.and_then(|id| context.tasks.get(&id));
-        if let Some((number, title)) = task {
-            return (
-                Some(format_key(KeyKind::Task, *number)),
-                Some(title.clone()),
-            );
-        }
-    }
-    (None, None)
 }
 
 fn open_question_waiting_on(row: &spr::Model, person_id: Uuid) -> bool {
