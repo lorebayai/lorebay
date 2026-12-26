@@ -1429,3 +1429,100 @@ async fn goal_binding_fits_dense_dead_end_history() {
     assert!(text.contains("more dead ends"), "{text}");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn done_condition_keeps_evidence_requirements_for_each_check_kind() {
+    let (server, person, agent) = setup().await;
+    let mut body = input();
+    body["checks"] = done_condition_checks("CI report", "ready");
+    let goal: Value = request(&server, &person, Method::POST, GOALS, body)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1/done-condition"), &[]).await;
+    let decider = goal["terms"]["checks"][2]["decider"]["name"]
+        .as_str()
+        .unwrap();
+    let expected = format!(
+        "G-1 in team, terms v1: The team can use the release\n\
+Done when each check holds:\n\
+C-1 Pass/fail ready · evidence: a link · needs: CI report\n\
+C-2 Target ready · at most 120 ms · baseline 180 ms · a reading in ms · needs: CI report\n\
+C-3 Judgment ready · {decider} decides · needs: CI report\n\
+C-4 No requirement · evidence: a link\n\
+C-5 Blank requirement · evidence: a link\n{}",
+        goal["short_link"].as_str().unwrap()
+    );
+    assert_eq!(read["text"], expected);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn done_condition_drops_evidence_before_outcome_and_checks() {
+    let (server, person, agent) = setup().await;
+    for (number, width) in [(1, 800), (2, 1_500)] {
+        let mut body = input();
+        let outcome = format!("Outcome {}", "ö".repeat(900));
+        body["outcome"] = json!(outcome);
+        body["checks"] = done_condition_checks(&"é".repeat(1_500), &"x".repeat(width));
+        let goal: Value = request(&server, &person, Method::POST, GOALS, body)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let read = list_page(
+            &server,
+            &agent,
+            &format!("{GOALS}/G-{number}/done-condition"),
+            &[],
+        )
+        .await;
+        let text = read["text"].as_str().unwrap();
+        assert!(text.chars().count() <= 4_000, "{text}");
+        assert!(
+            text.starts_with(&format!("G-{number} in team, terms v1:")),
+            "{text}"
+        );
+        assert!(text.contains(" · evidence: a link"), "{text}");
+        if number == 1 {
+            assert!(
+                text.contains(&outcome),
+                "outcome must outlast evidence: {text}"
+            );
+            for (index, kind) in [(1, "Pass/fail"), (2, "Target"), (3, "Judgment")] {
+                assert!(
+                    text.contains(&format!("C-{index} {kind} {} ·", "x".repeat(width))),
+                    "checks must outlast evidence: {text}"
+                );
+            }
+            assert!(
+                text.contains("C-5 Blank requirement · evidence: a link"),
+                "{text}"
+            );
+            assert!(!text.contains("more checks at"), "{text}");
+        } else {
+            assert!(!text.contains(&outcome), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "more checks at {}",
+                    goal["short_link"].as_str().unwrap()
+                )),
+                "{text}"
+            );
+        }
+        assert!(!text.contains(" · needs:"), "{text}");
+    }
+    server.stop().await;
+}
+
+fn done_condition_checks(evidence: &str, wording: &str) -> Value {
+    json!([
+        {"wording": format!("Pass/fail {wording}"), "evidence_needed": evidence},
+        {"wording": format!("Target {wording}"), "kind": "target", "evidence_needed": evidence,
+         "target": {"name": "Latency", "unit": "ms", "direction": "at_most", "baseline": 180.0, "target": 120.0}},
+        {"wording": format!("Judgment {wording}"), "kind": "judgment", "evidence_needed": evidence},
+        {"wording": "No requirement"},
+        {"wording": "Blank requirement", "evidence_needed": " \n "}
+    ])
+}

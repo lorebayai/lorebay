@@ -168,13 +168,26 @@ pub async fn get_goal_done_condition(
                     goal.key, goal.space.slug, goal.terms.version
                 );
                 let checks = goal.terms.checks.iter().map(done_check).collect::<Vec<_>>();
-                let text = fit_checks(
-                    &goal,
-                    &header,
-                    &checks,
-                    CONTEXT_CAP,
-                    Some("Done when each check holds:"),
-                );
+                let with_needs = checks
+                    .iter()
+                    .zip(&goal.terms.checks)
+                    .map(|(line, check)| {
+                        check
+                            .evidence_needed
+                            .as_ref()
+                            .map(plain)
+                            .filter(|s| !s.is_empty())
+                            .map_or_else(
+                                || line.clone(),
+                                |needs| format!("{line} · needs: {needs}"),
+                            )
+                    })
+                    .collect::<Vec<_>>();
+                let instruction = Some("Done when each check holds:");
+                let mut text = fit_checks(&goal, &header, &with_needs, usize::MAX, instruction);
+                if text.chars().count() > CONTEXT_CAP {
+                    text = fit_checks(&goal, &header, &checks, CONTEXT_CAP, instruction);
+                }
                 Ok(GoalDoneCondition {
                     id: goal.id,
                     key: goal.key,
