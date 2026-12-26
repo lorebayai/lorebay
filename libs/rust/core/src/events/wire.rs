@@ -318,6 +318,11 @@ pub const PERSON_REMOVED: EventKind = EventKind {
     name: "person.removed",
     version: 1,
 };
+/// A setup link for a person's account, with `metadata.setup_link` the link's ID.
+pub const PERSON_SETUP_LINK_GIVEN: EventKind = EventKind {
+    name: "person.setup_link_given",
+    version: 1,
+};
 /// `ChangePersonGrants`: the operation's stored before and after grants.
 pub const PERSON_GRANTS_CHANGED: EventKind = EventKind {
     name: "person.grants_changed",
@@ -542,6 +547,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_GRANTS_CHANGED,
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
+    PERSON_SETUP_LINK_GIVEN,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
     REQUEST_HELD,

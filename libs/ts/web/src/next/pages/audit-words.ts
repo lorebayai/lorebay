@@ -5,6 +5,7 @@ const auditWordPairs = [
   ["person.changed", "Changed a role"],
   ["person.removed", "Removed a person"],
   ["person.grants_changed", "Changed a person’s access"],
+  ["person.setup_link_given", "Gave a setup link"],
   ["member.added", "Added a member to a space"],
   ["member.joined", "Joined a space"],
   ["member.changed", "Changed a space role"],

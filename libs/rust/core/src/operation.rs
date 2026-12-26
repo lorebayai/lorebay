@@ -2675,6 +2675,28 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Records a setup link a caller gives for an account, as `actor`, the caller's person in `tenant`.
+    pub fn record_account_setup_link(
+        &mut self,
+        actor: &Caller,
+        tenant: &str,
+        target: Refs,
+        link: Uuid,
+    ) {
+        self.record_kind(
+            WriteOperation::CreateSetupLink,
+            crate::PERSON_SETUP_LINK_GIVEN,
+            tenant,
+            vec![target],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record.caller = Some(actor.clone());
+            record
+                .metadata
+                .insert("setup_link".into(), serde_json::json!(link));
+        }
+    }
+
     pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
