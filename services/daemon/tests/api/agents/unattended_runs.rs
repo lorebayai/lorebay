@@ -352,9 +352,9 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
     let refused = call_error(server, &tokens, "decline_knowledge", arguments).await;
     assert_eq!(refused["code"], "request.relay_not_allowed");
     let detail = refused["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("An unattended run can't relay alice's decisions"),
-        "{detail}"
+    assert_eq!(
+        detail,
+        "This sign-in cannot relay decisions. Open Lorebay to decide."
     );
     let arguments = json!({"space_id": space});
     let refused = call_error(server, &tokens, "get_personal_context", arguments).await;
