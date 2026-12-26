@@ -15,7 +15,7 @@ use super::account_deletion::refuse_inactive_account;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::entity::{agent_sign_in, session};
+use crate::entity::{agent_sign_in, person_sign_in, session};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::agent::AgentRepository;
@@ -301,20 +301,23 @@ pub(super) async fn end_locked_browser_session(
     Ok(ended > 0)
 }
 
-pub(super) async fn end_tenant_credentials(
-    library: &lorebay_core::LibraryState,
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct LockedTenantCredentials {
+    pub(super) agent_rows: Vec<agent_sign_in::Model>,
+    pub(super) person_rows: Vec<person_sign_in::Model>,
+}
+
+pub(super) async fn lock_tenant_credentials(
     transaction: &DatabaseTransaction,
-    scope: (Uuid, Option<Uuid>),
+    (tenant_id, account_id): (Uuid, Option<Uuid>),
     cli_ending: CliTenantEnding,
-    agent_ending: AgentTenantEnding,
-) -> Result<(), DbErr> {
-    let (tenant_id, account_id) = scope;
+) -> Result<LockedTenantCredentials, DbErr> {
     let agent_rows = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
         .lock_in_tenant_for_update(tenant_id, account_id)
         .await?;
-    let agent_ids = agent_rows.iter().map(|row| row.id).collect::<Vec<_>>();
     let person_repo = PersonSignInRepository::builder()
         .connection(transaction)
         .build();
@@ -330,12 +333,32 @@ pub(super) async fn end_tenant_credentials(
                 .await?
         }
     };
-    let person_ids = person_rows
+    Ok(LockedTenantCredentials::builder()
+        .agent_rows(agent_rows)
+        .person_rows(person_rows)
+        .build())
+}
+
+pub(super) async fn end_locked_tenant_credentials(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    scope: (Uuid, Option<Uuid>),
+    locked: LockedTenantCredentials,
+    (cli_ending, agent_ending): (CliTenantEnding, AgentTenantEnding),
+) -> Result<(), DbErr> {
+    let (tenant_id, account_id) = scope;
+    let agent_ids = locked
+        .agent_rows
+        .iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    let person_ids = locked
+        .person_rows
         .into_iter()
         .map(|row| row.id)
         .collect::<Vec<_>>();
     if let AgentTenantEnding::Retain(ending) = &agent_ending {
-        end_scoped_agent_connections(library, transaction, &agent_rows, ending).await?;
+        end_scoped_agent_connections(library, transaction, &locked.agent_rows, ending).await?;
     }
     finish_agent_scope(library, transaction, scope, &agent_ids, agent_ending).await?;
     OauthCodeRepository::builder()
@@ -360,6 +383,24 @@ pub(super) async fn end_tenant_credentials(
         delete_setup_links(transaction, tenant_id).await?;
     }
     Ok(())
+}
+
+pub(super) async fn end_tenant_credentials(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    scope: (Uuid, Option<Uuid>),
+    cli_ending: CliTenantEnding,
+    agent_ending: AgentTenantEnding,
+) -> Result<(), DbErr> {
+    let locked = lock_tenant_credentials(transaction, scope, cli_ending).await?;
+    end_locked_tenant_credentials(
+        library,
+        transaction,
+        scope,
+        locked,
+        (cli_ending, agent_ending),
+    )
+    .await
 }
 
 async fn delete_setup_links(
