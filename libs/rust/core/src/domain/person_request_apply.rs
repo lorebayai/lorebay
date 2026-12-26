@@ -945,7 +945,7 @@ async fn apply_person_request(
     caller: &Caller,
     person_request: &proposal::Model,
     entry: entry::Model,
-    before_content: Option<&str>,
+    before: &EntrySnapshot,
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
@@ -971,33 +971,7 @@ async fn apply_person_request(
         )
         .await?;
     }
-    let mut summary = person_request.new_summary.clone();
-    let mut body = person_request.new_content.clone();
-    if summary.is_none() && body.is_none() {
-        let version = crate::repository::KnowledgeVersionRepository::builder()
-            .connection(transaction)
-            .build()
-            .last_content(&entry.id.to_string())
-            .await?;
-        summary = version.summary;
-        body = version.content;
-    }
-    let mut changes = KnowledgeChanges::new(
-        None,
-        if person_request.clear_display_name {
-            super::DisplayNameChange::Clear
-        } else {
-            person_request.new_display_name.clone().map_or(
-                super::DisplayNameChange::Keep,
-                super::DisplayNameChange::Set,
-            )
-        },
-        summary,
-        body,
-        person_request.new_rule,
-    )?;
-    // Checked when it was proposed; a reversal's is the entry's own earlier path.
-    changes.path = person_request.new_path.clone();
+    let changes = proposed_knowledge_changes(person_request, before)?;
     Ok(apply_changes(
         transaction,
         caller,
@@ -1006,10 +980,38 @@ async fn apply_person_request(
         (
             Some(&person_request.request_id.to_string()),
             None,
-            before_content,
+            before.content.as_deref(),
         ),
     )
     .await?)
+}
+
+fn proposed_knowledge_changes(
+    person_request: &proposal::Model,
+    before: &EntrySnapshot,
+) -> Result<KnowledgeChanges, PersonRequestError> {
+    let (summary, body) =
+        if person_request.new_summary.is_none() && person_request.new_content.is_none() {
+            (before.summary.clone(), before.content.clone())
+        } else {
+            (
+                person_request.new_summary.clone(),
+                person_request.new_content.clone(),
+            )
+        };
+    let display_name = if person_request.clear_display_name {
+        super::DisplayNameChange::Clear
+    } else {
+        person_request.new_display_name.clone().map_or(
+            super::DisplayNameChange::Keep,
+            super::DisplayNameChange::Set,
+        )
+    };
+    let mut changes =
+        KnowledgeChanges::new(None, display_name, summary, body, person_request.new_rule)?;
+    // Checked when it was proposed; a reversal's is the entry's own earlier path.
+    changes.path = person_request.new_path.clone();
+    Ok(changes)
 }
 
 async fn apply_create(
@@ -1191,14 +1193,7 @@ async fn apply_bound_proposal(
     }
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(
-        write.transaction(),
-        caller,
-        model,
-        entry,
-        before.content.as_deref(),
-    )
-    .await?;
+    let entry = apply_person_request(write.transaction(), caller, model, entry, &before).await?;
     if !before_rule && entry.rule {
         super::knowledge_rules::pass_pending_rule_parents(
             write,
