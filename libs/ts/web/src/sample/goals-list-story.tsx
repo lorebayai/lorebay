@@ -38,11 +38,7 @@ import {
   type GoalListDialog,
   type GoalsListViewProps,
 } from "../views/spaces/goals/goals-list/goals-list-view";
-import {
-  hasAchievementBasis,
-  type GoalListGoal,
-  type GoalListRequest,
-} from "../views/spaces/goals/goals-list/goals-list-model";
+import { type GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { GoalCheck } from "../views/spaces/goals/goal-page/goal-model";
 import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
@@ -61,6 +57,7 @@ import { GoalStory } from "./goal-story";
 import {
   applyCheckFinding,
   approvedProposalChecks,
+  createsAchievementRequest,
   GoalTermsOwner,
   goalRecordChanges,
   goalWithRecordAction,
@@ -68,6 +65,7 @@ import {
   goalWithCheck,
   goalStateKey,
   goalWithTerms,
+  withAchievementRequest,
   type SavedGoalTerms,
 } from "./goal-findings";
 import { crewProposals } from "./goal-proposals";
@@ -425,13 +423,7 @@ function GoalsListScenario({
       return previousCheck?.canCheck ? goalWithCheck(goal, updated) : goal;
     };
     const existing = effectiveGoal(record);
-    const createsRequest = (before: GoalListGoal, after: GoalListGoal) =>
-      before !== after &&
-      updated.state === "passed" &&
-      updated.by !== before.checks.find(({ id }) => id === updated.id)?.by &&
-      (!after.request || after.request.kind === "confirm") &&
-      hasAchievementBasis(after);
-    const ticket = createsRequest(existing, apply(existing))
+    const ticket = createsAchievementRequest(existing, apply(existing), updated)
       ? nextAchievement
       : undefined;
     if (ticket !== undefined)
@@ -443,28 +435,15 @@ function GoalsListScenario({
       const before = projectGoal(raw);
       const after = apply(before);
       if (after === before) return raw;
-      if (ticket === undefined || !createsRequest(before, after))
+      if (
+        ticket === undefined ||
+        !createsAchievementRequest(before, after, updated)
+      )
         return { ...raw, ...goalRecordChanges(before, after) };
-      const request: GoalListRequest = {
-        id: `${after.key}-achievement-${String(ticket)}`,
-        spaceId: after.spaceId,
-        goalKey: after.key,
-        kind: "confirm",
-        asker: after.agent?.name ?? after.owner,
-        askerId: after.agent?.id ?? after.ownerId,
-        decider: after.owner,
-        deciderId: after.ownerId,
-        mayDecide: after.ownerId === access.id,
-        question: `Can you confirm ${after.title} is achieved?`,
-        minutes: 0,
-        age: "now",
-      };
       return {
         ...raw,
         ...goalRecordChanges(before, after),
-        deferredReason: undefined,
-        request,
-        reason: `All ${String(after.checks.length)} checks pass · ${after.ownerId === access.id ? "confirm it’s achieved" : `waiting for ${after.owner} to confirm`}`,
+        ...withAchievementRequest(after, ticket, access.id),
       };
     });
   }

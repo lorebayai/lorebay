@@ -401,11 +401,18 @@ function GoalRecordStory({
   const addressedQueue = !record
     ? undefined
     : addressedRequest?.mayDecide &&
-        addressedRequest.decider === (recordViewer?.name ?? world.me.name) &&
+        (addressedRequest.deciderId
+          ? addressedRequest.deciderId ===
+            (recordAccess?.id ?? world.me.personal)
+          : addressedRequest.decider ===
+            (recordViewer?.name ?? world.me.name)) &&
         addressedRequest.approval
       ? [
           {
             ...addressedRequest.approval,
+            askerId:
+              addressedRequest.askerId ??
+              agent(addressedRequest.approval.asker)?.id,
             question: addressedRequest.question,
             target: {
               ...addressedRequest.approval.target,
@@ -739,11 +746,13 @@ function GoalRecordStory({
       document.removeEventListener("click", navigateDecisionLink);
     };
   }, []);
-  const requester = request?.askerId
-    ? world.agents.find(({ id }) => id === request.askerId)
+  const requester = request
+    ? request.askerId
+      ? world.agents.find(({ id }) => id === request.askerId)
+      : agent(request.asker)
     : record?.agent?.id
       ? world.agents.find(({ id }) => id === record.agent?.id)
-      : agent(request?.asker ?? visible.agent);
+      : agent(visible.agent);
   const displayBusy =
     currentState === "miles" || (currentState === "split" && !request)
       ? "Miles Carter"

@@ -10,6 +10,7 @@ import {
   hasAchievementBasis,
   type GoalGate,
   type GoalListGoal,
+  type GoalListRequest,
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
@@ -86,6 +87,7 @@ export type GoalRecordAction =
 
 export const GoalTermsOwner = createContext<
   | {
+      orgId: string;
       terms: ReadonlyMap<string, SavedGoalTerms>;
       save: (goalId: string, draft: SavedGoalTerms) => void;
       act: (goalId: string, action: GoalRecordAction) => void;
@@ -603,6 +605,49 @@ function failedCheckObservation(
     : [];
 }
 
+export function createsAchievementRequest(
+  before: GoalListGoal,
+  after: GoalListGoal,
+  updated: GoalCheck,
+) {
+  return (
+    before !== after &&
+    updated.state === "passed" &&
+    updated.by !== before.checks.find(({ id }) => id === updated.id)?.by &&
+    !after.finished &&
+    !after.period &&
+    after.health !== "Proposed" &&
+    (!after.request || after.request.kind === "confirm") &&
+    hasAchievementBasis(after)
+  );
+}
+
+export function withAchievementRequest(
+  after: GoalListGoal,
+  ticket: number,
+  readerId?: string,
+) {
+  const request: GoalListRequest = {
+    id: `${after.key}-achievement-${String(ticket)}`,
+    spaceId: after.spaceId,
+    goalKey: after.key,
+    kind: "confirm",
+    asker: after.agent?.name ?? after.owner,
+    askerId: after.agent?.id ?? after.ownerId,
+    decider: after.owner,
+    deciderId: after.ownerId,
+    mayDecide: readerId ? after.ownerId === readerId : undefined,
+    question: `Can you confirm ${after.title} is achieved?`,
+    minutes: 0,
+    age: "now",
+  };
+  return {
+    deferredReason: undefined,
+    request,
+    reason: `All ${String(after.checks.length)} checks pass · ${after.ownerId === readerId ? "confirm it’s achieved" : `waiting for ${after.owner} to confirm`}`,
+  };
+}
+
 export function useLinkedGoalFindings(orgId = defaultOrgId) {
   type Changes = {
     findings?: Readonly<Record<string, GoalCheck>>;
@@ -614,6 +659,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
     goals: GoalListGoal[];
     terms: ReadonlyMap<string, SavedGoalTerms>;
     nextAchievement: number;
+    nextCreatedGoal?: number;
   };
   const [saved, setSaved] = useState<Partial<Record<string, Changes>>>({});
   const [collections, setCollections] = useState<
@@ -623,6 +669,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
   >({});
   const currentSaved = useRef(saved);
   const currentCollections = useRef(collections);
+  const nextAchievement = useRef(1);
 
   function writeSaved(update: (previous: typeof saved) => typeof saved) {
     const next = update(currentSaved.current);
@@ -657,6 +704,12 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
       const next = update(current, existing?.terms);
       if (next === current) return previous;
       const fields = goalRecordChanges(current, next);
+      const bakedDeferral = Boolean(
+        next.deferredReason &&
+        (next.deferredReason !== current.deferredReason ||
+          next.reason !== current.reason ||
+          next.request !== current.request),
+      );
       const failures = next.checks.flatMap((check) =>
         failedCheckObservation(
           goal.key,
@@ -668,9 +721,24 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
         ...previous,
         [key]: {
           ...existing,
-          fields: { ...existing?.fields, ...fields },
+          fields: {
+            ...existing?.fields,
+            ...fields,
+            ...(bakedDeferral
+              ? {
+                  checks: next.checks,
+                  health: next.health,
+                  healthWithoutFailedChecks: next.healthWithoutFailedChecks,
+                  deferredReason: next.deferredReason,
+                  reason: next.reason,
+                  request: next.request,
+                }
+              : {}),
+          },
           findings:
-            next.checks === current.checks ? existing?.findings : undefined,
+            bakedDeferral || next.checks !== current.checks
+              ? undefined
+              : existing?.findings,
           terms: terms ?? existing?.terms,
           failedChecks: failures.length
             ? [...(existing?.failedChecks ?? []), ...failures]
@@ -685,6 +753,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
     ),
   );
   return {
+    orgId,
     change: write,
     terms,
     failedChecks(spaceId: string) {
@@ -735,18 +804,46 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
       const { title } = read(goal, saved[goalStateKey(goal, orgId)]);
       return title === task.goalLabel ? task : { ...task, goalLabel: title };
     },
-    save(goal: GoalListGoal, check: GoalCheck) {
+    save(goal: GoalListGoal, check: GoalCheck, readerId?: string) {
       const stateKey = goalStateKey(goal, orgId);
+      const currentExisting = currentSaved.current[stateKey];
+      const currentBefore = read(goal, currentExisting);
+      const currentAfter = goalWithCheck(currentBefore, check);
+      const ticket = createsAchievementRequest(
+        currentBefore,
+        currentAfter,
+        check,
+      )
+        ? nextAchievement.current++
+        : undefined;
       writeSaved((previous) => {
         const existing = previous[stateKey];
+        const before = read(goal, existing);
+        const after = goalWithCheck(before, check);
         const prior =
           existing?.findings?.[check.id] ??
-          existing?.fields?.checks?.find(({ id }) => id === check.id);
+          existing?.fields?.checks?.find(({ id }) => id === check.id) ??
+          before.checks.find(({ id }) => id === check.id);
         const failures = failedCheckObservation(goal.key, check, prior);
+        const creates =
+          ticket !== undefined &&
+          createsAchievementRequest(before, after, check);
+        const fieldUpdates: Partial<GoalListGoal> = {
+          ...(after.deferredReason !== before.deferredReason
+            ? { deferredReason: after.deferredReason }
+            : {}),
+          ...(after.request !== before.request
+            ? { request: after.request }
+            : {}),
+          ...(creates ? withAchievementRequest(after, ticket, readerId) : {}),
+        };
         return {
           ...previous,
           [stateKey]: {
             ...existing,
+            fields: Object.keys(fieldUpdates).length
+              ? { ...existing?.fields, ...fieldUpdates }
+              : existing?.fields,
             findings: { ...existing?.findings, [check.id]: check },
             failedChecks: failures.length
               ? [...(existing?.failedChecks ?? []), ...failures]
@@ -765,6 +862,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
       readerId?: string,
     ) {
       return {
+        orgId,
         terms,
         offerMembers,
         save(goalId: string, draft: SavedGoalTerms) {

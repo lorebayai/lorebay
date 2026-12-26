@@ -58,11 +58,18 @@ function scopeScene(scene: SampleScene, goalId?: string): PublishedScene {
   const spaceId = fixture(match?.params.space);
   const id = goalId ?? fixture(scene.key);
   const readerId = person(scene.reader)?.id ?? scene.reader;
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: id });
   return {
     ...scene,
     id,
     readerId,
     spaceId,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
     chapters: scene.chapters.map((chapter) => scopeChapter(chapter, spaceId)),
   };
 }
@@ -3558,18 +3565,25 @@ export function addressedGoalLive(
     };
     return withGoalConfirmation(scopeScene(scene, goal.id), goal);
   }
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: goal.id });
+  const bindScene = (scene: PublishedScene): PublishedScene => ({
+    ...scene,
+    id: goal.id,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
+  });
   const current =
     goal.finished === "Achieved"
       ? {
-          ...goalLiveSample("finished"),
-          id: goal.id,
+          ...bindScene(goalLiveSample("finished")),
           why: goal.reason,
           ended: goal.finishedOn,
         }
-      : withGoalConfirmation(
-          { ...goalLiveSample("default"), id: goal.id },
-          goal,
-        );
+      : withGoalConfirmation(bindScene(goalLiveSample("default")), goal);
   const retained = ready.things.find((item) => item.id === anchor);
   return {
     ...current,

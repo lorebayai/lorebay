@@ -3181,7 +3181,7 @@ function SpaceStoryRouteBody({
   );
   const goal = storedGoal && {
     ...storedGoal,
-    mayCheck: writable && !storedGoal.finished,
+    mayCheck: writable,
     checks: storedGoal.checks.map((check) => ({
       ...check,
       canCheck:
@@ -4214,7 +4214,7 @@ function SpaceStoryRouteBody({
             }}
             onExit={searchVisit ? undefined : onBack}
             onCheckRecorded={(check) => {
-              if (writable) linked.save(goal, check);
+              if (writable) linked.save(goal, check, access.id);
             }}
             onRecordLink={(next) => {
               navigate(next);
