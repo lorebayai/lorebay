@@ -65,14 +65,6 @@ function listEntries(list: HTMLElement) {
   return entries;
 }
 
-function hasSelected(entries: readonly { item: HTMLElement }[]) {
-  return entries.some(
-    ({ item }) =>
-      item.matches(selectedSelector) ||
-      item.querySelector(selectedSelector) !== null,
-  );
-}
-
 export function moveListFocus(root: HTMLElement | null, key: string): boolean {
   if (!root || (key !== "j" && key !== "k")) return false;
   const lists = Array.from(
@@ -96,17 +88,11 @@ export function moveListFocus(root: HTMLElement | null, key: string): boolean {
   const candidateLists = activeList ? [activeList] : [...lists].reverse();
 
   let picked: { item: HTMLElement; target: HTMLElement }[] = [];
-  if (activeList) {
-    picked = listEntries(activeList);
-  } else {
-    for (const list of candidateLists) {
-      const entries = listEntries(list);
-      if (!entries.length) continue;
-      if (hasSelected(entries)) {
-        picked = entries;
-        break;
-      }
-      if (!picked.length) picked = entries;
+  for (const list of candidateLists) {
+    const entries = listEntries(list);
+    if (entries.length) {
+      picked = entries;
+      break;
     }
   }
   if (!picked.length) return false;
@@ -125,9 +111,9 @@ export function moveListFocus(root: HTMLElement | null, key: string): boolean {
         );
   const index = focusedIndex >= 0 ? focusedIndex : selectedIndex;
   const nextIndex = listStep(index, key, picked.length);
-  if (index >= 0 && nextIndex === index) return true;
   const next = picked[nextIndex];
   if (!next) return false;
+  if (root.ownerDocument.activeElement === next.target) return true;
   next.target.focus({ preventScroll: true });
   if (next.target.ownerDocument.activeElement !== next.target) return false;
   next.item.scrollIntoView({ block: "nearest" });

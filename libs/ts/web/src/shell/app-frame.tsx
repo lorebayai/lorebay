@@ -138,6 +138,9 @@ export interface FrameSpace {
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
 export const FrameWebBase = createContext("");
 export const FrameSingleKeys = createContext(false);
+export const FrameInboxKey = createContext<
+  ((handler: ((key: string) => boolean) | undefined) => () => void) | undefined
+>(undefined);
 
 const FrameNamespaceMenuButton = createContext<
   (() => HTMLElement | null) | null
@@ -596,8 +599,25 @@ export function AppFrame({
   const frameRoot = useRef<HTMLDivElement>(null);
   const [localSearch, setLocalSearch] =
     useState<AppFrameProps["sectionSearch"]>();
+  const registeredInboxKey = useRef<((key: string) => boolean) | undefined>(
+    undefined,
+  );
+  const [hasRegisteredInboxKey, setHasRegisteredInboxKey] = useState(false);
+  const registerInboxKey = useCallback(
+    (handler: ((key: string) => boolean) | undefined) => {
+      registeredInboxKey.current = handler;
+      setHasRegisteredInboxKey(handler !== undefined);
+      return () => {
+        if (registeredInboxKey.current === handler) {
+          registeredInboxKey.current = undefined;
+          setHasRegisteredInboxKey(false);
+        }
+      };
+    },
+    [],
+  );
   useEffect(() => {
-    if (sectionSearch) return;
+    if (sectionSearch || searchOpen) return;
     const tick = requestAnimationFrame(() => {
       const control = findPageSearch(frameRoot.current);
       const label = control?.getAttribute("aria-label");
@@ -741,7 +761,7 @@ export function AppFrame({
     if (sparseAccountLinks && area === "inbox") {
       if (id === "files" || id === "compare" || id === "answer") return false;
       if (id === "list-focus" || id === "open-item")
-        return onInboxKey !== undefined;
+        return onInboxKey !== undefined || hasRegisteredInboxKey;
     }
     return true;
   });
@@ -1419,6 +1439,7 @@ export function AppFrame({
       availableShortcuts.some(
         (binding) => binding.id === id && binding.keys.includes(key),
       );
+    const inboxHandler = onInboxKey ?? registeredInboxKey.current;
     if (matches("help")) {
       event.preventDefault();
       showHelp();
@@ -1430,7 +1451,7 @@ export function AppFrame({
             target instanceof HTMLElement &&
             target.closest("button, a, summary, [role=button], [role=tab]")
           ))) &&
-      onInboxKey?.(key)
+      inboxHandler?.(key)
     ) {
       event.preventDefault();
     } else if (matches("list-focus") && moveListFocus(frameRoot.current, key)) {
@@ -1628,20 +1649,22 @@ export function AppFrame({
               )}
               <FrameCompact.Provider value={compact}>
                 <FrameSingleKeys.Provider value={singleKeyShortcuts}>
-                  {spacePageLayout && inSpace ? (
-                    <div
-                      className={css.spacePage}
-                      data-compact={compact || undefined}
-                    >
+                  <FrameInboxKey.Provider value={registerInboxKey}>
+                    {spacePageLayout && inSpace ? (
+                      <div
+                        className={css.spacePage}
+                        data-compact={compact || undefined}
+                      >
+                        <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                          {page}
+                        </FramePhoneFooter.Provider>
+                      </div>
+                    ) : (
                       <FramePhoneFooter.Provider value={phoneFooterSlot}>
                         {page}
                       </FramePhoneFooter.Provider>
-                    </div>
-                  ) : (
-                    <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                      {page}
-                    </FramePhoneFooter.Provider>
-                  )}
+                    )}
+                  </FrameInboxKey.Provider>
                 </FrameSingleKeys.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (

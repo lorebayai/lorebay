@@ -40,6 +40,7 @@ import {
 } from "../../../../shell/route-navigation";
 import {
   AppFrame,
+  FrameInboxKey,
   FrameWebBase,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
@@ -1047,6 +1048,16 @@ function InboxContent(projection: InboxViewProps) {
     return true;
   }
 
+  const registerInboxKey = useContext(FrameInboxKey);
+  const latestInboxKey = useRef(onInboxKey);
+  useEffect(() => {
+    latestInboxKey.current = onInboxKey;
+  });
+  useEffect(() => {
+    if (view.frame || !registerInboxKey) return;
+    return registerInboxKey((key) => latestInboxKey.current(key));
+  }, [registerInboxKey, view.frame]);
+
   function closePane(id: string) {
     setOpen(false);
     focusRow(id);
@@ -1334,6 +1345,7 @@ function InboxContent(projection: InboxViewProps) {
         onKeyDown={(event) => {
           if (
             view.frame ||
+            registerInboxKey ||
             phone ||
             !view.shortcutsEnabled ||
             event.defaultPrevented ||

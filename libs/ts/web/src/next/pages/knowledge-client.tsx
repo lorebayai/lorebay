@@ -60,6 +60,7 @@ import {
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import type { PersonalContextAccess } from "../../views/spaces/knowledge/personal-context/personal-context-model";
 import { HoldMove } from "../layouts/moved-address";
+import { useSpacePanelKept } from "../layouts/space-panel";
 import {
   customFolderPathSegments,
   draftChanges,
@@ -258,8 +259,9 @@ export function KnowledgeClient({
   ...props
 }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
+  const { knowledgeFocus } = useSpacePanelKept();
   const focusRequestRef = useRef<KnowledgeFocusRequest | undefined>(undefined);
-  const focusStore = useMemo<KnowledgeFocusStore>(
+  const localFocusStore = useMemo<KnowledgeFocusStore>(
     () => ({
       read: () => focusRequestRef.current,
       write: (request) => {
@@ -268,6 +270,7 @@ export function KnowledgeClient({
     }),
     [],
   );
+  const focusStore = knowledgeFocus ?? localFocusStore;
   const [held, setHeld] = useState(resolved && { resolved, address });
   if (resolved && held?.resolved !== resolved) setHeld({ resolved, address });
   const shown =

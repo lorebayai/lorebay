@@ -715,8 +715,8 @@ export function OrgSpacesView({
     <section
       className={css.page}
       data-phone={phone || undefined}
-      data-list-keys="li h3"
-      data-list-opener="a[href], button"
+      data-list-keys="li:has(h3)"
+      data-list-opener="h3 a[href], h3 button"
       aria-labelledby={titleId}
       ref={directory}
     >

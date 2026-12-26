@@ -253,7 +253,6 @@ export function AgentRow(props: AgentRowProps) {
       <button
         type="button"
         id={openerId}
-        data-agent-opener=""
         {...attributes}
         aria-description={
           vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)

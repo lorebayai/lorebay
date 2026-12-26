@@ -104,8 +104,10 @@ export function AppShellScopeSwitcher({
       const checked = contentRef.current?.querySelector<HTMLElement>(
         '[role="menuitemradio"][aria-checked="true"]',
       );
-      if (checked && checked.getClientRects().length > 0)
+      if (checked && checked.getClientRects().length > 0) {
         checked.focus({ preventScroll: true });
+        checked.scrollIntoView({ block: "nearest" });
+      }
     });
     return () => {
       cancelAnimationFrame(tick);

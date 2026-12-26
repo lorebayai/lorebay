@@ -13,22 +13,31 @@ import {
   Fragment,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 
 import { decodeSegment } from "../../routes/web-address";
+import type {
+  KnowledgeFocusRequest,
+  KnowledgeFocusStore,
+} from "../../views/spaces/knowledge/library/knowledge-view";
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
 const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
   panelOpen: boolean;
+  activeFile: { path: string; version: string | null } | undefined;
+  knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
   keptRecord: undefined,
   clearKeptRecord: () => undefined,
   panelOpen: false,
+  activeFile: undefined,
+  knowledgeFocus: undefined,
 });
 
 export function useSpacePanelKept() {
@@ -82,6 +91,27 @@ export function SpacePanel({
   const chosen =
     active?.key.startsWith("file:") && version ? `?v=${version}` : "";
   const panelOpen = active !== undefined;
+  const activeFile = active?.key.startsWith("file:")
+    ? {
+        path: active.contentKey
+          .split("/")
+          .map((segment) => decodeSegment(segment))
+          .join("/"),
+        version,
+      }
+    : undefined;
+  const knowledgeFocusRef = useRef<KnowledgeFocusRequest | undefined>(
+    undefined,
+  );
+  const knowledgeFocus = useMemo<KnowledgeFocusStore>(
+    () => ({
+      read: () => knowledgeFocusRef.current,
+      write: (request) => {
+        knowledgeFocusRef.current = request;
+      },
+    }),
+    [],
+  );
   const leaving = useRef(false);
   const [previous, setPrevious] = useState(active);
   const [keptRecord, setKeptRecord] = useState<string>();
@@ -100,6 +130,8 @@ export function SpacePanel({
           setKeptRecord(undefined);
         },
         panelOpen,
+        activeFile,
+        knowledgeFocus,
       }}
     >
       <SidePanel

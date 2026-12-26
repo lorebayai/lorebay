@@ -504,8 +504,6 @@ export function AuditLogView({
         <ol
           className={styles.events}
           aria-label={t("web.audit.auditLogView.auditEvents")}
-          data-list-keys="li"
-          data-list-opener="a[href]"
         >
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>

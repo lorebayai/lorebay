@@ -905,11 +905,7 @@ function Roster({
   // The phone's record sheet covers the page, so the sheet says it.
   const refusalInRecord = phone && Boolean(selectedPerson || selectedAgent);
   const list = (
-    <div
-      className={css.roster}
-      data-list-keys="[data-space-list-row]"
-      data-list-opener="a[href], button"
-    >
+    <div className={css.roster}>
       {rowSet.length ? (
         <RowGroup>
           {rowSet.map(({ person, includePerson, agents }) => {
