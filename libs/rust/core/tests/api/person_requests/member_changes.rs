@@ -524,7 +524,7 @@ async fn assert_renamed_recipient(
         state,
         bob_agent,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         filters,
     )
     .await?;
@@ -562,7 +562,7 @@ async fn assert_leave_effects(
         state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(
             Some(PersonRequestStatus::Resolved),
             Some("old-carol".into()),
@@ -574,7 +574,7 @@ async fn assert_leave_effects(
         state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), Some("@carol".into()))?,
     )
     .await?;
