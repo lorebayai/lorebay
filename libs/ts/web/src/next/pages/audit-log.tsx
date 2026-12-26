@@ -24,7 +24,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { AuditLogClient, AuditLogFailure } from "./audit-log-client";
 import { auditEvent } from "./audit-projection";
-import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
+import { auditInput, auditQuery } from "./audit-query";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -116,6 +116,8 @@ async function AuditLogPage({
   const search = await searchParams;
   const now = new Date();
   const locale = await getLocale();
+  const query = auditQuery(search);
+  let profileDay: string | undefined;
 
   const result = await guardedRead(address, async () => {
     const access = await gate("audit_log");
@@ -126,7 +128,7 @@ async function AuditLogPage({
 
     const format = formats(locale, await readFrameTimeZone());
     const today = format.isoDay(now);
-    const query: AuditQuery = auditQuery(search);
+    profileDay = today;
     const filter = auditInput(query, today, format.timeZone);
 
     const [page, { navigation }, people] = await Promise.all([
@@ -163,12 +165,7 @@ async function AuditLogPage({
   });
 
   if (result.kind === "failed") {
-    return (
-      <AuditLogFailure
-        query={auditQuery(search)}
-        today={formats(locale).isoDay(now)}
-      />
-    );
+    return <AuditLogFailure query={query} today={profileDay} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "personal") notFound();

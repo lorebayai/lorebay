@@ -85,7 +85,6 @@ function projectTarget(
   };
   if (target.kind === "person") {
     const member = people.get(target.id);
-    // A removed person's username may belong to another active person now; the member route resolves by username.
     const address =
       member && !member.removed_at
         ? memberHref(organization, member, { ...nav, webBase })

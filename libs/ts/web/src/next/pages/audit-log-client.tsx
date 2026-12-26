@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Dock } from "@lorebay/ui/dock";
+import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -62,7 +63,7 @@ export function AuditLogClient({
   query,
   hasNext,
   who,
-  today,
+  today: readDay,
   availability,
   onRetry,
 }: {
@@ -77,16 +78,18 @@ export function AuditLogClient({
   query: AuditQuery;
   hasNext: boolean;
   who: readonly AuditFilterChoice[];
-  today: string;
+  today?: string;
   availability?: MembersAvailability;
   onRetry?: () => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
   const frame = useContext(FrameContext);
   const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
+  const today = readDay ?? format.isoDay(new Date());
   const filters = useMemo(() => auditFilters(shown, today), [shown, today]);
   const ready =
     availability === undefined ||
@@ -101,6 +104,7 @@ export function AuditLogClient({
   }
 
   async function handleExport(nextFilters: AuditFilters) {
+    if (!ready) throw new Error("Audit export requires a loaded log");
     const params = auditSearch({ ...auditChange(nextFilters), page: 1 });
     params.set("namespace", namespace.id);
     const endpoint = new URL(
@@ -138,7 +142,7 @@ export function AuditLogClient({
   useEffect(() => {
     if (!setPhoneFooter) return;
     const showPager = ready && (shown.page > 1 || hasNext);
-    const showExport = !ready || hasEvents;
+    const showExport = ready && hasEvents;
     if (!phone || (!showPager && !showExport)) {
       setPhoneFooter(undefined);
       return;
@@ -189,6 +193,7 @@ export function AuditLogClient({
     <SettingsSection
       title={t("web.audit.auditLogClient.auditLog")}
       headerAction={({ compact }) =>
+        ready &&
         !compact && <AuditLogExport filters={filters} onExport={handleExport} />
       }
     >
@@ -226,7 +231,7 @@ export function AuditLogFailure({
   today,
 }: {
   query: AuditQuery;
-  today: string;
+  today?: string;
 }) {
   const context = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);

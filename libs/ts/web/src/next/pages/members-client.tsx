@@ -129,7 +129,9 @@ export function MembersClient({
   const leaveFrame = useFrameLeave();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
-  const [shown, changeQuery] = useAddressQuery(query, membersSearch);
+  const [shown, changeQuery] = useAddressQuery(query, (next) =>
+    membersSearch(next, selectedMember?.id),
+  );
   const membersHref = basedRouteHref(webBase, "members", {
     namespace: namespace.slug,
   });
@@ -242,7 +244,7 @@ export function MembersClient({
     return {
       refusal: "",
       messageKey: "web.people.membersClient.noLongerInOrg",
-      values: { organization: `\u2068${namespace.name}\u2069` },
+      values: { organization: namespace.name },
     };
   }
 

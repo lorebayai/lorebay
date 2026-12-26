@@ -139,10 +139,17 @@ export type MemberOutcome = WriteOutcome & MemberMessage;
 
 function memberOutcome(t: Translate, outcome: MemberOutcome | undefined) {
   if (!outcome) return undefined;
+  const { organization, ...values } = outcome.values ?? {};
   return {
     kind: outcome.kind,
     message: outcome.messageKey
-      ? t(outcome.messageKey, { ...outcome.values, brand: t("brand") })
+      ? t(outcome.messageKey, {
+          ...values,
+          ...(organization !== undefined && {
+            organization: `\u2068${peopleText(t, organization)}\u2069`,
+          }),
+          brand: t("brand"),
+        })
       : outcome.message && peopleText(t, outcome.message),
   };
 }

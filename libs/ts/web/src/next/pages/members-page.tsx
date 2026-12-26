@@ -115,8 +115,7 @@ export async function MembersPageView({
         username: nextUsername,
       });
       const nextUrl = webAddress(host.bases, nextPath);
-      const nextSearch = membersSearch(query);
-      nextSearch.set("person", id);
+      const nextSearch = membersSearch(query, id);
       if (resumeParam !== undefined) nextSearch.set("resume", resumeParam);
       nextUrl.search = nextSearch.toString();
       return { kind: "redirect", href: nextUrl.href } as const;
