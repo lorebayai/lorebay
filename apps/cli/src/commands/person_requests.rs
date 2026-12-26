@@ -36,8 +36,6 @@ use super::{
     namespaces, next_page, page_outcome, read_page,
 };
 
-const RULE_APPROVAL_UNAVAILABLE: &str =
-    "Rule changes can't be approved here yet. You can still decline this one.";
 // The server's words for this channel are a place, so they follow the name with no separator.
 const STEP_UP_CHANNEL: &str = "on the step-up page";
 
@@ -341,6 +339,8 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         .and_then(|requests| requests.first())
         .unwrap_or(&response);
     let request = body;
+    // The server says why a Rule change can't be approved when it serves no step-up page.
+    let unapprovable = body["say"].is_string();
     let mut values = [
         ("Key", "key"),
         ("Status", "status"),
@@ -356,6 +356,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(request).unwrap_or_default().to_owned(),
+            "decisions" => decision_line(request, unapprovable),
             _ => person_request_field(request, field),
         };
         Field::SingleLine(label, value)
@@ -364,7 +365,7 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     values.splice(1..1, words_fields(request));
     values.extend(assignment_fields(request));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
-        values.extend(proposal_fields(&body["words"], proposal));
+        values.extend(proposal_fields(&body["words"], proposal, unapprovable));
     }
     if let Some(say) = body.get("say") {
         values.push(Field::SingleLine("Note", display_value(say)));
@@ -745,31 +746,24 @@ fn person_request_field(request: &Value, field: &str) -> String {
             })
             .unwrap_or_default(),
         "rationale" => proposal_rationale(request),
-        "decisions" => request["decisions"]
-            .as_array()
-            .map(|decisions| decision_line(decisions))
-            .unwrap_or_default(),
         field if field.ends_with("_at") => display_time(&request[field]),
         field => display_field(request, field),
     }
 }
 
-fn decision_line(decisions: &[Value]) -> String {
-    // No server offers the step-up a Rule change takes, so its Approve is explained, not listed.
-    let (rule_approvals, offered): (Vec<&Value>, Vec<&Value>) =
-        decisions.iter().partition(|decision| {
-            decision["operation"] == "approve_knowledge" && decision["requires_step_up"] == true
-        });
-    let line = offered
+fn decision_line(record: &Value, unapprovable: bool) -> String {
+    record["decisions"]
+        .as_array()
         .into_iter()
+        .flatten()
+        .filter(|decision| {
+            !(unapprovable
+                && decision["operation"] == "approve_knowledge"
+                && decision["requires_step_up"] == true)
+        })
         .map(decision_label)
         .collect::<Vec<_>>()
-        .join(", ");
-    match (rule_approvals.is_empty(), line.is_empty()) {
-        (true, _) => line,
-        (false, true) => RULE_APPROVAL_UNAVAILABLE.to_owned(),
-        (false, false) => format!("{line}. {RULE_APPROVAL_UNAVAILABLE}"),
-    }
+        .join(", ")
 }
 
 fn decision_label(decision: &Value) -> String {
@@ -1430,7 +1424,7 @@ fn utc_clock(timestamp: &str) -> Option<String> {
         .map(|at| at.with_timezone(&Utc).format("%-I:%M %p").to_string())
 }
 
-fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {
+fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<Field> {
     [
         ("Proposal", "id"),
         ("Action", "action"),
@@ -1462,7 +1456,10 @@ fn proposal_fields(words: &Value, proposal: &Value) -> Vec<Field> {
     .into_iter()
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .flat_map(|(label, field)| {
-        let value = person_request_field(proposal, field);
+        let value = match field {
+            "decisions" => decision_line(proposal, unapprovable),
+            _ => person_request_field(proposal, field),
+        };
         if field == "new_content" {
             let content = Field::Multiline(label, multiline_indent(&value));
             [Some(content), change_field(words, proposal)]

@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import { discoverySchema } from "@lorebay/web/api";
 import type { Page } from "@playwright/test";
 
 import { at } from "../address";
@@ -22,15 +21,6 @@ interface RequestSummary {
   readonly id: string;
   readonly key: string;
   readonly short_link: string | null;
-}
-
-async function hasStepUpSurface(web: string): Promise<boolean> {
-  const response = await fetch(new URL("/v1/discovery", web));
-  expect(response.ok, `discovery failed: HTTP ${String(response.status)}`).toBe(
-    true,
-  );
-  const discovery = discoverySchema.parse(await response.json());
-  return discovery.surfaces.includes("step_up");
 }
 
 async function proposeRules(
@@ -151,13 +141,11 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
   let org: Org;
   let web: string;
   let lead: Person;
-  let stepUpAvailable = false;
 
   test.beforeAll(async ({ target, discovery }) => {
-    org = await target.makeOrg(1, { stepUp: true });
-    web = org.web ?? discovery.bases.web;
+    org = await target.makeOrg(1);
+    web = discovery.bases.web;
     lead = personAt(org, 0);
-    stepUpAvailable = await hasStepUpSurface(web);
   });
 
   test("core/spaces/knowledge: Approve a Rule change from the link the CLI opens", async ({
@@ -180,11 +168,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
         content: "Approve Rule changes on the step-up page.",
       },
     ]);
-    if (!stepUpAvailable) {
-      test.info().annotations.push({
-        type: "absent",
-        description: "surface.step_up",
-      });
+    if (!test.needs("surface.step_up")) {
       await session.page.goto(new URL(proposed.short_link ?? "", web).href);
       await expect(
         session.page.getByText("Rule changes can't be approved here yet."),
@@ -253,11 +237,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       ],
       { token: agent.token, taskId: task_id },
     );
-    if (!stepUpAvailable) {
-      test.info().annotations.push({
-        type: "absent",
-        description: "surface.step_up",
-      });
+    if (!test.needs("surface.step_up")) {
       await session.page.goto(new URL(proposed.short_link ?? "", web).href);
       await expect(
         session.page.getByText("Rule changes can't be approved here yet."),

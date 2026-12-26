@@ -179,7 +179,7 @@ export function RequestDetail({
     (Boolean(held) || isDecisionAllowed("Answered"));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const blocked =
-    waiting && !actionOverride && confirmBlocked(request, navigation);
+    waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (

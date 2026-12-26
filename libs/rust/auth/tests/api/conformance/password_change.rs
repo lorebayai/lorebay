@@ -613,7 +613,7 @@ async fn change_password_returns_feature_unsupported_when_branch_is_not_built() 
         assert_refused(response, status, "validation.failed").await?;
         // A key is checked only once a branch takes the call.
         let response = auth_request_with_headers(
-            driver.state(),
+            &state,
             (Method::PATCH, "/me/password"),
             json!({"password": PASSWORD}),
             Some(bearer.expose()),
@@ -1034,6 +1034,290 @@ async fn create_session_returns_sign_in_failed_when_password_changes_after_check
         change?;
         let status = StatusCode::UNAUTHORIZED;
         assert_refused(sign_in?, status, "sign_in.failed").await?;
+        driver.finish().await
+    })
+    .await
+}
+
+async fn patch_settings_password(
+    driver: &IdentityDriver,
+    bearer: &str,
+    body: Value,
+    key: IdempotencyKey,
+) -> Result<Response> {
+    let state = driver.state_releasing(&["sign_in_security"])?;
+    auth_request_with_headers(
+        &state,
+        (Method::PATCH, "/me/password"),
+        body,
+        Some(bearer),
+        &[("Idempotency-Key", &key.get().to_string())],
+    )
+    .await
+}
+
+async fn fresh_settings_session(
+    driver: &IdentityDriver,
+    initial_bearer: &str,
+    key: IdempotencyKey,
+    password: &str,
+) -> Result<Value> {
+    let body = json!({"password": password});
+    let refused = patch_settings_password(driver, initial_bearer, body, key).await?;
+    let problem = assert_refused(
+        refused,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await?;
+    let challenge = problem["challenge"].as_str().context("fresh challenge")?;
+    auth_json(
+        driver.state(),
+        (Method::POST, "/me/sessions"),
+        json!({
+            "method": "password",
+            "login": "alice",
+            "password": "test-password",
+            "fresh_challenge": challenge,
+        }),
+        None,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_agents() -> Result<()>
+{
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        create_org_for_alice(&driver).await?;
+        let other = create_browser_session(driver.state(), "alice").await?;
+        let (cli, agent) = driver.credentials("alice").await?;
+        let key = IdempotencyKey::mint();
+        let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
+        driver.take_events();
+
+        let body = json!({"password": PASSWORD});
+        let done = response_json(
+            patch_settings_password(&driver, token(&current)?, body.clone(), key).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(
+            done,
+            json!({"outcome": "done", "ended": {"browsers": 1, "cli_sign_ins": 0, "tokens": 0}})
+        );
+        assert_password(&driver, "alice", PASSWORD).await?;
+        let database = driver.state().database.connection();
+        let changed = |event: &Event| event.kind == "account.password_changed";
+        let events = wait_for_events(database, 1, changed).await?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].metadata["via"], "settings");
+        for (bearer, status) in [
+            (token(&other)?, StatusCode::UNAUTHORIZED),
+            (token(&current)?, StatusCode::OK),
+            (cli.expose(), StatusCode::OK),
+            (agent.expose(), StatusCode::FORBIDDEN),
+        ] {
+            let request = (Method::GET, "/me/profile");
+            auth_json(driver.state(), request, Value::Null, Some(bearer), status).await?;
+        }
+        // Repeating the same key replays without another event or fresh challenge.
+        let repeat = patch_settings_password(&driver, token(&current)?, body.clone(), key).await?;
+        assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
+        let after_repeat = wait_for_events(database, 1, changed).await?;
+        assert_eq!(after_repeat.len(), 1);
+        // A different key needs a fresh sign-in again when the window is zero.
+        let next = patch_settings_password(&driver, token(&current)?, body, IdempotencyKey::mint())
+            .await?;
+        assert_refused(
+            next,
+            StatusCode::FORBIDDEN,
+            "session.fresh_sign_in_required",
+        )
+        .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_from_settings_refuses_reused_key_from_other_session() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let other = create_browser_session(driver.state(), "alice").await?;
+        let key = IdempotencyKey::mint();
+        let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
+        let body = json!({"password": PASSWORD});
+        let done = patch_settings_password(&driver, token(&current)?, body.clone(), key).await?;
+        response_json(done, StatusCode::OK).await?;
+
+        let second = auth_json(
+            driver.state(),
+            (Method::POST, "/me/sessions"),
+            json!({"method": "password", "login": "alice", "password": PASSWORD}),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+        let reused = patch_settings_password(&driver, token(&second)?, body, key).await?;
+        assert_refused(
+            reused,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_from_settings_refuses_invalid_and_unchanged_passwords() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let other = create_browser_session(driver.state(), "alice").await?;
+        let short_key = IdempotencyKey::mint();
+        let fresh = fresh_settings_session(&driver, token(&other)?, short_key, "short").await?;
+        let short = patch_settings_password(
+            &driver,
+            token(&fresh)?,
+            json!({"password": "short"}),
+            short_key,
+        )
+        .await?;
+        let problem =
+            assert_refused(short, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await?;
+        assert_eq!(
+            problem["errors"][0]["detail"],
+            "Use at least 12 characters."
+        );
+
+        let same_key = IdempotencyKey::mint();
+        let fresh =
+            fresh_settings_session(&driver, token(&other)?, same_key, "test-password").await?;
+        let same = patch_settings_password(
+            &driver,
+            token(&fresh)?,
+            json!({"password": "test-password"}),
+            same_key,
+        )
+        .await?;
+        assert_refused(same, StatusCode::UNPROCESSABLE_ENTITY, "password.unchanged").await?;
+        assert_password(&driver, "alice", "test-password").await?;
+        driver.finish().await
+    })
+    .await
+}
+
+async fn fresh_hosted_settings_session(
+    driver: &IdentityDriver,
+    initial_bearer: &str,
+    key: IdempotencyKey,
+    password: &str,
+) -> Result<(Secret<String>, Value)> {
+    let body = json!({"password": password});
+    let refused = patch_settings_password(driver, initial_bearer, body, key).await?;
+    let problem = assert_refused(
+        refused,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await?;
+    let challenge = problem["challenge"].as_str().context("fresh challenge")?;
+    driver.set_time(driver.state().clock.now() + Duration::from_secs(1));
+    let claims = outside_claims(driver, "alice", "password").await?;
+    let fresh = driver.issue(&claims).await?;
+    auth_json(
+        driver.state(),
+        (Method::POST, "/me/sessions"),
+        json!({"method": "hosted", "fresh_challenge": challenge}),
+        Some(fresh.expose()),
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok((fresh, claims))
+}
+
+#[tokio::test]
+async fn change_password_from_settings_hands_off_to_hosted_store() -> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (other, _, _) = sign_in_hosted(&driver, "alice").await?;
+        let key = IdempotencyKey::mint();
+        let body = json!({"password": PASSWORD});
+        let (fresh, mut claims) =
+            fresh_hosted_settings_session(&driver, other.expose(), key, PASSWORD).await?;
+        driver.take_events();
+
+        let done = response_json(
+            patch_settings_password(&driver, fresh.expose(), body.clone(), key).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(done["outcome"], "done");
+        assert_eq!(done["ended"]["browsers"], 1);
+        let events: Vec<_> = driver
+            .take_events()
+            .into_iter()
+            .filter(|event| event.kind == "account.password_changed")
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].metadata["via"], "settings");
+        assert_eq!(driver.recording_store().password_changes(), [key]);
+        assert_password(&driver, "alice", PASSWORD).await?;
+        let repeat = patch_settings_password(&driver, fresh.expose(), body.clone(), key).await?;
+        assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
+        assert_eq!(driver.recording_store().password_changes(), [key]);
+        // Retrying the completed key from a different browser session is refused as reused.
+        claims["platform_session"] = json!(Uuid::now_v7().to_string());
+        let second = driver.issue(&claims).await?;
+        auth_json(
+            driver.state(),
+            (Method::POST, "/me/sessions"),
+            json!({"method": "hosted"}),
+            Some(second.expose()),
+            StatusCode::CREATED,
+        )
+        .await?;
+        let reused = patch_settings_password(&driver, second.expose(), body, key).await?;
+        assert_refused(
+            reused,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_from_settings_returns_provider_sign_in_required_when_store_asks()
+-> Result<()> {
+    with_database(async |db| {
+        let driver = hosted_driver(db).await?;
+        let (initial, _, subject) = sign_in_hosted(&driver, "alice").await?;
+        let key = IdempotencyKey::mint();
+        let body = json!({"password": PASSWORD});
+        let (fresh, _) =
+            fresh_hosted_settings_session(&driver, initial.expose(), key, PASSWORD).await?;
+        driver
+            .provider_request(
+                "refuse_next",
+                json!({"subject": subject, "refusal": "provider_sign_in_required"}),
+            )
+            .await?;
+
+        let response = patch_settings_password(&driver, fresh.expose(), body, key).await?;
+        assert_refused(
+            response,
+            StatusCode::FORBIDDEN,
+            "session.provider_sign_in_required",
+        )
+        .await?;
+        assert_password(&driver, "alice", "test-password").await?;
         driver.finish().await
     })
     .await

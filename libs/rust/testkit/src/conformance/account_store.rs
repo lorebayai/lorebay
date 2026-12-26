@@ -2199,7 +2199,16 @@ macro_rules! __identity_account_support {
                 assert!(
                     body["detail"]
                         .as_str()
-                        .is_some_and(|detail| detail.contains(expected_reason.clause())),
+                        .is_some_and(|detail| detail.contains(match expected_reason {
+                            CliSignInEndReason::Expired => "ended because its refresh token expired",
+                            CliSignInEndReason::Recovered => "ended because your password was reset from a recovery link",
+                            CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
+                            CliSignInEndReason::Removed => "ended because you were removed from this org",
+                            CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                            CliSignInEndReason::SignedOut => "was signed out",
+                            CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
+                            CliSignInEndReason::Unused => "ended after 90 days unused",
+                        })),
                     "{body}"
                 );
                 Ok(())
