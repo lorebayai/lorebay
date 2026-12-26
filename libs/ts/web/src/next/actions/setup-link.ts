@@ -46,8 +46,8 @@ import { signOutAction } from "./shell";
 
 const hostedRequiredPassword = z
   .string()
-  .min(1, validation.passwordMissing)
-  .refine((value) => value.trim() !== "", validation.passwordMissing);
+  .min(1, validation.setupPasswordEmpty)
+  .refine((value) => value.trim() !== "", validation.setupPasswordInvalid);
 
 const alreadyInValues = z.object({ name: z.string(), org: z.string() });
 
@@ -64,10 +64,8 @@ export async function setupPasswordAction(
   const discovery = await readAuthPreamble(readDiscovery);
   if (!discovery) return { ok: false, code: "unavailable" };
   const { capabilities } = discovery;
-  const password =
-    capabilities.flow_modes.recovery === "hosted"
-      ? hostedRequiredPassword
-      : newPasswordInput;
+  const hosted = capabilities.flow_modes.recovery === "hosted";
+  const password = hosted ? hostedRequiredPassword : newPasswordInput;
   const input = changePassword.input
     .extend({ code: opaqueCode, password })
     .safeParse({
@@ -77,7 +75,7 @@ export async function setupPasswordAction(
   if (!input.success) return validationFailure(input.error);
   return localAuthAction(
     () => host.auth.recover({ step: "setup_password", ...input.data }),
-    { device: true },
+    { device: true, builtInPassword: hosted ? undefined : input.data.password },
   );
 }
 
@@ -291,7 +289,7 @@ async function acceptSetupLinkAction(
   let result;
   let href;
   try {
-    href = await destination(link.tenant.slug);
+    href = await destination(link.tenant.id);
     result = await callWithStatus(acceptSetupLink, input.data, {
       idempotencyKey: attempt.key,
     });
@@ -301,6 +299,23 @@ async function acceptSetupLinkAction(
     const refusal = refused(error);
     if (!refusal.ok && refusal.code === "person.setup_link_changed")
       return refreshOffer(context, draft, refusal.detail);
+    // An ID lookup hides an expired link from outsiders as generic not-found; recheck the code.
+    if (!refusal.ok && refusal.code === "not_found.generic") {
+      try {
+        await call(getSetupLink, { code });
+      } catch (recheckError) {
+        endSessionOnRefusal(recheckError, path);
+        if (
+          recheckError instanceof WebApiError &&
+          recheckError.code === "setup_link.ended"
+        ) {
+          return {
+            ...refused(recheckError),
+            draft: await continueOffer(context, draft),
+          };
+        }
+      }
+    }
     return {
       ...refusal,
       draft: await continueOffer(context, draft),
@@ -320,7 +335,9 @@ async function acceptSetupLinkAction(
         messageCode: "person.already_in",
         messageValues: parsedValues.data,
       }),
-      organization: link.tenant.name,
+      organization: parsedValues?.success
+        ? parsedValues.data.org
+        : link.tenant.name,
       href,
     },
   };

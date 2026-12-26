@@ -31,6 +31,8 @@
     "emailInvalid": "Enter an email address like maya@lorebay.example.com.",
     "loginMissing": "Enter your username or email.",
     "passwordMissing": "Enter your password.",
+    "setupPasswordEmpty": "Too small: expected string to have >=1 characters",
+    "setupPasswordInvalid": "Invalid input",
     "nameMissing": "Enter your name.",
     "nameLength": "A name has 1 to 100 characters.",
     "usernameMissing": "Enter a username.",
@@ -212,7 +214,7 @@
       "contributor": "Contributor",
       "viewer": "Viewer"
     },
-    "joinTitle": "Join {organization}",
+    "joinTitle": "Join <org></org>",
     "checking": "Checking…",
     "joining": "Joining…",
     "checkAgain": "Check again",
@@ -512,7 +514,7 @@
     }
   },
   "profile": {
-    "usernameSuggestion": "{rule} Try {suggestion}.",
+    "usernameSuggestion": "{rule} Try <suggestion></suggestion>.",
     "fields": {
       "name": "Name",
       "username": "Username",

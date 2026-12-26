@@ -407,6 +407,8 @@ export async function localAuthAction(
     keepSession?: boolean;
     receipt?: EmailReceipt;
     signedInNext?: string;
+    /** Set when the built-in minimum-length rule applies, to flag a server minimum refusal without comparing words. */
+    builtInPassword?: string;
   } = {},
 ): Promise<AuthState<AuthFlow> & { signUp?: string }> {
   let answer: RecoveryAnswer;
@@ -419,6 +421,11 @@ export async function localAuthAction(
 
     if (result.kind === "refused") {
       for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
+      const isPasswordRule =
+        result.code === "validation.failed" &&
+        result.field === "password" &&
+        options.builtInPassword !== undefined &&
+        Array.from(options.builtInPassword.normalize("NFKC")).length < 12;
       return {
         ok: false,
         code: result.code,
@@ -426,10 +433,12 @@ export async function localAuthAction(
         ...(result.messageKey && { messageKey: result.messageKey }),
         fields: result.field
           ? {
-              [result.field === "time_zone" ? "timeZone" : result.field]:
-                result.messageKey
+              [result.field === "time_zone" ? "timeZone" : result.field]: {
+                ...(result.messageKey
                   ? { messageKey: result.messageKey }
-                  : { detail: result.sentence },
+                  : { detail: result.sentence }),
+                ...(isPasswordRule && { isRule: true }),
+              },
             }
           : undefined,
         suggestion: result.suggestion,

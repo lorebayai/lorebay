@@ -71,9 +71,9 @@ function validationText(t: Translate, reason: ValidationReason, value: string) {
           ? `${folded.slice(0, 61).replace(/-+$/u, "")}-2`
           : folded;
       return suggested && suggested !== value
-        ? t("web.account.profile.usernameSuggestion", {
+        ? t.rich("web.account.profile.usernameSuggestion", {
             rule,
-            suggestion: suggested,
+            suggestion: () => <bdi>{suggested}</bdi>,
           })
         : rule;
     }

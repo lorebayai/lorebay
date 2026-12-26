@@ -14,6 +14,8 @@ export const validation = {
   emailInvalid: "web.account.validation.emailInvalid",
   loginMissing: "web.account.validation.loginMissing",
   passwordMissing: "web.account.validation.passwordMissing",
+  setupPasswordEmpty: "web.account.validation.setupPasswordEmpty",
+  setupPasswordInvalid: "web.account.validation.setupPasswordInvalid",
   nameMissing: "web.account.validation.nameMissing",
   nameLength: "web.account.validation.nameLength",
   usernameMissing: "web.account.validation.usernameMissing",

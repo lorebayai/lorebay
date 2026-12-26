@@ -66,6 +66,7 @@ export async function newPasswordAction(
     form,
     input.data.password,
     await requestAddress(),
+    mode === "run" ? input.data.password : undefined,
   );
   return result.ok ? { ...result, sessionEnded: true } : result;
 }
@@ -202,6 +203,7 @@ async function savePassword(
   form: FormData,
   password: string,
   returnTo: string,
+  builtInPassword?: string,
 ): Promise<NewPasswordResult> {
   const recoveryReference = await host.auth.readRecoveryReference(
     await readCookies(),
@@ -220,7 +222,7 @@ async function savePassword(
         recoveryReference,
         key,
       }),
-    { device: true },
+    { device: true, builtInPassword },
   );
   if (result.ok) return result;
   // The change may still happen, so the client gets the key to repeat it unchanged.

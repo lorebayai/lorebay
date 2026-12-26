@@ -22,8 +22,6 @@ import {
 import { EmailSentView, type ResendEmail } from "../sign-up/email-link-view";
 import styles from "./setup-link-view.module.css";
 
-const isolate = (value: string) => `\u2068${value}\u2069`;
-
 const roleLabelKeys = {
   admin: "web.account.setupLink.roles.admin",
   member: "web.account.setupLink.roles.member",
@@ -122,8 +120,8 @@ function JoinOffer({
   const spacesTitle = useId();
   return (
     <AccountFocused
-      title={t("web.account.setupLink.joinTitle", {
-        organization: isolate(offer.organization),
+      title={t.rich("web.account.setupLink.joinTitle", {
+        org: () => <bdi>{offer.organization}</bdi>,
       })}
       actionLayout="stack"
       primaryAction={

@@ -41,6 +41,7 @@ import {
   acceptedLanguages,
   languageCookie,
   matchLocale,
+  matchSingleLocale,
   offeredLocales,
 } from "./locale";
 import { collectNamespaces, resolveNamespace } from "./namespace";
@@ -374,7 +375,7 @@ export function createProxy(
         ? request.nextUrl.searchParams.getAll("lang")[0]
         : undefined;
     const hintedLocale = langHint
-      ? offered.find((other) => other.toLowerCase() === langHint.toLowerCase())
+      ? matchSingleLocale(langHint, offered)
       : undefined;
     const picked = request.cookies.get(languageCookie)?.value;
     request.headers.set(
