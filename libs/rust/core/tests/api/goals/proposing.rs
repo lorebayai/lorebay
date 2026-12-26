@@ -118,7 +118,12 @@ async fn proposed_goal_takes_no_pursuit_or_task() {
 #[tokio::test]
 async fn proposal_is_refused_to_viewers_and_its_proposer_cant_relay() {
     databases(async |f| {
-        f.space().await;
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
         let viewer = member(f, "reader", lorebay_core::SpaceRole::Viewer).await;
         let agent = f.agent_named(&viewer, "Reader").await;
         let refused = f
@@ -127,13 +132,20 @@ async fn proposal_is_refused_to_viewers_and_its_proposer_cant_relay() {
             .await
             .unwrap_err();
         assert!(matches!(refused, GoalError::Access(_)));
-        let goal = propose(&f.state, &f.agent).await;
+        let goal = propose(&r.state, &r.quill).await;
+        let refused = approve(&r.state, &r.quill, &goal, Some("Approved"), 1)
+            .await
+            .unwrap_err();
         assert!(matches!(
-            approve(&f.state, &f.agent, &goal, Some("Approved"), 1).await,
-            Err(GoalError::RelayNotAllowed(_) | GoalError::StepUpRelay { .. })
+            refused,
+            GoalError::RelayNotAllowed(_) | GoalError::StepUpRelay { .. }
         ));
+        assert!(
+            refused.to_string().contains("proposed it or works on it"),
+            "{refused}"
+        );
         assert_eq!(
-            get_goal(&f.state, &f.person, SPACE, &goal.key, None)
+            get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
                 .await
                 .unwrap()
                 .goal
@@ -211,6 +223,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         .unwrap();
         let key = &goal.proposed.as_ref().unwrap().request.key;
         let decision = relayed_decision(&r, key).await;
+        deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
         let preview = super::confirming::confirm_not_me(&r, key, decision).await;
         assert!(preview[0].contains("Proposed"));
         let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
