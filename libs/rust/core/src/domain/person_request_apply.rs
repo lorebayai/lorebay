@@ -603,7 +603,7 @@ pub(super) async fn lock_proposal_rows(
         LockedProposalChild {
             parent,
             proposal: child,
-            identity: space.identity(write.transaction()).await?,
+            identity: space.identity(write.handle()).await?,
             entry,
             duplicate,
         },

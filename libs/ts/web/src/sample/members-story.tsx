@@ -158,7 +158,10 @@ const people = world.members.flatMap(({ id }) => {
 });
 const readOnlyPeople = people.map((candidate) =>
   candidate.id === "alex"
-    ? { ...candidate, cap: { role: "Viewer" as const, setBy: world.org.name } }
+    ? {
+        ...candidate,
+        cap: { role: "Viewer" as const, setBy: "Organization policy" },
+      }
     : candidate,
 );
 const addStates = ["add", "delegated-add", "add-read-only"];

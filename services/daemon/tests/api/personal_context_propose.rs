@@ -286,7 +286,7 @@ async fn assert_validation_table(server: &Server, owner: &Value, rev: &str) {
     for (payload, expected) in [
         (
             json!({"revision": rev, "first_line": 1, "last_line": 1, "summary": "S"}),
-            "Choose a valid new entry path outside existing entries.",
+            "Choose a valid folder and page name outside existing pages.",
         ),
         (
             json!({"revision": rev, "first_line": 1, "last_line": 1, "path": "docs/a"}),

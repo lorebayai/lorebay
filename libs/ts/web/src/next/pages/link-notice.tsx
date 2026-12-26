@@ -715,7 +715,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["stepUp", "goalStepUp", "requests"]}>
+        <Messages areas={["web.stepUp", "web.goalStepUp", "web.requestStepUp"]}>
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
@@ -741,11 +741,13 @@ export default async function LinkNoticePage() {
         reloadOnRestore
       >
         {page.value.model.kind === "goal" ? (
-          <Messages areas={["stepUp", "goalStepUp", "ui.goals"]}>
+          <Messages areas={["web.stepUp", "web.goalStepUp", "ui.goals"]}>
             {client}
           </Messages>
         ) : (
-          <Messages areas={["requests", "stepUp", "knowledge"]}>
+          <Messages
+            areas={["web.requestStepUp", "web.stepUp", "web.knowledge"]}
+          >
             {client}
           </Messages>
         )}

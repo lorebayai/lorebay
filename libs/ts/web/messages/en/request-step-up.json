@@ -1,0 +1,26 @@
+{
+  "dialog": {
+    "titleMultiple": "{count, plural, one {Review Rule change} other {Review # Rule changes}}",
+    "claim": "{name}’s claim",
+    "continueToApproval": "Continue to approval",
+    "approveRule": "Approve Rule",
+    "decline": "Decline…",
+    "dismiss": "Dismiss",
+    "readOnly": "This request is read-only.",
+    "decidedApproved": "Approved",
+    "decidedRejected": "Declined",
+    "decidedDismissed": "Dismissed",
+    "decidedWithdrawn": "Withdrawn",
+    "declineNote": "Why decline?",
+    "declineSubmit": "Decline Rule change",
+    "approveUnavailable": "{brand} couldn’t record this approval. Try again.",
+    "declineUnavailable": "{brand} couldn’t record this decline. Try again.",
+    "revisedNotice": "This change was revised since you opened it. Review the new text.",
+    "notRule": "This entry is no longer a Rule, so this change isn’t decided on this page.",
+    "evidenceLabel": "What you’re deciding",
+    "signInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it.",
+    "signInCheckRequest": "Check this request to see if your approval was recorded.",
+    "signInCheckRequestExpired": "That sign-in took too long. Check this request for your approval.",
+    "signInOtherAccountSent": "You signed in as someone else. Check this request for your approval."
+  }
+}

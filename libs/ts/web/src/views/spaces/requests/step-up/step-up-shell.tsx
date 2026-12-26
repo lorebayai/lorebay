@@ -88,7 +88,7 @@ export function StepUpShell({
         return t(
           kind === "goal"
             ? "web.goalStepUp.signInCantApprove"
-            : "web.requests.stepUp.signInCantApprove",
+            : "web.requestStepUp.dialog.signInCantApprove",
           {
             brand: t("brand"),
             kind,
@@ -98,21 +98,21 @@ export function StepUpShell({
         return t(
           kind === "goal"
             ? "web.goalStepUp.signInCheckRequest"
-            : "web.requests.stepUp.signInCheckRequest",
+            : "web.requestStepUp.dialog.signInCheckRequest",
           { kind },
         );
       case "check_request_expired":
         return t(
           kind === "goal"
             ? "web.goalStepUp.signInCheckRequestExpired"
-            : "web.requests.stepUp.signInCheckRequestExpired",
+            : "web.requestStepUp.dialog.signInCheckRequestExpired",
           { kind },
         );
       case "other_account_sent":
         return t(
           kind === "goal"
             ? "web.goalStepUp.signInOtherAccountSent"
-            : "web.requests.stepUp.signInOtherAccountSent",
+            : "web.requestStepUp.dialog.signInOtherAccountSent",
           { kind },
         );
       case "missing":

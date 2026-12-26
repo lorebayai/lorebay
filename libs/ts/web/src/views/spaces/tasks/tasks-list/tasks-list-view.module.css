@@ -6,6 +6,23 @@
   flex: 1;
   flex-direction: column;
 }
+.page:not([data-phone]) > header[data-title-reflow] {
+  display: flex;
+  flex-wrap: wrap;
+}
+.page:not([data-phone]) > header[data-title-reflow] > :first-child {
+  max-inline-size: 100%;
+}
+.page:not([data-phone]) > header[data-title-reflow] h1 {
+  overflow-wrap: normal;
+}
+.page:not([data-phone]) > header[data-title-reflow] > :nth-child(2) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
 .viewSwitch {
   --segmented-control-item-duration: 0s;
   --segmented-control-press-scale: 1;
@@ -23,9 +40,6 @@
 @media (width < 640px) {
   .page {
     --space-header-title-columns: minmax(0, 1fr);
-  }
-  .page:not([data-phone]) > header[data-title-reflow] > :nth-child(2) {
-    flex-wrap: wrap;
   }
   .viewSwitch[data-size][data-orientation] {
     --segmented-control-item-min-width: 0;

@@ -1083,7 +1083,7 @@ fn repeat_relay_error(error: PersonRequestError) -> SpaceError {
         PersonRequestError::Database(error) => SpaceError::Database(error),
         PersonRequestError::NotFound => SpaceAccessError::NotFound.into(),
         PersonRequestError::RelayNotAllowed(detail) => {
-            SpaceAccessError::RelayNotAllowed(detail.english()).into()
+            SpaceAccessError::RelayNotAllowed(detail).into()
         }
         other => SpaceError::Internal(anyhow::anyhow!(other)),
     }

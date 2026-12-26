@@ -58,9 +58,9 @@ export type SpendFigureProps = Omit<PartProps<"div">, "children"> & {
   onHowToStop?: () => void;
 };
 
-export function cumulativeSpendLabel(t: Translate) {
-  return t("ui.agents.spend.totalToDate");
-}
+import { cumulativeSpendLabel } from "./cumulative-label";
+
+export { cumulativeSpendLabel };
 
 function reportingExplanation(
   t: Translate,

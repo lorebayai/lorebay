@@ -844,7 +844,7 @@ async fn outsider_lists_and_reads_an_open_space_by_its_summary_and_counts() {
         .set_test_space_hold(
             held["namespace"]["id"].as_str().unwrap(),
             Some(Uuid::parse_str(held["id"].as_str().unwrap()).unwrap()),
-            Some(("review_required", "Directory review in progress.")),
+            Some("review_required"),
         )
         .await
         .unwrap();
@@ -1035,9 +1035,6 @@ async fn assert_directory_reads(server: &Server, bob: &Value, open: &Value, bloc
         .await;
         let problem = assert_problem(joined, StatusCode::CONFLICT, code).await;
         assert_eq!(problem["exit_code"], 1);
-        if code == "space.held" {
-            assert_eq!(problem["detail"], "Directory review in progress.");
-        }
     }
 }
 

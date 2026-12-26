@@ -488,7 +488,7 @@ pub(super) async fn named_entry(
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
-    let space = super::space_identity(handle.transaction(), &entry.space_id.to_string()).await?;
+    let space = super::space_identity(handle, &entry.space_id.to_string()).await?;
     let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
     let audience = read_audience(state, handle, caller).await?;
     let mut sources = vec![ProvenanceSource::from(&version)];
@@ -1077,7 +1077,7 @@ async fn entry_in_space(
         .ok_or(KnowledgeError::NotFound)?;
     if entry.latest_version.is_none() {
         return Ok(KnowledgeEntry {
-            space: Some(space.identity(handle.transaction()).await?),
+            space: Some(space.identity(handle).await?),
             rule: false,
             rule_notice: None,
             id: entry.id.to_string(),

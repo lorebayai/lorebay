@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { useState } from "react";
 import { copyText } from "../../../../shell/copy-text";
@@ -6,6 +7,7 @@ import { followRouteLink } from "../../../../shell/route-navigation";
 import { RecordPanel } from "@lorebay/ui/goal-live-road";
 import { Link } from "@lorebay/ui/link";
 import type { ReactNode } from "react";
+import type { TaskLiveRecord } from "./model";
 import type { TaskPanelContext } from "./panel-context";
 
 export function PanelFrame({
@@ -47,6 +49,30 @@ export function PanelFrame({
       {children}
     </RecordPanel>
   );
+}
+
+export function RecordRevision({
+  view,
+  record,
+}: {
+  view: TaskPanelContext;
+  record: Pick<TaskLiveRecord, "key" | "keyHref" | "revision">;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const revision = format.number(record.revision);
+  if (!record.key) return t("web.outlines.task.revisionOnly", { revision });
+  if (record.keyHref)
+    return t.rich("web.outlines.task.revisionLinked", {
+      id: record.key,
+      revision,
+      link: (chunks) => (
+        <PageLink href={record.keyHref ?? ""} navigate={view.onNavigate}>
+          {chunks}
+        </PageLink>
+      ),
+    });
+  return t("web.outlines.task.revision", { id: record.key, revision });
 }
 
 export function PageLink({

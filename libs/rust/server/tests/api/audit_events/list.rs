@@ -838,7 +838,7 @@ fn find_target_event(items: &[Value], kind: &str, expected: &str, field: &str) -
 fn task_cursor(tenant_id: &str, alice_id: &str, offset: Duration) -> String {
     let list = serde_json::to_string(&(
         Uuid::parse_str(tenant_id).unwrap(),
-        Option::<&str>::None,
+        (false, Option::<Uuid>::None),
         Some(vec!["task.started".to_owned()]),
         Option::<&str>::None,
         Option::<&str>::None,

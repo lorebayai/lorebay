@@ -16,6 +16,8 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
+use uuid::Uuid;
+
 use crate::agent_creates::{JoinPolicy, planner};
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
@@ -31,6 +33,7 @@ pub(super) mod messages {
             "en",
             "reference",
             "ref-gone = This item is gone.\n    .title = Gone\n\
+             review-required = Review in progress.\n\
              ref-hold = Agent waits for host verification.\n\
              ref-approve = Approve\n\
              ref-decline = Decline\n",
@@ -39,6 +42,7 @@ pub(super) mod messages {
             "qaa",
             "reference",
             "ref-gone = «This item is gone.»\n    .title = «Gone»\n\
+             review-required = «Review in progress.»\n\
              ref-hold = «Agent waits for host verification.»\n",
         ),
     ];
@@ -126,6 +130,76 @@ async fn held_agent_refusal_follows_request() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+lorebay_testkit::__fixture_space_hold!(messages);
+
+#[tokio::test]
+async fn space_hold_refusal_follows_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let url = fixture.config.database_url.clone().unwrap();
+    let builder = users_file_builder(fixture.config.clone()).catalogs(HOST);
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let path = "/v1/namespaces/team/spaces";
+    let space = json_call(
+        internal,
+        ("POST", path),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    hold_review_space(internal, &alice, url.expose(), &space).await;
+    for (language, title, detail) in [
+        ("qaa", "«Space held»", "«Review in progress.»"),
+        ("en", "Space held", "Review in progress."),
+    ] {
+        let headers = format!("Content-Type: application/json\r\nAccept-Language: {language}\r\n");
+        let path = format!("{path}/team");
+        let target = (
+            "PATCH",
+            path.as_str(),
+            Some(alice.as_str()),
+            headers.as_str(),
+            "{\"name\":\"Renamed\"}",
+        );
+        let response = mounted_request(internal, target).await;
+        let refused = mounted_body(&response, 409);
+        assert_eq!(refused["code"], "space.held", "{response}");
+        assert_eq!(refused["title"], title, "{response}");
+        assert_eq!(refused["reason"], "review_required", "{response}");
+        assert_eq!(refused["detail"], detail, "{response}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn hold_review_space(internal: SocketAddr, alice: &str, url: &str, space: &Value) {
+    let path = "/v1/namespaces/team/spaces";
+    let tenant = space["namespace"]["id"].as_str().unwrap();
+    let id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
+    set_fixture_hold(url.to_owned(), tenant, Some(id), Some("review_required"))
+        .await
+        .unwrap();
+    let held = json_call(
+        internal,
+        ("GET", &format!("{path}/team")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(held["hold"]["reason"], "review_required");
+    assert_eq!(held["hold"]["values"], json!({}));
+    assert_eq!(held["hold"]["sentence"], "Review in progress.");
 }
 
 #[tokio::test]

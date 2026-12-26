@@ -193,7 +193,7 @@ export function RequestStepUpClient({
               ? {
                   refusal: {
                     code: "changed",
-                    detail: t("web.requests.stepUp.revisedNotice"),
+                    detail: t("web.requestStepUp.dialog.revisedNotice"),
                   },
                 }
               : {}),
@@ -223,7 +223,7 @@ export function RequestStepUpClient({
         detail: t(
           model.kind === "goal"
             ? "web.goalStepUp.approveUnavailable"
-            : "web.requests.stepUp.approveUnavailable",
+            : "web.requestStepUp.dialog.approveUnavailable",
           {
             brand: t("brand"),
             kind: model.kind,
@@ -400,7 +400,7 @@ export function RequestStepUpClient({
           : t(
               model.kind === "goal"
                 ? "web.goalStepUp.approveUnavailable"
-                : "web.requests.stepUp.approveUnavailable",
+                : "web.requestStepUp.dialog.approveUnavailable",
               {
                 brand: t("brand"),
                 kind: model.kind,
@@ -482,7 +482,7 @@ export function RequestStepUpClient({
               t(
                 model.kind === "goal"
                   ? "web.goalStepUp.approveUnavailable"
-                  : "web.requests.stepUp.approveUnavailable",
+                  : "web.requestStepUp.dialog.approveUnavailable",
                 {
                   brand: t("brand"),
                   kind: model.kind,
@@ -573,7 +573,7 @@ export function RequestStepUpClient({
             t(
               model.kind === "goal"
                 ? "web.goalStepUp.declineUnavailable"
-                : "web.requests.stepUp.declineUnavailable",
+                : "web.requestStepUp.dialog.declineUnavailable",
               {
                 brand: t("brand"),
                 kind: model.kind,
@@ -599,7 +599,7 @@ export function RequestStepUpClient({
             t(
               model.kind === "goal"
                 ? "web.goalStepUp.declineUnavailable"
-                : "web.requests.stepUp.declineUnavailable",
+                : "web.requestStepUp.dialog.declineUnavailable",
               {
                 brand: t("brand"),
                 kind: model.kind,
@@ -1002,7 +1002,7 @@ export function RequestStepUpLost({
             ? t(
                 kind === "goal"
                   ? "web.goalStepUp.signInOtherAccountSent"
-                  : "web.requests.stepUp.signInOtherAccountSent",
+                  : "web.requestStepUp.dialog.signInOtherAccountSent",
                 { kind },
               )
             : undefined

@@ -321,7 +321,11 @@ pub(super) async fn file_detail(
     file: space_agent_file::Model,
     version: Option<&space_agent_file_version::Model>,
 ) -> Result<AgentFileDetail, AgentFileError> {
-    let identity = space_identity(tx, &file.space_id.to_string()).await?;
+    let identity = space_identity(
+        OperationHandle::Read(tx, &state.settings().catalogs),
+        &file.space_id.to_string(),
+    )
+    .await?;
     let task = TaskRepository::builder()
         .connection(tx)
         .build()
@@ -579,7 +583,7 @@ async fn list_task_file_page(
         .await?
         .filter(|task| task.space_id == authorized.space.id)
         .ok_or(AgentFileError::NotFound)?;
-    let identity = authorized.identity(handle.transaction()).await?;
+    let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
     let mut files = AgentFileRepository::builder()
         .connection(handle.transaction())
@@ -653,7 +657,7 @@ async fn list_file_page(
     read: FileRead<'_>,
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-    let identity = authorized.identity(handle.transaction()).await?;
+    let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
     let repository = AgentFileRepository::builder()
         .connection(handle.transaction())

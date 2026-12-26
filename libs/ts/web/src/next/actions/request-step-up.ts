@@ -88,8 +88,8 @@ export type RuleStepUpActionOutcome =
 async function runStepUpAction(
   run: (viewerId: string) => Promise<RuleStepUpActionOutcome>,
   unavailableKey:
-    | "web.requests.stepUp.approveUnavailable"
-    | "web.requests.stepUp.declineUnavailable"
+    | "web.requestStepUp.dialog.approveUnavailable"
+    | "web.requestStepUp.dialog.declineUnavailable"
     | "web.goalStepUp.approveUnavailable"
     | "web.goalStepUp.declineUnavailable",
   expectedViewerId?: string,
@@ -360,7 +360,7 @@ export async function approveRuleAction(
 
       return rereadAfterDecision(token, shown);
     },
-    "web.requests.stepUp.approveUnavailable",
+    "web.requestStepUp.dialog.approveUnavailable",
     checked.data.viewerId,
   );
 }
@@ -456,7 +456,7 @@ export async function declineRuleAction(
     }
 
     return rereadAfterDecision(token, shown);
-  }, "web.requests.stepUp.declineUnavailable");
+  }, "web.requestStepUp.dialog.declineUnavailable");
 }
 
 const confirmGoalSchema = z.strictObject({

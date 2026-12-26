@@ -1,8 +1,9 @@
 use chrono::{DateTime, Duration, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Catalogs, Message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -20,6 +21,7 @@ use crate::{
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceHold {
     pub reason: String,
+    pub values: Map<String, Value>,
     pub sentence: String,
     pub set_at: ApiTime,
 }
@@ -28,7 +30,7 @@ pub struct SpaceHold {
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceHoldInput {
     pub reason: String,
-    pub sentence: String,
+    pub sentence: Message,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,21 +47,26 @@ pub struct SpaceHoldResult {
     pub changed: bool,
 }
 
-impl From<hold::Model> for SpaceHold {
-    fn from(row: hold::Model) -> Self {
+impl SpaceHold {
+    pub(crate) fn from_row(row: hold::Model, catalogs: &Catalogs) -> Self {
+        let values = row.values.as_object().cloned().unwrap_or_default();
         Self {
+            sentence: catalogs.stored(&row.reason, &values).english(),
             reason: row.reason,
-            sentence: row.sentence,
+            values,
             set_at: ApiTime(row.set_at.to_utc()),
         }
     }
 }
 
-impl SpaceHold {
-    pub(crate) fn refusal(&self) -> SpaceAccessError {
+impl hold::Model {
+    pub(crate) fn refusal(&self, catalogs: &Catalogs) -> SpaceAccessError {
         SpaceAccessError::Held {
             reason: self.reason.clone(),
-            sentence: self.sentence.clone(),
+            sentence: catalogs.stored(
+                &self.reason,
+                &self.values.as_object().cloned().unwrap_or_default(),
+            ),
         }
     }
 }
@@ -82,7 +89,9 @@ pub async fn change_space_hold_in(
     scope: SpaceHoldScope,
     hold: Option<SpaceHoldInput>,
 ) -> Result<SpaceHoldResult, SpaceError> {
-    let hold = hold.map(validate_hold).transpose()?;
+    let hold = hold
+        .map(|input| validate_hold(input, &write.state().settings().catalogs))
+        .transpose()?;
     write.begin_server_operation_as(WriteOperation::ChangeSpaceHold)?;
     let tenant = stored_id(tenant_id).ok_or(TenantError::NotFound)?;
     let space = match scope {
@@ -99,12 +108,13 @@ pub async fn change_space_hold_in(
     check_hold_scope(write, tenant, space).await?;
     let mut holds = active_holds(write.transaction(), [tenant], space).await?;
     let before = holds.remove(&(tenant, space));
-    let tenant_hold = holds.remove(&(tenant, None)).map(SpaceHold::from);
-    let unchanged = match (&before, &hold) {
-        (None, None) => true,
-        (Some(row), Some(input)) => row.reason == input.reason && row.sentence == input.sentence,
-        _ => false,
-    };
+    let tenant_hold = holds
+        .remove(&(tenant, None))
+        .map(|row| SpaceHold::from_row(row, &write.state().settings().catalogs));
+    let unchanged = before.as_ref().map(|row| (&row.reason, &row.values))
+        == hold
+            .as_ref()
+            .map(|input| (input.reason.as_ref(), input.values.as_ref()));
     let active = if unchanged {
         write.finish_without_record();
         before
@@ -130,7 +140,7 @@ pub async fn change_space_hold_in(
         );
         after
     };
-    let hold = active.map(SpaceHold::from);
+    let hold = active.map(|row| SpaceHold::from_row(row, &write.state().settings().catalogs));
     Ok(SpaceHoldResult {
         effective_hold: tenant_hold.or_else(|| hold.clone()),
         hold,
@@ -138,27 +148,26 @@ pub async fn change_space_hold_in(
     })
 }
 
-fn validate_hold(mut input: SpaceHoldInput) -> Result<SpaceHoldInput, SpaceInputError> {
+fn validate_hold(
+    input: SpaceHoldInput,
+    catalogs: &Catalogs,
+) -> Result<hold::ActiveModel, SpaceError> {
     if !(1..=100).contains(&input.reason.len())
         || !input
             .reason
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
     {
-        return Err(SpaceInputError::InvalidHoldReason);
+        return Err(SpaceInputError::InvalidHoldReason.into());
     }
-    crate::TextSanitizer::new().clean(&mut input.sentence, "space hold sentence");
-    input.sentence = input.sentence.trim().to_owned();
-    if input.sentence.is_empty() {
-        return Err(SpaceInputError::Empty("sentence"));
-    }
-    if input.sentence.chars().any(char::is_control) {
-        return Err(SpaceInputError::InvalidHoldSentence);
-    }
-    if input.sentence.chars().count() > 500 {
-        return Err(SpaceInputError::TooManyChars("sentence", 500));
-    }
-    Ok(input)
+    let values = catalogs
+        .storable_values(&input.reason, &input.sentence)
+        .ok_or_else(|| anyhow::anyhow!("Unregistered space hold reason: {}", input.reason))?;
+    Ok(hold::ActiveModel {
+        reason: Set(input.reason),
+        values: Set(json!(values)),
+        ..Default::default()
+    })
 }
 
 async fn check_hold_scope(
@@ -182,7 +191,7 @@ async fn save_hold(
     write: &Write<'_>,
     (tenant, space): (Uuid, Option<Uuid>),
     before: Option<hold::Model>,
-    input: Option<SpaceHoldInput>,
+    input: Option<hold::ActiveModel>,
 ) -> Result<Option<hold::Model>, SpaceError> {
     let now = stored_time(write.now_millis()?)?;
     let tx = write.transaction();
@@ -191,8 +200,8 @@ async fn save_hold(
         (Some(row), Some(input)) => {
             let revision = row.revision + 1;
             let mut active = row.into_active_model();
-            active.reason = Set(input.reason);
-            active.sentence = Set(input.sentence);
+            active.reason = input.reason;
+            active.values = input.values;
             active.revision = Set(revision);
             active.set_at = Set(now);
             active.updated_at = Set(now);
@@ -215,8 +224,8 @@ async fn save_hold(
                 id: Set(Uuid::now_v7()),
                 tenant_id: Set(tenant),
                 space_id: Set(space),
-                reason: Set(input.reason),
-                sentence: Set(input.sentence),
+                reason: input.reason,
+                values: input.values,
                 revision: Set(1),
                 set_at: Set(now),
                 started_at: Set(now),

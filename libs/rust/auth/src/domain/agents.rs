@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 
+use lorebay_core::Caller;
 use lorebay_core::{
     AGENT_NAME_MAX_CHARS, AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest,
     AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError,
@@ -15,12 +16,12 @@ use lorebay_core::{
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
-use lorebay_database::cursor_timestamp;
+use lorebay_database::{Database, cursor_timestamp};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_types::{
     CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
-    sha256_hex, unix_millis,
+    is_id_shaped, sha256_hex, unix_millis,
 };
 use sea_orm::{ActiveEnum, ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
@@ -667,6 +668,30 @@ pub async fn audit_agent_names(
         .into_iter()
         .map(|agent| (agent.id, agent.name))
         .collect())
+}
+
+/// Whether the agent has a live sign-in and all its live sign-ins are for private chats.
+pub async fn agent_hears_next_chat(
+    database: &Database,
+    caller: &Caller,
+    agent: &str,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let Some(account) = caller.account_id.as_deref() else {
+        return Ok(false);
+    };
+    let ids = (
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(account)?,
+        require_stored_id(caller.person_id())?,
+        require_stored_id(agent)?,
+    );
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .live_for_agent(ids, unix_millis(now)?)
+        .await?;
+    Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
 }
 
 /// Reads live tool identities without updating activity or storing a tool preference.
@@ -1749,9 +1774,10 @@ async fn resolve_sponsor_target(
     tenant_id: &str,
     raw: &str,
 ) -> Result<Uuid, AgentError> {
-    let person = match person_by_id(tx, tenant_id, raw).await? {
-        Some(person) => Some(person),
-        None => person_by_username(tx, tenant_id, raw).await?,
+    let person = match Reference::parse(raw) {
+        Reference::Id(id) => person_by_id(tx, tenant_id, &id.to_string()).await?,
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => person_by_username(tx, tenant_id, name).await?,
     }
     .ok_or(AgentError::NotFound)?;
     require_stored_id(&person.id).map_err(Into::into)
@@ -1765,24 +1791,26 @@ pub(super) async fn resolve_agent_target(
 ) -> Result<agent::Model, AgentError> {
     let repo = AgentRepository::builder().connection(tx).build();
     let expected_sponsor = resolved_sponsor.unwrap_or(caller_person_id);
-    if let Some(id) = stored_id(agent_ref)
-        && let Some(row) = repo.by_ids(tenant, &[id]).await?.into_iter().next()
-    {
-        match resolved_sponsor {
-            Some(sponsor_id) => {
-                return if row.sponsor_person_id == sponsor_id {
-                    Ok(row)
-                } else {
-                    Err(AgentError::NotFound)
-                };
+    match Reference::parse(agent_ref) {
+        Reference::Id(id) => {
+            let row = repo
+                .by_ids(tenant, &[id])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or(AgentError::NotFound)?;
+            match resolved_sponsor {
+                Some(sponsor_id) if row.sponsor_person_id == sponsor_id => Ok(row),
+                None if can_manage || row.sponsor_person_id == caller_person_id => Ok(row),
+                _ => Err(AgentError::NotFound),
             }
-            None if can_manage || row.sponsor_person_id == caller_person_id => return Ok(row),
-            None => {}
         }
+        Reference::Name(name) if is_id_shaped(name) => Err(AgentError::NotFound),
+        Reference::Name(name) => repo
+            .by_name(tenant, expected_sponsor, &name.to_lowercase())
+            .await?
+            .ok_or(AgentError::NotFound),
     }
-    repo.by_name(tenant, expected_sponsor, &agent_ref.to_lowercase())
-        .await?
-        .ok_or(AgentError::NotFound)
 }
 
 pub(crate) async fn list_sign_ins(

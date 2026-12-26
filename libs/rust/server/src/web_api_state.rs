@@ -111,6 +111,19 @@ impl WebApiState for AppState {
         })
     }
 
+    fn agent_hears_next_chat<'a>(
+        &'a self,
+        caller: &'a Caller,
+        agent_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(lorebay_auth::agent_hears_next_chat(
+            &self.web_api.database,
+            caller,
+            agent_id,
+            self.web_api.clock.now(),
+        ))
+    }
+
     fn plugin_suggested<'a>(
         &'a self,
         tenant_id: &'a str,

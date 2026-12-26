@@ -418,7 +418,7 @@ async fn refuses_past_limit(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn approve_request_changes_original_space_when_new_space_takes_its_slug() {
+async fn approve_request_changes_original_space_after_rename() {
     with_postgres(async |fixture| follows_space(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| follows_space(fixture).await.unwrap()).await;
 }
@@ -432,12 +432,22 @@ async fn follows_space(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |w| change_space(w, &person, SPACE, renamed).await)
         .await?;
-    make_space(fixture, "Team", SpaceVisibility::Open).await?;
+    let err = make_space(fixture, "Team", SpaceVisibility::Open)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err.downcast_ref::<lorebay_core::SpaceError>(),
+            Some(lorebay_core::SpaceError::SlugTaken { slug, .. }) if slug == SPACE
+        ),
+        "{err:?}"
+    );
     approve(&fixture.state, &person, &id).await?;
     let original = read_space(&fixture.state, &fixture.person, "old-team").await?;
     assert_eq!(original.name, "Crew");
-    let newer = read_space(&fixture.state, &fixture.person, SPACE).await?;
-    assert_eq!(newer.name, "Team");
+    let retained = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(retained.id, original.id);
+    assert_eq!(retained.name, "Crew");
     Ok(())
 }
 
