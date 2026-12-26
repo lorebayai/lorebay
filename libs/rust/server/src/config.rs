@@ -212,15 +212,7 @@ impl ServerConfig {
             .check(&mut group.group("history"), &mut core, &mut identity);
         core.viewers_asked = live.viewers_asked;
         self.http.check(&mut group.group("http"));
-        let mut agents = group.group("agents");
-        let (agent_timers, disconnect) =
-            self.agents
-                .auth()
-                .check(&mut agents, &history.ended_sign_ins, &mut identity);
-        core.agents = self.agents.core().check(&mut agents);
-        let sign_in = &mut group.group("sign_in");
-        self.sign_in
-            .check(sign_in, &disconnect, &history.ended_sessions, &mut identity);
+        let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {
@@ -250,6 +242,25 @@ impl ServerConfig {
             storage,
             tab_renewed_every,
         }
+    }
+
+    fn check_agents_and_sign_in(
+        &self,
+        group: &mut Group<'_>,
+        history: &BuiltHistory,
+        core: &mut lorebay_core::Settings,
+        identity: &mut lorebay_auth::Settings,
+    ) -> AgentSignInTimers {
+        let mut agents = group.group("agents");
+        let (agent_timers, disconnect) =
+            self.agents
+                .auth()
+                .check(&mut agents, &history.ended_sign_ins, identity);
+        core.agents = self.agents.core().check(&mut agents);
+        let sign_in = &mut group.group("sign_in");
+        self.sign_in
+            .check(sign_in, &disconnect, &history.ended_sessions, identity);
+        agent_timers
     }
 
     /// Core's section, with the numbers other sections give it.
