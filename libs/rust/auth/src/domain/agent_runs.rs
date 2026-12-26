@@ -3,13 +3,14 @@ use std::sync::Arc;
 use lorebay_core::{
     AgentWriteReservation, CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed,
     SpaceAccessError, TenantError, VENDORS, VendorSpec, Write, WriteOperation, agent_active_spaces,
-    and_list, resolve_space,
+    resolve_space,
 };
 use lorebay_database::Database;
 use lorebay_http::{
     ApiTime, Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RouteCall,
     claim_write,
 };
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::sea_query::LockType;
 use sea_orm::{ActiveEnum, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -37,6 +38,7 @@ use super::stored::{DAY_MILLIS, require_stored_id, stored_time, wire_time};
 use super::token::{TokenKind, TokenSubject};
 use crate::AuthState;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
+use crate::messages;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
@@ -286,11 +288,20 @@ async fn run_space(
 fn space_needed(agent: &str, spaces: Vec<(Uuid, String)>) -> NamedAgentError {
     let mut names = spaces.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
     names.sort_unstable();
+    let agent = MessageValue::Text(agent.to_owned());
     let detail = if names.is_empty() {
-        format!("{agent} isn't in a space yet.")
+        message!(
+            messages,
+            "auth-validation-failed-run-space-none",
+            agent = agent
+        )
     } else {
-        let names = and_list(&names);
-        format!("{agent} works in {names}; name the space the run's sessions start in.")
+        message!(
+            messages,
+            "auth-validation-failed-run-space-needed",
+            agent = agent,
+            spaces = MessageValue::List(names.into_iter().map(MessageValue::Text).collect())
+        )
     };
     NamedAgentError::Validation {
         field: "space",

@@ -22,6 +22,7 @@ import {
   refusedPassword,
   refusalOutdated,
   useEntryDraft,
+  useFieldWords,
   usePressedAction,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
@@ -62,6 +63,7 @@ export function SignUpClient({
     stripCode: props.setupLink !== undefined,
   });
   const { result, formAction, pending } = submission;
+  const errors = useFieldWords(result?.fields);
   const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
   const [challenge, setChallenge] = useState<AuthChallenge>();
@@ -176,13 +178,15 @@ export function SignUpClient({
             {...props}
             key={entryEmail}
             emailOnly={hosted}
+            passwordHintHidden={Boolean(result?.fields?.password?.isRule)}
             entry={{ ...props.entry, email: entryEmail }}
             initialDraft={result?.draft}
             refused={refusedPassword(result)}
             usernameChoice={
               !hosted && props.methods.password ? { suggestion } : undefined
             }
-            errors={result?.fields}
+            errors={errors}
+            focusKey={result}
             notice={refusalNotice(result, outdated)}
             busy={busy}
             challenge={challenge}

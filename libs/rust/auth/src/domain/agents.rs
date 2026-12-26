@@ -7,9 +7,9 @@ use std::time::{Duration, SystemTime};
 use chrono::DateTime;
 
 use lorebay_core::{
-    AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
-    PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
+    AGENT_NAME_MAX_CHARS, AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest,
+    AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError,
+    JOIN_PROMPT_TOOLS, Page, PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
     ResolvedAgentRequestsFacts, ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS,
     VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
@@ -17,12 +17,14 @@ use lorebay_core::{
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::ApiTime;
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_types::{
     CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
-    sha256_hex, unix_millis,
+    is_id_shaped, sha256_hex, unix_millis,
 };
 use sea_orm::{ActiveEnum, ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -36,6 +38,8 @@ use super::plugin_offer::{awaits_plugin, holds_second_organization};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::wire_client_id;
 use crate::entity::{agent, agent_sign_in, agent_sign_in_agent, oauth_client};
+use crate::messages;
+use crate::problem::one_value_message;
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
@@ -51,13 +55,16 @@ pub(crate) enum AgentError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
-    #[error("{detail}")]
-    InvalidFilter { field: &'static str, detail: String },
-    #[error("{detail}")]
+    #[error("{}", .detail.english())]
+    InvalidFilter {
+        field: &'static str,
+        detail: Message,
+    },
+    #[error("{}", .detail.english())]
     InvalidInput {
         field: &'static str,
         code: &'static str,
-        detail: String,
+        detail: Message,
     },
     #[error(transparent)]
     LibraryCaller(#[from] CallerError),
@@ -363,8 +370,16 @@ pub(crate) struct ListedAgent {
     pub last_task_at: Option<ApiTime>,
     pub joined_at: ApiTime,
     pub awaiting_first_space: bool,
+    /// The refusal's English words.
     #[schema(required = true)]
     pub refusal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub refusal_code: Option<String>,
+    /// The values that word `refusal_code` again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object, nullable = false)]
+    pub refusal_values: Option<Map<String, Value>>,
     pub sign_ins: Vec<AgentSignIn>,
 }
 
@@ -515,6 +530,7 @@ struct AgentFacts {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ProjectionTime<'a> {
+    catalogs: &'a Catalogs,
     now: i64,
     unused: i64,
     timers: &'a AgentSignInTimers,
@@ -628,6 +644,7 @@ pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
 
 fn projection_time(state: &AuthState) -> Result<ProjectionTime<'_>, DbErr> {
     Ok(ProjectionTime {
+        catalogs: &state.library.settings().catalogs,
         now: unix_millis(state.clock.now()).map_err(|error| DbErr::Custom(error.to_string()))?,
         unused: i64::try_from(state.agent_timers.unused.as_millis())
             .map_err(|error| DbErr::Custom(error.to_string()))?,
@@ -737,24 +754,34 @@ struct ParsedListOptions {
 impl ParsedListOptions {
     fn new(options: AgentListOptions) -> Result<Self, AgentError> {
         if !options.all && options.sponsor.is_some() {
-            return Err(invalid_filter("sponsor", "Send `all=true` with `sponsor`."));
+            return Err(invalid_filter(
+                "sponsor",
+                message!(messages, "auth-validation-failed-agent-filter-all-sponsor"),
+            ));
         }
         if !options.all && options.resolved_requests_cursor.is_some() {
             return Err(invalid_filter(
                 "resolved_requests_cursor",
-                "Send `all=true` with `resolved_requests_cursor`.",
+                message!(messages, "auth-validation-failed-agent-filter-all-cursor"),
             ));
         }
-        let statuses = parse_enum_filters(&options.status, "status", "Choose a valid status.")?;
+        let statuses = parse_enum_filters(
+            &options.status,
+            "status",
+            message!(messages, "auth-validation-failed-agent-filter-status"),
+        )?;
         let connections = parse_enum_filters(
             &options.connection,
             "connection",
-            "Choose a valid connection.",
+            message!(messages, "auth-validation-failed-agent-filter-connection"),
         )?;
         let mut vendors = options.vendor;
         for vendor in &vendors {
             if !VENDORS.iter().any(|spec| spec.code == vendor) {
-                return Err(invalid_filter("vendor", "Choose a valid vendor."));
+                return Err(invalid_filter(
+                    "vendor",
+                    message!(messages, "auth-validation-failed-agent-filter-vendor"),
+                ));
             }
         }
         vendors.sort();
@@ -763,8 +790,10 @@ impl ParsedListOptions {
             .sort
             .as_deref()
             .map(|raw| {
-                AgentSort::try_from(raw)
-                    .map_err(|()| invalid_filter("sort", "Send `attention` or `name`."))
+                AgentSort::try_from(raw).map_err(|()| {
+                    let detail = message!(messages, "auth-validation-failed-agent-filter-sort");
+                    invalid_filter("sort", detail)
+                })
             })
             .transpose()?
             .unwrap_or_default();
@@ -895,12 +924,14 @@ fn build_list_page(
 }
 
 fn role_not_allowed(tenant_name: &str) -> AgentError {
-    rule_refusal(format!(
-        "Only Owners and Admins of {tenant_name} read every agent."
+    rule_refusal(message!(
+        messages,
+        "auth-access-role-not-allowed-agents",
+        org = MessageValue::Text(tenant_name.to_owned())
     ))
 }
 
-fn rule_refusal(sentence: String) -> AgentError {
+fn rule_refusal(sentence: impl Into<Message>) -> AgentError {
     CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
@@ -914,11 +945,11 @@ fn rule_refusal(sentence: String) -> AgentError {
 fn parse_enum_filters<T: Ord + for<'a> TryFrom<&'a str>>(
     values: &[String],
     field: &'static str,
-    detail: &str,
+    detail: Message,
 ) -> Result<Vec<T>, AgentError> {
     let mut parsed = values
         .iter()
-        .map(|raw| T::try_from(raw.as_str()).map_err(|_| invalid_filter(field, detail)))
+        .map(|raw| T::try_from(raw.as_str()).map_err(|_| invalid_filter(field, detail.clone())))
         .collect::<Result<Vec<_>, _>>()?;
     parsed.sort();
     parsed.dedup();
@@ -932,17 +963,32 @@ fn parse_query_text(q: Option<String>) -> Result<Option<Vec<String>>, AgentError
     if raw.contains('\0') {
         return Err(invalid_filter(
             "q",
-            "Search text must not contain NUL bytes.",
+            message!(messages, "auth-validation-failed-agent-filter-q-nul"),
         ));
     }
     Ok((!raw.trim().is_empty()).then(|| folded_words(&raw)))
 }
 
-fn invalid_filter(field: &'static str, detail: &str) -> AgentError {
-    AgentError::InvalidFilter {
-        field,
-        detail: detail.to_owned(),
-    }
+fn invalid_filter(field: &'static str, detail: Message) -> AgentError {
+    AgentError::InvalidFilter { field, detail }
+}
+
+fn invalid_page_cursor() -> AgentError {
+    let detail = message!(messages, "auth-validation-failed-agent-filter-cursor");
+    invalid_filter("resolved_requests_cursor", detail)
+}
+
+/// A refused agent's stored values, and the English they word with its code.
+fn agent_refusal(
+    catalogs: &Catalogs,
+    agent: &agent::Model,
+) -> (Option<String>, Option<Map<String, Value>>) {
+    let values = agent.refusal_values.as_ref().and_then(Value::as_object);
+    let code = agent.refusal_code.as_deref();
+    let sentence = code
+        .zip(values)
+        .map(|(code, values)| catalogs.stored(code, values).english());
+    (sentence, values.cloned())
 }
 
 async fn load_auth_candidates(
@@ -1014,23 +1060,12 @@ fn decode_resolved_requests_cursor(
     let Some(cursor) = cursor else {
         return Ok(None);
     };
-    let position = decode_keyset_cursor(binding, cursor).map_err(|_| {
-        invalid_filter(
-            "resolved_requests_cursor",
-            "Use the cursor from the previous page.",
-        )
-    })?;
+    let position = decode_keyset_cursor(binding, cursor).map_err(|_| invalid_page_cursor())?;
     let SortKey::Time(at) = position.sort_key else {
-        return Err(invalid_filter(
-            "resolved_requests_cursor",
-            "Use the cursor from the previous page.",
-        ));
+        return Err(invalid_page_cursor());
     };
     if cursor_timestamp(at).is_none() {
-        return Err(invalid_filter(
-            "resolved_requests_cursor",
-            "Use the cursor from the previous page.",
-        ));
+        return Err(invalid_page_cursor());
     }
     Ok(Some(position))
 }
@@ -1368,11 +1403,8 @@ async fn find_agent_target(
     (can_manage, tenant_name): (bool, &str),
 ) -> Result<agent::Model, AgentError> {
     let person = caller.person()?;
-    reject_nul_input(
-        "agent",
-        agent_ref,
-        "Agent reference must not contain NUL bytes.",
-    )?;
+    let nul = message!(messages, "auth-validation-failed-agent-reference-nul");
+    reject_nul_input("agent", agent_ref, nul)?;
     let sponsor_param = parse_sponsor_query(sponsor_query)?;
     if sponsor_param.is_some() && !can_manage {
         return Err(role_not_allowed(tenant_name));
@@ -1496,11 +1528,8 @@ pub(crate) async fn read_agent_prompt(
     let mut chosen_kind = None;
     let prompt = read_agent_prompt_transaction(&state.library, &library_caller, async |tx| {
         let person = caller.person()?;
-        reject_nul_input(
-            "agent",
-            agent_ref,
-            "Agent reference must not contain NUL bytes.",
-        )?;
+        let nul = message!(messages, "auth-validation-failed-agent-reference-nul");
+        reject_nul_input("agent", agent_ref, nul)?;
         let parsed = parse_prompt_query(query)?;
         chosen_kind = Some(parsed.kind);
         let tenant = require_stored_id(&person.tenant_id)?;
@@ -1568,7 +1597,7 @@ fn parse_prompt_query(
     let pairs = query.map_err(|()| AgentError::InvalidInput {
         field: "kind",
         code: "invalid",
-        detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+        detail: message!(messages, "auth-validation-failed-prompt-kind"),
     })?;
     let mut kinds = Vec::new();
     let mut tasks = Vec::new();
@@ -1591,13 +1620,14 @@ fn parse_prompt_query(
         .ok_or_else(|| AgentError::InvalidInput {
             field: "kind",
             code: "required",
-            detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+            detail: message!(messages, "auth-validation-failed-prompt-kind"),
         })?;
-    reject_nul_input("kind", &raw_kind, "Prompt kind must not contain NUL bytes.")?;
+    let nul = message!(messages, "auth-validation-failed-prompt-kind-nul");
+    reject_nul_input("kind", &raw_kind, nul)?;
     let kind = AgentPromptKind::parse(&raw_kind).ok_or_else(|| AgentError::InvalidInput {
         field: "kind",
         code: "invalid",
-        detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+        detail: message!(messages, "auth-validation-failed-prompt-kind"),
     })?;
     let task = match kind {
         AgentPromptKind::Retry => {
@@ -1624,7 +1654,7 @@ fn single_value_input(field: &'static str) -> AgentError {
     AgentError::InvalidInput {
         field,
         code: "invalid",
-        detail: format!("Send one `{field}` value."),
+        detail: one_value_message(field),
     }
 }
 
@@ -1632,14 +1662,15 @@ fn parse_prompt_task(raw_task: Option<String>) -> Result<String, AgentError> {
     let task = raw_task.ok_or_else(|| AgentError::InvalidInput {
         field: "task",
         code: "required",
-        detail: "Give the failed task's key or ID.".to_owned(),
+        detail: message!(messages, "auth-validation-failed-prompt-task-required"),
     })?;
-    reject_nul_input("task", &task, "Task must not contain NUL bytes.")?;
+    let nul = message!(messages, "auth-validation-failed-prompt-task-nul");
+    reject_nul_input("task", &task, nul)?;
     if task.trim().is_empty() {
         return Err(AgentError::InvalidInput {
             field: "task",
             code: "required",
-            detail: "Give the failed task's key or ID.".to_owned(),
+            detail: message!(messages, "auth-validation-failed-prompt-task-required"),
         });
     }
     Ok(task)
@@ -1649,14 +1680,15 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
     let name = raw_name.ok_or_else(|| AgentError::InvalidInput {
         field: "name",
         code: "required",
-        detail: "Give the agent's new name.".to_owned(),
+        detail: message!(messages, "auth-validation-failed-prompt-name-required"),
     })?;
-    reject_nul_input("name", &name, "Name must not contain NUL bytes.")?;
+    let nul = message!(messages, "auth-validation-failed-prompt-name-nul");
+    reject_nul_input("name", &name, nul)?;
     if name.trim().is_empty() {
         return Err(AgentError::InvalidInput {
             field: "name",
             code: "required",
-            detail: "Give the agent's new name.".to_owned(),
+            detail: message!(messages, "auth-validation-failed-prompt-name-required"),
         });
     }
     match validate_agent_name(&name) {
@@ -1664,12 +1696,16 @@ fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
         Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
             field: "name",
             code: "too_long",
-            detail: "An agent's name must be at most 100 characters.".to_owned(),
+            detail: message!(
+                messages,
+                "auth-validation-failed-prompt-name-too-long",
+                max = MessageValue::Count(i64::try_from(AGENT_NAME_MAX_CHARS).unwrap_or(i64::MAX))
+            ),
         }),
         Err(_) => Err(AgentError::InvalidInput {
             field: "name",
             code: "invalid",
-            detail: "Send a valid agent name.".to_owned(),
+            detail: message!(messages, "auth-validation-failed-prompt-name-invalid"),
         }),
     }
 }
@@ -1680,28 +1716,29 @@ fn parse_sponsor_query(
     let sponsor = sponsor_query.map_err(|()| AgentError::InvalidInput {
         field: "sponsor",
         code: "invalid",
-        detail: "Send one `sponsor` value.".to_owned(),
+        detail: one_value_message("sponsor"),
     })?;
     let Some(raw) = sponsor else {
         return Ok(None);
     };
-    reject_nul_input("sponsor", &raw, "Sponsor must not contain NUL bytes.")?;
+    let nul = message!(messages, "auth-validation-failed-sponsor-nul");
+    reject_nul_input("sponsor", &raw, nul)?;
     if raw.trim().is_empty() {
         return Err(AgentError::InvalidInput {
             field: "sponsor",
             code: "required",
-            detail: "Give a sponsor ID or username.".to_owned(),
+            detail: message!(messages, "auth-validation-failed-sponsor-required"),
         });
     }
     Ok(Some(raw))
 }
 
-fn reject_nul_input(field: &'static str, value: &str, detail: &str) -> Result<(), AgentError> {
+fn reject_nul_input(field: &'static str, value: &str, detail: Message) -> Result<(), AgentError> {
     if value.contains('\0') {
         return Err(AgentError::InvalidInput {
             field,
             code: "invalid",
-            detail: detail.to_owned(),
+            detail,
         });
     }
     Ok(())
@@ -1712,9 +1749,10 @@ async fn resolve_sponsor_target(
     tenant_id: &str,
     raw: &str,
 ) -> Result<Uuid, AgentError> {
-    let person = match person_by_id(tx, tenant_id, raw).await? {
-        Some(person) => Some(person),
-        None => person_by_username(tx, tenant_id, raw).await?,
+    let person = match Reference::parse(raw) {
+        Reference::Id(id) => person_by_id(tx, tenant_id, &id.to_string()).await?,
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => person_by_username(tx, tenant_id, name).await?,
     }
     .ok_or(AgentError::NotFound)?;
     require_stored_id(&person.id).map_err(Into::into)
@@ -1728,24 +1766,26 @@ pub(super) async fn resolve_agent_target(
 ) -> Result<agent::Model, AgentError> {
     let repo = AgentRepository::builder().connection(tx).build();
     let expected_sponsor = resolved_sponsor.unwrap_or(caller_person_id);
-    if let Some(id) = stored_id(agent_ref)
-        && let Some(row) = repo.by_ids(tenant, &[id]).await?.into_iter().next()
-    {
-        match resolved_sponsor {
-            Some(sponsor_id) => {
-                return if row.sponsor_person_id == sponsor_id {
-                    Ok(row)
-                } else {
-                    Err(AgentError::NotFound)
-                };
+    match Reference::parse(agent_ref) {
+        Reference::Id(id) => {
+            let row = repo
+                .by_ids(tenant, &[id])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or(AgentError::NotFound)?;
+            match resolved_sponsor {
+                Some(sponsor_id) if row.sponsor_person_id == sponsor_id => Ok(row),
+                None if can_manage || row.sponsor_person_id == caller_person_id => Ok(row),
+                _ => Err(AgentError::NotFound),
             }
-            None if can_manage || row.sponsor_person_id == caller_person_id => return Ok(row),
-            None => {}
         }
+        Reference::Name(name) if is_id_shaped(name) => Err(AgentError::NotFound),
+        Reference::Name(name) => repo
+            .by_name(tenant, expected_sponsor, &name.to_lowercase())
+            .await?
+            .ok_or(AgentError::NotFound),
     }
-    repo.by_name(tenant, expected_sponsor, &agent_ref.to_lowercase())
-        .await?
-        .ok_or(AgentError::NotFound)
 }
 
 pub(crate) async fn list_sign_ins(
@@ -2189,6 +2229,7 @@ fn build_listed_agent(
     .map(map_task_ref);
     let current_task = core.tasks.current.as_ref().map(map_task_ref);
     let vendor = agent_vendor(&agent, index, time.now);
+    let (refusal, refusal_values) = agent_refusal(time.catalogs, &agent);
     Ok(ListedAgent {
         id: agent.id.to_string(),
         name: agent.name.clone(),
@@ -2210,7 +2251,9 @@ fn build_listed_agent(
         last_task_at,
         joined_at: ApiTime(agent.created_at.with_timezone(&chrono::Utc)),
         awaiting_first_space: false,
-        refusal: agent.refusal_detail,
+        refusal,
+        refusal_code: agent.refusal_code,
+        refusal_values,
         sign_ins,
     })
 }

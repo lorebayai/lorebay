@@ -15,6 +15,7 @@ use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
+use crate::repository::account::AccountRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::sign_up_policy::address::{address_key, normalized_address};
 use crate::{AccountFeature, AuthState};
@@ -240,14 +241,22 @@ async fn bound_account_is_live(
     transaction: &DatabaseTransaction,
     row: &Model,
 ) -> anyhow::Result<bool> {
-    match row.signed_up_account_id {
-        Some(account_id) => match refuse_deleted_account(transaction, account_id).await {
-            Ok(()) => Ok(true),
-            Err(AccessError::AccountDeleted) => Ok(false),
-            Err(error) => Err(error.into()),
-        },
-        None => Ok(true),
+    let Some(account_id) = row.signed_up_account_id else {
+        return Ok(true);
+    };
+    // Check the deletion record before the account row so a finishing purge cannot slip between reads.
+    match refuse_deleted_account(transaction, account_id).await {
+        Ok(()) => {}
+        Err(AccessError::AccountDeleted) => return Ok(false),
+        Err(error) => return Err(error.into()),
     }
+    // Stopped accounts keep their row and have no deletion record, so their link stays renewable.
+    Ok(AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .is_some())
 }
 
 pub(super) async fn lock_offering_org(

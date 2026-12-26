@@ -4103,7 +4103,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     preview_add_member(&state_with(false), &stale, &space.slug, &id, None).await?;
     let custom = state_with(true);
     let before = persisted_event_count(&fixture.database).await?;
-    let added = add_space_member(&custom, &owner, &space.slug, UUID_USERNAME, None).await?;
+    let added = add_space_member(&custom, &owner, &space.slug, &id, None).await?;
     assert!(added.added, "a stale default role restarts the admission");
     assert_eq!(added.member.role, SpaceRole::Admin);
     assert_eq!(
@@ -4131,7 +4131,7 @@ async fn check_member_reactivation(
     assert_eq!(persisted_event_count(&fixture.database).await?, prior);
     let confirmation = RemovalConfirmation::Confirmed;
     let base = &fixture.state;
-    remove_space_member(base, owner, space, UUID_USERNAME, confirmation).await?;
+    remove_space_member(base, owner, space, person, confirmation).await?;
     let prior = persisted_event_count(&fixture.database).await?;
     recorder.refuse.store(true, Ordering::SeqCst);
     let outcome = add_space_member(state, owner, space, person, SpaceRole::Viewer).await;

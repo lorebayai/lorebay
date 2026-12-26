@@ -13,6 +13,7 @@ use lorebay_core::{
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Secret, parse_file_version, positive_link_number};
 use sea_orm::TransactionTrait;
@@ -38,6 +39,7 @@ use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInp
 use crate::domain::stored::wire_time;
 use crate::entity::consent_hand_off;
 use crate::entity::{agent, agent_sign_in, oauth_client};
+use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, internal_problem, not_found_problem, read_json};
 
@@ -71,12 +73,8 @@ impl AuthorizationRequest {
             return Err(invalid_parameter("client_id"));
         }
         if self.client_id == CLI_CLIENT_ID {
-            return Err(field_problem(
-                "client_id",
-                "unauthorized_client",
-                "This client signs in with a device code.",
-            )
-            .into());
+            let detail = message!(messages, "auth-validation-failed-device-code-client");
+            return Err(field_problem("client_id", "unauthorized_client", detail).into());
         }
         if Url::parse(&self.redirect_uri).is_err() || self.redirect_uri.trim() != self.redirect_uri
         {
@@ -283,7 +281,8 @@ fn decision_status(decision: AuthorizationDecision) -> StatusCode {
 }
 
 fn invalid_parameter(field: &str) -> AuthProblem {
-    field_problem(field, "invalid", "Invalid authorization parameter.").into()
+    let detail = message!(messages, "auth-validation-failed-authorization-parameter");
+    field_problem(field, "invalid", detail).into()
 }
 
 async fn decide_link_request(
@@ -312,12 +311,10 @@ async fn decide_link_request(
     )
     .await
     .map_err(|error| match error {
-        HandOffDecisionError::FixedPosts => field_problem(
-            "posts",
-            "fixed",
-            "The posting setting belongs to this tool connection.",
-        )
-        .into(),
+        HandOffDecisionError::FixedPosts => {
+            let detail = message!(messages, "auth-validation-failed-posts-connection");
+            field_problem("posts", "fixed", detail).into()
+        }
         HandOffDecisionError::Named(error) => super::agents::named_problem(error),
     })?;
     Ok((

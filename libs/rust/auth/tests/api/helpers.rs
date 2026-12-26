@@ -139,7 +139,8 @@ pub mod messages {
         "test-join-hold = { $line }\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
-         test-invite = Invite\n",
+         test-invite = Invite\n\
+         test-join-limit = This Host limits joining.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }

@@ -21,6 +21,11 @@ mod goals;
 mod login;
 mod namespaces;
 mod network;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
+mod not_me;
 mod people;
 mod space_use;
 mod spaces;

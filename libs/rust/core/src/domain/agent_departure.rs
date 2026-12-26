@@ -4,6 +4,7 @@ use std::slice::from_ref;
 use chrono::{DateTime, Utc};
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_storage::{Scope, ScopeKind};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use serde_json::Value;
@@ -2294,7 +2295,7 @@ async fn locked_sponsored_removal(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(AgentMembershipError::NotFound)?;
-    if sponsor != person.id && sponsor != person.username {
+    if !matches_sponsor(sponsor, &person) {
         return Err(AgentMembershipError::NotFound.into());
     }
     require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
@@ -2310,6 +2311,14 @@ async fn locked_sponsored_removal(
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
     ))
+}
+
+fn matches_sponsor(sponsor: &str, person: &crate::Person) -> bool {
+    match Reference::parse(sponsor) {
+        Reference::Id(id) => person.id == id.to_string(),
+        Reference::Name(name) if is_id_shaped(name) => false,
+        Reference::Name(name) => person.username == name,
+    }
 }
 
 async fn require_sponsored_removal_permission(
@@ -2519,7 +2528,7 @@ async fn authorize_removal_replay(
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(AgentMembershipError::NotFound)?;
-        if sponsor != person.id && sponsor != person.username {
+        if !matches_sponsor(sponsor, &person) {
             return Err(AgentMembershipError::NotFound);
         }
         if !state

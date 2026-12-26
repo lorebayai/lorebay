@@ -25,8 +25,8 @@ pub struct Model {
     pub name_key: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub refusal_code: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub refusal_detail: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub refusal_values: Option<Json>,
     #[sea_orm(column_type = "Text", nullable)]
     pub vendor_code: Option<String>,
     #[sea_orm(column_type = "Text")]

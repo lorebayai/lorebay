@@ -508,7 +508,7 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
     if input.decision != lorebay_core::STEP_UP_APPROVE_DECISION {
         return Err(PersonRequestError::Validation {
             field: "decision",
-            detail: "Send `approve`.".into(),
+            detail: message!(lorebay_core, "core-validation-failed-step-up-decision"),
         }
         .into());
     }

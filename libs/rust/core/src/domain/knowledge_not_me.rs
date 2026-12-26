@@ -16,6 +16,7 @@ use super::knowledge_rebase::{
 use super::person_request_apply::{LockedProposalChild, lock_proposal_rows};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{PreparedBatch, new_parent, persist_batches, person_request_result};
+use super::request_arrivals::queue_taken_back;
 use super::request_ask::invalid;
 use super::request_not_me::{
     check_reopened_waiter, decision_noun, not_me_space, reopen_parent, reopened_proposal,
@@ -427,16 +428,15 @@ async fn apply_take_back(
         ),
         TakeBackPath::Removed => (context.locked.entry.clone(), original.clone()),
     };
+    let actor = require_stored_id(caller.person_id())?;
+    let now = write.now_millis()?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .void(
-            relay.clone(),
-            require_stored_id(caller.person_id())?,
-            write.now_millis()?,
-        )
+        .void(relay.clone(), actor, now)
         .await?;
     record_take_back(write, caller, &context, &entry, &request);
+    queue_taken_back(write, &original, relay.id, actor, stored_time(now)?);
     let version = super::knowledge::latest(write.transaction(), &entry).await?;
     let entry = named_entry((write.state(), caller), write.handle(), entry, version).await?;
     let request = person_request_result(

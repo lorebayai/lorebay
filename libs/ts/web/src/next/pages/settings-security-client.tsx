@@ -165,7 +165,7 @@ export function SettingsSecurityClient({
     submittingRef.current = true;
     setDialog((current) =>
       current?.kind === "password"
-        ? { ...current, busy: true, error: undefined }
+        ? { ...current, busy: true, error: undefined, errorIsRule: undefined }
         : current,
     );
     void networkResult(() =>
@@ -244,6 +244,8 @@ export function SettingsSecurityClient({
                 error:
                   refusalText(t, result) ??
                   t("web.account.security.password.failed"),
+                errorIsRule:
+                  "errorIsRule" in result && Boolean(result.errorIsRule),
               }
             : current,
         );

@@ -8,6 +8,12 @@ core-tenant-personal-namespace = { $name }'s org is only for { $name }, so no on
 core-tenant-personal-namespace-deletion = { $name }'s org is deleted only with { $name }'s account.
 core-tenant-slug-limit = { $name } has changed its address { $max } times. Choose one it had before.
 core-tenant-slug-taken = Tenant slug is already in use; try { $suggestion }
+core-validation-failed-agent-filter-space = Choose a space you belong to.
+core-validation-failed-agent-filter-sponsor = Choose a person in this namespace.
+core-validation-failed-agent-prompt-name-taken = You already have an agent named { $name }.
+core-validation-failed-agent-prompt-no-space = { $agent } is in no space; rename it once it joins one.
+core-validation-failed-agent-prompt-task = Choose a failed task of this agent.
+core-validation-failed-agent-prompt-task-ambiguous = That task key matches more than one space. Send its task ID.
 tenant-id-taken = Tenant ID is already in use
 
 core-person-username-taken = Username is already in use

@@ -8,7 +8,10 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, OrgRole, Refusal,
     RefusalKind, TenantKind, WriteOperation, space_of_target,
 };
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
+
+use crate::kinds::messages;
 
 pub struct RefCallerPolicy;
 
@@ -67,7 +70,7 @@ impl CallerPolicy for RefCallerPolicy {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("ref.space_frozen")
-                        .sentence("This space is frozen by host policy.")
+                        .sentence(message!(messages, "ref-space-frozen"))
                         .build(),
                 ));
             }

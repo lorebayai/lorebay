@@ -5,6 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { BackupCodesPanel } from "@lorebay/ui/secret-once-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import { useTranslations } from "#translator";
 import { useId, useRef, useState } from "react";
 import {
   AccountAlert,
@@ -46,9 +47,11 @@ export type SecondStepViewProps = {
   backHref?: string;
   controls?: AccountFormControls;
   refusal?: string;
+  focusKey?: unknown;
 };
 
 export function SecondStepView(props: SecondStepViewProps) {
+  const t = useTranslations();
   const { verification, onBack, onRetry } = props;
   if (verification.kind === "unknown" || verification.kind === "no-access")
     return (
@@ -64,17 +67,17 @@ export function SecondStepView(props: SecondStepViewProps) {
         state="offline"
         outside="standalone"
         onRetry={onRetry}
-        detail="Connect to the internet and try again."
+        detail={t("web.account.secondStep.offlineDetail")}
       />
     );
   if (verification.kind === "loading") {
     return (
       <AccountFocused
         appearance="outcome"
-        title="One more step"
+        title={t("web.account.secondStep.title")}
         titleSize="section"
         aria-busy="true"
-        status="Loading"
+        status={t("web.account.secondStep.loading")}
       >
         <div className={styles.loading} aria-hidden="true">
           <Skeleton />
@@ -88,7 +91,7 @@ export function SecondStepView(props: SecondStepViewProps) {
     return (
       <AccountFocused
         appearance="outcome"
-        title="One more step"
+        title={t("web.account.secondStep.title")}
         titleSize="section"
         actionLayout="stack"
         primaryAction={
@@ -99,15 +102,17 @@ export function SecondStepView(props: SecondStepViewProps) {
               render={props.backHref ? <a href={props.backHref} /> : undefined}
               onClick={props.backHref ? undefined : onBack}
             >
-              Back to sign in
+              {t("web.account.secondStep.backToSignIn")}
             </Button>
           )
         }
       >
         <p className={styles.lead} dir="auto">
           {verification.kind === "locked"
-            ? `Too many tries. Try again at ${verification.retryTime}.`
-            : "You have no backup codes left."}
+            ? t("web.account.secondStep.locked", {
+                retryTime: verification.retryTime,
+              })
+            : t("web.account.secondStep.lostPhone")}
         </p>
       </AccountFocused>
     );
@@ -124,10 +129,11 @@ export function SaveBackupCodesView({
   copyable?: boolean;
   nextHref: string;
 }) {
+  const t = useTranslations();
   return (
     <AccountFocused
       appearance="outcome"
-      title="Save your backup codes"
+      title={t("web.account.secondStep.backupCodesTitle")}
       titleSize="section"
       actionLayout="stack"
       primaryAction={
@@ -136,13 +142,12 @@ export function SaveBackupCodesView({
           variant="primary"
           render={<a href={nextHref} />}
         >
-          I saved them
+          {t("web.account.secondStep.backupCodesSaved")}
         </Button>
       }
     >
       <p className={styles.lead} dir="auto">
-        Each code signs you in once if you lose your phone. You’ll only see
-        these codes now.
+        {t("web.account.secondStep.backupCodesLead")}
       </p>
       <BackupCodesPanel codes={codes} copyable={copyable} />
     </AccountFocused>
@@ -162,11 +167,12 @@ export function SetUpAgainView({
   controls,
   backHref,
 }: SetUpAgainViewProps) {
+  const t = useTranslations();
   const formId = useId();
   return (
     <AccountFocused
       appearance="outcome"
-      title="Set up a new authenticator"
+      title={t("web.account.secondStep.setupTitle")}
       titleSize="section"
       actionLayout="stack"
       primaryAction={
@@ -177,7 +183,7 @@ export function SetUpAgainView({
           form={formId}
           loading={busy}
         >
-          Set up authenticator
+          {t("web.account.secondStep.setupSubmit")}
         </Button>
       }
       secondaryAction={
@@ -187,14 +193,13 @@ export function SetUpAgainView({
             variant="ghost"
             render={<a href={backHref} />}
           >
-            Back to sign in
+            {t("web.account.secondStep.backToSignIn")}
           </Button>
         )
       }
     >
       <p className={styles.lead} dir="auto">
-        You signed in with a backup code. Set up your authenticator app again to
-        continue.
+        {t("web.account.secondStep.setupLead")}
       </p>
       <AccountAlert notice={notice} />
       <form
@@ -221,7 +226,9 @@ function SecondStepForm({
   controls,
   methodHref,
   refusal,
+  focusKey,
 }: SecondStepViewProps) {
+  const t = useTranslations();
   const formId = useId();
   const [method, setMethod] = useState(initialMethod);
   const [authenticator, setAuthenticator] = useState(
@@ -243,9 +250,11 @@ function SecondStepForm({
   const canSubmit = value.trim().length > 0;
   const error = wrong
     ? (refusal ??
-      (usingBackup
-        ? "That backup code didn’t work."
-        : "That code didn’t work. Enter the newest code from your app."))
+      t(
+        usingBackup
+          ? "web.account.secondStep.wrongBackup"
+          : "web.account.secondStep.wrongAuthenticator",
+      ))
     : undefined;
 
   function submit(rawCode: string) {
@@ -262,7 +271,7 @@ function SecondStepForm({
   return (
     <AccountFocused
       appearance="outcome"
-      title="One more step"
+      title={t("web.account.secondStep.title")}
       titleSize="section"
       actionLayout="stack"
       primaryAction={
@@ -274,7 +283,7 @@ function SecondStepForm({
           disabled={checking || (!controls && !canSubmit)}
           loading={checking}
         >
-          Continue
+          {t("web.account.secondStep.continue")}
         </Button>
       }
       secondaryAction={
@@ -292,7 +301,11 @@ function SecondStepForm({
                 }
           }
         >
-          {usingBackup ? "Use an authenticator code" : "Use a backup code"}
+          {t(
+            usingBackup
+              ? "web.account.secondStep.useAuthenticator"
+              : "web.account.secondStep.useBackup",
+          )}
         </Button>
       }
     >
@@ -303,19 +316,19 @@ function SecondStepForm({
       )}
       {verification.kind === "refused" && (
         <Notice tone="warning" role="status">
-          {refusal ?? "We couldn’t check the code. Try again."}
+          {refusal ?? t("web.account.secondStep.refused")}
         </Notice>
       )}
       {usingBackup && lastBackupCode && (
         <Notice tone="warning">
-          This is your last backup code. You’ll need to set up a new
-          authenticator to finish signing in.
+          {t("web.account.secondStep.lastBackupCode")}
         </Notice>
       )}
       <div ref={early} className={usingBackup ? undefined : styles.digits}>
         <AccountForm
           id={formId}
           errors={error}
+          focusKey={focusKey}
           controls={controls}
           onSubmit={() => {
             if (canSubmit) submit(value);
@@ -323,7 +336,11 @@ function SecondStepForm({
         >
           <AccountTextField
             key={method}
-            label={usingBackup ? "Backup code" : "Authenticator code"}
+            label={t(
+              usingBackup
+                ? "web.account.secondStep.backupLabel"
+                : "web.account.secondStep.authenticatorLabel",
+            )}
             name="code"
             autoFocus
             autoComplete="one-time-code"

@@ -1,5 +1,6 @@
 use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_types::{Reference, is_id_shaped};
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -76,6 +77,8 @@ impl Resolver<'_> {
         } else if key(KeyKind::Request, input) {
             self.request(input).await?;
             return Err(PinError::NotOffered);
+        } else if is_id_shaped(input) {
+            return Err(PinError::NotFound);
         } else {
             self.path(input, true, version).await?
         };
@@ -185,6 +188,8 @@ impl Resolver<'_> {
                 if key(KeyKind::File, value) || is_uuid(value) {
                     self.file(&record_identifier(value), FileSelection::Version(version))
                         .await
+                } else if is_id_shaped(value) {
+                    Err(PinError::NotFound)
                 } else {
                     self.path(value, false, version).await
                 }
@@ -567,11 +572,15 @@ fn file_target_scopes(target: &Target) -> impl Iterator<Item = Scope> {
 }
 
 fn record_identifier(input: &str) -> String {
-    Uuid::parse_str(input).map_or_else(|_| input.to_ascii_uppercase(), |id| id.to_string())
+    if is_uuid(input) {
+        input.to_owned()
+    } else {
+        input.to_ascii_uppercase()
+    }
 }
 
 fn is_uuid(input: &str) -> bool {
-    Uuid::parse_str(input).is_ok()
+    matches!(Reference::parse(input), Reference::Id(_))
 }
 
 fn address_version(query: &str, mut version: Option<i64>) -> Result<Option<i64>, PinError> {

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::addressing::Space;
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, Page,
+    ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, OutputMode, Page,
 };
 use crate::constants::{CLI_USAGE, DESTINATION, KNOWLEDGE_GROUP};
 use crate::credentials::{Store, WriteTarget};
@@ -13,13 +13,14 @@ use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
+use super::not_me;
 use super::records::{self, RecordKind};
 use super::{
     Listing, content, display_field, display_time, display_value, knowledge_proposals,
     knowledge_rules, list_page,
 };
 
-pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
         Command::Approve {
             space,
@@ -41,6 +42,12 @@ pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
             decide_proposal(&space, &id, "dismiss", json!({})).await
         }
         Command::Proposals(options) => knowledge_proposals::list(store, options).await,
+        Command::NotMe {
+            space,
+            entry,
+            version,
+            yes,
+        } => not_me::knowledge(store, (space, entry), version, (yes, mode)).await,
         command => run_entry_command(command, store).await,
     }
 }
@@ -95,6 +102,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         Command::Approve { .. }
         | Command::Decline { .. }
         | Command::Dismiss { .. }
+        | Command::NotMe { .. }
         | Command::Proposals(_) => Err(Failure::local(CLI_USAGE, "Unexpected knowledge command.")),
     }
 }

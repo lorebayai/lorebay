@@ -7,6 +7,7 @@ use lorebay_core::{
     read_agent_session_start_spaces, read_agent_session_start_tasks, read_agent_waiting,
     resolve_space, session_namespace,
 };
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
@@ -649,11 +650,12 @@ async fn resolve_check_agent(
         )
         .await?;
     if let Some(raw) = agent.map(str::trim) {
-        let matched = require_stored_id(raw)
-            .ok()
-            .and_then(|id| carried.iter().find(|row| row.id == id))
-            .or_else(|| carried.iter().find(|row| row.name == raw))
-            .ok_or(NamedAgentError::NotFound)?;
+        let matched = match Reference::parse(raw) {
+            Reference::Id(id) => carried.iter().find(|row| row.id == id),
+            Reference::Name(name) if is_id_shaped(name) => None,
+            Reference::Name(name) => carried.iter().find(|row| row.name == name),
+        }
+        .ok_or(NamedAgentError::NotFound)?;
         let ended = matched.disconnected_at.is_some()
             || links
                 .iter()

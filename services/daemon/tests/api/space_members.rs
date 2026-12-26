@@ -38,8 +38,20 @@ async fn joining_a_private_space_is_refused() {
     let owner_repeat = request(&server, &owner, Method::POST, &path, json!({})).await;
     assert_eq!(owner_repeat.status(), StatusCode::OK);
     assert_eq!(owner_repeat.headers()["cache-control"], "private, no-store");
+    let mut owner_body = owner_repeat.json::<Value>().await.unwrap();
+    let owner_id = owner_body
+        .as_object_mut()
+        .and_then(|map| map.remove("person_id"))
+        .unwrap();
+    assert!(
+        owner_id
+            .as_str()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some(),
+        "{owner_id}"
+    );
     assert_eq!(
-        owner_repeat.json::<Value>().await.unwrap(),
+        owner_body,
         json!({
             "outcome":"done", "type":"human", "username":"alice", "name":"alice",
             "role":"owner", "space_role_cap":null, "through_reach":false
@@ -243,8 +255,20 @@ async fn join_as_viewer_then_change_default(server: &Server, owner: &Value, bob:
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(first.headers()["cache-control"], "private, no-store");
     let first = first.json::<Value>().await.unwrap();
+    let mut actual = first.clone();
+    let bob_id = actual
+        .as_object_mut()
+        .and_then(|map| map.remove("person_id"))
+        .unwrap();
+    assert!(
+        bob_id
+            .as_str()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some(),
+        "{bob_id}"
+    );
     assert_eq!(
-        first,
+        actual,
         json!({"outcome":"done", "type":"human", "username":"bob", "name":"bob",
         "role":"viewer", "space_role_cap":null, "through_reach":false})
     );
@@ -739,10 +763,11 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     .await;
     add(&server, &owner, "bob", "viewer").await;
     let response = mutation(&server, &owner, Method::POST, "bob", "contributor").await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null, "through_reach":false})
+        json!({"outcome":"done","type":"human", "person_id":bob_id, "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null, "through_reach":false})
     );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {
@@ -828,9 +853,10 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
     )
     .await;
     let moss_id = named_agent_id(&server, &moss).await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     assert_eq!(
         changed,
-        json!({"outcome":"done","type":"agent","username":"bob","name":"bob","role":"viewer",
+        json!({"outcome":"done","type":"agent","person_id":bob_id,"username":"bob","name":"bob","role":"viewer",
             "space_role_cap":null,"through_reach":false,"agent_name":"Moss","agent_id":moss_id})
     );
     assert_problem(

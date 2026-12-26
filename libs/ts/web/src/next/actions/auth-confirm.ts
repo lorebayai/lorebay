@@ -1,6 +1,7 @@
 "use server";
 
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import type { ConfirmationKind, RecoveryForm } from "../../server/auth";
@@ -49,7 +50,8 @@ export async function confirmAuthAction(
 
   const email = emailInput.safeParse(link.email);
   if (!email.success) return { ok: false, code: "link.invalid" };
-  const account = newAccountInput(host.passwordRule).safeParse({
+  const locale = await getLocale();
+  const account = newAccountInput(host.passwordRule?.(locale)).safeParse({
     name: name ?? "",
     password: formText(form, "password") ?? "",
   });

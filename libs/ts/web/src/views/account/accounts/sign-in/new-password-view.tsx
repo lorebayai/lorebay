@@ -16,8 +16,11 @@ import {
 export type NewPasswordViewProps = {
   initialPassword?: string;
   passwordRule?: string;
+  /** Hides the password hint when the password error already states the same rule. */
+  passwordHintHidden?: boolean;
   notice?: AccountNotice;
   error?: string;
+  focusKey?: unknown;
   /** Asks for the password a second time, with that field's error. */
   confirm?: { error?: string };
   /** A new object for each answer that refused the password. */
@@ -33,8 +36,10 @@ export type NewPasswordViewProps = {
 export function NewPasswordView({
   initialPassword = "",
   passwordRule,
+  passwordHintHidden,
   notice,
   error,
+  focusKey,
   confirm,
   refused,
   offline,
@@ -53,13 +58,14 @@ export function NewPasswordView({
 
   return (
     <AccountAuthPanel
-      title="Set a new password"
+      title={t("web.account.newPassword.title")}
       errors={error ?? confirm?.error}
+      focusKey={focusKey}
       notice={notice}
       offline={offline}
       busy={busy ? "submit" : undefined}
-      submitLabel="Save password"
-      loadingLabel="Saving your password…"
+      submitLabel={t("web.account.newPassword.submit")}
+      loadingLabel={t("web.account.newPassword.loading")}
       action={formAction}
       controls={controls}
       onSubmit={() => {
@@ -67,7 +73,7 @@ export function NewPasswordView({
       }}
     >
       <AccountPasswordField
-        label="New password"
+        label={t("web.account.newPassword.label")}
         autoComplete="new-password"
         value={password}
         onChange={(value) => {
@@ -76,6 +82,7 @@ export function NewPasswordView({
         }}
         error={error}
         hint={passwordRule}
+        hintHidden={passwordHintHidden}
         readOnly={busy}
       />
       {confirm && (
@@ -101,12 +108,13 @@ export type PasswordSavedViewProps = {
 };
 
 export function PasswordSavedView({ action }: PasswordSavedViewProps) {
+  const t = useTranslations();
   return (
     <AccountFocused
-      title="Your password is saved"
+      title={t("web.account.newPassword.savedTitle")}
       trust={<Seal pose="approved" size="moment" />}
       actionLayout="stack"
-      description="Your other devices are signed out. Your connected tools still work."
+      description={t("web.account.newPassword.savedDescription")}
       primaryAction={
         <Button
           size="lg"

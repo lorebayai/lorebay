@@ -1,6 +1,7 @@
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -13,6 +14,7 @@ use super::agent_list::{
 use super::key::{ItemRef, KeyKind, format_key};
 use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
+use crate::messages;
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
     TaskResultOpenNoteRepository, TaskResultRepository,
@@ -74,11 +76,11 @@ pub enum AgentPromptError {
     NotFound,
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("{detail}")]
+    #[error("{}", .detail.english())]
     Validation {
         field: &'static str,
         code: &'static str,
-        detail: String,
+        detail: Message,
     },
 }
 
@@ -302,8 +304,10 @@ async fn build_retry_prompt(
                     return Err(AgentPromptError::Validation {
                         field: "task",
                         code: "ambiguous",
-                        detail: "That task key matches more than one space. Send its task ID."
-                            .to_owned(),
+                        detail: message!(
+                            messages,
+                            "core-validation-failed-agent-prompt-task-ambiguous"
+                        ),
                     });
                 }
             }
@@ -314,7 +318,7 @@ async fn build_retry_prompt(
         return Err(AgentPromptError::Validation {
             field: "task",
             code: "invalid",
-            detail: "Choose a failed task of this agent.".to_owned(),
+            detail: message!(messages, "core-validation-failed-agent-prompt-task"),
         });
     }
     let checkpoint = CheckpointRepository::builder()
@@ -358,9 +362,10 @@ async fn build_rename_prompt(
         return Err(AgentPromptError::Validation {
             field: "agent",
             code: "no_space",
-            detail: format!(
-                "{} is in no space; rename it once it joins one.",
-                input.agent_name
+            detail: message!(
+                messages,
+                "core-validation-failed-agent-prompt-no-space",
+                agent = Value::Text(input.agent_name.clone())
             ),
         });
     };
@@ -369,7 +374,11 @@ async fn build_rename_prompt(
         return Err(AgentPromptError::Validation {
             field: "name",
             code: "taken",
-            detail: format!("You already have an agent named {new_name}."),
+            detail: message!(
+                messages,
+                "core-validation-failed-agent-prompt-name-taken",
+                name = Value::Text(new_name.to_owned())
+            ),
         });
     }
     let args = serde_json::json!({

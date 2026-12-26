@@ -2120,6 +2120,54 @@ async fn assert_first_agent_state(
     Ok(())
 }
 
+#[tokio::test]
+async fn rename_prompt_field_error_follows_request() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let path = "/namespaces/org-a/agents/alpha/prompt?kind=rename";
+        let request = (Method::GET, path);
+        let bearer = Some(token(&alice)?);
+        let asked = [("accept-language", "qaa")];
+
+        let response =
+            auth_request_with_headers(&auth, request, Value::Null, bearer, &asked).await?;
+
+        let body = response_json(response, StatusCode::UNPROCESSABLE_ENTITY).await?;
+        assert_eq!(
+            body["errors"][0]["detail"], "[qaa] Give the agent's new name.",
+            "{body}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refused_join_shows_host_reason_code_and_values() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+        let limited = harness.with_policy(&auth, Arc::new(JoinLimit::Join))?;
+        let tool = connection(&auth, token(&alice)?, "Claude Code").await?;
+        let status = StatusCode::PAYMENT_REQUIRED;
+        join(&limited, token(&tool)?, target, "Claude Code", status).await?;
+        let request = (Method::GET, "/namespaces/org-a/agents");
+        let bearer = Some(token(&alice)?);
+
+        let listed = auth_json(&auth, request, Value::Null, bearer, StatusCode::OK).await?;
+
+        let agent = &listed["items"][0];
+        assert_eq!(agent["refusal_code"], "test.join_limit", "{listed}");
+        assert_eq!(agent["refusal_values"], json!({}), "{listed}");
+        assert_eq!(agent["refusal"], "This Host limits joining.", "{listed}");
+        Ok(())
+    })
+    .await
+}
+
 async fn open_refused_second_sign_in(
     auth: &AuthState,
     limited: &AuthState,
@@ -5299,7 +5347,7 @@ fn join_limit_answer(refuse: bool) -> Allowance {
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Limit)
                 .code("test.join_limit")
-                .sentence("This Host limits joining.")
+                .sentence(message!(messages, "test-join-limit"))
                 .build(),
         )
     } else {
@@ -5378,7 +5426,7 @@ impl lorebay_core::Entitlements for JoinLimit {
             lorebay_core::Refusal::builder()
                 .kind(lorebay_core::RefusalKind::Limit)
                 .code("test.join_limit")
-                .sentence("This Host limits joining.")
+                .sentence(message!(messages, "test-join-limit"))
                 .build()
         });
         Box::pin(async move {
