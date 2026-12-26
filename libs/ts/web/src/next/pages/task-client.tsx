@@ -238,6 +238,7 @@ export function TaskClient({
   const read =
     completed && shownResult && fileData
       ? projectReading({
+          t,
           result: shownResult,
           texts: fileData.texts,
           agent: maker?.agent_name ?? task.person,

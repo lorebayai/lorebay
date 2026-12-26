@@ -1,4 +1,5 @@
 import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskDeclineReason,
   TaskDetail,
@@ -21,17 +22,16 @@ import {
   type TaskSpaceAccess,
 } from "./task-projection";
 
-export const RETURN_TAG_LABELS: Record<TaskReturnTag, string> = {
-  has_errors: "Has errors",
-  incomplete: "Incomplete",
-  needs_evidence: "Needs evidence",
-};
+export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
+  return t("web.tasks.taskReview.returnTag", { tag });
+}
 
-export const DECLINE_REASON_LABELS: Record<TaskDeclineReason, string> = {
-  duplicate: "Duplicate",
-  not_needed: "Not needed",
-  wrong_approach: "Wrong approach",
-};
+export function declineReasonLabel(
+  t: Translate,
+  reason: TaskDeclineReason,
+): string {
+  return t("web.tasks.taskReview.declineReason", { reason });
+}
 
 function day(at: string, { locale, now, timeZone }: TaskClock) {
   return formats(locale, timeZone).date(at, now);
@@ -79,6 +79,7 @@ export function latestAgent(task: TaskSummary) {
 }
 
 export function returnedSponsorAsk(
+  t: Translate,
   task: TaskDetail,
   standing: TaskVerdictResponse | undefined,
   isSponsor: boolean,
@@ -96,15 +97,15 @@ export function returnedSponsorAsk(
   const { name: agent, harness } = latestAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const tagKey = task.return_tag ?? standing?.tag;
-  const tag = tagKey ? RETURN_TAG_LABELS[tagKey] : undefined;
+  const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
   const reason = (task.review_reason ?? standing?.reason)?.trim();
-  const text = [
-    `Take the next attempt on ${target}.`,
-    tag && `Tag: ${tag}.`,
-    reason && `Reason: ${reason}.`,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const text = t("web.tasks.taskReview.returnedPrompt", {
+    target,
+    hasTag: tag ? "yes" : "no",
+    tag: tag ?? "",
+    hasReason: reason ? "yes" : "no",
+    reason: reason ?? "",
+  });
   return {
     taskId: task.task_id,
     spaceId: task.space.id,
@@ -112,22 +113,27 @@ export function returnedSponsorAsk(
     kind: "prompt",
     who: standing?.by.name ?? agent ?? task.person,
     harness: standing ? undefined : harness,
-    verb: "returned",
+    verb: t("web.tasks.taskReview.returnedVerb"),
     age: age(standing?.at ?? task.state_changed_at, clock),
-    title: agent ? `Continue with ${agent}` : "Take the next attempt",
-    short: agent ? `Continue with ${agent}` : "Take the next attempt",
-    act: "Continue",
+    title: agent
+      ? t("web.tasks.taskReview.continueWithAgent", { agent })
+      : t("web.tasks.taskReview.takeNextAttempt"),
+    short: agent
+      ? t("web.tasks.taskReview.continueWithAgent", { agent })
+      : t("web.tasks.taskReview.takeNextAttempt"),
+    act: t("web.tasks.taskReview.reviewAct"),
     prompt: {
       button: agent
-        ? `Copy a prompt for ${agent}`
-        : "Copy a prompt to continue",
+        ? t("web.tasks.taskReview.copyPromptForAgent", { agent })
+        : t("web.tasks.taskReview.copyPromptToContinue"),
       text,
-      hint: "Paste it in your agent chat.",
+      hint: t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
 
 export function mergeEarlierVerdicts(
+  t: Translate,
   task: TaskDetail,
   selected: TaskResultVersion | undefined,
   historyRows: readonly TaskResultVersion[],
@@ -166,9 +172,9 @@ export function mergeEarlierVerdicts(
       relayAttribution: item.relay?.attribution ?? undefined,
       voidedBy: item.voided_by ?? undefined,
       reason: item.reason ?? undefined,
-      tag: item.tag ? RETURN_TAG_LABELS[item.tag] : undefined,
+      tag: item.tag ? returnTagLabel(t, item.tag) : undefined,
       declineReason: item.decline_reason
-        ? DECLINE_REASON_LABELS[item.decline_reason]
+        ? declineReasonLabel(t, item.decline_reason)
         : undefined,
       declineOfKey: item.decline_of?.key,
     }));
@@ -180,6 +186,7 @@ export interface CompletedReviewProjection {
   maker: string;
   makerHarness?: string;
   result: TaskResult | null;
+  sceneStatus: Scene["status"];
   status: Pick<
     Scene,
     | "kind"
@@ -208,6 +215,7 @@ export interface CompletedReviewProjection {
 }
 
 function taskVerdictAuthority(
+  t: Translate,
   task: TaskDetail,
   reader: string | undefined,
   space: TaskSpaceAccess,
@@ -251,7 +259,9 @@ function taskVerdictAuthority(
   const canAccept = effectiveReview !== "accepted" && !ownPartyContributor;
   const acceptanceAuthority =
     effectiveReview !== "accepted" && ownPartyContributor
-      ? `An owner or admin of ${task.space.name} may accept it.`
+      ? t("web.tasks.taskReview.acceptanceAuthority", {
+          space: task.space.name,
+        })
       : undefined;
   return {
     canDecideResult: true,
@@ -267,6 +277,7 @@ function taskVerdictAuthority(
 }
 
 export function projectCompletedReview(
+  t: Translate,
   task: TaskDetail,
   {
     selected,
@@ -302,7 +313,7 @@ export function projectCompletedReview(
     (!selected ? task.review_reason : undefined) ??
     standing?.reason ??
     undefined;
-  const authority = taskVerdictAuthority(task, reader, space, {
+  const authority = taskVerdictAuthority(t, task, reader, space, {
     writable,
     selected,
     review,
@@ -320,13 +331,15 @@ export function projectCompletedReview(
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
+      sceneStatus: "accepted",
       status: {
         kind: "delivered",
         tone: "ok",
-        word: "Accepted",
+        word: t("web.tasks.taskReview.statusAccepted"),
         why: standing
           ? `${standing.words} · ${day(standing.at, clock)}`
-          : (reviewWords ?? `Accepted on ${on}`),
+          : (reviewWords ??
+            t("web.tasks.taskReview.acceptedOn", { date: on })),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
@@ -340,7 +353,7 @@ export function projectCompletedReview(
 
   if (review === "changes_requested") {
     const tagKey = standing?.tag ?? (!selected ? task.return_tag : null);
-    const tagLabel = tagKey ? RETURN_TAG_LABELS[tagKey] : undefined;
+    const tagLabel = tagKey ? returnTagLabel(t, tagKey) : undefined;
     const when = standing ? day(standing.at, clock) : on;
     return {
       attempt,
@@ -352,7 +365,9 @@ export function projectCompletedReview(
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
+      sceneStatus: "returned",
       ask: returnedSponsorAsk(
+        t,
         task,
         standing,
         isSponsor,
@@ -363,9 +378,15 @@ export function projectCompletedReview(
       status: {
         kind: "delivered",
         tone: "risk",
-        word: "Returned",
+        word: t("web.tasks.taskReview.statusReturned"),
         why: standing
-          ? [`${standing.by.name}, ${when}`, tagLabel]
+          ? [
+              t("web.tasks.taskReview.standingNameDate", {
+                name: standing.by.name,
+                date: when,
+              }),
+              tagLabel,
+            ]
               .filter(Boolean)
               .join(" · ")
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
@@ -382,7 +403,7 @@ export function projectCompletedReview(
 
   if (review === "declined") {
     const declineLabel = standing?.decline_reason
-      ? DECLINE_REASON_LABELS[standing.decline_reason]
+      ? declineReasonLabel(t, standing.decline_reason)
       : undefined;
     return {
       attempt,
@@ -394,14 +415,17 @@ export function projectCompletedReview(
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
+      sceneStatus: "declined",
       status: {
         kind: "delivered",
         tone: "quiet",
-        word: "Declined",
+        word: t("web.tasks.taskReview.statusDeclined"),
         why: standing
           ? `${standing.words} · ${day(standing.at, clock)}`
           : (reviewWords ??
-            [declineLabel, `Declined on ${on}`].filter(Boolean).join(" · ")),
+            [declineLabel, t("web.tasks.taskReview.declinedOn", { date: on })]
+              .filter(Boolean)
+              .join(" · ")),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,
@@ -420,10 +444,12 @@ export function projectCompletedReview(
     const waitAge = age(activeRequest.asked_at, clock);
     const waitsOnYou = Boolean(reader && waiter?.id === reader);
     const waiterText = waitsOnYou
-      ? "Waiting on you"
+      ? t("web.tasks.taskReview.waitingOnYou")
       : waiter
-        ? `Waiting on ${firstName(waiter.name)}`
-        : "Waiting for reviewer";
+        ? t("web.tasks.taskReview.waitingOnPerson", {
+            name: firstName(waiter.name),
+          })
+        : t("web.tasks.taskReview.waitingForReviewer");
     const firstOpen = result?.open[0]?.text.trim();
     const askText = firstOpen || result?.headline?.trim() || task.title;
     return {
@@ -437,8 +463,10 @@ export function projectCompletedReview(
       waitingOnReviewer:
         authority.canDecideResult && !waitsOnYou
           ? waiter
-            ? `Waiting on ${firstName(waiter.name)}`
-            : "Waiting for reviewer"
+            ? t("web.tasks.taskReview.waitingOnPerson", {
+                name: firstName(waiter.name),
+              })
+            : t("web.tasks.taskReview.waitingForReviewer")
           : undefined,
       ask: {
         taskId: task.task_id,
@@ -448,20 +476,25 @@ export function projectCompletedReview(
         version,
         who: maker,
         harness: makerHarness,
-        verb: "asks",
+        verb: t("web.tasks.taskReview.asksVerb"),
         age: waitAge,
         title: askText,
         short: askText,
-        act: "Review",
+        act: t("web.tasks.taskReview.reviewAct"),
         answerer: waiter?.name,
         forReader: waitsOnYou,
       },
+      sceneStatus: "to review",
       status: {
         kind: "delivered",
         tone: "wait",
-        word: "To review",
+        word: t("web.tasks.taskReview.statusToReview"),
         face: !waitsOnYou ? waiter?.name : undefined,
-        why: [waiterText, waitAge && `${waitAge} ago`, reviewWords]
+        why: [
+          waiterText,
+          waitAge && t("web.tasks.taskReview.ageAgo", { age: waitAge }),
+          reviewWords,
+        ]
           .filter(Boolean)
           .join(" · "),
       },
@@ -477,17 +510,20 @@ export function projectCompletedReview(
       result,
       ...authority,
       canAnswer: false,
+      sceneStatus: "delivered",
       status: {
         kind: "delivered",
         tone: "wait",
-        word: "No reviewer yet",
+        word: t("web.tasks.taskReview.statusNoReviewer"),
         why:
           reviewWords && reviewWords !== "No reviewer yet"
             ? reviewWords
-            : `Finished on ${on}`,
+            : t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
           reviewReason ??
-          `Ask an owner or admin of ${task.space.name} to review this result.`,
+          t("web.tasks.taskReview.noReviewerReason", {
+            space: task.space.name,
+          }),
       },
     };
   }
@@ -503,16 +539,20 @@ export function projectCompletedReview(
     result,
     ...authority,
     canAnswer: false,
+    sceneStatus: "delivered",
     status: {
       kind: "delivered",
       tone: "ok",
-      word: "Done",
+      word: t("web.tasks.taskReview.statusDone"),
       why:
         reviewWords && !reviewWords.startsWith("Delivered ")
           ? reviewWords
           : settledBy
-            ? `${settledBy} finished it on ${on}`
-            : `Finished on ${on}`,
+            ? t("web.tasks.taskReview.finishedByOn", {
+                person: settledBy,
+                date: on,
+              })
+            : t("web.tasks.taskReview.finishedOn", { date: on }),
       statusBy: !selected ? settledBy : undefined,
     },
   };

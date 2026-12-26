@@ -77,18 +77,24 @@ export async function verifyTaskAction(
   const { idempotencyKey, ...payload } = checked.data;
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
+    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      const error = new WebApiError(
         403,
         "access.denied",
         "problem",
         "This task is unavailable.",
       );
+      error.messageKey = "web.tasks.taskPage.unavailable";
+      throw error;
+    }
     return call(verifyTask, payload, {
       idempotencyKey,
       channel: "on the web",
     });
-  }, "Lorebay couldn’t get the result of this check. Try again.");
+  }, {
+    detail: "Lorebay couldn’t get the result of this check. Try again.",
+    messageKey: "web.tasks.taskPage.checkUnavailable",
+  });
   if (result.ok) return result;
   return {
     ok: false,
@@ -163,13 +169,16 @@ export async function decideTaskResultAction(
   const data = checked.data;
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
+    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      const error = new WebApiError(
         403,
         "access.denied",
         "problem",
         "This task is unavailable.",
       );
+      error.messageKey = "web.tasks.taskPage.unavailable";
+      throw error;
+    }
     if (data.verdict === "accepted") {
       return call(
         acceptTask,
@@ -211,7 +220,10 @@ export async function decideTaskResultAction(
       },
       { idempotencyKey: data.idempotencyKey, channel: "on the web" },
     );
-  }, "Lorebay couldn’t get the result of this verdict. Try again.");
+  }, {
+    detail: "Lorebay couldn’t get the result of this verdict. Try again.",
+    messageKey: "web.tasks.taskPage.verdictUnavailable",
+  });
   if (result.ok) return result;
   return {
     ok: false,

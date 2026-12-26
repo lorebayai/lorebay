@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState } from "react";
 
 import type {
@@ -8,7 +9,7 @@ import type {
   VerdictTaskResult,
   VerifiedItemResponse,
 } from "../../api/tasks";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { refusalText, newIdempotencyKey } from "../../shell/action-result";
 import type { DecisionDetails } from "../../views/spaces/requests/request";
 import type { LiveTaskResultBinding } from "../../views/spaces/tasks/task-page/model";
 import type {
@@ -21,11 +22,6 @@ import {
 } from "../actions/task-review";
 import { networkResult } from "./network-result";
 import { oneLine, type TaskSource } from "./task-session";
-
-const checkUnavailable =
-  "Lorebay couldn’t get the result of this check. Try again.";
-const verdictUnavailable =
-  "Lorebay couldn’t get the result of this verdict. Try again.";
 
 const LINK_MAX_BYTES = 2048;
 
@@ -123,6 +119,12 @@ export function useTaskReview(
     onRefresh: () => void;
   },
 ) {
+  const t = useTranslations();
+  const brand = t("brand");
+  const checkUnavailable = t("web.tasks.taskPage.checkUnavailable", { brand });
+  const verdictUnavailable = t("web.tasks.taskPage.verdictUnavailable", {
+    brand,
+  });
   const checkPending = useRef(false);
   const checkAttempt = useRef<
     { signature: string; key: string; uncertain: boolean } | undefined
@@ -167,7 +169,7 @@ export function useTaskReview(
     if (!allowedCheck || testedVersion <= 0 || testedVersion !== checkVersion) {
       return {
         ok: false,
-        error: "Checks can only be recorded on the latest saved result.",
+        error: t("web.tasks.taskReview.checkOnlyLatest"),
       };
     }
     if (checkPending.current) {
@@ -209,15 +211,15 @@ export function useTaskReview(
         return { ok: false, error: checkUnavailable };
       }
       if (!answer.ok) {
+        const answerMessage = refusalText(t, answer);
         if (answer.code === "unavailable") {
           checkAttempt.current = { signature, key, uncertain: true };
-          return { ok: false, error: answer.detail ?? checkUnavailable };
+          return { ok: false, error: answerMessage ?? checkUnavailable };
         }
         checkAttempt.current = undefined;
         if (answer.code === "task.result_changed") {
           const message =
-            answer.detail ??
-            "A newer result version was saved before this check.";
+            answerMessage ?? t("web.tasks.taskReview.newerResultSaved");
           setCheckRecovery({ item, version: testedVersion, message });
           return {
             ok: false,
@@ -228,9 +230,7 @@ export function useTaskReview(
         if (activeCheckScope.current !== callScope) {
           return {
             ok: false,
-            error:
-              answer.detail ??
-              "A newer result version was saved before this check.",
+            error: answerMessage ?? t("web.tasks.taskReview.newerResultSaved"),
             latest: true,
           };
         }
@@ -238,7 +238,7 @@ export function useTaskReview(
         return {
           ok: false,
           error:
-            answer.detail ?? "Lorebay couldn’t save this check. Try again.",
+            answerMessage ?? t("web.tasks.taskReview.saveCheckFailed", { brand }),
         };
       }
       checkAttempt.current = undefined;
@@ -281,7 +281,7 @@ export function useTaskReview(
     ) {
       return {
         ok: false,
-        error: "Decisions apply only to the current Done version.",
+        error: t("web.tasks.taskReview.decisionsOnlyCurrentDone"),
       };
     }
     if (verdictPendingRef.current) {
@@ -303,7 +303,7 @@ export function useTaskReview(
     } else if (verdict === "changes") {
       const clean = oneLine(details?.reasonText ?? note ?? "");
       if (!clean) {
-        const message = "Write what should change.";
+        const message = t("web.tasks.taskReview.writeWhatShouldChange");
         setVerdictState({
           taskId: source.task,
           version: submittedVersion,
@@ -321,7 +321,7 @@ export function useTaskReview(
         ? DECLINE_REASONS[details.reasonChoice]
         : undefined;
       if (!declineReason) {
-        const message = "Choose why to decline this result.";
+        const message = t("web.tasks.taskReview.chooseWhyToDecline");
         setVerdictState({
           taskId: source.task,
           version: submittedVersion,
@@ -390,11 +390,11 @@ export function useTaskReview(
         return { ok: false, error: verdictUnavailable };
       }
       if (!answer.ok) {
+        const answerMessage = refusalText(t, answer);
         if (answer.code === "request.already_decided") {
           verdictAttempt.current = undefined;
           const message =
-            answer.detail ??
-            "Nothing new was recorded. Another reviewer already decided this result.";
+            answerMessage ?? t("web.tasks.taskReview.alreadyDecidedConflict");
           setVerdictState({
             taskId: callTask,
             version: submittedVersion,
@@ -411,8 +411,7 @@ export function useTaskReview(
         if (answer.code === "request.version_changed") {
           verdictAttempt.current = undefined;
           const message =
-            answer.detail ??
-            "Nothing was recorded. A newer result version is available.";
+            answerMessage ?? t("web.tasks.taskReview.versionChangedConflict");
           const latestVersion = parseLatestVersionFromDetail(answer.detail);
           setVerdictState({
             taskId: callTask,
@@ -433,7 +432,7 @@ export function useTaskReview(
             activeVerdictScope.current === callScope
               ? { signature, key, uncertain: true }
               : undefined;
-          const message = answer.detail ?? verdictUnavailable;
+          const message = answerMessage ?? verdictUnavailable;
           setVerdictState({
             taskId: callTask,
             version: submittedVersion,
@@ -444,7 +443,8 @@ export function useTaskReview(
         }
         verdictAttempt.current = undefined;
         const message =
-          answer.detail ?? "Lorebay couldn’t save this verdict. Try again.";
+          answerMessage ??
+          t("web.tasks.taskReview.saveVerdictFailed", { brand });
         setVerdictState({
           taskId: callTask,
           version: submittedVersion,

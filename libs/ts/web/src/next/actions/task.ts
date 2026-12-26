@@ -32,13 +32,16 @@ export async function cancelTaskAction(
   const { idempotencyKey, ...cancel } = checked.data;
   const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
+    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+      const error = new WebApiError(
         403,
         "access.denied",
         "problem",
         "This task is unavailable.",
       );
+      error.messageKey = "web.tasks.taskPage.unavailable";
+      throw error;
+    }
     const task = await call(
       cancelTask,
       { ...cancel, confirm: true },
@@ -47,7 +50,10 @@ export async function cancelTaskAction(
     if (task.outcome !== "done" || task.state !== "canceled")
       throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
     return task;
-  }, "Lorebay couldn't get the result of this change. Try again.");
+  }, {
+    detail: "Lorebay couldn't get the result of this change. Try again.",
+    messageKey: "web.tasks.taskPage.changeUnavailable",
+  });
   if (result.ok) return result;
   return {
     ok: false,
@@ -119,5 +125,8 @@ export async function markTaskOpenedAction(
       { idempotencyKey: newIdempotencyKey() },
     );
     return answer.marked;
-  }, "Lorebay couldn’t mark this result read.");
+  }, {
+    detail: "Lorebay couldn’t mark this result read.",
+    messageKey: "web.tasks.taskPage.markReadUnavailable",
+  });
 }

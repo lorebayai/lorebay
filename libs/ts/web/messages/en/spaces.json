@@ -151,5 +151,8 @@
   },
   "filePanelError": {
     "title": "This file didn’t load"
+  },
+  "taskPanelError": {
+    "title": "This task didn’t load"
   }
 }
