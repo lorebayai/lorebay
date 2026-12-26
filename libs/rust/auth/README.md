@@ -1,12 +1,12 @@
 # lorebay-auth
 
-`lorebay-auth` handles accounts, sign-in, OAuth, ES256 (`rotate_signing_key`),
-`signing_keys` job, routes and migrations. `AccountStore` holds Host sign-ins;
-`UsersFileAccounts` supplies the OSS password adapter. `AccountInbound` handles
-account creation, email, session ends, second-step passes, deletion and events in-process, with Host write forms for email, session ends, passes and events.
-`default_account_store` provides database accounts; `default_sign_in_methods` exports password and device grants. `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
-stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
-`SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH; `appearance_routes()` serves `appearance` GET/PATCH.
+`lorebay-auth` handles accounts, sign-in, OAuth, key rotation, jobs and routes.
+`AccountStore` holds Host sign-ins; `UsersFileAccounts` supplies OSS passwords.
+`AccountInbound` applies account, email, session, second-step and deletion
+writes and events. `default_account_store` supplies database accounts.
+`default_sign_in_methods` exports password/device grants; `default_sign_up_policy`
+uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
+`state(&Parts)` needs `TokenVerifier`, `SignUpPolicy` and `Settings`.
 
 | Entry | Contract |
 | --- | --- |

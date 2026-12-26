@@ -36,11 +36,9 @@ impl AccountMail for ServerAccountMail {
                 Delivery::Failed { reason, .. } => {
                     tracing::warn!(purpose = RECOVERY, %reason, "account email failed")
                 }
-                Delivery::Retry { .. } => tracing::warn!(
-                    purpose = RECOVERY,
-                    reason = "retry",
-                    "account email failed"
-                ),
+                Delivery::Retry { .. } => {
+                    tracing::warn!(purpose = RECOVERY, reason = "retry", "account email failed")
+                }
             }
         })
     }
