@@ -51,9 +51,13 @@ async function readJoinControl(
   connectSpaceId: AgentsSearch["connect"],
 ) {
   const writable = memberSpaces.filter(({ role }) => role !== "viewer");
+  // The API writes every time in one UTC form, so the text sorts by time.
+  const [joinedLast] = writable.toSorted((one, other) =>
+    (other.joined_at ?? "").localeCompare(one.joined_at ?? ""),
+  );
   const presetSpace =
     writable.find(({ id }) => id === connectSpaceId) ??
-    writable[0] ??
+    joinedLast ??
     memberSpaces[0];
   if (!presetSpace) return undefined;
   return readInitialJoin(address, namespace, presetSpace.id);

@@ -1162,17 +1162,10 @@ function SpaceSettingsScenario({
       return {
         kind: "action",
         title: `Connect ${confirmation.value}`,
-        label: "Check connection",
         cancelLabel: null,
-        quiet: true,
         description:
           "Open Lorebay in your tool and finish signing in. Then paste this space’s join prompt into its chat.",
         children: <p>The join prompt works with any connected tool you use.</p>,
-        onConfirm: () => {
-          save("tool", confirmation.value);
-          setReceipt(`${confirmation.value} is connected.`);
-          closeConfirmation();
-        },
       };
     if (confirmation.kind === "visibility" && writable) {
       const value = confirmation.value;

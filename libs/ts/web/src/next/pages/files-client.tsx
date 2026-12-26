@@ -378,7 +378,7 @@ export function FilesClient({
   const prompt =
     canActInSpace(space) && spaceHref
       ? t("web.files.filesClient.addFilePrompt", {
-          name: space.name,
+          name: scene.spaceSlug,
           href: spaceHref,
         })
       : undefined;

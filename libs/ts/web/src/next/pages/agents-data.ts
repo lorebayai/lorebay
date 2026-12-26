@@ -54,6 +54,7 @@ export type AgentMemberSpace = {
   slug: string;
   name: string;
   role: "owner" | "admin" | "contributor" | "viewer";
+  joined_at?: string | null;
 };
 
 export type AgentsQuery = {

@@ -915,7 +915,7 @@ export function AddressStep({
   );
 }
 
-function WaitingStatus({
+export function WaitingStatus({
   label,
   connection,
   phone,

@@ -127,6 +127,7 @@ export function ConnectAi({
     if (space) url.searchParams.set("space", space.id);
     url.searchParams.set("tool", tool);
     url.searchParams.set("connect_step", "true");
+    url.searchParams.set("keep", "true");
     try {
       const response = await fetch(url, { cache: "no-store" });
       if (response.status === 401) {

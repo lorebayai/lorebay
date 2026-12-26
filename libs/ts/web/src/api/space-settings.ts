@@ -55,6 +55,7 @@ export const joinPromptAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
 });
 
@@ -130,6 +131,7 @@ export const getJoinPrompt = endpoint({
   input: scope.extend({
     tool: joinPromptTool.optional(),
     connect_step: z.boolean().optional(),
+    keep_tool: z.boolean().optional(),
   }),
   answer: joinPromptAnswer,
   surface: "web_api",
@@ -157,6 +159,7 @@ export const getAccountJoinPrompt = endpoint({
     namespace: z.string().min(1),
     tool: joinPromptTool.optional(),
     connect_step: z.boolean().optional(),
+    keep_tool: z.boolean().optional(),
   }),
   answer: toolConnectAnswer.extend({
     namespace: z.object({ id: z.string(), slug: z.string(), name: z.string() }),
