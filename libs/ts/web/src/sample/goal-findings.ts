@@ -7,7 +7,6 @@ import {
 } from "../views/spaces/goals/goal-page/goal-model";
 import {
   goalGates,
-  hasAchievementBasis,
   hasReviewBasis,
   type GoalGate,
   type GoalListGoal,
@@ -519,7 +518,8 @@ export function goalWithFileTombstones(
   files: FileRecords,
 ): GoalListGoal {
   const versions = Object.values(files).flatMap((file) =>
-    (file?.goal?.id ? file.goal.id === goal.id : file?.goal?.href === goal.href)
+    file &&
+    (file.goal?.id ? file.goal.id === goal.id : file.goal?.href === goal.href)
       ? file.versions.flatMap((copy) =>
           copy.deleted
             ? [
@@ -651,7 +651,14 @@ export function withAchievementRequest(
       check.state === "claimed" && check.proof
         ? {
             key: check.id,
-            wording: { text: check.title },
+            wording: {
+              parts: [
+                {
+                  quoted: check.title,
+                  by: { id: after.ownerId, name: after.owner },
+                },
+              ],
+            },
             state: "claimed_pass" as const,
             state_line: check.summary || "Claimed",
             source:
@@ -664,14 +671,21 @@ export function withAchievementRequest(
             evidence: [
               {
                 label: check.proof.label,
-                url: check.proof.href ?? null,
+                url: check.proof.href,
                 attached: null,
               },
             ],
           }
         : {
             key: check.id,
-            wording: { text: check.title },
+            wording: {
+              parts: [
+                {
+                  quoted: check.title,
+                  by: { id: after.ownerId, name: after.owner },
+                },
+              ],
+            },
             state: "passed" as const,
             state_line: check.summary || "Passed",
             source:
