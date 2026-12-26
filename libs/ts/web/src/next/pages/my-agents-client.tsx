@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { useRouter } from "next/navigation";
 import {
   startTransition,
@@ -18,7 +19,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import {
@@ -151,6 +152,7 @@ function MyAgentsClientInNamespace({
 }: MyAgentsClientProps) {
   const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -386,11 +388,12 @@ function MyAgentsClientInNamespace({
 
   const formatOptions = {
     nowMs: roster.nowMs,
-    timeZone,
     viewerId,
     namespaceSlug: namespace.slug,
     webBase,
     facts: roster.facts,
+    t,
+    format,
   };
   const modelsByAgent = new Map<string, FocusedRequestModel>();
   const modelsById = new Map<string, FocusedRequestModel>();
@@ -448,14 +451,8 @@ function MyAgentsClientInNamespace({
       namespace: namespace.slug,
       space: slug,
     }),
-    role:
-      role === "viewer"
-        ? "Viewer"
-        : role === "owner"
-          ? "Owner"
-          : role === "admin"
-            ? "Admin"
-            : "Contributor",
+    role: t("web.agents.myAgents.role", { role }),
+    roleCode: role,
   }));
 
   const canCreateSpace =
@@ -540,7 +537,7 @@ function MyAgentsClientInNamespace({
       ),
     );
     if (!undone.ok) {
-      setReceipt(undone.detail ?? requestUnavailable(t));
+      setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
@@ -632,7 +629,7 @@ function MyAgentsClientInNamespace({
       sendDecision(model.writeTarget, intent, newIdempotencyKey()),
     );
     if (!result.ok) {
-      setReceipt(result.detail ?? requestUnavailable(t));
+      setReceipt(refusalText(t, result) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }
@@ -673,7 +670,11 @@ function MyAgentsClientInNamespace({
       outcome: {
         verb: "Declined",
         answer: model.request.question,
-        message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+        message: intent.reason
+          ? t("web.agents.myAgents.outcomeDeclinedReason", {
+              reason: intent.reason,
+            })
+          : undefined,
       },
     });
     void reloadAll();
@@ -704,7 +705,7 @@ function MyAgentsClientInNamespace({
             void roster.loadMore();
           },
         },
-        filters: agentFilters(roster.counts, memberSpaces, shownQuery),
+        filters: agentFilters(roster.counts, memberSpaces, shownQuery, t),
       }}
       sponsoredCount={roster.total}
       personalAgents={personalAgents}
@@ -762,7 +763,9 @@ function MyAgentsClientInNamespace({
       disconnect={disconnect.selection}
       viewerNote={
         viewerOnly && roster.total > 0
-          ? `Reads only: you’re a viewer in ${namespace.name}.`
+          ? t("web.agents.myAgents.viewerNote", {
+              namespace: `\u2068${namespace.name}\u2069`,
+            })
           : undefined
       }
       filters={uiFilters(shownQuery)}

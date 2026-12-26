@@ -12,7 +12,9 @@ other address is refused with a line above the email form, such as
 email instead.", naming the provider. The lead asks for the address a
 setup link names when the page opens from one, and the setup link opens
 once the account is made. Below the lead sits its `signUpNotice` place,
-where a server may add a notice line above the form.
+where a server may add a notice line above the form. After it, before the
+provider buttons and email form, `‹newAccountNotice›` holds an optional
+line about creating an account.
 
 Stories in Storybook
 
@@ -126,8 +128,8 @@ Stories in Storybook
 
 The lead reads “For maya@acme.com. Enter your name, choose a password and
 press Confirm. The link works once.” Below it are Name, Password with the
-account store's rule, and Confirm. A refused name or password shows at its
-field and keeps the typed name.
+account store's rule, an optional `‹newAccountNotice›` line, and Confirm.
+A refused name or password shows at its field and keeps the typed name.
 
 - Confirm with a name and password
 - Confirm with a name and password on a phone

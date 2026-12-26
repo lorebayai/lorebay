@@ -7,7 +7,7 @@ from pathlib import Path
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
 OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
-SCENARIOS = range(1, 27)
+SCENARIOS = range(1, 28)
 TWO_ORGANIZATIONS = 26
 SLUG = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 

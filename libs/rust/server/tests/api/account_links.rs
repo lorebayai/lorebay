@@ -7,14 +7,15 @@ use chrono::{TimeDelta, Utc};
 use lorebay_auth::{
     AccountInbound, AuthState, NewSetupLink, OrgRole, create_setup_link, give_server_admin_link,
 };
+use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::MailStub;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 use url::Url;
 use uuid::Uuid;
 
@@ -28,7 +29,6 @@ const EMAIL: &str = "alice@example.com";
 const PASSWORD: &str = "test-password";
 const NEW_PASSWORD: &str = "the replacement password";
 const MAIL_BUDGET: Duration = Duration::from_secs(15);
-const WRITE_WINDOW: Duration = Duration::from_millis(500);
 
 struct RecoveryServer {
     fixture: Fixture,
@@ -45,7 +45,6 @@ impl RecoveryServer {
         let mut fixture = Fixture::new().await;
         configure(&mut fixture.config);
         fixture.config.bases.web = Some("http://localhost:8080/web".into());
-        fixture.config.capacity.advanced.database.write_time = Some("500ms".into());
         configure_security_email(&mut fixture.config, &mail).unwrap();
         change(&mut fixture.config);
         let captured = Arc::new(OnceLock::new());
@@ -175,7 +174,7 @@ async fn recovery_link_goes_only_to_an_address_an_account_uses() {
     for email in ["unknown@example.com", EMAIL] {
         let began = Instant::now();
         done(server.recovery(email)).await;
-        assert!(began.elapsed() >= WRITE_WINDOW);
+        assert!(began.elapsed() >= server.auth.database.write_time());
     }
     server.code(1).await;
     assert_eq!(server.mail.messages().len(), 1);
@@ -302,27 +301,38 @@ async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
 #[tokio::test]
 async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
     let server = RecoveryServer::start(|config| {
-        config.capacity.database_connections = Some(1);
+        config.capacity.advanced.quick_request_timeout = Some("2s".into());
+        config.capacity.advanced.database.write_time = Some("5s".into());
         config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
     })
     .await;
     server.sign_up().await;
     done(server.recovery(EMAIL)).await;
     let code = server.code(1).await;
-    let tx = server.auth.database.connection().begin().await.unwrap();
-    let auth = server.auth.clone();
-    let mut recovery =
-        tokio::spawn(async move { auth.account_store().start_recovery(None, EMAIL).await });
-    let result = timeout(WRITE_WINDOW * 2, &mut recovery).await;
-    tx.rollback().await.unwrap();
-    let result = match result {
-        Ok(result) => result,
-        Err(_) => recovery.await,
+    let options =
+        DatabaseOptions::from_url(server.fixture.config.database_url.clone().unwrap()).unwrap();
+    let holder = match server.auth.database.backend() {
+        Backend::Postgres => Some(options.connect_for_migrations().await.unwrap()),
+        Backend::Sqlite => None,
     };
-    assert!(
-        result.unwrap().is_err(),
-        "recovery committed after its deadline"
-    );
+    let connection = holder.as_ref().unwrap_or(server.auth.database.connection());
+    let tx = connection.begin().await.unwrap();
+    if holder.is_some() {
+        tx.query_all(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(Alias::new("account"))
+                .lock(LockType::Update),
+        )
+        .await
+        .unwrap();
+    }
+    let result = answer(server.recovery(EMAIL), StatusCode::SERVICE_UNAVAILABLE).await;
+    assert_eq!(result["code"], "server.timeout");
+    tx.rollback().await.unwrap();
+    if let Some(holder) = holder {
+        holder.close().await.unwrap();
+    }
     answer(server.confirm(&code), StatusCode::CREATED).await;
     done(server.recovery(EMAIL)).await;
     let code = server.code(2).await;

@@ -12,6 +12,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::bot_check::verify_bot_check;
+use crate::database_accounts::recovery_window;
 use crate::domain::recovery_proof::recovery_flow;
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
@@ -89,10 +90,18 @@ pub(crate) async fn create(
             message!(messages, "auth-validation-failed-email-required"),
         )
     })?;
-    let deadline = Instant::now() + state.database.write_time();
+    let response_window = recovery_window(
+        state.database.write_time(),
+        state.settings.quick_request_timeout,
+    );
+    let deadline = Instant::now() + response_window;
     // The write finishes rollback and releases reservations even if the caller disconnects.
-    let task =
-        tokio::spawn(async move { state.account_store().start_recovery(None, &email).await });
+    let task = tokio::spawn(async move {
+        match state.identity.account_store.clone().database_accounts() {
+            Some(database) => database.recover_until(&email, deadline).await,
+            None => state.account_store().start_recovery(None, &email).await,
+        }
+    });
     let outcome = timeout_at(deadline, task).await;
     sleep_until(deadline).await;
     outcome

@@ -95,6 +95,8 @@ mod record_deletion;
 pub use record_deletion::record_deletion_purge_functions;
 mod request_approve_host;
 mod request_ask;
+mod request_reads;
+pub use request_reads::*;
 mod request_decide;
 pub(crate) use request_decide::live_database_now;
 mod request_hold_job;
