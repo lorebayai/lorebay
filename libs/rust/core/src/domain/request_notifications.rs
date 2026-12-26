@@ -436,6 +436,15 @@ fn build_open_facts(
             )
         }
         // The stored prompt is the server's label, which an email would quote as the asker's.
+        "goal_proposal" => row
+            .values
+            .as_ref()?
+            .get("lines")?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .find_map(|line| line.strip_prefix("Outcome: "))?
+            .to_owned(),
         "achievement" => AchievementWords::builder()
             .checks(AchievementValues::read(row).ok()?.checks)
             .build()

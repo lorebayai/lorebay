@@ -9,6 +9,7 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
+use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
@@ -835,5 +836,50 @@ async fn wait_for_batched_queue(server: &Server, accounts: &[Uuid]) -> Result<()
         })
         .await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_proposal_email_uses_proposed_words_without_repeating_the_title() -> Result<()> {
+    for title in ["Ship the release", "Launch plan"] {
+        proposal_email_has_one_title(title).await?;
+    }
+    Ok(())
+}
+
+async fn proposal_email_has_one_title(title: &str) -> Result<()> {
+    let (issuer, stub, stub_url) = email_env().await?;
+    let server = blocked_server(&issuer).await;
+    let (_, owner) = person_with_email(&server, "alice", "alice@example.com").await?;
+    let space = create_space_as(&server, &owner, "Release team").await?;
+    let agent = authorized_agent(&server, &owner, "Harbor").await;
+    let proposed = call(&server, &agent, "propose_goal", json!({
+        "space_id":space["id"],"title":title, "outcome":{"parts":[{"quoted":"Ship the release"}]},
+        "checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31",
+    })).await;
+    assert_eq!(proposed["state"], "proposed");
+    let server = restart_delivering(server, &issuer, &stub_url).await?;
+    // Wait for delivery itself without imposing a deadline on real work.
+    let mail = loop {
+        if let Some(mail) = stub.messages().into_iter().find(|mail| {
+            mail.domain == ACT_DOMAIN && mail.to.as_deref() == Some("alice@example.com")
+        }) {
+            break mail;
+        }
+        yield_now().await;
+    };
+    let subject = mail.subject.context("proposal subject")?;
+    assert!(
+        subject.contains("asks you to approve: Ship the release"),
+        "{subject}"
+    );
+    assert_eq!(subject.matches(title).count(), 1, "{subject}");
+    assert!(
+        !mail
+            .text
+            .context("proposal text")?
+            .contains("Proposed goal:")
+    );
+    server.stop().await;
     Ok(())
 }

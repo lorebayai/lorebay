@@ -548,6 +548,14 @@ impl<'a> View<'a> {
 
     /// The subject and heading of a new approval request.
     fn approval(&self, words: MessageValue, title: Option<MessageValue>) -> (Message, Message) {
+        let title = title.filter(|_| {
+            self.kind != PROPOSAL
+                || self
+                    .request
+                    .target_title
+                    .as_deref()
+                    .is_none_or(|title| one_line(title) != one_line(&self.request.words))
+        });
         let subject = match title {
             Some(title) => message!(
                 messages,
