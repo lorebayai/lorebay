@@ -170,6 +170,7 @@ type EditorSession = {
   version: number;
   base: Draft;
   draft: Draft;
+  pendingConflict?: KnowledgeConflict;
 };
 
 type ReceiptTitle = { key: WebMessageKey; values?: { version: number } };
@@ -337,11 +338,7 @@ function KnowledgeAddress({
     shown.mode,
     shown.path.join("/").toLowerCase(),
     shown.mode === "entry" || shown.mode === "history" ? shown.entry.id : null,
-    shown.mode === "history"
-      ? shown.selected
-      : shown.mode === "entry"
-        ? shown.olderVersion?.viewing
-        : null,
+    shown.mode === "history" ? shown.selected : null,
   );
 
   return (
@@ -496,7 +493,7 @@ function KnowledgeWorkspace({
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
-  const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
+  const conflict = editor?.pendingConflict?.conflict;
   const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
     undefined,
   );
@@ -574,7 +571,6 @@ function KnowledgeWorkspace({
       return true;
     }
     setEditor(undefined);
-    setConflict(undefined);
     return false;
   });
 
@@ -639,7 +635,6 @@ function KnowledgeWorkspace({
       body: "",
       rule: false,
     };
-    setConflict(undefined);
     setDialog(undefined);
     setEditor({
       creating: true,
@@ -670,7 +665,6 @@ function KnowledgeWorkspace({
       body: resolved.entry.body,
       rule: Boolean(resolved.entry.rule),
     };
-    setConflict(undefined);
     setDialog(undefined);
     setEditor({
       creating: false,
@@ -698,7 +692,6 @@ function KnowledgeWorkspace({
   function leaveEditorFor(go: () => void) {
     void leaveBackStep().then(() => {
       setEditor(undefined);
-      setConflict(undefined);
       go();
     });
   }
@@ -737,7 +730,6 @@ function KnowledgeWorkspace({
     if (sameTarget) {
       if (editor) {
         setEditor(undefined);
-        setConflict(undefined);
         if (next.order !== undefined) setOrder(next.order);
         return;
       }
@@ -835,7 +827,6 @@ function KnowledgeWorkspace({
       if (dirty) setDialog("discard");
       else {
         setEditor(undefined);
-        setConflict(undefined);
       }
     },
   };
@@ -1044,7 +1035,6 @@ function KnowledgeWorkspace({
             setPendingLocation(undefined);
             setEditor(undefined);
             setDialog(undefined);
-            setConflict(undefined);
             attemptRef.current = undefined;
             if (nextLocation) navigateToLocation(nextLocation);
             return undefined;
@@ -1138,7 +1128,8 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
-          if (dialog !== "publish" || !editor) return undefined;
+          if (dialog !== "publish" || !editor || editor.pendingConflict)
+            return undefined;
 
           const submitted = editor;
           const isSameSession = (
@@ -1268,19 +1259,23 @@ function KnowledgeWorkspace({
               router.refresh();
               return undefined;
             }
-            const { path, version, error, errorKey } = result.value;
-            setEditor({
-              ...current,
-              version,
-              base: {
-                ...submitted.base,
-                path,
-                folder: submitted.draft.folder,
-                folderPath: submitted.draft.folderPath,
-              },
-            });
+            const { path, version, error, errorKey, conflict } = result.value;
+            setEditor((active) =>
+              isSameSession(active, submitted) && active
+                ? {
+                    ...active,
+                    version,
+                    pendingConflict: conflict,
+                    base: {
+                      ...submitted.base,
+                      path,
+                      folder: submitted.draft.folder,
+                      folderPath: submitted.draft.folderPath,
+                    },
+                  }
+                : active,
+            );
             setDialog(undefined);
-            setConflict(result.value.conflict);
             setReceipt(
               errorKey || error
                 ? {
@@ -1300,11 +1295,10 @@ function KnowledgeWorkspace({
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
             setDialog(undefined);
-            setConflict(result.value.conflict);
-            const nextVersion = result.value.version;
+            const { version, conflict } = result.value;
             setEditor((active) =>
               isSameSession(active, submitted) && active
-                ? { ...active, version: nextVersion }
+                ? { ...active, pendingConflict: { version, conflict } }
                 : active,
             );
             return undefined;
@@ -1315,7 +1309,6 @@ function KnowledgeWorkspace({
               await leaveBackStep();
               setEditor(undefined);
               setDialog(undefined);
-              setConflict(undefined);
             }
             applyProposedReceipt(
               result.value,
@@ -1346,7 +1339,6 @@ function KnowledgeWorkspace({
                     }
                   : active,
               );
-              setConflict(undefined);
               setReceipt({
                 tone: saved.removed.length > 0 ? "warning" : "success",
                 ...(saved.removed.length > 0
@@ -1363,7 +1355,6 @@ function KnowledgeWorkspace({
           await leaveBackStep();
           setEditor(undefined);
           setDialog(undefined);
-          setConflict(undefined);
           navigateToEntryTarget(result.value);
           return undefined;
         }}
@@ -1840,20 +1831,21 @@ function KnowledgeWorkspace({
                   }
                 }
                 onResolveConflict={(keep) => {
-                  if (!conflict) return;
-                  setEditor(
-                    (current) =>
-                      current && {
-                        ...current,
-                        ...rebaseDraft(
-                          current.draft,
-                          current.base,
-                          latestParts(conflict),
-                          keep,
-                        ),
-                      },
-                  );
-                  setConflict(undefined);
+                  setEditor((current) => {
+                    if (!current?.pendingConflict) return current;
+                    const { version, conflict } = current.pendingConflict;
+                    return {
+                      ...current,
+                      ...rebaseDraft(
+                        current.draft,
+                        current.base,
+                        latestParts(conflict),
+                        keep,
+                      ),
+                      version,
+                      pendingConflict: undefined,
+                    };
+                  });
                 }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
@@ -1880,7 +1872,6 @@ function KnowledgeWorkspace({
                     !hasDraftChanges(editor.draft, editor.base)
                   ) {
                     setEditor(undefined);
-                    setConflict(undefined);
                     return;
                   }
                   setDialog(nextDialog);
