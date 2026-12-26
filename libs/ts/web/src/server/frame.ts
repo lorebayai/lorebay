@@ -142,7 +142,6 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
   const profileAvailable = isReleased("profile", released);
   const multipleLanguages = configuredLocales().length > 1;
   const appearanceAvailable =
-    multipleLanguages ||
     profileAvailable ||
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
