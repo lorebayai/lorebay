@@ -138,6 +138,7 @@ impl Server {
                     "namespace_id": namespace["id"],
                     "person_id": namespace["person_id"],
                     "surfaces": discovery["surfaces"],
+                    "commands": discovery["commands"],
                     "pending": [],
                     "bases": discovery["bases"],
                     "token_endpoint": format!("{}{}", self.url, oauth("/token")),
