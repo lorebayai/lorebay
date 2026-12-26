@@ -700,10 +700,8 @@ export function ToolList({
   offline: boolean;
   onToolChange: (id: string) => void;
 }) {
-  const t = useTranslations();
   const choice = (item: Pick<Tool, "id" | "label">) => {
-    const label =
-      item.id === "other" ? t("web.agents.joinControl.otherTool") : item.label;
+    const label = item.label;
     return (
       <Button
         key={item.id}
@@ -1253,12 +1251,10 @@ function AddressPanel({
   tool,
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "other" }> }) {
-  const t = useTranslations();
   const { view, target, connection, phone, offline } = props;
   const connected = connection === "connected" || connection === "linked";
   const connectView = view === "connect";
-  const label =
-    tool.id === "other" ? t("web.agents.joinControl.otherTool") : tool.label;
+  const label = tool.label;
   return (
     <Steps
       className={styles.joinSteps}

@@ -365,7 +365,7 @@ function MyAgentsClientInNamespace({
   const join = joinControl && {
     ...joinControl,
     onConnect: () => {
-      openJoin("connect");
+      openJoin("connect", joinControl.target.id);
       setSelection({ kind: "join" });
     },
   };

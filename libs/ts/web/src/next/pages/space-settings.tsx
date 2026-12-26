@@ -178,6 +178,6 @@ async function SpaceSettingsPage({
 }
 
 export default withAreas(
-  ["agents", "spaceManage", "spaces"],
+  ["agents", "web.connectAi", "spaceManage", "spaces"],
   SpaceSettingsPage,
 );

@@ -247,7 +247,7 @@ export function useSetupCard(
     onRetry: shown.onRetry,
     onConnect: () => {
       opener.current = document.activeElement;
-      open("connect");
+      open("connect", shown.target.id);
       setStepsOpen(true);
     },
     onHide: () => void write(false, true),
@@ -256,10 +256,11 @@ export function useSetupCard(
 
   // The steps don't hang on the card, so they stay open after it goes.
   const flow =
-    stepsOpen && join && joinFlow
+    stepsOpen && joinFlow
       ? {
           ...join,
           ...joinFlow,
+          onConnect: join?.onConnect ?? (() => undefined),
           namespace: namespaceName,
           phone,
           offline: false,
@@ -267,7 +268,6 @@ export function useSetupCard(
           navigation,
           onClose: () => {
             setStepsOpen(false);
-            refresh();
           },
         }
       : undefined;

@@ -238,6 +238,7 @@ export default withAreas(
   [
     "ui.agents",
     "web.comments",
+    "web.connectAi",
     "ui.files",
     "ui.goals",
     "web.home",

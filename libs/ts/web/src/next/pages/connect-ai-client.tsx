@@ -177,10 +177,11 @@ export function ConnectAi({
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
     if (!answer)
-      return <Spinner size="md" label={t("web.agents.connectAi.loading")} />;
+      return <Spinner size="md" label={t("web.connectAi.loading")} />;
     const shown = joinTool(tool, answer, {
       namespaceSlug: namespace.slug,
       webBase,
+      t,
     });
     if (shown.kind === "message")
       return (

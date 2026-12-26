@@ -218,6 +218,7 @@ async function SpaceFrontPage({
 export default withAreas(
   [
     "web.agents",
+    "web.connectAi",
     "ui.files",
     "goals",
     "web.knowledge",

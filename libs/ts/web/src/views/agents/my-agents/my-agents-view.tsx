@@ -1085,11 +1085,23 @@ export function MyAgentsView({
     },
   };
 
+  const joinFlowTarget = joinFlow?.target ?? join?.target;
   const joinFlowProps =
-    selection?.kind === "join" && joinCard && joinFlow
+    selection?.kind === "join" && joinFlow && joinFlowTarget
       ? {
-          ...joinCard,
+          ...join,
           ...joinFlow,
+          namespace,
+          phone,
+          offline,
+          targets: joinFlow.targets ?? join?.targets ?? [],
+          target: joinFlowTarget,
+          connected: joinFlow.connected ?? join?.connected ?? false,
+          onTargetChange:
+            joinFlow.onTargetChange ??
+            join?.onTargetChange ??
+            (() => undefined),
+          onConnect: join?.onConnect ?? (() => undefined),
           released: frame.released,
           navigation,
           onClose: close,
