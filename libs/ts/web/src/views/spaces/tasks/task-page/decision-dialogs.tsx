@@ -132,8 +132,16 @@ export function CancelTaskDialog({
         <span className={css.cancelDescription}>
           <span className={css.people}>
             {t.rich("web.tasks.cancelTask.actor", {
-              agent: () => <Who name={agent} size="sm" harness={harness} />,
-              sponsor: () => <Who name={sponsor} size="sm" />,
+              agent: () => (
+                <bdi>
+                  <Who name={agent} size="sm" harness={harness} />
+                </bdi>
+              ),
+              sponsor: () => (
+                <bdi>
+                  <Who name={sponsor} size="sm" />
+                </bdi>
+              ),
             })}
           </span>
           <span>{consequence}</span>
