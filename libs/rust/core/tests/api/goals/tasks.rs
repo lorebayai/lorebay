@@ -8,17 +8,18 @@ use futures_util::future::BoxFuture;
 use sea_orm::DatabaseTransaction;
 
 use lorebay_core::{
-    ActorChannel, AgentDepartureKey, AllowAll, Allowance, AskedRequest, CallContext, CallTarget,
-    Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
+    ActorChannel, AgentDepartureKey, AllowAll, Allowance, AskedRequest, CallContext, CallOperation,
+    CallTarget, Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
     GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate, NewSpace,
     NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
-    SpaceRole, TASK_CANCELED, TargetKind, Task, TaskEnding, TaskError, TaskFailureInput,
-    TaskFinishInput, TaskFlagKind, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskSettings, TaskState, add_finding, answer_request,
-    ask_question, change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task,
-    confirm_goal, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
-    get_goal, list_arrivals, list_namespace_tasks, list_task_groups, plan_task, pursue_goal,
-    read_person_request, read_task, remove_agent,
+    Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
+    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
+    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
+    TaskState, add_finding, answer_request, ask_question, change_goal, change_goal_gates,
+    change_lapsed_claims, change_person, change_task, claim_task, confirm_goal, create_space,
+    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
+    list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
+    remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -1110,7 +1111,16 @@ async fn drop_goal_withdraws_planned_task_requests_and_takes_back_holds() {
         let [never, q_t, h_t, _] = tasks;
         assert_dropped_planned_requests(f, &state, &[never, q_t, h_t], [(&q1, false), (&q2, true)])
             .await;
-        assert_eq!(upstream_canceled_count(&state, &f.agent).await, 1);
+        let arrived = list_arrivals(&state, &f.agent, None).await.unwrap();
+        let notices: Vec<_> = arrived
+            .items
+            .iter()
+            .filter(|item| item.kind == "upstream_canceled")
+            .collect();
+        assert_eq!(notices.len(), 1);
+        let words = notices[0].words.as_deref().unwrap();
+        assert!(words.contains("needs a new plan"), "{words}");
+        assert!(!words.contains("Finish or cancel"), "{words}");
     })
     .await;
 }
@@ -1242,6 +1252,90 @@ async fn get_goal_keeps_task_read_failure_source() {
         };
         let task_error = error.downcast_ref::<TaskError>();
         assert!(matches!(task_error, Some(TaskError::Internal(cause)) if cause.is::<io::Error>()));
+    })
+    .await;
+}
+
+struct HideGoalReads(String);
+
+impl CallerPolicy for HideGoalReads {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let hidden_id = self.0.clone();
+        Box::pin(async move {
+            if matches!(call.operation, CallOperation::Read("get_goal"))
+                && matches!(call.target, CallTarget::Object(TargetKind::Goal, id) if id == hidden_id)
+            {
+                return Ok(Allowance::Refused(Refusal {
+                    kind: RefusalKind::Rule,
+                    code: "access.role_not_allowed",
+                    sentence: "Hidden goal".into(),
+                    members: Default::default(),
+                }));
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
+
+#[tokio::test]
+async fn change_task_refuses_unreadable_destination_goal() {
+    databases(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let task = start(&f.state, &f.agent, SPACE, "Unfiled work", None).await;
+        let hidden = f.state_with(Gates {
+            caller_policy: Some(Arc::new(HideGoalReads(goal.id.to_string()))),
+            ..Gates::default()
+        });
+        let err = hidden
+            .run_write(async |w| {
+                change_task(
+                    w,
+                    &f.agent,
+                    target(&task),
+                    TaskChanges::builder()
+                        .goal(TaskGoalChange::Under(goal.key.clone()))
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        let missing = hidden
+            .run_write(async |w| {
+                change_task(
+                    w,
+                    &f.agent,
+                    target(&task),
+                    TaskChanges::builder()
+                        .goal(TaskGoalChange::Under("G-99".into()))
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, TaskError::Validation { field: "goal", .. }),
+            "{err:?}"
+        );
+        assert_eq!(err.code(), missing.code());
+        assert_eq!(
+            err.to_string().replace(&goal.key, "G-99"),
+            missing.to_string()
+        );
     })
     .await;
 }

@@ -62,6 +62,7 @@ export function SignInClient({
   methods,
   emailOnly,
   providers,
+  newAccountNotice,
   notice,
   botCheck,
   delivery,
@@ -78,6 +79,7 @@ export function SignInClient({
   methods: AccountMethods;
   emailOnly: boolean;
   providers: readonly AccountProvider[];
+  newAccountNotice?: SignInViewProps["newAccountNotice"];
   notice?: string;
   botCheck: BotCheckConfig | null;
   delivery?: ChallengeDelivery;
@@ -176,6 +178,7 @@ export function SignInClient({
             emailOnly={emailOnly}
             refused={refusedPassword(result)}
             providers={providers}
+            newAccountNotice={newAccountNotice}
             controls={{ action: formAction, onSubmit }}
             providerForm={providerForm}
             challengeField={

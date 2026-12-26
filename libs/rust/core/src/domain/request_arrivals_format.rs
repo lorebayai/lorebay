@@ -333,7 +333,8 @@ pub(super) fn format_upstream_canceled(
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let is_parent = task.parent_id == Some(blocker.id);
+    let is_parent =
+        task.parent_id == Some(blocker.id) && task.holder.is_some() && task.holder == row.agent_id;
     let words = if shared {
         let what = if is_parent {
             "A task's parent was canceled"
@@ -633,7 +634,7 @@ fn format_goal_notice(
         None => None,
     };
     let goal_id = match task {
-        Some(task) => task.goal_id?,
+        Some(_) => row.source_id?,
         None => lookups.pursuits.get(&row.source_id?)?.goal_id,
     };
     let goal = lookups.goals.get(&goal_id)?;

@@ -672,3 +672,37 @@ async fn renewal_token_refuses_overdue_planned_claim_with_claim_lapsed() {
     .await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn task_started_without_session_id_is_held_by_its_connection() {
+    let server = Server::start().await;
+    let (_, space, agent) = setup_pair(&server).await;
+    let start = call(
+        &server,
+        &agent.tokens,
+        "get_session_start",
+        json!({"space_id":space["id"]}),
+    )
+    .await;
+    let connection = &start["binding"]["connection"];
+    assert!(connection.is_string());
+    let task = call(
+        &server,
+        &agent.tokens,
+        "start_task",
+        json!({"space_id":space["id"],"title":"Draft summary"}),
+    )
+    .await;
+    let minted = mint_ok(&server, agent.tokens["access_token"].as_str().unwrap()).await;
+    let renewal = minted["renewal_token"].as_str().unwrap();
+    let response = post_renewal(
+        &server,
+        "team",
+        renewal,
+        json!({"task_id":task["task_id"],"session_id":connection}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap()["renewed"], true);
+    server.stop().await;
+}

@@ -17,6 +17,7 @@ mod org_people;
 mod other_agent_tasks;
 mod others_work;
 mod plugin_offer;
+mod retention;
 mod second_step;
 mod setup_link_spaces;
 mod sign_in_attempts;

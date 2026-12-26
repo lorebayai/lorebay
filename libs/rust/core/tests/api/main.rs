@@ -1445,6 +1445,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         title: None,
         state: Some(TaskState::Done),
         result: None,
+        goal: None,
     };
     let error = state
         .run_write(async |write| change_task(write, &fixture.agent, target(&task), invalid).await)
@@ -1793,6 +1794,7 @@ async fn assert_planned_title_refused(
                     title: Some(helpers::title("Renamed planned")),
                     state: None,
                     result: None,
+                    goal: None,
                 },
             )
             .await
@@ -2503,6 +2505,7 @@ fn report_changes(result: Option<TaskResultInput>) -> TaskChanges {
         title: None,
         state: Some(TaskState::Working),
         result,
+        goal: None,
     }
 }
 

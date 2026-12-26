@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { useContext, type MouseEvent } from "react";
@@ -32,6 +33,7 @@ export function AgentFocusedRequest({
   navigation: RouteNavigation;
   phone: boolean;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   const { target } = request;
   const route =
@@ -62,11 +64,11 @@ export function AgentFocusedRequest({
       render={<a href={focus} />}
       onClick={follow}
     >
-      Open request
+      {t("web.agents.myAgents.openRequest")}
     </Button>
   ) : (
     <Link href={focus} onClick={follow}>
-      Open request
+      {t("web.agents.myAgents.openRequest")}
     </Link>
   );
 }

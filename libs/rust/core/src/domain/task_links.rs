@@ -468,18 +468,19 @@ pub(super) async fn insert_blockers(
         write,
         &first.tenant_id.to_string(),
         &canceled,
+        &[],
     ))
     .await?;
     Ok(())
 }
 
 /// Tells the planner of every open task blocked by one of the just canceled tasks.
-/// A task in `told` hears of its canceled parent from the caller.
+/// Skips a task whose planner is the same agent already told of its canceled parent.
 pub(super) async fn queue_upstream_canceled(
     write: &mut Write<'_>,
     tenant: &str,
     canceled: &[Uuid],
-    told: &[Uuid],
+    told: &[(Uuid, Uuid)],
 ) -> anyhow::Result<()> {
     let tx = write.transaction();
     let links = TaskBlockerRepository::builder()
@@ -503,13 +504,9 @@ pub(super) async fn queue_upstream_canceled(
         .collect();
     let blocked: Vec<_> = links
         .iter()
-        .filter_map(|link| {
-            let task = tasks.get(&link.task_id)?;
-            let heard = task.parent_id == Some(link.blocked_by_id) && told.contains(&task.id);
-            (!heard).then_some((task, link.blocked_by_id))
-        })
+        .filter_map(|link| Some((tasks.get(&link.task_id)?, link.blocked_by_id)))
         .collect();
-    queue_new_plan_notices(write, tenant, &blocked).await
+    queue_new_plan_notices(write, tenant, &blocked, told).await
 }
 
 fn block_flag(key: &str, state: TaskState) -> Option<TaskFlag> {
@@ -790,6 +787,7 @@ async fn queue_new_plan_notices(
     write: &mut Write<'_>,
     tenant: &str,
     blocked: &[(&task::Model, Uuid)],
+    told: &[(Uuid, Uuid)],
 ) -> anyhow::Result<()> {
     if blocked.is_empty() {
         return Ok(());
@@ -809,11 +807,15 @@ async fn queue_new_plan_notices(
         .filter(|row| row.ended_at.is_none())
         .map(|row| (row.goal_id, row.agent_id))
         .collect();
+    let told_by_child: HashMap<Uuid, Uuid> = told.iter().copied().collect();
     let tenant = require_stored_id(tenant)?;
     let now = stored_time(write.now_millis()?)?;
     for (row, blocker) in blocked {
         let pursuer = row.goal_id.and_then(|id| pursuers.get(&id).copied());
         if let Some(agent) = pursuer.or(row.planner_agent_id) {
+            if row.parent_id == Some(*blocker) && told_by_child.get(&row.id) == Some(&agent) {
+                continue;
+            }
             write.queue_arrival(
                 tenant,
                 NewArrival::upstream_canceled((row.space_id, agent), row.id, *blocker, None, now),
