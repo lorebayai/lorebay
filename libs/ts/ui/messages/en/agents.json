@@ -22,8 +22,10 @@
   },
   "agentRegistry": {
     "filterByVendor": "Filter by vendor",
-    "disconnected": "{hasDate, select, yes {disconnected by {by} · {date}} other {disconnected by {by}}}",
-    "seen": "seen {time}"
+    "status": "{state, select, working {Working} idle {Idle {age}} waiting {Waiting on {person}} approved {Approved} other {Disconnected}}",
+    "disconnected": "{actor, select, you {{hasDate, select, yes {disconnected by you · {date}} other {disconnected by you}}} other {{hasDate, select, yes {disconnected by {by} · {date}} other {disconnected by {by}}}}}",
+    "seen": "seen {time}",
+    "seenYesterday": "seen yesterday"
   },
   "agentDecision": {
     "copied": "Copied",

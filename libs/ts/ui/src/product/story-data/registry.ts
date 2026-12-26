@@ -25,10 +25,8 @@ type SampleIdentity = Pick<RegistryAgent, "id" | "name" | "harness"> & {
 
 function row(
   { id, name, harness, tint }: SampleIdentity,
-  facts: Pick<
-    RegistryAgent,
-    "sponsor" | "status" | "state" | "seen" | "disconnected"
-  > & {
+  facts: Pick<RegistryAgent, "sponsor" | "state" | "seen" | "disconnected"> & {
+    status: string;
     vendor: string;
     visibleSpaces: readonly string[];
     privateSpaces?: number;
@@ -55,32 +53,32 @@ const harborRow = row(harbor, {
   sponsor: harbor.sponsor,
   visibleSpaces: [annualPlans, "Ops"],
   status: "Working",
-  state: "working",
-  seen: "now",
+  state: { kind: "working" },
+  seen: { minutes: 0 },
 });
 const quillRow = row(quill, {
   vendor: quill.vendor,
   sponsor: quill.sponsor,
   visibleSpaces: [annualPlans],
   status: "Working",
-  state: "working",
-  seen: "2 min ago",
+  state: { kind: "working" },
+  seen: { minutes: 2 },
 });
 const larkRow = row(lark, {
   vendor: lark.vendor,
   sponsor: lark.sponsor,
   visibleSpaces: [annualPlans],
   status: "Idle 3 h",
-  state: "idle",
-  seen: "25 min ago",
+  state: { kind: "idle", minutes: 180 },
+  seen: { minutes: 25 },
 });
 const mossRow = row(moss, {
   vendor: "Claude",
   sponsor: ana.name,
   visibleSpaces: [annualPlans, partnerLaunch],
   status: "Waiting on Dana",
-  state: "waiting",
-  seen: "1 h ago",
+  state: { kind: "waiting", person: "Dana" },
+  seen: { minutes: 60 },
 });
 const ledgerRow = row(
   { id: "ledger", name: "Ledger", harness: "Devin", tint: 3 },
@@ -90,8 +88,8 @@ const ledgerRow = row(
     visibleSpaces: [annualPlans],
     privateSpaces: 1,
     status: "Idle 1 d",
-    state: "idle",
-    seen: "yesterday",
+    state: { kind: "idle", minutes: 1_440 },
+    seen: { yesterday: true },
   },
 );
 const briarRow = row(
@@ -101,9 +99,9 @@ const briarRow = row(
     sponsor: "Priya Shah",
     visibleSpaces: [],
     status: "Disconnected",
-    state: "disconnected",
-    seen: "Nov 12",
-    disconnected: { by: "Lorebay", on: "Nov 12" },
+    state: { kind: "disconnected" },
+    seen: { day: "2026-11-12" },
+    disconnected: { by: "Lorebay", on: "2026-11-12" },
   },
 );
 

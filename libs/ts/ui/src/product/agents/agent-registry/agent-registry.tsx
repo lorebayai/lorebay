@@ -74,12 +74,13 @@ export type RegistryAgent = {
   sponsor: string;
   /** Private spaces the reader cannot see contribute only a count. */
   spaces: string;
-  /** A status word such as "Working", "Idle 3 h", or "Waiting on Dana". */
-  status: string;
-  state: string;
-  seen: string;
-  /** Who disconnected the agent, with an optional date. */
-  disconnected?: { by: string; on?: string };
+  state:
+    | { kind: "working" | "approved" | "disconnected" }
+    | { kind: "idle"; minutes: number }
+    | { kind: "waiting"; person: string };
+  seen: { minutes: number } | { day: string } | { yesterday: true };
+  /** An absent actor means the reader disconnected the agent. */
+  disconnected?: { by?: string; on?: string };
 };
 
 export function RegistryAgentMark({
@@ -173,14 +174,13 @@ export function RegistryAgentRow({
   view?: "history";
 }) {
   const t = useTranslations();
-  const { disconnected } = agent;
-  const status = disconnected
-    ? t("ui.agents.agentRegistry.disconnected", {
-        by: `\u2068${disconnected.by}\u2069`,
-        hasDate: disconnected.on ? "yes" : "no",
-        date: disconnected.on ?? "",
-      })
-    : agent.status;
+  const format = useFormats();
+  const { disconnected, seen, state } = agent;
+  const status = t("ui.agents.agentRegistry.status", {
+    state: state.kind,
+    age: state.kind === "idle" ? format.age(state.minutes) : "",
+    person: state.kind === "waiting" ? `\u2068${state.person}\u2069` : "",
+  });
   return (
     <Button
       className={css.row}
@@ -196,7 +196,7 @@ export function RegistryAgentRow({
             <RegistryAgentMark agent={agent} />
             <strong className={css.historyName}>{agent.name}</strong>
           </span>
-          <span className={css.historyStatus}>{agent.status}</span>
+          <span className={css.historyStatus}>{status}</span>
           <Icon icon={ChevronRight} />
         </span>
       ) : (
@@ -206,11 +206,33 @@ export function RegistryAgentRow({
           sponsor={agent.sponsor}
           status={
             <RegistryAgentStatus
-              state={disconnected ? "disconnected" : agent.state}
-              status={status}
+              state={disconnected ? "disconnected" : state.kind}
+              status={
+                disconnected
+                  ? t("ui.agents.agentRegistry.disconnected", {
+                      actor: disconnected.by ? "someone" : "you",
+                      by: disconnected.by
+                        ? `\u2068${disconnected.by}\u2069`
+                        : "",
+                      hasDate: disconnected.on ? "yes" : "no",
+                      date: disconnected.on
+                        ? format.monthDay(disconnected.on)
+                        : "",
+                    })
+                  : status
+              }
             />
           }
-          seen={t("ui.agents.agentRegistry.seen", { time: agent.seen })}
+          seen={
+            "yesterday" in seen
+              ? t("ui.agents.agentRegistry.seenYesterday")
+              : t("ui.agents.agentRegistry.seen", {
+                  time:
+                    "day" in seen
+                      ? format.monthDay(seen.day)
+                      : format.ago(seen.minutes),
+                })
+          }
           spaces={agent.spaces}
         />
       )}

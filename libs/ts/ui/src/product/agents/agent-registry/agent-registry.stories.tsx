@@ -61,7 +61,7 @@ type RegistryStoryRow = (typeof rows)[number];
 
 function stateLabel({ status, state, disconnected }: RegistryStoryRow) {
   if (disconnected) return "Disconnected";
-  if (state === "idle") return "Idle";
+  if (state.kind === "idle") return "Idle";
   return status;
 }
 
@@ -123,7 +123,7 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
 
   const agents = rows.map((agent) =>
     disconnected && selectedIds.includes(agent.id)
-      ? { ...agent, disconnected: { by: "you" } }
+      ? { ...agent, disconnected: {} }
       : agent,
   );
   const visible = agents.filter(
@@ -372,9 +372,8 @@ function PolicyHistoryExample() {
         agent={{
           ...agent,
           name: world.worstCase.longNonLatinName,
-          status: "Approved",
-          state: "approved",
-          seen: "just now",
+          state: { kind: "approved" },
+          seen: { minutes: 0 },
         }}
         view="history"
         open={open}
