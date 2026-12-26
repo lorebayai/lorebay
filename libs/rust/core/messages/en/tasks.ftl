@@ -14,6 +14,7 @@ core-task-held-since = { $task } is already claimed by { $name } since { $since 
 core-task-not-holder = { $task } is claimed by { $name }. Tell your person. To help, start a task of your own for your part.
 core-task-not-holder-since = { $task } is claimed by { $name } since { $since }. Tell your person. To help, start a task of your own for your part.
 core-task-state-invalid-done-cancel = Operation is not allowed while the task is { $state }; a finished task cannot be canceled
+core-task-state-invalid-goal-inactive = Operation is not allowed while the task is { $state }; its goal isn't active
 core-task-state-invalid-other = Operation is not allowed while the task is { $state }; create a new task
 core-task-state-invalid-planned = Operation is not allowed while the task is { $state }; claim it first
 core-task-state-invalid-waiting = Operation is not allowed while the task is waiting on { $requests }; it resumes when they are answered or withdrawn

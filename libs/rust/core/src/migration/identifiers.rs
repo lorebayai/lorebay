@@ -322,6 +322,7 @@ pub(super) enum SpacePersonRequest {
     SpaceId,
     Status,
     Table,
+    TakeOptionId,
     TargetVersion,
     TenantId,
     Values,

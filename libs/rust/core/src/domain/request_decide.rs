@@ -909,6 +909,8 @@ pub(super) async fn withdraw_tasks_requests(
         .build()
         .pending_tasks(&task_ids, i64::MAX, true)
         .await?;
+    // Resolved offers close on Not me instead of reopening, so task ending never takes their hold back.
+    rows.retain(|row| !(row.take_option_id.is_some() && row.status == "resolved"));
     clear_finished_questions(write, &mut rows, &finished_ids).await?;
     if rows.is_empty() {
         return Ok(());
@@ -980,11 +982,138 @@ async fn take_back_task_request_holds(
     Ok(())
 }
 
+/// Withdraws open offers on `task` after settling due answers and taking back held ones.
+pub(super) async fn end_offers(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+    (cause, reason): (&str, &str),
+) -> Result<(), PersonRequestError> {
+    let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
+    let mut rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_task(task.id, i64::MAX, false)
+        .await?;
+    rows.retain(|row| row.take_option_id.is_some() && row.status == "pending");
+    if rows.is_empty() {
+        return Ok(());
+    }
+    take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
+    rows.retain(|row| row.status == "pending");
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let times = HashMap::from([(task.id, now)]);
+    let actor = Some(caller.person_id());
+    withdraw_and_record_requests(
+        write,
+        (&caller.tenant_id, actor),
+        rows,
+        &times,
+        (cause, Some(reason)),
+    )
+    .await
+}
+
+/// Withdraws one offer without recording a task ending; used by passing-on when the offerer is next.
+pub(super) async fn withdraw_offer_row(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: &space_person_request::Model,
+    (cause, reason): (&str, &str),
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    let at = now.timestamp_millis();
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw(&[row.id], None, at, (cause, Some(reason)))
+        .await?;
+    queue_withdrawal(write, row, now.fixed_offset());
+    let mut withdrawn = row.clone();
+    withdrawn.status = "withdrawn".into();
+    withdrawn.cause = Some(cause.to_owned());
+    withdrawn.reason = Some(reason.to_owned());
+    let (refs, mut metadata) = event_parts(&withdrawn, "pending");
+    metadata.insert("cause".into(), serde_json::json!(cause));
+    metadata.insert("recipients".into(), serde_json::json!([]));
+    write.record_kind_metadata(
+        WriteOperation::WithdrawRequest,
+        REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
+    Ok(())
+}
+
+/// Withdraws pending offers on a replayed task deletion without emitting duplicate live notices.
+pub(super) async fn replay_end_offers(
+    tx: &DatabaseTransaction,
+    task_id: Uuid,
+    at: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .pending_task(task_id, i64::MAX, false)
+        .await?;
+    let mut ids = Vec::new();
+    let req_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.take_option_id.is_some() && row.status == "pending")
+        .map(|row| row.id)
+        .collect();
+    if req_ids.is_empty() {
+        return Ok(());
+    }
+    let holds = RequestHoldRepository::builder()
+        .connection(tx)
+        .build()
+        .active_for_requests(&req_ids)
+        .await?;
+    for row in rows {
+        if row.take_option_id.is_none() || row.status != "pending" {
+            continue;
+        }
+        if let Some(hold) = holds.get(&row.id)
+            && hold.deadline_at.with_timezone(&Utc) <= at
+        {
+            continue;
+        }
+        ids.push(row.id);
+    }
+    if !ids.is_empty() {
+        let reason = message!(messages, "core-offer-reason-deleted").english();
+        PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .withdraw(
+                &ids,
+                None,
+                at.timestamp_millis(),
+                ("task_deleted", Some(&reason)),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 async fn withdraw_and_record_task_requests(
     write: &mut Write<'_>,
     (tenant, actor): (&str, Option<&str>),
     rows: Vec<space_person_request::Model>,
     ended_at: &HashMap<Uuid, DateTime<Utc>>,
+) -> Result<(), PersonRequestError> {
+    withdraw_and_record_requests(write, (tenant, actor), rows, ended_at, ("task_ended", None)).await
+}
+
+async fn withdraw_and_record_requests(
+    write: &mut Write<'_>,
+    (tenant, actor): (&str, Option<&str>),
+    rows: Vec<space_person_request::Model>,
+    ended_at: &HashMap<Uuid, DateTime<Utc>>,
+    (cause, reason): (&str, Option<&str>),
 ) -> Result<(), PersonRequestError> {
     let mut by_time: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
     for row in &rows {
@@ -1003,23 +1132,23 @@ async fn withdraw_and_record_task_requests(
         .build();
     for (at, ids) in &by_time {
         repository
-            .withdraw(ids, actor_id, *at, ("task_ended", None))
+            .withdraw(ids, actor_id, *at, (cause, reason))
             .await?;
     }
+    let operation = write
+        .task_operation()
+        .unwrap_or(WriteOperation::WithdrawRequest);
     for mut row in rows {
         if let Some(at) = row.from_task_id.and_then(|id| ended_at.get(&id)) {
             queue_withdrawal(write, &row, at.fixed_offset());
         }
         row.status = "withdrawn".into();
+        row.cause = Some(cause.to_owned());
+        row.reason = reason.map(str::to_owned);
         let (refs, mut metadata) = event_parts(&row, "pending");
-        metadata.insert("cause".into(), serde_json::json!("task_ended"));
+        metadata.insert("cause".into(), serde_json::json!(cause));
         metadata.insert("recipients".into(), serde_json::json!([]));
-        write.record_kind_metadata(
-            write.task_operation()?,
-            REQUEST_WITHDRAWN,
-            tenant,
-            (refs, metadata),
-        );
+        write.record_kind_metadata(operation, REQUEST_WITHDRAWN, tenant, (refs, metadata));
     }
     Ok(())
 }
@@ -1035,6 +1164,8 @@ pub(super) async fn stale_task_requests(
         .build()
         .pending_task(task.id, task.result_revision, false)
         .await?;
+    // Resolved offers close on Not me instead of reopening, so draft results never take their hold back.
+    rows.retain(|row| !(row.take_option_id.is_some() && row.status == "resolved"));
     if task.state == "done" {
         rows.retain(|row| !(row.kind == "question" && row.host_kind.is_none()));
     }
@@ -1614,6 +1745,12 @@ fn clean_decision(
     let answer = operation == WriteOperation::AnswerRequest;
     if (answer && row.kind != "question") || (!answer && row.kind != "approval" && !allow_dismiss) {
         return Err(kind_refusal(caller, row));
+    }
+    if answer && row.take_option_id.is_some() && input.text.is_some() {
+        return Err(invalid(
+            "text",
+            message!(messages, "core-validation-failed-offer-text"),
+        ));
     }
     let key = request_label(row);
     let (location, field, limit) = if answer {
@@ -2446,9 +2583,9 @@ pub(crate) async fn effectively_pending_ids(
                 .map(|_| pick.hold.kind.as_str()),
             None => None,
         };
-        // A due pick has answered its request; a due Not me has reopened it.
+        // A due pick has answered its request; a due Not me reopens one (or closes an offer).
         let open = match due {
-            Some(kind) => kind == "not_me",
+            Some(kind) => kind == "not_me" && row.take_option_id.is_none(),
             None => row.status == "pending",
         };
         if open {
@@ -2518,11 +2655,17 @@ pub(super) fn queue_answer_arrival(
     now: DateTime<Utc>,
 ) {
     if let Some(agent_id) = row.requester_agent_id {
+        // Offer answers reach the asking agent directly instead of parking on the Planned task.
+        let task_id = row
+            .take_option_id
+            .is_none()
+            .then_some(row.from_task_id)
+            .flatten();
         write.queue_arrival(
             row.tenant_id,
             super::request_arrivals::NewArrival::answer(
                 (row.space_id, agent_id),
-                (row.id, row.from_task_id),
+                (row.id, task_id),
                 row.decision_id,
                 row.decided_by,
                 now.fixed_offset(),

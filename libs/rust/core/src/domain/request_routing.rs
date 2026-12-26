@@ -19,9 +19,11 @@ use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOp
 
 use super::id::primary_key;
 use super::knowledge::SpaceWriteLock;
+use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
+    withdraw_offer_row,
 };
 use super::request_not_me::apply_due_void;
 use super::space_access::{
@@ -33,6 +35,8 @@ use super::{
     PersonRequestError, lock_tenant_for_person_change, lock_tenant_for_space_state,
     lock_tenant_for_write,
 };
+use crate::messages;
+use lorebay_messages::{Value as MessageValue, message};
 
 pub(super) async fn lock_request_space(
     write: &Write<'_>,
@@ -272,6 +276,22 @@ pub(crate) async fn pass_ineligible_requests(
         if row.status != "pending" {
             continue;
         }
+        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
+            let offerer = row.requested_by.to_string();
+            let name = people_names(write.transaction(), tenant, &[offerer.clone()])
+                .await?
+                .remove(&offerer)
+                .unwrap_or_else(|| "a person".to_owned());
+            let reason = message!(
+                messages,
+                "core-offer-reason-offerer-next",
+                name = MessageValue::Text(name)
+            )
+            .english();
+            withdraw_offer_row(write, tenant, &row, ("offerer_is_next_owner", &reason), now)
+                .await?;
+            continue;
+        }
         let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
         push_handoff_arrivals(&mut arrivals, &row, &assignment);
         assignments.push(assignment.into_active_model());
@@ -476,15 +496,18 @@ fn planned_pass(
         let mut candidate = row.clone();
         candidate.waits_on = Some(preferred);
         if eligible(&candidate, roster, rule_change) {
-            return Some(Some(preferred));
+            return (row.take_option_id.is_none() || preferred != row.requested_by)
+                .then_some(Some(preferred));
         }
     }
-    Some(
-        roster
-            .iter()
-            .find(|member| member.role == "owner")
-            .map(|member| member.account_id),
-    )
+    let next = roster
+        .iter()
+        .find(|member| member.role == "owner")
+        .map(|member| member.account_id);
+    if row.take_option_id.is_some() && next == Some(row.requested_by) {
+        return None;
+    }
+    Some(next)
 }
 
 pub(crate) enum PlannedRoster<'a> {
@@ -849,7 +872,9 @@ pub(crate) async fn previewed_requests(
             apply_due_void(row, departing);
         }
     }
-    rows.retain(|row| waiting.contains(&row.id) || row.waits_on == Some(departing));
+    rows.retain(|row| {
+        row.status == "pending" && (waiting.contains(&row.id) || row.waits_on == Some(departing))
+    });
     Ok(rows)
 }
 

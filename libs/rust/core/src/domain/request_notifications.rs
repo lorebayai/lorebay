@@ -58,6 +58,7 @@ pub struct RequestNotificationFacts {
     pub passed_from: Option<Uuid>,
     pub link: String,
     pub identical_open: u32,
+    pub offer: bool,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -462,6 +463,7 @@ fn build_open_facts(
         passed_from,
         link,
         identical_open,
+        offer: row.take_option_id.is_some(),
     })
 }
 

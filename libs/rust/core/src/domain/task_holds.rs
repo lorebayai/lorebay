@@ -1,11 +1,21 @@
+use std::collections::BTreeMap;
+
 use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::{agent_name, agent_names_for};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::task_access::{TaskAction, check_task, claim_state_error};
+use super::request_decide::end_offers;
+use super::space_state::{SpaceEntry, open_space};
+use super::task_access::{TaskAction, check_task, check_task_party, claim_state_error};
+use super::task_leases::{
+    current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
+    require_live_claim,
+};
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -31,11 +41,105 @@ pub async fn claim_task(
     target: TaskTarget<'_>,
 ) -> Result<TaskRead, TaskError> {
     let (agent, task) = begin_claim(write, caller, target).await?;
+    claim_locked(write, caller, agent, task).await
+}
+
+/// Claims a task, or takes over another agent's Working task once its claim has lapsed.
+pub async fn take_over_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+) -> Result<TaskRead, TaskError> {
+    write
+        .begin_operation(caller, WriteOperation::ClaimTask, target.into())
+        .await??;
+    let agent = require_stored_id(caller.agent()?)?;
+    let (mut task, role) =
+        check_task_party(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
+    let held_by_other =
+        matches!(task.state.as_str(), "working" | "waiting") && task.holder != Some(agent);
+    if held_by_other {
+        let now = write.now_millis()?;
+        reconcile_wait(write, &mut task, now).await?;
+        require_live_claim(write, caller, &task, now).await?;
+        let lapsed = current_claim(write, &task, now)
+            .await?
+            .is_some_and(|claim| claim.is_lapsed);
+        if task.state == "working" && lapsed {
+            return finish_take_over(write, caller, task, (agent, now)).await;
+        }
+    }
+    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    claim_locked(write, caller, agent, task).await
+}
+
+async fn finish_take_over(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut task: space_task::Model,
+    (agent, now): (Uuid, i64),
+) -> Result<TaskRead, TaskError> {
+    let previous_person = task.person_id;
+    let before_state = task.state.clone();
+    task.person_id = require_stored_id(caller.person_id())?;
+    task.holder = Some(agent);
+    task.agent_id = Some(agent);
+    set_holding_session(&mut task, caller);
+    task.claimed_at = Some(stored_time(now)?);
+    // Save before renew, because reconcile_wait reloads the row and would restore the old holder.
+    let mut task = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(task.into_active_model().reset_all())
+        .await?;
+    renew(write, caller, &mut task).await?;
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .close_batch(task.id)
+        .await?;
+    write.queue_arrival_move(&task);
+    let recipients: Vec<_> = (previous_person != task.person_id)
+        .then_some(previous_person)
+        .into_iter()
+        .collect();
+    let mut extra = Map::new();
+    extra.insert("agent".into(), json!(agent));
+    extra.insert("taken_from".into(), json!(previous_person));
+    extra.insert("recipients".into(), json!(recipients));
+    save_hold(write, caller, task, &before_state, extra).await
+}
+
+async fn claim_locked(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    agent: Uuid,
+    task: space_task::Model,
+) -> Result<TaskRead, TaskError> {
     let original = task.clone();
     let mut task = task;
     match task.state.as_str() {
         "planned" => {
             let time = write.now_millis()?;
+            let names = agent_names_for(
+                write.transaction(),
+                &caller.tenant_id,
+                &[task.space_id],
+                caller.person_id(),
+            )
+            .await?;
+            let agent_label = agent_name(&names, agent).unwrap_or_else(|_| "an agent".to_owned());
+            let reason = message!(
+                messages,
+                "core-offer-reason-claimed",
+                task = Value::Text(format_key(KeyKind::Task, task.number)),
+                agent = Value::Text(agent_label)
+            )
+            .english();
+            end_offers(write, caller, &task, ("task_claimed", &reason))
+                .await
+                .map_err(|error| anyhow::Error::from(error))?;
             record_state_change(&mut task, caller, time)?;
             task.state = "working".to_owned();
             task.state_reason = None;
@@ -56,11 +160,11 @@ pub async fn claim_task(
         task.lapsed_holder = None;
     }
 
-    super::task_leases::renew(write, caller, &mut task).await?;
+    renew(write, caller, &mut task).await?;
     if matches!(original.state.as_str(), "planned" | "done") {
         let now = write.now_millis()?;
-        let before = super::task_leases::current_flags(write, &original, now).await?;
-        super::task_leases::flag_event(write, &caller.tenant_id, &task, &before, now).await?;
+        let before = current_flags(write, &original, now).await?;
+        flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
     let session_moved = original.holder != Some(agent)
         || original
@@ -86,7 +190,7 @@ pub async fn claim_task(
     if session_moved {
         write.queue_arrival_move(&task);
     }
-    save_hold(write, caller, task, &original.state).await
+    save_hold(write, caller, task, &original.state, Map::new()).await
 }
 
 /// Renews the task's claim lease only when the calling session holds it, leaving other tasks and `quiet` untouched.
@@ -107,7 +211,7 @@ pub async fn renew_task_claim(
             == caller.holding_session();
     let renewed = matches!(task.state.as_str(), "working" | "waiting") && same_session;
     if renewed {
-        super::task_leases::renew_lease_only(write, caller, &mut task).await?;
+        renew_lease_only(write, caller, &mut task).await?;
     }
     let result = full_task(
         (write.state(), caller, ToolMarks::Skip),
@@ -152,19 +256,23 @@ async fn save_hold(
     caller: &Caller,
     task: space_task::Model,
     before: &str,
+    extra: Map<String, JsonValue>,
 ) -> Result<TaskRead, TaskError> {
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
+    if let Some(record) = refs.record.as_mut() {
+        record.key = Some(format_key(KeyKind::Task, task.number));
+    }
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let metadata = [
-        ("before".into(), serde_json::json!(before)),
-        ("after".into(), serde_json::json!(task.state)),
-    ]
-    .into();
+    let mut metadata = BTreeMap::from([
+        ("before".into(), json!(before)),
+        ("after".into(), json!(task.state)),
+    ]);
+    metadata.extend(extra);
     let result = full_task(
         (write.state(), caller, ToolMarks::Fill),
         write.handle(),

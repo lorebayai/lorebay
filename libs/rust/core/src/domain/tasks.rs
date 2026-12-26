@@ -1,4 +1,4 @@
-use super::request_decide::live_database_now;
+use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
 use std::time::SystemTime;
@@ -405,10 +405,20 @@ pub struct TaskChanges {
     pub result: Option<TaskResultInput>,
 }
 
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskOffer {
+    pub request_id: String,
+    pub key: String,
+    pub to: TaskWaitingPerson,
+    pub taken: bool,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
     pub waiting_requests: Vec<TaskWaitingRequest>,
+    pub offer: Option<TaskOffer>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -1226,6 +1236,10 @@ pub async fn delete_task(
     if locked_task != Some(task.id) {
         return Err(TaskError::NotFound);
     }
+    let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
+    end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
+        .await
+        .map_err(anyhow::Error::from)?;
     let deletion = RecordDeletion::builder()
         .tenant_id(task.tenant_id)
         .space_id(task.space_id)
@@ -1280,6 +1294,9 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
+        replay_end_offers(tx, deletion.id, stored_time(deletion.at_millis)?.to_utc())
+            .await
+            .map_err(anyhow::Error::from)?;
         delete_task_source(tx, entitlements, deletion).await?;
     }
     Ok(())
@@ -2214,7 +2231,16 @@ async fn read_full_task(
         .effective_open_for_tasks(&[task.id], db_now)
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
-    let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
+    let latest_offer = latest_task_offer(tx, &task, db_now).await?;
+    let names = full_task_names(
+        caller,
+        handle,
+        &task,
+        &holding,
+        open_result.as_ref(),
+        latest_offer.as_ref(),
+    )
+    .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), caller, &task).await?;
     let silent_flag = waiting_silent_flag(tx, tenant, &task, (now, timers.stalled_after)).await?;
@@ -2249,6 +2275,7 @@ async fn read_full_task(
     let review = (open_result, space.name.as_str(), &names);
     boxed(|| populate_full_task_review(viewer, handle, &mut task, review)).await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.offer = build_task_offer(latest_offer, &names)?;
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
 }
@@ -2412,12 +2439,69 @@ pub(super) fn apply_returned_task_reason(
     Ok(())
 }
 
+async fn latest_task_offer(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    db_now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<space_person_request::Model>, TaskError> {
+    if task.state != "planned" {
+        return Ok(None);
+    }
+    let Some(row) = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_offer_for_task(task.tenant_id, task.id, task.state_changed_at)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let effective = super::person_request_list::effective_requests(tx, from_ref(&row), db_now)
+        .await?
+        .into_iter()
+        .next();
+    Ok(effective.filter(|row| {
+        row.status == "pending"
+            || (row.status == "resolved"
+                && row.take_option_id.is_some()
+                && row.resolution_option_id == row.take_option_id)
+    }))
+}
+
+fn build_task_offer(
+    row: Option<space_person_request::Model>,
+    names: &HashMap<String, String>,
+) -> Result<Option<TaskOffer>, TaskError> {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let Some(recipient) = row.waits_on else {
+        return Ok(None);
+    };
+    let id = recipient.to_string();
+    let name = names
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type("Missing offer recipient name".into()))?;
+    let key = format_key(
+        KeyKind::Request,
+        row.number
+            .ok_or_else(|| DbErr::Type("Offer request is missing its number".into()))?,
+    );
+    Ok(Some(TaskOffer {
+        request_id: row.id.to_string(),
+        key,
+        to: TaskWaitingPerson { id, name },
+        taken: row.status == "resolved",
+    }))
+}
+
 async fn full_task_names(
     caller: &Caller,
     handle: OperationHandle<'_>,
     task: &task::Model,
     holding: &[space_person_request::Model],
     open_result: Option<&space_person_request::Model>,
+    latest_offer: Option<&space_person_request::Model>,
 ) -> Result<HashMap<String, String>, TaskError> {
     let extra = task
         .state_changed_by
@@ -2430,6 +2514,11 @@ async fn full_task_names(
         )
         .chain(
             open_result
+                .and_then(|row| row.waits_on)
+                .map(|id| id.to_string()),
+        )
+        .chain(
+            latest_offer
                 .and_then(|row| row.waits_on)
                 .map(|id| id.to_string()),
         );
@@ -2526,6 +2615,7 @@ fn task_record(
     name_task_state_changer(&mut task, names)?;
     Ok(TaskRead {
         waiting_requests: Vec::new(),
+        offer: None,
         space,
         task,
         outline: checkpoints,

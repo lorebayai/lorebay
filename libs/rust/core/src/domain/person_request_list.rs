@@ -5,6 +5,7 @@ use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -24,7 +25,7 @@ use super::knowledge::readable_entries;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
-use super::request_not_me::{apply_due_void, reopened_proposal};
+use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
@@ -42,6 +43,7 @@ use crate::entity::{
     space_request_assignment as assignment, space_request_hold, space_request_relay as relay,
     space_task, space_task_result, space_task_verdict,
 };
+use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::pending_attachments;
 use crate::repository::{
@@ -177,6 +179,8 @@ pub struct QuestionWords {
     pub meanwhile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub if_no_answer: Option<IfNoAnswer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take_option_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -841,7 +845,7 @@ fn projection_people(
     let mut people = Vec::new();
     for row in rows {
         let member = stored_member(row).map(|member| member.person);
-        people.extend([Some(row.requested_by), row.waits_on, member]);
+        people.extend([Some(row.requested_by), row.waits_on, row.decided_by, member]);
     }
     for (child, _) in children {
         people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
@@ -890,6 +894,28 @@ struct RequestProjection<'a> {
 }
 
 impl RequestProjection<'_> {
+    fn effective_reason(&self, row: &space_person_request::Model) -> Option<String> {
+        if row.reason.is_some()
+            || row.take_option_id.is_none()
+            || row.status != "withdrawn"
+            || row.cause.as_deref() != Some("not_me")
+        {
+            return row.reason.clone();
+        }
+        let name = row
+            .decided_by
+            .and_then(|id| self.names.get(&id.to_string()))
+            .map_or("a person", String::as_str);
+        Some(
+            message!(
+                messages,
+                "core-offer-reason-not-me",
+                name = MessageValue::Text(name.to_owned())
+            )
+            .english(),
+        )
+    }
+
     fn parent(
         &self,
         row: &space_person_request::Model,
@@ -901,7 +927,7 @@ impl RequestProjection<'_> {
         let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
-            reason: row.reason.clone(),
+            reason: self.effective_reason(row),
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,
@@ -1111,14 +1137,10 @@ impl RequestProjection<'_> {
         }
         match row.kind.as_str() {
             "question" if self.task_finished(row) => vec![
-                request_decision("answer_request", "Answer", row.target_version),
-                request_decision("decline_request", "Dismiss", row.target_version),
+                request_decision_for(row, "answer_request", "Answer"),
+                request_decision_for(row, "decline_request", "Dismiss"),
             ],
-            "question" => vec![request_decision(
-                "answer_request",
-                "Answer",
-                row.target_version,
-            )],
+            "question" => vec![request_decision_for(row, "answer_request", "Answer")],
             "approval" => vec![
                 request_decision("approve_request", "Approve", row.target_version),
                 request_decision("decline_request", "Decline", row.target_version),
@@ -2304,6 +2326,18 @@ fn agent_join_decision(
     }
 }
 
+fn request_decision_for(
+    row: &space_person_request::Model,
+    operation: &str,
+    label: &str,
+) -> RequestDecision {
+    let mut decision = request_decision(operation, label, row.target_version);
+    if operation == "answer_request" && row.take_option_id.is_some() {
+        decision.required_parts = vec![DecisionRequiredParts::Name("option".into())];
+    }
+    decision
+}
+
 fn request_decision(operation: &str, label: &str, version: i64) -> RequestDecision {
     RequestDecision {
         operation: operation.into(),
@@ -2369,6 +2403,7 @@ fn request_words(
                     by: ApiTime(at.with_timezone(&Utc)),
                 },
             ),
+            take_option_id: row.take_option_id.map(|id| id.to_string()),
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
             action: row.prompt.clone().unwrap_or_default(),
@@ -2420,6 +2455,7 @@ fn computed_requests(
             };
             if hold.kind == "not_me" {
                 apply_due_void(&mut row, hold.holder_person_id);
+                apply_offer_void_meta(&mut row, deadline, None);
             } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);

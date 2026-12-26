@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use chrono::{DateTime, Utc};
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::LockType;
 use sea_orm::{
@@ -23,16 +23,18 @@ use super::request_decide::{live_database_now, withdraw_task_requests, withdraw_
 use super::space_access::SpaceAccessError;
 use super::space_hold::{EffectiveClaim, HoldEpisodes, effective_claim};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAccessError, TaskAction, check_cancel_task, ended_refusal};
+use super::task_access::{
+    TaskAccessError, TaskAction, check_cancel_task, display_error, ended_refusal,
+};
 use super::task_links::queue_upstream_canceled;
-use super::task_state::change_state;
+use super::task_state::{change_state, record_state_change};
 use super::tasks::{TaskError, TaskTarget, TaskWrite};
 use super::tenants::lock_live_job_tenant;
 use crate::entity::{space, space_goal, space_person_request as request, space_task as task};
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentActivityRepository, CheckpointRepository, GoalRepository, TaskRepository, TaskSnapshot,
-    app_hold_episodes,
+    AgentActivityRepository, CheckpointRepository, GoalRepository, PersonRequestRepository,
+    TaskRepository, TaskSnapshot, app_hold_episodes,
 };
 use crate::{
     Caller, EventKind, LibraryState, TASK_CANCELED, TASK_UNCLAIMED, TaskSettings, Write,
@@ -440,7 +442,7 @@ pub(super) fn agent_silent_flag(
     })
 }
 
-async fn require_live_claim(
+pub(super) async fn require_live_claim(
     write: &Write<'_>,
     caller: &Caller,
     row: &task::Model,
@@ -471,6 +473,72 @@ async fn require_live_claim(
             )
         });
     }
+    Ok(())
+}
+
+/// Ends the caller's own claim (or a sponsor's lapsed claim by hand) and returns the task to Planned.
+pub(super) async fn put_down(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut task::Model,
+) -> Result<(), TaskError> {
+    let now = write.now_millis()?;
+    reconcile_wait(write, row, now).await?;
+    require_live_claim(write, caller, row, now).await?;
+    if row.state != "working" {
+        let error = TaskAccessError::Waiting {
+            requests: String::new(),
+        };
+        return Err(display_error(write.transaction(), caller, row, error)
+            .await?
+            .into());
+    }
+    let lapsed = current_claim(write, row, now)
+        .await?
+        .is_some_and(|claim| claim.is_lapsed);
+    let own = row.holder == caller.agent_id() && caller.agent_id().is_some();
+    let by_hand =
+        !caller.is_agent() && lapsed && Some(row.person_id) == stored_id(caller.person_id());
+    if !own && !by_hand {
+        let error = TaskAccessError::NotHolder(Message::default());
+        return Err(display_error(write.transaction(), caller, row, error)
+            .await?
+            .into());
+    }
+    let before = current_flags(write, row, now).await?;
+    record_state_change(row, caller, now)?;
+    row.state = "planned".to_owned();
+    row.holder = None;
+    row.holding_sign_in_id = None;
+    row.holding_session_key = None;
+    row.claim_lapses_at = None;
+    row.claim_lease_started_at = None;
+    row.claim_lapsed_at = None;
+    row.lapsed_holder = None;
+    row.state_reason = None;
+    row.quiet = false;
+    if let Some(planner) = row.planner_person_id {
+        row.person_id = planner;
+    }
+    flag_event(write, &caller.tenant_id, row, &before, now).await?;
+    *row = row
+        .clone()
+        .into_active_model()
+        .reset_all()
+        .update(write.transaction())
+        .await?;
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .close_batch(row.id)
+        .await?;
+    task_event(
+        write,
+        &caller.tenant_id,
+        row,
+        (TASK_UNCLAIMED, "working"),
+        now,
+    )?;
     Ok(())
 }
 
@@ -810,7 +878,7 @@ fn lapse_due(row: &task::Model, claim: EffectiveClaim, now: DateTime<Utc>) -> bo
         && (row.claim_lapsed_at.is_none() || claim.grace_ends_at.is_some_and(|end| now >= end))
 }
 
-async fn current_claim(
+pub(super) async fn current_claim(
     write: &Write<'_>,
     row: &task::Model,
     now: i64,

@@ -370,6 +370,17 @@ pub async fn withdraw_person_request(
         settle_or_take_back(write, &mut parent, now, action).await?;
         super::task_leases::reconcile_request(write, &parent).await?;
     }
+    if parent.status == "withdrawn" && proposal_id.is_none() {
+        write.finish_without_record();
+        return person_request_result(
+            &caller.tenant_id,
+            Some(caller),
+            (write.handle(), write.state()),
+            space.as_deref(),
+            item,
+        )
+        .await;
+    }
     if parent.status == "resolved" {
         return Err(PersonRequestError::AlreadyDecided(message!(
             messages,

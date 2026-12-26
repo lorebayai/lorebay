@@ -528,6 +528,14 @@ pub(super) fn effective_request_status(now: DateTime<Utc>, picks: &PickDeadlines
         status
             .clone()
             .eq("resolved")
+            .and(Expr::col((request::Entity, request::Column::TakeOptionId)).is_not_null())
+            .and(id_is_in(expired_holds(now, picks, "not_me"))),
+        "withdrawn",
+    )
+    .case(
+        status
+            .clone()
+            .eq("resolved")
             .and(id_is_in(expired_holds(now, picks, "not_me"))),
         "pending",
     )

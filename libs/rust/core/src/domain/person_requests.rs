@@ -804,7 +804,7 @@ async fn submission_parents(
         None
     };
     let existing = match existing {
-        Some(parent) => open_batch(write, space, parent.id).await?,
+        Some(parent) => open_batch(write, space, parent.id, task_id).await?,
         None => None,
     };
     let mut parents = Vec::new();
@@ -834,11 +834,34 @@ async fn submission_parents(
     Ok(parents)
 }
 
+/// Whether a Knowledge batch belongs to the task's current claim and may reuse its open slot.
+pub(super) async fn batch_matches_claim(
+    connection: &DatabaseTransaction,
+    parent: &person_request::Model,
+    task_id: Uuid,
+) -> Result<bool, sea_orm::DbErr> {
+    let Some(task) = TaskRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(&task_id.to_string())
+        .await?
+    else {
+        return Ok(false);
+    };
+    Ok(matches!(task.state.as_str(), "working" | "waiting")
+        && task.holder == parent.requester_agent_id
+        && task.person_id == parent.requested_by
+        && task
+            .claimed_at
+            .is_none_or(|claimed| parent.created_at >= claimed))
+}
+
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
 async fn open_batch(
     write: &mut Write<'_>,
     space: &str,
     id: Uuid,
+    task_id: Option<Uuid>,
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -846,7 +869,15 @@ async fn open_batch(
         .locked(space, ItemRef::Id(&id.to_string()))
         .await?;
     settle_held_voids(write, parent.as_mut_slice(), |_, _| HoldAction::Keep).await?;
-    Ok(parent.filter(|parent| parent.status == "pending"))
+    let Some(parent) = parent.filter(|parent| parent.status == "pending") else {
+        return Ok(None);
+    };
+    if let Some(task_id) = task_id
+        && !batch_matches_claim(write.transaction(), &parent, task_id).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(parent))
 }
 
 async fn prepare_batch(
@@ -1062,6 +1093,7 @@ pub(super) fn new_parent(
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,
+        take_option_id: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,

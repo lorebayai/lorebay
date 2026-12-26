@@ -893,6 +893,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(SpacePersonRequest::Values))
         .col(uuid_null(SpacePersonRequest::DecisionId))
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
+        .col(uuid_null(SpacePersonRequest::TakeOptionId))
         .col(timestamp_with_time_zone_null(
             SpacePersonRequest::PickedUpAt,
         ))
@@ -1328,6 +1329,19 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     goal_request_indexes(manager).await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_person_request_tenant_id_from_task_id_created_at_id_idx")
+                .table(SpacePersonRequest::Table)
+                .col(SpacePersonRequest::TenantId)
+                .col(SpacePersonRequest::FromTaskId)
+                .col(SpacePersonRequest::CreatedAt)
+                .col(SpacePersonRequest::Id)
+                .and_where(Expr::col(SpacePersonRequest::TakeOptionId).is_not_null())
+                .to_owned(),
+        )
+        .await?;
     arrival_indexes(manager).await
 }
 
