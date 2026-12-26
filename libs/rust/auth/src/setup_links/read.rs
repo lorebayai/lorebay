@@ -128,8 +128,14 @@ pub(crate) async fn read_by_code(
     } else {
         Vec::new()
     };
-    let (spaces, open_spaces) =
-        read_link_spaces(state, &transaction, &link, (link_offers, account), true).await?;
+    let (spaces, open_spaces) = read_link_spaces(
+        state,
+        &transaction,
+        &link,
+        (link_offers, account),
+        LinkSpaceRead::OffersAndChoices,
+    )
+    .await?;
     let named = named_account(&transaction, link.account_id).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     let mut view = view(link, tenant)?;
@@ -247,8 +253,14 @@ pub async fn read_setup_link_in(
     let spaces = if ended {
         Vec::new()
     } else {
-        let (spaces, _) =
-            read_link_spaces(state, transaction, &link, (offers(&link)?, account), false).await?;
+        let (spaces, _) = read_link_spaces(
+            state,
+            transaction,
+            &link,
+            (offers(&link)?, account),
+            LinkSpaceRead::OffersOnly,
+        )
+        .await?;
         spaces
     };
     let mut view = view(link, org)?;
@@ -296,54 +308,59 @@ async fn live_confirm_link(
     Ok(link)
 }
 
+#[derive(Clone, Copy)]
+enum LinkSpaceRead {
+    OffersAndChoices,
+    OffersOnly,
+}
+
 async fn read_link_spaces(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     link: &setup_link::Model,
     (link_offers, account): (Vec<SetupLinkSpaceOffer>, Option<Uuid>),
-    include_choices: bool,
+    mode: LinkSpaceRead,
 ) -> Result<(Vec<SetupLinkSpace>, Vec<SetupLinkSpace>), SetupLinkError> {
-    let needs_choices = include_choices && link.account_id.is_none();
+    let needs_choices =
+        matches!(mode, LinkSpaceRead::OffersAndChoices) && link.account_id.is_none();
     let needs_open = needs_choices || link_offers.iter().any(|offer| offer.given_by.is_none());
     let (joiner, sees_open) = if link_offers.is_empty() && !needs_choices {
         (None, true)
     } else {
         joiner_visibility(state, transaction, link, (account, needs_open)).await?
     };
-    let offered = if sees_open {
-        link_offers
-    } else {
-        link_offers
-            .into_iter()
-            .filter(|offer| offer.given_by.is_some())
-            .collect()
-    };
-    let spaces = givable_setup_link_spaces(
-        &state.library,
-        transaction,
-        link.tenant_id,
-        &offered,
-        joiner.as_ref(),
-    )
-    .await
-    .map_err(space_error)?;
-    let open_spaces = if needs_choices && sees_open {
-        let ids = open_space_ids(transaction, link.tenant_id)
-            .await
-            .map_err(anyhow::Error::from)?;
-        givable_setup_link_spaces(
-            &state.library,
-            transaction,
-            link.tenant_id,
-            &open_offers(ids),
-            joiner.as_ref(),
+    let offered: Vec<_> = link_offers
+        .into_iter()
+        .filter(|offer| sees_open || offer.given_by.is_some())
+        .collect();
+    let choice_offers = if needs_choices && sees_open {
+        open_offers(
+            open_space_ids(transaction, link.tenant_id)
+                .await
+                .map_err(anyhow::Error::from)?,
         )
-        .await
-        .map_err(space_error)?
     } else {
         Vec::new()
     };
-    Ok((spaces, open_spaces))
+    let ctx = (state, transaction, link.tenant_id, joiner.as_ref());
+    Ok((
+        project_offers(ctx, &offered).await?,
+        project_offers(ctx, &choice_offers).await?,
+    ))
+}
+
+async fn project_offers(
+    (state, transaction, tenant_id, joiner): (
+        &AuthState,
+        &DatabaseTransaction,
+        Uuid,
+        Option<&Caller>,
+    ),
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
+    givable_setup_link_spaces(&state.library, transaction, tenant_id, offers, joiner)
+        .await
+        .map_err(space_error)
 }
 
 async fn joiner_visibility(
@@ -355,24 +372,37 @@ async fn joiner_visibility(
     let Some(account_id) = account else {
         return Ok((None, true));
     };
-    let linked = AccountPersonRepository {
+    let repo = AccountPersonRepository {
         connection: transaction,
-    }
-    .by_account_and_tenant(account_id, link.tenant_id)
-    .await?;
-    let (person, org_role) = match linked {
-        Some(row) => (row.person_id, row.role.as_deref().and_then(OrgRole::parse)),
-        None => (primary_key(), None),
     };
-    let mut caller = joining_caller(person, link.tenant_id.to_string(), ActorChannel::Web);
-    caller.account_id = Some(account_id.to_string());
-    caller.org_role = org_role;
+    let linked = repo
+        .by_account_and_tenant(account_id, link.tenant_id)
+        .await?;
+    let person = linked
+        .as_ref()
+        .map_or_else(primary_key, |row| row.person_id);
+    let joiner = joining_caller(person, link.tenant_id.to_string(), ActorChannel::Web);
     let sees_open = if needs_open {
-        state.library.sees_open_spaces(transaction, &caller).await?
+        let mut policy_caller = joiner.clone();
+        policy_caller.account_id = Some(account_id.to_string());
+        if linked.is_some() {
+            policy_caller.org_role = repo
+                .active_roles(link.tenant_id, Some(person), None)
+                .await?
+                .into_iter()
+                .next()
+                .and_then(|row| row.role)
+                .as_deref()
+                .and_then(OrgRole::parse);
+        }
+        state
+            .library
+            .sees_open_spaces(transaction, &policy_caller)
+            .await?
     } else {
         true
     };
-    Ok((Some(caller), sees_open))
+    Ok((Some(joiner), sees_open))
 }
 
 fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {

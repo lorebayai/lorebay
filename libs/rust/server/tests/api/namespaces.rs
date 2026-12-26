@@ -1133,7 +1133,7 @@ async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
         assert_eq!(first["next_cursor"], Value::Null, "{first}");
     } else {
         assert_ne!(first["next_cursor"], Value::Null, "{first}");
-        let all = collect_space_pages(internal, &alice, first).await;
+        let all = three_space_pages(internal, &alice, first).await;
         assert_eq!(
             space_item_names(&all),
             ["Alice Home", "Open Alpha", "Open Beta"]
@@ -1141,7 +1141,7 @@ async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
     }
     assert_open_space_search(internal, (&alice, &bob), policy.as_deref()).await;
     let bob_first = get(internal, &format!("{SPACES}?limit=1"), &bob).await;
-    let bob_pages = collect_space_pages(internal, &bob, bob_first).await;
+    let bob_pages = three_space_pages(internal, &bob, bob_first).await;
     assert_eq!(
         space_item_names(&bob_pages),
         ["Open Alpha", "Open Beta", "Alice Home"]
@@ -1207,16 +1207,23 @@ async fn start_open_space_server(
     (serving, fixture, internal, alice, bob)
 }
 
-async fn collect_space_pages(internal: SocketAddr, token: &str, mut page: Value) -> Vec<Value> {
-    let mut items = Vec::new();
-    loop {
-        items.extend(page["items"].as_array().unwrap().iter().cloned());
-        let Some(cursor) = page["next_cursor"].as_str() else {
-            return items;
-        };
-        let path = format!("{SPACES}?limit=1&cursor={cursor}");
-        page = get(internal, &path, token).await;
-    }
+async fn three_space_pages(internal: SocketAddr, token: &str, first: Value) -> [Value; 3] {
+    let second_path = format!(
+        "{SPACES}?limit=1&cursor={}",
+        first["next_cursor"].as_str().unwrap()
+    );
+    let second = get(internal, &second_path, token).await;
+    let third_path = format!(
+        "{SPACES}?limit=1&cursor={}",
+        second["next_cursor"].as_str().unwrap()
+    );
+    let third = get(internal, &third_path, token).await;
+    assert_eq!(third["next_cursor"], Value::Null, "{third}");
+    [
+        first["items"][0].clone(),
+        second["items"][0].clone(),
+        third["items"][0].clone(),
+    ]
 }
 
 fn space_item_names(items: &[Value]) -> Vec<&str> {
