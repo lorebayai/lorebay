@@ -91,166 +91,170 @@ export function GoalStepUpView({
       navigation={navigation}
       onRetryOnline={onRetryOnline}
     >
-      <Card ref={bindCard(model.requestId)} className={cardCss.card}>
-        {preview && (
-          <>
-            <ul className={css.checks}>
-              {preview.checks.map((check) => (
-                <ProofCheck
-                  key={check.key}
-                  check={check}
-                  checked={passes.has(check.key)}
-                  mayCheck={pending && card.mode !== "declining"}
-                  disabled={disabled || card.needsPassword}
-                  onCheck={(checked) => {
-                    onPasses(check.key, checked);
-                  }}
-                  base={webBase}
-                  navigation={navigation}
-                  spaceId={model.spaceId}
-                  words={{
-                    passed: t("web.stepUp.passed"),
-                    claimed: t("web.stepUp.claimed"),
-                    missing: t("web.stepUp.missingEvidence"),
-                    pass: t("web.stepUp.pass"),
-                  }}
-                />
-              ))}
-            </ul>
-            <ul className={css.effects}>
-              {preview.effects.map((effect) => (
-                <li key={effect}>{effect}</li>
-              ))}
-            </ul>
-            {preview.spend.length > 0 && (
-              <ul className={css.effects}>
-                {preview.spend.map((spend) => (
-                  <li key={spend}>{spend}</li>
+      {(model.status !== "withdrawn" || card.refusal) && (
+        <Card ref={bindCard(model.requestId)} className={cardCss.card}>
+          {preview && (
+            <>
+              <ul className={css.checks}>
+                {preview.checks.map((check) => (
+                  <ProofCheck
+                    key={check.key}
+                    check={check}
+                    checked={passes.has(check.key)}
+                    mayCheck={pending && card.mode !== "declining"}
+                    disabled={disabled || card.needsPassword}
+                    onCheck={(checked) => {
+                      onPasses(check.key, checked);
+                    }}
+                    base={webBase}
+                    navigation={navigation}
+                    spaceId={model.spaceId}
+                    words={{
+                      passed: t("web.stepUp.passed"),
+                      claimed: t("web.stepUp.claimed"),
+                      missing: t("web.stepUp.missingEvidence"),
+                      pass: t("web.stepUp.pass"),
+                    }}
+                  />
                 ))}
               </ul>
-            )}
-          </>
-        )}
-        <StepUpRefusal refusal={card.refusal} onReload={onReload} />
-        {!pending ? (
-          resolution ? (
-            <Receipt
-              live
-              tone={resolution.decision === "confirm_goal" ? "success" : "info"}
-              receipt={{
-                title: t(
-                  resolution.decision === "confirm_goal"
-                    ? "web.stepUp.goalConfirmed"
-                    : "web.stepUp.goalNotYet",
-                ),
-                actor: resolution.by
-                  ? {
-                      name: resolution.by.name,
-                      initials: initials(resolution.by.name),
-                    }
-                  : undefined,
-                channel: resolution.channel,
-                time: model.time,
-                dateTime: model.decidedAt ?? undefined,
-                detail:
-                  resolution.decision === "not_yet_goal"
-                    ? resolution.outcome
+              <ul className={css.effects}>
+                {preview.effects.map((effect) => (
+                  <li key={effect}>{effect}</li>
+                ))}
+              </ul>
+              {preview.spend.length > 0 && (
+                <ul className={css.effects}>
+                  {preview.spend.map((spend) => (
+                    <li key={spend}>{spend}</li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+          {!pending ? (
+            resolution ? (
+              <Receipt
+                live
+                tone={
+                  resolution.decision === "confirm_goal" ? "success" : "info"
+                }
+                receipt={{
+                  title: t(
+                    resolution.decision === "confirm_goal"
+                      ? "web.stepUp.goalConfirmed"
+                      : "web.stepUp.goalNotYet",
+                  ),
+                  actor: resolution.by
+                    ? {
+                        name: resolution.by.name,
+                        initials: initials(resolution.by.name),
+                      }
                     : undefined,
+                  channel: resolution.channel,
+                  time: model.time,
+                  dateTime: model.decidedAt ?? undefined,
+                  detail:
+                    resolution.decision === "not_yet_goal"
+                      ? resolution.outcome
+                      : undefined,
+                }}
+                words={{ by: (name) => t("web.stepUp.by", { name }) }}
+              />
+            ) : model.status === "withdrawn" ? null : (
+              <Notice tone="stale" title={t("web.stepUp.decidedStale")} />
+            )
+          ) : refreshFailed ? null : card.mode === "declining" ? (
+            <ReasonForm
+              form={{
+                label: t("web.stepUp.whatRemains"),
+                variant: "required",
+                options: [],
+                submit: t("web.stepUp.keepGoalOpen"),
+                cancelLabel: t("web.stepUp.back"),
               }}
-              words={{ by: (name) => t("web.stepUp.by", { name }) }}
+              phone={phone}
+              stacked
+              actionSize={size}
+              focused={{ disabled, focusOnOpen: true }}
+              disabled={disabled}
+              error={card.declineError}
+              onClearError={onClearError}
+              send={(reason) => {
+                move("settled");
+                onNotYet(reason);
+              }}
+              cancel={() => {
+                move("decline");
+                onMode("idle");
+              }}
             />
           ) : (
-            <Notice tone="stale" title={t("web.stepUp.decidedStale")} />
-          )
-        ) : refreshFailed ? null : card.mode === "declining" ? (
-          <ReasonForm
-            form={{
-              label: t("web.stepUp.whatRemains"),
-              variant: "required",
-              options: [],
-              submit: t("web.stepUp.keepGoalOpen"),
-              cancelLabel: t("web.stepUp.back"),
-            }}
-            phone={phone}
-            stacked
-            actionSize={size}
-            focused={{ disabled, focusOnOpen: true }}
-            disabled={disabled}
-            error={card.declineError}
-            onClearError={onClearError}
-            send={(reason) => {
-              move("settled");
-              onNotYet(reason);
-            }}
-            cancel={() => {
-              move("decline");
-              onMode("idle");
-            }}
-          />
-        ) : (
-          <form
-            className={cardCss.confirmForm}
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (disabled || left > 0) return;
-              move("settled");
-              onConfirm();
-            }}
-          >
-            {card.needsPassword && (
-              <StepUpPassword value={card.password} onChange={onPassword} />
-            )}
-            <div className={goalCss.actions}>
-              <div className={goalCss.confirm}>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size={size}
-                  disabled={disabled || left > 0}
-                  focusableWhenDisabled
-                  data-continue-action=""
-                >
-                  {t("web.stepUp.confirmAchieved")}
-                </Button>
-                {left > 0 && (
-                  <span role="status">
-                    {t("web.stepUp.toCheck", { count: left })}
-                  </span>
-                )}
-              </div>
-              {card.needsPassword ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size={size}
-                  disabled={card.pending}
-                  onClick={() => {
-                    move("continue");
-                    onMode("idle");
-                  }}
-                >
-                  {t("web.stepUp.back")}
-                </Button>
-              ) : (
-                model.canNotYet && (
+            <form
+              className={cardCss.confirmForm}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (disabled || left > 0) return;
+                move("settled");
+                onConfirm();
+              }}
+            >
+              {card.needsPassword && (
+                <StepUpPassword value={card.password} onChange={onPassword} />
+              )}
+              <div className={goalCss.actions}>
+                <div className={goalCss.confirm}>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size={size}
+                    disabled={disabled || left > 0}
+                    focusableWhenDisabled
+                    data-continue-action=""
+                  >
+                    {t("web.stepUp.confirmAchieved")}
+                  </Button>
+                  {left > 0 && (
+                    <span role="status">
+                      {t("web.stepUp.toCheck", { count: left })}
+                    </span>
+                  )}
+                </div>
+                {card.needsPassword ? (
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="secondary"
                     size={size}
-                    disabled={disabled}
-                    data-decline-action=""
+                    disabled={card.pending}
                     onClick={() => {
-                      onMode("declining");
+                      move("continue");
+                      onMode("idle");
                     }}
                   >
-                    {t("web.stepUp.notYet")}
+                    {t("web.stepUp.back")}
                   </Button>
-                )
-              )}
-            </div>
-          </form>
-        )}
-      </Card>
+                ) : (
+                  model.canNotYet && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size={size}
+                      disabled={disabled}
+                      data-decline-action=""
+                      onClick={() => {
+                        onMode("declining");
+                      }}
+                    >
+                      {t("web.stepUp.notYet")}
+                    </Button>
+                  )
+                )}
+              </div>
+            </form>
+          )}
+        </Card>
+      )}
     </StepUpShell>
   );
 }

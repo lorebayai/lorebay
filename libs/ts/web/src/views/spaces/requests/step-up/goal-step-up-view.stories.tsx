@@ -131,3 +131,14 @@ export const Stale: Story = {
     },
   },
 };
+export const Withdrawn: Story = {
+  args: {
+    model: {
+      ...sampleGoalStepUp,
+      status: "withdrawn",
+      hears: null,
+      preview: undefined,
+      canNotYet: false,
+    },
+  },
+};
