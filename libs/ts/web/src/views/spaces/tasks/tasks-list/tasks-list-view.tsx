@@ -400,20 +400,31 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
 
 const legacyWaitingPrefix = "waiting-task:";
 
+function legacyWaitingRequest(task: Task) {
+  if (task.status !== "waiting" || task.waiterId || !task.waiter) return;
+  const request = task.requests?.find(({ blocking }) => blocking !== false);
+  return `${encodeURIComponent(task.id)}:${encodeURIComponent(request?.id ?? "")}`;
+}
+
 function legacyWaitingSelections(tasks: readonly Task[]) {
   const byName = new Map<string, string[]>();
   for (const task of tasks) {
-    if (task.status !== "waiting" || task.waiterId || !task.waiter) continue;
-    const ids = byName.get(task.waiter) ?? [];
-    ids.push(encodeURIComponent(task.id));
-    byName.set(task.waiter, ids);
+    const request = legacyWaitingRequest(task);
+    if (!request || !task.waiter) continue;
+    const requests = byName.get(task.waiter) ?? [];
+    requests.push(request);
+    byName.set(task.waiter, requests);
   }
   return new Map(
-    Array.from(byName, ([name, ids]) => [
+    Array.from(byName, ([name, requests]) => [
       name,
-      legacyWaitingPrefix + ids.sort().join(","),
+      legacyWaitingPrefix + requests.sort().join(","),
     ]),
   );
+}
+
+function waitingRequests(value: string) {
+  return value.slice(legacyWaitingPrefix.length).split(",");
 }
 
 function filterValue(
@@ -440,10 +451,7 @@ function filterValue(
       if (task.status === "waiting" && task.waiterId)
         return "waiting:" + task.waiterId;
       if (task.status === "waiting" && task.waiter)
-        return (
-          legacyWaiting?.get(task.waiter) ??
-          legacyWaitingPrefix + encodeURIComponent(task.id)
-        );
+        return legacyWaiting?.get(task.waiter);
       return task.status === "delivered" ? "done" : task.status;
     case "vendor":
       return task.agentInfo?.harness;
@@ -534,6 +542,12 @@ function normalizedFilters(filters: FilterSelections, tasks: readonly Task[]) {
     selected[key] = [
       ...new Set(
         values.flatMap((value) => {
+          if (key === "status" && value.startsWith(legacyWaitingPrefix)) {
+            const requests = new Set(waitingRequests(value));
+            return [...(legacyWaiting?.values() ?? [])].filter((current) =>
+              waitingRequests(current).some((request) => requests.has(request)),
+            );
+          }
           const codes = tasks.flatMap((task) => {
             const code = filterValue(task, key, legacyWaiting);
             return code && statusWord(task) === value ? [code] : [];
@@ -570,14 +584,12 @@ function matches(
         values.some((value) => {
           if (key === "goal" && goalKeys.has(value))
             return value === goalFilterKey(task);
-          if (key === "status" && value.startsWith(legacyWaitingPrefix))
+          if (key === "status" && value.startsWith(legacyWaitingPrefix)) {
+            const request = legacyWaitingRequest(task);
             return (
-              task.status === "waiting" &&
-              value
-                .slice(legacyWaitingPrefix.length)
-                .split(",")
-                .includes(encodeURIComponent(task.id))
+              request !== undefined && waitingRequests(value).includes(request)
             );
+          }
           return (
             value === actual || (key === "goal" && value === task.goalLabel)
           );
@@ -1127,17 +1139,18 @@ function ScopedTasksList(props: TasksListViewProps) {
           }}
           {...(!served && {
             onApply: ({ filters, sort, grouping }) => {
+              const current = normalizedFilters(filters, tasks);
               const groupBy =
                 grouping === "status" ||
                 grouping === "agent" ||
                 grouping === "goal"
                   ? grouping
                   : address.groupBy;
-              if (!board && sort && sameFilters(filters, address.filters))
+              if (!board && sort && sameFilters(current, address.filters))
                 selectOrder(sort);
               onAddress({
                 ...address,
-                filters,
+                filters: current,
                 sort: sort ?? address.sort,
                 groupBy,
               });
@@ -1176,9 +1189,12 @@ function ScopedTasksList(props: TasksListViewProps) {
               />
             ) : undefined,
             compactFilters: true,
-            getResultCount: (filters) =>
-              tasks.filter((task) => matches(task, filters, search, goalKeys))
-                .length,
+            getResultCount: (filters) => {
+              const current = normalizedFilters(filters, tasks);
+              return tasks.filter((task) =>
+                matches(task, current, search, goalKeys),
+              ).length;
+            },
           })}
         ></ListToolbar>
         {!phone && changesAction}
