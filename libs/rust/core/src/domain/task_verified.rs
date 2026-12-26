@@ -206,6 +206,7 @@ pub async fn resolve_verified_item_id(
     caller: &Caller,
     target: TaskTarget<'_>,
     item_ref: &str,
+    version: Option<i64>,
 ) -> Result<Uuid, TaskError> {
     state
         .run_read(
@@ -219,29 +220,67 @@ pub async fn resolve_verified_item_id(
                     target.check(TaskAction::Verify),
                 )
                 .await?;
-                let tx = handle.transaction();
-                if let Reference::Id(id) = Reference::parse(item_ref) {
-                    let row = TaskVerifiedItemRepository::builder()
-                        .connection(tx)
-                        .build()
-                        .by_id(id)
-                        .await?
-                        .ok_or(TaskError::VerifiedItemNotFound)?;
-                    TaskResultRepository::builder()
-                        .connection(tx)
-                        .build()
-                        .by_id(row.task_result_id)
-                        .await?
-                        .filter(|result| result.task_id == task.id)
-                        .ok_or(TaskError::VerifiedItemNotFound)?;
-                    return Ok(row.id);
-                }
-                let key = format_key(KeyKind::Task, task.number);
-                let (_, item_row, _, _) = load_target_item(tx, &task, &key, item_ref, None).await?;
-                Ok(item_row.id)
+                resolve_item_in_tx(handle.transaction(), &task, item_ref, version).await
             },
         )
         .await
+}
+
+async fn resolve_item_in_tx(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    item_ref: &str,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
+    if let Reference::Id(id) = Reference::parse(item_ref) {
+        let row = TaskVerifiedItemRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(id)
+            .await?
+            .ok_or(TaskError::VerifiedItemNotFound)?;
+        TaskResultRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(row.task_result_id)
+            .await?
+            .filter(|result| result.task_id == task.id)
+            .ok_or(TaskError::VerifiedItemNotFound)?;
+        return Ok(row.id);
+    }
+    let number = match Reference::parse(item_ref) {
+        Reference::Name(name) if !is_id_shaped(name) => {
+            parse_key(KeyKind::VerifiedItem, name).ok_or(TaskError::VerifiedItemNotFound)?
+        }
+        _ => return Err(TaskError::VerifiedItemNotFound),
+    };
+    if task.result_version == 0 {
+        return Err(TaskError::VerifiedItemNotFound);
+    }
+    let results = TaskResultRepository::builder().connection(tx).build();
+    let result_row = match version {
+        Some(given) => match results.by_task_version(task.id, given).await? {
+            Some(row) => row,
+            None => results
+                .by_task_version(task.id, task.result_version)
+                .await?
+                .ok_or(TaskError::VerifiedItemNotFound)?,
+        },
+        None => results
+            .by_task_version(task.id, task.result_version)
+            .await?
+            .ok_or(TaskError::VerifiedItemNotFound)?,
+    };
+    let items = TaskVerifiedItemRepository::builder()
+        .connection(tx)
+        .build()
+        .for_results(from_ref(&result_row.id))
+        .await?;
+    items
+        .into_iter()
+        .find(|row| row.number == number)
+        .map(|row| row.id)
+        .ok_or(TaskError::VerifiedItemNotFound)
 }
 
 /// Reads back a single Verified item and its result's checked count for idempotent replay.

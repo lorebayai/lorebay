@@ -31,8 +31,8 @@ use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
 use crate::{
-    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationHandle,
-    RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
+    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationAccess,
+    OperationHandle, RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
     active_sponsor_role, add_member, change_agent_role, change_member_role, check_adder,
     check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner, may_change_role,
     removal_preview, remove_member,
@@ -337,6 +337,61 @@ async fn refer_addition(
         role: Some(addition.role),
     };
     Ok((addition.person, stored))
+}
+
+pub(super) async fn resolve_member_ids(
+    handle: OperationHandle<'_>,
+    approver: &Caller,
+    space: Uuid,
+    operation: &str,
+    arguments: serde_json::Map<String, Value>,
+) -> Result<(Uuid, Option<Uuid>), PersonRequestError> {
+    let space_str = space.to_string();
+    let found = check_space_membership(
+        OperationAccess::Read(handle),
+        approver,
+        &space_str,
+        READ_ROLES,
+        false,
+    )
+    .await?;
+    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(role_required(SpaceRole::Admin, found.space.name));
+    }
+    let tx = handle.transaction();
+    let tenant = &approver.tenant_id;
+    match operation {
+        "change_member" => {
+            let asked: AskedChange = parse(arguments)?;
+            match &asked.sponsor {
+                None => Ok((
+                    find_person(tx, tenant, reference("member", &asked.member)?)
+                        .await?
+                        .id,
+                    None,
+                )),
+                Some(sponsor) => {
+                    let target = AgentMemberTarget::builder()
+                        .agent(reference("member", &asked.member)?)
+                        .sponsor(reference("sponsor", sponsor)?)
+                        .build();
+                    let sponsor = find_person(tx, tenant, target.sponsor).await?;
+                    let member = find_agent_member(tx, space, sponsor.id, target).await?;
+                    Ok((sponsor.id, member.agent_id))
+                }
+            }
+        }
+        "remove_member" => {
+            let asked: AskedRemoval = parse(arguments)?;
+            Ok((
+                find_person(tx, tenant, reference("member", &asked.member)?)
+                    .await?
+                    .id,
+                None,
+            ))
+        }
+        _ => Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
+    }
 }
 
 async fn refer_role_change(

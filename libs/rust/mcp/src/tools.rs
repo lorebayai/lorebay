@@ -534,7 +534,8 @@ async fn verify(
     let (task_id, item, input) = arguments.verify_task()?;
     let mut arguments = arguments.clone();
     let item_arg = if arguments.is_keyed() {
-        let item_id = resolve_verified_item_id(state, caller, target(&task_id), &item).await?;
+        let item_id =
+            resolve_verified_item_id(state, caller, target(&task_id), &item, input.version).await?;
         arguments.pin_verified_item(item_id)?;
         item_id.to_string()
     } else {

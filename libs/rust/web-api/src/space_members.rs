@@ -568,10 +568,11 @@ async fn member_as_agent<S: WebApiState>(
         operation: operation.to_owned(),
         arguments: ask_args,
     };
-    let (_, person_id, agent_id) =
+    let (space_id, person_id, agent_id) =
         resolve_control_member_ask(state.library(), caller, &path.space, input).await?;
+    let space = space_id.to_string();
     let extra_ids = set_member_ask_ids(&mut arguments, person_id, agent_id)?;
-    let route = (method, path.space.as_str(), key, MEMBER_ROUTE);
+    let route = (method, space.as_str(), key, MEMBER_ROUTE);
     ask_for_member_change(state, caller, route, extra_ids, (operation, arguments)).await
 }
 

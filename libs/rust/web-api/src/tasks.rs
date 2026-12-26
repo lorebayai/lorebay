@@ -4123,7 +4123,8 @@ pub(crate) async fn verify<S: WebApiState>(
     };
     let pinned_item = if key.is_some() {
         let item_id =
-            resolve_verified_item_id(state.library(), &caller, target, &path.item).await?;
+            resolve_verified_item_id(state.library(), &caller, target, &path.item, input.version)
+                .await?;
         ids.push(item_id);
         Some(item_id.to_string())
     } else {

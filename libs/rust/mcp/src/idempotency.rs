@@ -61,8 +61,8 @@ pub(crate) fn rekey_verified_item(
     request.insert("item", &item_value);
     let digest = RequestDigest::of(&keyed.call, &request).map_err(anyhow::Error::from)?;
     Ok(KeyedWrite::builder()
-        .caller(keyed.caller.clone())
-        .key(keyed.key.clone())
+        .caller(keyed.caller)
+        .key(keyed.key)
         .call(keyed.call.clone())
         .digest(digest)
         .received_at(keyed.received_at)
