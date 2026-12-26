@@ -272,6 +272,14 @@ export function ActivityRow({
   const actor = item.actorIsYou
     ? t("web.catchUp.inbox.you")
     : (item.actor ?? "");
+  const verdict =
+    item.outcomeState &&
+    taskVerdict(t, {
+      version: item.request?.submittedVersion,
+      verb: item.outcomeState.verb,
+      actor,
+      text: item.outcomeState.answer,
+    });
   const note =
     item.request && actor && !item.receipt && item.noteKind === "request"
       ? t("web.catchUp.inbox.requestNote", {
@@ -282,10 +290,12 @@ export function ActivityRow({
           actor &&
           item.outcomeVerb &&
           item.noteKind === "resolved"
-        ? t("web.catchUp.inbox.requestResolvedNote", {
-            actor: `\u2068${actor}\u2069`,
-            verb: verbSelectKey(item.outcomeVerb),
-          })
+        ? verdict
+          ? ""
+          : t("web.catchUp.inbox.requestResolvedNote", {
+              actor: `\u2068${actor}\u2069`,
+              verb: verbSelectKey(item.outcomeVerb),
+            })
         : taskActivity || item.note;
   const subline = [
     ...(taskRequest ? taskRequestParts(t, item, actor) : note.split(" · ")),
@@ -293,15 +303,19 @@ export function ActivityRow({
   ].filter(Boolean);
   const shownState = item.waiting
     ? t("web.catchUp.inbox.waitingOnYou")
-    : item.outcomeState
-      ? item.outcomeState.answer
-        ? t("web.catchUp.inbox.outcomePair", {
-            verb: verbLabel(t, item.outcomeState.verb),
-            answer: item.outcomeState.answer,
-          })
-        : verbLabel(t, item.outcomeState.verb)
-      : item.state;
+    : verdict
+      ? [verdict.decision, verdict.reason].filter(Boolean).join(" · ")
+      : item.outcomeState
+        ? item.outcomeState.answer
+          ? t("web.catchUp.inbox.outcomePair", {
+              verb: verbLabel(t, item.outcomeState.verb),
+              answer: item.outcomeState.answer,
+            })
+          : verbLabel(t, item.outcomeState.verb)
+        : item.state;
   const rowState = taskRequest && item.receipt ? undefined : shownState;
+  const heading =
+    taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item)));
   const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
@@ -344,12 +358,7 @@ export function ActivityRow({
       )}
       {/* The cut line takes its direction from here, not from a child. */}
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
-        <strong>
-          {isolateValues(
-            taskTitle ||
-              (item.title ?? item.text ?? capital(requestObject(t, item))),
-          )}
-        </strong>
+        <strong>{isolateValues(heading)}</strong>
       </span>
       {error ? (
         <span className={css.activityContext} role="alert">
@@ -420,7 +429,11 @@ export function ActivityRow({
           className={css.allUndo}
           variant="ghost"
           size="sm"
-          aria-label={t("web.catchUp.inbox.undoItem", { id: item.id })}
+          aria-label={
+            heading.trim()
+              ? t("web.catchUp.inbox.undoItem", { item: heading })
+              : t("web.catchUp.inbox.undo")
+          }
           onClick={undo}
         >
           {t("web.catchUp.inbox.undo")}
