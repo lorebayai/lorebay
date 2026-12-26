@@ -1151,8 +1151,7 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         let after_repeat = wait_for_events(database, 1, changed).await?;
         assert_eq!(after_repeat.len(), 1);
         // A different key needs a fresh sign-in again when the window is zero.
-        let next = patch_settings_password(&driver, token(&current)?, body, new_key())
-            .await?;
+        let next = patch_settings_password(&driver, token(&current)?, body, new_key()).await?;
         assert_refused(
             next,
             StatusCode::FORBIDDEN,
