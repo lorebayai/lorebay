@@ -8,10 +8,10 @@
   },
   "memberEffects": {
     "inPrivateSpaces": "[qaa] {spaces, plural, one {Work in # private space} other {Work in # private spaces}}",
-    "withdrawnRequests": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
     "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
     "withdrawn": "[qaa] Withdrawn",
     "nobodyYet": "[qaa] Nobody yet",
-    "requestsInSpace": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}"
+    "requestsInSpace": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
+    "privateRequestsUnassigned": "[qaa] {count, plural, one {# request in private spaces} other {# requests in private spaces}}"
   }
 }

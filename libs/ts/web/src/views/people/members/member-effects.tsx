@@ -105,7 +105,7 @@ function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
             )}
           </span>
         </span>,
-        t("web.people.memberEffects.ends"),
+        "",
         "private-tasks",
       ]);
     } else if (tasks) {
@@ -122,7 +122,7 @@ function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
     if (!count) continue;
     rows.push([
       spaceName
-        ? t("web.people.memberEffects.withdrawnRequests", {
+        ? t("web.people.memberEffects.requestsInSpace", {
             count,
             space: isolate(t, spaceName),
           })
@@ -208,16 +208,16 @@ export function MemberEffects({
         spaces: spaces,
       }),
       t("web.people.memberEffects.privateOwner", { spaces }),
+      "private-requests",
     ]);
   }
   if (impact.privateRequests?.unassigned) {
-    const { unassigned, spaces } = impact.privateRequests;
     handoffs.push([
-      t("web.people.memberEffects.privateRequests", {
-        count: unassigned,
-        spaces,
+      t("web.people.memberEffects.privateRequestsUnassigned", {
+        count: impact.privateRequests.unassigned,
       }),
       t("web.people.memberEffects.nobodyYet"),
+      "private-requests-unassigned",
     ]);
   }
   const sections: ConfirmDialogSection[] = [
@@ -286,7 +286,13 @@ export function MemberEffects({
       confirmLoading={outcome?.kind === "pending"}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
-        if (!open && details.reason !== "action") onClose();
+        if (!open && details.reason !== "action") {
+          if (outcome?.kind === "pending") {
+            details.cancel();
+            return;
+          }
+          onClose();
+        }
       }}
       onConfirm={async () => {
         // A rejected action keeps the dialog open.
