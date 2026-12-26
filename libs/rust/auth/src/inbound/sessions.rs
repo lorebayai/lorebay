@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use aws_lc_rs::digest::{SHA256, digest};
@@ -40,7 +40,7 @@ pub enum SessionsEnd {
     PasswordRecovered,
     /// A new authenticator was set up: ends sessions whenever they signed in, whatever the cutoff,
     /// and records no account event. Pass the set-up's own time: the same cutoff replays the first
-    /// answer for 30 days.
+    /// answer while `history.advanced.write_replay` keeps it.
     SecondStepSetUp,
     /// A setup link reset or set the sign-in: ends every sign-in and records no account event.
     SetupLinkReset,
@@ -95,7 +95,7 @@ impl SessionEndDetail {
 impl AccountInbound {
     /// Ends matching sessions started strictly before `cutoff`, keeping `except`.
     /// Recovery and sign-out also end approved device requests created through `cutoff`.
-    /// Cutoffs use millisecond precision. Identical outcomes replay for 30 days.
+    /// Cutoffs use millisecond precision. Identical outcomes replay for `history.advanced.write_replay`.
     pub async fn delete_account_sessions(
         &self,
         account: Uuid,
@@ -126,7 +126,7 @@ impl AccountInbound {
     }
 
     /// Ends matching sessions in the Host's write with the same cutoff and exception rules.
-    /// Identical outcomes replay for 30 days. Finish the write with the returned records or roll back on error.
+    /// Identical outcomes replay for `history.advanced.write_replay`. Finish the write with the returned records or roll back on error.
     #[expect(
         clippy::too_many_arguments,
         reason = "the host-write form keeps the inbound call's arguments"
@@ -180,7 +180,8 @@ impl AccountInbound {
         let account = self
             .lock_session_account(transaction, account_id, None)
             .await?;
-        let write = session_end_write(&input, cutoff, self.state.clock.now())?;
+        let kept = self.state.library.settings().core.write_replay;
+        let write = session_end_write(&input, cutoff, (self.state.clock.now(), kept))?;
         let run = match claim_write(transaction, &write)
             .await
             .map_err(anyhow::Error::from)?
@@ -400,7 +401,7 @@ impl SessionsEnd {
 fn session_end_write(
     input: &SessionEndInput,
     cutoff: DateTime<Utc>,
-    received_at: SystemTime,
+    (received_at, kept): (SystemTime, Duration),
 ) -> anyhow::Result<KeyedWrite> {
     let account = input.account_id;
     let (method, name) = input.reason.session_filter();
@@ -415,8 +416,8 @@ fn session_end_write(
     bytes.copy_from_slice(&digest(&SHA256, &parts).as_ref()[..16]);
     // Version 8 is distinct from clients' version 7 idempotency keys.
     let id = Builder::from_custom_bytes(bytes).into_uuid();
-    let key =
-        IdempotencyKey::parse_any(&id.to_string()).context("derived session end key is invalid")?;
+    let key = IdempotencyKey::parse_any(&id.to_string(), kept)
+        .context("derived session end key is invalid")?;
     let call = RouteCall::builder()
         .method("LIBRARY")
         .route("delete_account_sessions")

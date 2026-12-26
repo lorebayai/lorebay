@@ -56,7 +56,7 @@ async fn email_only_moment_creates_intent_without_inbox_hint() -> Result<()> {
         let mut event = account_event(1)?;
         event.kind = EXPORT.into();
         let clock = Arc::new(TestClock::new(event.occurred_at));
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let producer = email_consumer(
             vec![declaration(
                 EXPORT,
@@ -121,7 +121,7 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
             },
         );
         notice.address = Some(address.clone());
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let producer = email_consumer(
             vec![notice],
             Directory::default(),
@@ -170,7 +170,7 @@ async fn email_change_preserves_previous_address_read_failures() -> Result<()> {
         let harness = InboxHarness::new(db).await?;
         let account = harness.account;
         let now = DateTime::<Utc>::from(harness.auth.clock.now());
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let mut directory = Directory::default();
         directory
             .addresses
@@ -672,7 +672,7 @@ pub(super) async fn queue_mail(
     let producer = email_consumer(
         types,
         directory.clone(),
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock.clone(),
         vec![
             EmailClass::Activity,

@@ -157,18 +157,16 @@ pub async fn resolve_viewer_scopes_in_namespace(
                 let Some(raw_ids) = raw_ids else {
                     return Ok(None);
                 };
-                let ids = raw_ids
-                    .split(',')
-                    .take(MAX_VIEWER_IDS + 1)
-                    .collect::<Vec<_>>();
-                if raw_ids.is_empty() || ids.len() > MAX_VIEWER_IDS {
+                let asked = state.settings().core.viewers_asked;
+                let ids = raw_ids.split(',').take(asked + 1).collect::<Vec<_>>();
+                if raw_ids.is_empty() || ids.len() > asked {
                     return Err(TaskError::Validation {
                         field: "ids",
                         code: "invalid",
                         detail: message!(
                             messages,
                             "core-validation-failed-live-ids",
-                            max = Value::Count(MAX_VIEWER_IDS as i64)
+                            max = Value::Count(i64::try_from(asked).unwrap_or(i64::MAX))
                         ),
                     });
                 }
@@ -378,8 +376,6 @@ pub(super) async fn can_read_live_task(
             .contains(&task.id),
     )
 }
-
-const MAX_VIEWER_IDS: usize = 20;
 
 async fn member_viewers(
     handle: OperationHandle<'_>,

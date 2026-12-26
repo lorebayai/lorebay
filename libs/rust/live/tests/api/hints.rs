@@ -16,7 +16,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Backend, Database, DatabaseTimeout, is_database_timeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
-use lorebay_live::LiveHintConsumer;
+use lorebay_live::{LiveHintConsumer, Settings};
 use lorebay_types::{Clock, Parts};
 use sea_orm::{ConnAcquireErr, DatabaseTransaction, DbErr};
 use uuid::{NoContext, Timestamp, Uuid};
@@ -28,7 +28,11 @@ async fn live_hint_consumer_publishes_kinds_to_related_scopes() -> Result<()> {
     let db = test_database().await?;
     let bus = db.bus();
     let mut receiver = bus.subscribe().await?;
-    let consumer = LiveHintConsumer::new(bus.clone(), BTreeMap::new());
+    let consumer = LiveHintConsumer::new(
+        bus.clone(),
+        BTreeMap::new(),
+        Settings::default().reload_after,
+    );
     let handler = consumer
         .after_commit()
         .context("the consumer reads the log")?;
@@ -116,7 +120,7 @@ async fn live_hint_consumer_rebuilds_skipped_hints_after_peer_drains() -> Result
     let consumer = task_consumer(bus);
     register_positions(&db.database, from_ref(&consumer)).await?;
     let now = Utc::now();
-    let (events, reconstructed) = skipped_events(now - TimeDelta::seconds(2));
+    let (events, reconstructed) = skipped_events(now - TimeDelta::seconds(11));
     append(&db.database, wake.clone(), &events).await?;
     let runner = start_hints(&db, consumer, wake, now).await?;
 
@@ -503,6 +507,7 @@ fn task_consumer(bus: Arc<dyn LiveBus>) -> Arc<dyn ChangeConsumer> {
     Arc::new(LiveHintConsumer::new(
         bus,
         BTreeMap::from([("task.created".into(), vec![1])]),
+        Settings::default().reload_after,
     ))
 }
 

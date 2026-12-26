@@ -25,10 +25,11 @@ pub struct InProcessLiveBus {
     draining: Arc<Mutex<()>>,
 }
 
-impl Default for InProcessLiveBus {
-    fn default() -> Self {
+impl InProcessLiveBus {
+    /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
+    pub fn new(queued_changes: usize) -> Self {
         Self {
-            sender: broadcast::channel(CHANNEL_CAPACITY).0,
+            sender: broadcast::channel(bus_capacity(queued_changes)).0,
             draining: Arc::default(),
         }
     }
@@ -102,25 +103,43 @@ pub fn default_live_bus(
     config: &Config,
     database: Database,
     database_url: Option<Secret<String>>,
+    queued_changes: usize,
 ) -> Result<Arc<dyn LiveBus>> {
     match config.bus {
-        LiveBusBackend::InProcess => Ok(Arc::new(InProcessLiveBus::default())),
-        LiveBusBackend::Postgres => postgres_bus(database, database_url),
+        LiveBusBackend::InProcess => Ok(Arc::new(InProcessLiveBus::new(queued_changes))),
+        LiveBusBackend::Postgres => postgres_bus(database, database_url, queued_changes),
     }
 }
 
 #[cfg(feature = "postgres")]
-fn postgres_bus(database: Database, url: Option<Secret<String>>) -> Result<Arc<dyn LiveBus>> {
+fn postgres_bus(
+    database: Database,
+    url: Option<Secret<String>>,
+    queued_changes: usize,
+) -> Result<Arc<dyn LiveBus>> {
     let url = url.ok_or_else(|| anyhow::anyhow!("live.bus = postgres requires database_url"))?;
-    Ok(Arc::new(crate::PostgresLiveBus::new(database, url)))
+    Ok(Arc::new(crate::PostgresLiveBus::new(
+        database,
+        url,
+        queued_changes,
+    )))
 }
 
 #[cfg(not(feature = "postgres"))]
-fn postgres_bus(_database: Database, _url: Option<Secret<String>>) -> Result<Arc<dyn LiveBus>> {
+fn postgres_bus(
+    _database: Database,
+    _url: Option<Secret<String>>,
+    _queued_changes: usize,
+) -> Result<Arc<dyn LiveBus>> {
     anyhow::bail!("live.bus = postgres requires the postgres feature")
 }
 
-pub(crate) const CHANNEL_CAPACITY: usize = 1_024;
+// A process's bus carries every page's messages, so it holds more than one page queues.
+pub(crate) fn bus_capacity(queued_changes: usize) -> usize {
+    queued_changes.saturating_mul(BUS_PAGES).max(1)
+}
+
+const BUS_PAGES: usize = 10;
 
 pub(crate) fn message_stream(
     receiver: broadcast::Receiver<LiveMessage>,

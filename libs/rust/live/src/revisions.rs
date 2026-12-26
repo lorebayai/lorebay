@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -8,7 +9,6 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::RESYNC_EVERY;
 use crate::hub::{State, wake_mailboxes};
 
 /// Reads the current revisions of accounts with open streams.
@@ -27,9 +27,9 @@ impl DisplayRevisions for Database {
 pub(crate) async fn poll(
     state: Weak<State>,
     stop: CancellationToken,
-    revisions: Arc<dyn DisplayRevisions>,
+    (revisions, every): (Arc<dyn DisplayRevisions>, Duration),
 ) {
-    let mut tick = interval_at(Instant::now() + RESYNC_EVERY, RESYNC_EVERY);
+    let mut tick = interval_at(Instant::now() + every, every);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
