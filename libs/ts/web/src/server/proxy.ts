@@ -343,7 +343,6 @@ function emptyNotFound(): NextResponse {
   });
 }
 
-/** Applies request context, the document policy and any refresh cookie changes. */
 async function readLocaleAppearance(
   request: NextRequest,
   {
@@ -369,6 +368,7 @@ async function readLocaleAppearance(
   }
 }
 
+/** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
@@ -418,6 +418,17 @@ export function createProxy(
     );
     let discovery: ReturnType<typeof readProxyDiscovery> | undefined;
     const discover = () => (discovery ??= readProxyDiscovery(request.headers));
+    const localizes = offered.length > 1 && !path.startsWith("/_next/");
+    const defaultLocale = async () => {
+      const fallback = await discover().then(
+        (answer) => answer.default_language,
+        () => undefined,
+      );
+      return fallback && offered.includes(fallback) ? fallback : "en";
+    };
+    if (localizes && !hintedLocale && !cookieLocale && !browserLocale) {
+      request.headers.set(languageHeader, await defaultLocale());
+    }
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
@@ -451,37 +462,18 @@ export function createProxy(
       else request.cookies.set(change.name, change.value);
     }
     let appearance: AppearanceSnapshot | undefined;
-    if (offered.length > 1 && !path.startsWith("/_next/")) {
-      const signedIn = verified && mountedRoute !== "second_step";
-      if (signedIn) {
+    if (localizes && verified && mountedRoute !== "second_step") {
+      appearance = await readLocaleAppearance(request, verified);
+      if (appearance && "appearance" in appearance) {
+        const choice = appearance.appearance.language;
         request.headers.set(
           languageHeader,
-          hintedLocale ?? browserLocale ?? "en",
+          hintedLocale ??
+            (choice && offered.includes(choice) ? choice : undefined) ??
+            browserLocale ??
+            (await defaultLocale()),
         );
-        appearance = await readLocaleAppearance(request, verified);
       }
-      const choice =
-        appearance && "appearance" in appearance
-          ? appearance.appearance.language
-          : null;
-      const chosen =
-        hintedLocale ??
-        (signedIn
-          ? choice && offered.includes(choice)
-            ? choice
-            : undefined
-          : cookieLocale) ??
-        browserLocale;
-      const fallback = chosen
-        ? undefined
-        : await discover().then(
-            (answer) => answer.default_language,
-            () => undefined,
-          );
-      request.headers.set(
-        languageHeader,
-        chosen ?? (fallback && offered.includes(fallback) ? fallback : "en"),
-      );
     }
     const preflight =
       (request.method === "GET" || request.method === "HEAD") &&
