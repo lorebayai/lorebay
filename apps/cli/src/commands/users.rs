@@ -124,7 +124,9 @@ async fn account_argument(
     };
     let reference = Reference::parse(person);
     match (reference, id) {
-        (Reference::Id(id), None) => return Ok(id),
+        (Reference::Id(positional), option) if option.is_none_or(|id| id == positional) => {
+            return Ok(positional);
+        }
         (Reference::Name(name), _) if is_id_shaped(name) => return Err(Failure::not_found()),
         _ => {}
     }

@@ -47,6 +47,29 @@ async fn person_add_prints_setup_link_for_new_person() {
 }
 
 #[tokio::test]
+async fn setup_link_selectors_accept_matching_ids_from_personal_sign_in() {
+    let server = Server::signed_in().await;
+    let person = person_id(&server, SECOND_USERNAME).await;
+    let personal = server.username.clone();
+    server.login_in(&personal).await;
+
+    let refused = server
+        .run(&[
+            "server",
+            "setup-link",
+            &person,
+            "--id",
+            &person,
+            "--namespace",
+            &personal,
+            "--json",
+        ])
+        .await;
+
+    assert_json_error(&refused, 1, "setup_link.not_offered");
+}
+
+#[tokio::test]
 async fn setup_link_selectors_refuse_missing_name_or_id() {
     let server = removable_team().await;
     let anna = person_id(&server, "anna").await;
