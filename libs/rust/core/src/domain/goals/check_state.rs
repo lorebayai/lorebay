@@ -495,7 +495,7 @@ fn target_words(row: &space_goal_term_check::Model) -> Result<String, GoalError>
 }
 
 /// How a check reads when this finding set its state.
-fn state_words(
+pub(in crate::domain) fn state_words(
     finding: &space_goal_finding::Model,
     worded: &space_goal_term_check::Model,
     (author, checker): (&str, &str),
