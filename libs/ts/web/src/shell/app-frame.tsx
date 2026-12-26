@@ -166,6 +166,12 @@ type PhoneFooterSlot = {
 };
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
+/** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
+export function usePhoneWorkspaceFooterReady(): boolean {
+  const slot = useContext(FramePhoneFooter);
+  return !slot || Boolean(slot.hidden) || slot.host !== null;
+}
+
 export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   const slot = useContext(FramePhoneFooter);
   useLayoutEffect(() => (slot?.hidden ? undefined : slot?.mount()), [slot]);
