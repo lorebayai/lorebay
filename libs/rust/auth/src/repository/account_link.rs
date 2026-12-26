@@ -33,11 +33,7 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             .await
     }
 
-    pub async fn by_accounts(
-        &self,
-        accounts: &[Uuid],
-        purpose: &str,
-    ) -> Result<Vec<Model>, DbErr> {
+    pub async fn by_accounts(&self, accounts: &[Uuid], purpose: &str) -> Result<Vec<Model>, DbErr> {
         if accounts.is_empty() {
             return Ok(Vec::new());
         }

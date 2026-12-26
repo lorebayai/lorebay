@@ -10,13 +10,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_deletion::account_is_live_in;
+use crate::AccountEmail;
 use crate::entity::{account, account_link};
 use crate::notification_reads::account_language_from;
 use crate::rate_limit::{FixedRateLimit, reserve_address_email};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 use crate::repository::account_link::AccountLinkRepository;
-use crate::AccountEmail;
 
 pub(crate) const RECOVERY: &str = "recovery";
 pub(crate) const SIGN_UP: &str = "sign_up";

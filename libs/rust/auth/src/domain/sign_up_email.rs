@@ -121,11 +121,11 @@ pub(crate) async fn open(
             .await
             .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))??;
         let mut reservations = Vec::new();
-        let result = match timeout_at(deadline, open_in(state, &tx, &input, &mut reservations)).await
-        {
-            Ok(result) if Instant::now() < deadline => result,
-            _ => Err(SignUpError::Internal(DatabaseTimeout.into())),
-        };
+        let result =
+            match timeout_at(deadline, open_in(state, &tx, &input, &mut reservations)).await {
+                Ok(result) if Instant::now() < deadline => result,
+                _ => Err(SignUpError::Internal(DatabaseTimeout.into())),
+            };
         let outcome = complete(state, tx, result, reservations).await;
         match outcome {
             Err(SignUpError::Account(error))
