@@ -34,7 +34,12 @@ impl CapacityConfig {
             1..=EXPORTS_AT_ONCE_MAX,
         );
         settings.filter_ids = advanced
-            .count("filter_ids", self.filter_ids, DEFAULT_FILTER_IDS, 100..=500)
+            .count(
+                "filter_ids",
+                self.filter_ids,
+                settings.filter_ids,
+                100..=500,
+            )
             .value;
         settings.previews_at_once =
             NonZeroUsize::new(previews.value).unwrap_or(settings.previews_at_once);

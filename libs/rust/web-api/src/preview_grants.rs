@@ -108,7 +108,7 @@ impl fmt::Debug for IssuedGrant {
 #[derive(Clone, Debug)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "grant issue slots sit in a short-lived Vec of at most 100 items"
+    reason = "grant issue slots sit in a short-lived Vec of at most 500 items"
 )]
 pub enum IssueItem {
     Grant(IssuedGrant),
