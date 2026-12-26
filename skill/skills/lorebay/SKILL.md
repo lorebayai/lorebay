@@ -119,12 +119,13 @@ you start, such as "Your Claude Code started this 11 minutes ago. Shall I leave
 it to that one?" Don't ask when your person clearly wants it done here.
 `start_task` never waits on this: it creates the task whatever others hold.
 
-`start_task` starts a parentless Working task under your lease. When the
-person asks to queue work for later or another agent, pass your held Working
-task's ID as `parent` to `create_task`. This plans a child in the same space.
-Never queue work for a person. A planned child is not yours until you claim it.
-Tasks aren't assigned: asked to hand work to someone, say so and that your
-person should tell them, and make no task named for them.
+`start_task` starts a parentless Working task under your lease. When the person
+asks to queue work for later or another agent, pass your held Working task's ID
+as `parent` to `create_task`; if you hold no Working task and a task is allowed
+here, start one for this planning step with `start_task` first. This plans a
+child in the same space. Never queue work for a person. A planned child is not
+yours until you claim it. Tasks aren't assigned: asked to hand work to someone,
+say so and that your person should tell them, and make no task named for them.
 `get_task` and `claim_task` list a task's `subtasks`. Before planning or
 starting a job under or beside a task you hold, read them: offer the one that
 already covers the job instead of planning or starting it again.
