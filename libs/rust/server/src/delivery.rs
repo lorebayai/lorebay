@@ -13,8 +13,8 @@ use lorebay_auth::{AGENT_HEADER, NamedAgentError, session_start_response, space_
 use lorebay_core::{
     AgentMembershipError, CallTarget, Caller, CallerError, DeliveryAgentSource, DeliveryCaller,
     DeliveryError, DeliveryMode, DeliveryRequest, KnowledgeError, PersonRequestError,
-    RequestAudience, SessionDelivery, SpaceAccessError, SpaceError, TargetKind, TaskAccessError,
-    TaskError, TenantError, deliver_session,
+    SessionDelivery, SpaceAccessError, SpaceError, TargetKind, TaskAccessError, TaskError,
+    TenantError, deliver_session,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -66,6 +66,7 @@ pub(crate) async fn attach_delivery(
 pub(crate) fn is_skipped_delivery_path(path: &str) -> bool {
     path.ends_with("/session-start")
         || path.ends_with("/spaces/{space}/join")
+        || path.ends_with("/feed")
         || path.ends_with("/sign-ins/current/renewal-token")
         || path.ends_with("/sign-ins/current/claim-renewals")
         || path.ends_with("/me/cli-steps")
@@ -75,7 +76,6 @@ pub(crate) fn is_skipped_delivery_path(path: &str) -> bool {
 struct DeliveryMeta {
     explicit_agent: Option<String>,
     is_arrivals: bool,
-    is_feed: bool,
     names_agent: bool,
     session_id: Option<String>,
     target: OwnedCallTarget,
@@ -90,7 +90,6 @@ enum OwnedCallTarget {
 impl DeliveryMeta {
     fn from_request(template: &str, params: &[(String, String)], parts: &Parts) -> Self {
         let is_arrivals = template.ends_with("/agents/{agent}/arrivals");
-        let is_feed = template.ends_with("/feed");
         let explicit_agent = if is_arrivals {
             param(params, "agent")
         } else {
@@ -113,7 +112,6 @@ impl DeliveryMeta {
         Self {
             explicit_agent,
             is_arrivals,
-            is_feed,
             names_agent: parts.headers.contains_key(AGENT_HEADER),
             session_id,
             target,
@@ -225,14 +223,6 @@ async fn maybe_attach_delivery(
         Ok(None) => return Response::from_parts(parts, Body::from(bytes)),
         Err(response) => return response,
     };
-    if meta.is_feed
-        && !matches!(
-            state.library().read_request_audience(&caller).await,
-            Ok(RequestAudience::Direct)
-        )
-    {
-        return Response::from_parts(parts, Body::from(bytes));
-    }
     let delivered =
         match deliver_session(state.library(), &caller, meta.target.as_ref(), request).await {
             Ok(Some(delivered)) => delivered,

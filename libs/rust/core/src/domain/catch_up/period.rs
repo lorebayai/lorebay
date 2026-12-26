@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
+use typed_builder::TypedBuilder;
 
 /// Weeks start on Monday; changing this changes what `this_week` and `last_week` mean.
 pub const WEEK_STARTS_ON: Weekday = Weekday::Monday;
@@ -28,7 +29,8 @@ pub enum FeedPeriodError {
     Invalid,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct FeedPeriodRange {
     /// Inclusive lower bound in UTC for querying.
     pub start: DateTime<Utc>,
@@ -78,8 +80,8 @@ impl FeedPeriod {
             .to_zoned_datetime(zone.clone());
         let today = now_zoned.date();
         let (start_date, end_date) = period_dates(self, today)?;
-        let start_zoned = day_start(start_date, &zone);
-        let end_zoned = day_start(end_date, &zone);
+        let start_zoned = day_start(start_date, &zone)?;
+        let end_zoned = day_start(end_date, &zone)?;
         let start = to_utc(&start_zoned);
         let end = to_utc(&end_zoned);
         let shown_end = if end_zoned.timestamp() < now_zoned.timestamp() {
@@ -175,13 +177,9 @@ fn period_dates(period: FeedPeriod, today: Date) -> Result<(Date, Date), FeedPer
     })
 }
 
-fn day_start(date: Date, zone: &TimeZone) -> ZonedDateTime {
-    date.at(0, 0, 0, 0)
-        .to_zoned_datetime(zone.clone())
-        .unwrap_or_else(|_| {
-            date.to_zoned_datetime(TimeZone::UTC)
-                .expect("UTC midnight exists for every civil date")
-        })
+fn day_start(date: Date, zone: &TimeZone) -> Result<ZonedDateTime, FeedPeriodError> {
+    date.to_zoned_datetime(zone.clone())
+        .map_err(|_| FeedPeriodError::Invalid)
 }
 
 fn to_utc(zoned: &ZonedDateTime) -> DateTime<Utc> {
@@ -248,33 +246,36 @@ mod tests {
     fn resolves_named_periods_and_weekday_on_same_day() {
         // Monday 2026-12-21 15:10+01:00 in Europe/Berlin.
         let now = utc("2026-12-21T14:10:00Z");
-        let zone = Some("Europe/Berlin");
+        let berlin = Some("Europe/Berlin");
+        let end_now = "2026-12-21T15:10+01:00";
+        let today_end = "2026-12-20T23:00:00Z";
+        let next_day = "2026-12-21T23:00:00Z";
         let cases = [
             (
                 FeedPeriod::Today,
-                "2026-12-20T23:00:00Z",
-                "2026-12-21T23:00:00Z",
+                today_end,
+                next_day,
                 "2026-12-21T00:00+01:00",
-                "2026-12-21T15:10+01:00",
+                end_now,
             ),
             (
                 FeedPeriod::Yesterday,
                 "2026-12-19T23:00:00Z",
-                "2026-12-20T23:00:00Z",
+                today_end,
                 "2026-12-20T00:00+01:00",
                 "2026-12-21T00:00+01:00",
             ),
             (
                 FeedPeriod::ThisWeek,
-                "2026-12-20T23:00:00Z",
+                today_end,
                 "2026-12-27T23:00:00Z",
                 "2026-12-21T00:00+01:00",
-                "2026-12-21T15:10+01:00",
+                end_now,
             ),
             (
                 FeedPeriod::LastWeek,
                 "2026-12-13T23:00:00Z",
-                "2026-12-20T23:00:00Z",
+                today_end,
                 "2026-12-14T00:00+01:00",
                 "2026-12-21T00:00+01:00",
             ),
@@ -283,7 +284,7 @@ mod tests {
                 "2026-11-30T23:00:00Z",
                 "2026-12-31T23:00:00Z",
                 "2026-12-01T00:00+01:00",
-                "2026-12-21T15:10+01:00",
+                end_now,
             ),
             (
                 FeedPeriod::LastMonth,
@@ -296,24 +297,30 @@ mod tests {
             (
                 FeedPeriod::Weekday(Weekday::Monday),
                 "2026-12-13T23:00:00Z",
-                "2026-12-21T23:00:00Z",
+                next_day,
                 "2026-12-14T00:00+01:00",
-                "2026-12-21T15:10+01:00",
+                end_now,
             ),
             (
                 FeedPeriod::SinceDate(Date::constant(2026, 12, 1)),
                 "2026-11-30T23:00:00Z",
-                "2026-12-21T23:00:00Z",
+                next_day,
                 "2026-12-01T00:00+01:00",
-                "2026-12-21T15:10+01:00",
+                end_now,
             ),
         ];
         for (period, start, end, from, to) in cases {
-            let range = period.range(now, zone).unwrap();
-            assert_eq!(range.start, utc(start), "{period:?} start");
-            assert_eq!(range.end, utc(end), "{period:?} end");
-            assert_eq!(range.from, from, "{period:?} from");
-            assert_eq!(range.to, to, "{period:?} to");
+            let range = period.range(now, berlin).unwrap();
+            assert_eq!(
+                (range.start, range.end),
+                (utc(start), utc(end)),
+                "{period:?}"
+            );
+            assert_eq!(
+                (range.from.as_str(), range.to.as_str()),
+                (from, to),
+                "{period:?}"
+            );
             assert_eq!(range.time_zone, "Europe/Berlin");
         }
     }

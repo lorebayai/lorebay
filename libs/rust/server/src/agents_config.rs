@@ -65,44 +65,30 @@ impl AgentsConfig {
         let mut advanced = group.group("advanced");
         let mut feed = advanced.group("feed");
         FeedToolLimits {
-            cards: check_range(
-                self.advanced.feed.cards,
-                DEFAULT_FEED_CARDS,
-                FEED_CARDS_RANGE,
-                "cards",
-                &mut feed,
-            ),
-            changes: check_range(
-                self.advanced.feed.changes,
-                DEFAULT_FEED_CHANGES,
-                FEED_CHANGES_RANGE,
-                "changes",
-                &mut feed,
-            ),
-            text: check_range(
-                self.advanced.feed.text,
-                DEFAULT_FEED_TEXT,
-                FEED_TEXT_RANGE,
-                "text",
-                &mut feed,
-            ),
+            cards: feed
+                .count(
+                    "cards",
+                    self.advanced.feed.cards,
+                    DEFAULT_FEED_CARDS,
+                    FEED_CARDS_RANGE,
+                )
+                .value,
+            changes: feed
+                .count(
+                    "changes",
+                    self.advanced.feed.changes,
+                    DEFAULT_FEED_CHANGES,
+                    FEED_CHANGES_RANGE,
+                )
+                .value,
+            text: feed
+                .count(
+                    "text",
+                    self.advanced.feed.text,
+                    DEFAULT_FEED_TEXT,
+                    FEED_TEXT_RANGE,
+                )
+                .value,
         }
     }
-}
-
-fn check_range(
-    value: Option<usize>,
-    default: usize,
-    range: RangeInclusive<usize>,
-    key: &str,
-    group: &mut Group<'_>,
-) -> usize {
-    let value = value.unwrap_or(default);
-    if !range.contains(&value) {
-        group.refuse(
-            key,
-            format!("a whole number from {} to {}", range.start(), range.end()),
-        );
-    }
-    value
 }

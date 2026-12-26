@@ -75,7 +75,7 @@ impl ToolRegistry {
                         Tool::new(tool.name.clone(), description, Arc::new(input_schema))
                     });
             if tool.read_only {
-                let annotations = ToolAnnotations::new().read_only(true).open_world(false);
+                let annotations = ToolAnnotations::new().read_only(true);
                 definition = definition.with_annotations(annotations.clone());
                 if let Some(personal) = personal_definition.as_mut() {
                     *personal = personal.clone().with_annotations(annotations);

@@ -40,6 +40,7 @@ use crate::{
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
+use serde_json::Value;
 
 pub(super) struct Hydrated {
     pub items: Vec<(FeedKey, FeedCard)>,
@@ -821,7 +822,7 @@ impl Records {
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
             "knowledge_restored" => format!("Restored {title}"),
-            "knowledge_rule_changed" => format!("Changed rule {title}"),
+            "knowledge_rule_changed" => knowledge_rule_sentence(self.reader_kind, row, &title),
             "knowledge_approved" => format!("Approved {title}"),
             _ => title,
         })
@@ -1358,6 +1359,27 @@ fn removed_task_sentence(subkind: &str) -> &'static str {
     }
 }
 
+fn knowledge_rule_sentence(reader: ReaderKind, row: &change::Model, title: &str) -> String {
+    if reader != ReaderKind::Person {
+        let before = row
+            .values
+            .get("before")
+            .and_then(|value| value.get("rule"))
+            .and_then(Value::as_bool);
+        let after = row
+            .values
+            .get("after")
+            .and_then(|value| value.get("rule"))
+            .and_then(Value::as_bool);
+        match (before, after) {
+            (Some(false), Some(true)) => return format!("Added rule {title}"),
+            (Some(true), Some(false)) => return format!("Removed rule {title}"),
+            _ => {}
+        }
+    }
+    format!("Changed rule {title}")
+}
+
 fn removed_knowledge_sentence(subkind: &str) -> &'static str {
     match subkind {
         "knowledge_written" => "Wrote a removed Knowledge entry",
@@ -1569,5 +1591,57 @@ fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
             .flat_map(|line| line.changes.iter().copied())
             .collect(),
         folded: lines,
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+
+    fn rule_row(before: bool, after: bool) -> change::Model {
+        change::Model {
+            instance_number: 1,
+            change_id: Uuid::nil(),
+            tenant_id: Uuid::nil(),
+            space_id: Uuid::nil(),
+            kind: "knowledge".into(),
+            subkind: "knowledge_rule_changed".into(),
+            values: serde_json::json!({"before": {"rule": before}, "after": {"rule": after}}),
+            task_id: None,
+            goal_id: None,
+            record_kind: "knowledge".into(),
+            record_id: Uuid::nil(),
+            version_id: None,
+            version_number: None,
+            outermost_kind: None,
+            outermost_id: None,
+            object_kind: "knowledge".into(),
+            object_id: Uuid::nil(),
+            request_id: None,
+            actor_kind: None,
+            actor_person_id: None,
+            actor_agent_id: None,
+            event_time: chrono::Utc::now().fixed_offset(),
+            card_id: Uuid::nil(),
+            write_order: 0,
+        }
+    }
+
+    #[test]
+    fn words_rule_direction_for_agents_and_keeps_person_words() {
+        let added = rule_row(false, true);
+        let removed = rule_row(true, false);
+        assert_eq!(
+            knowledge_rule_sentence(ReaderKind::DirectAgent, &added, "Guide"),
+            "Added rule Guide"
+        );
+        assert_eq!(
+            knowledge_rule_sentence(ReaderKind::SharedAgent, &removed, "Guide"),
+            "Removed rule Guide"
+        );
+        assert_eq!(
+            knowledge_rule_sentence(ReaderKind::Person, &added, "Guide"),
+            "Changed rule Guide"
+        );
     }
 }

@@ -302,29 +302,6 @@ impl FeedPosition {
         })
     }
 
-    fn feed_page(
-        &self,
-        caller: &Caller,
-        filters: &FeedFilters,
-        shared_channel: bool,
-        limit: usize,
-    ) -> Result<FeedPageRequest, FeedError> {
-        let scope = if shared_channel {
-            serde_json::to_string(&(&caller.tenant_id, filters, "shared_channel"))
-        } else {
-            serde_json::to_string(&(&caller.tenant_id, filters))
-        }
-        .map_err(anyhow::Error::from)?;
-        let binding = cursor_binding(format!("feed:{}", sha256_hex(&scope)), 1, caller);
-        let (boundary, total) = self.boundary(&binding)?;
-        Ok(FeedPageRequest {
-            limit,
-            boundary,
-            total,
-            binding,
-        })
-    }
-
     fn boundary(
         &self,
         binding: &CursorBinding,
@@ -404,13 +381,7 @@ pub async fn list_feed(
                 (filters.space.as_deref(), LIST_FEED),
             )
             .await?;
-            if caller.is_agent() {
-                let audience = state
-                    .request_audience(handle.transaction(), caller)
-                    .await
-                    .map_err(audience_error)?;
-                access.shared_channel = audience == RequestAudience::SharedChannel;
-            }
+            access.shared_channel = is_shared_channel(state, handle.transaction(), caller).await?;
             let spaces = access.spaces(&filters, LIST_FEED, None).await?;
             let space = filters
                 .space
@@ -418,18 +389,15 @@ pub async fn list_feed(
                 .and_then(|_| spaces.first())
                 .map(|space| space.identity.clone());
             // Bind cursors to resolved space IDs and effective audience, never mutable slugs.
-            let mut bound = filters.clone();
-            if let Some(resolved) = &space {
-                bound.space = Some(resolved.id.to_string());
-            }
-            let page = position.feed_page(caller, &bound, access.shared_channel, limit)?;
+            let (list, bound) = cursor_scope(&filters, space.as_ref(), access.shared_channel);
+            let page = position.page(caller, list, &bound, limit)?;
             let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
                 hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;
             let namespace = words.namespace(namespace, [tenant_scope(access.tenant)]);
             let space = space.map(|space| {
-                let scopes = [tenant_scope(access.tenant), space_scope(space.id)];
-                words.identity(space, scopes)
+                let id = space.id;
+                words.identity(space, [tenant_scope(access.tenant), space_scope(id)])
             });
             let total = page.total.unwrap_or(selection.total);
             let next = selection.next();
@@ -442,6 +410,38 @@ pub async fn list_feed(
             )
         })
         .await
+}
+
+async fn is_shared_channel(
+    state: &LibraryState,
+    tx: &sea_orm::DatabaseTransaction,
+    caller: &Caller,
+) -> Result<bool, FeedError> {
+    if !caller.is_agent() {
+        return Ok(false);
+    }
+    let audience = state
+        .request_audience(tx, caller)
+        .await
+        .map_err(audience_error)?;
+    Ok(audience == RequestAudience::SharedChannel)
+}
+
+fn cursor_scope(
+    filters: &FeedFilters,
+    space: Option<&FeedIdentity>,
+    shared_channel: bool,
+) -> (&'static str, FeedFilters) {
+    let mut bound = filters.clone();
+    if let Some(resolved) = space {
+        bound.space = Some(resolved.id.to_string());
+    }
+    let list = if shared_channel {
+        "feed:shared"
+    } else {
+        "feed"
+    };
+    (list, bound)
 }
 
 /// Reports whether the caller's person has active non-archived spaces the agent hasn't joined.

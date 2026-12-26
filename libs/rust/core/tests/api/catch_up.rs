@@ -44,8 +44,8 @@ use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, org_member, target,
-    uid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, new_task_in_space,
+    org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -3333,35 +3333,16 @@ async fn check_agent_space_intersection(fixture: &Fixture) {
     let (sam, harbor) = sams_harbor(fixture).await;
     let unjoined = space_named(fixture, "unjoined").await;
     let left = space_named(fixture, "left").await;
-    let resolver = TestCallerResolver::default();
     let owner = &fixture.person;
     fixture.join_agent(&harbor, &left).await;
-    let _ = org_member(&fixture.state, &resolver, owner, "bob", &[&unjoined]).await;
-    lorebay_core::add_space_member(
-        &fixture.state,
-        owner,
-        &left,
-        "sam",
-        lorebay_core::SpaceRole::Contributor,
-    )
-    .await
-    .unwrap();
-    lorebay_core::add_space_member(
-        &fixture.state,
-        owner,
-        &unjoined,
-        "sam",
-        lorebay_core::SpaceRole::Contributor,
-    )
-    .await
-    .unwrap();
-    let shared_task = new_task(&fixture.state, &harbor, "Shared task").await;
+    add_contributor(fixture, &left, "sam").await;
+    add_contributor(fixture, &unjoined, "sam").await;
     let sam_other = fixture.agent_named(&sam, "Other").await;
     fixture.join_agent(&sam_other, &left).await;
     fixture.join_agent(&sam_other, &unjoined).await;
-    let left_task = new_task(&fixture.state, &sam_other, "Left task").await;
-    let unjoined_task = new_task(&fixture.state, &sam_other, "Unjoined task").await;
-    let _ = (shared_task, left_task, unjoined_task);
+    let _ = new_task_in_space(&fixture.state, &harbor, SPACE, "Shared task").await;
+    let _ = new_task_in_space(&fixture.state, &sam_other, &left, "Left task").await;
+    let _ = new_task_in_space(&fixture.state, &sam_other, &unjoined, "Unjoined task").await;
     remove_space_member(
         &fixture.state,
         owner,
@@ -3372,7 +3353,6 @@ async fn check_agent_space_intersection(fixture: &Fixture) {
     .await
     .unwrap();
     index_feed(fixture, 3, |record| record.kind == "task").await;
-
     let page = list_feed(
         &fixture.state,
         &harbor,
@@ -3384,6 +3364,34 @@ async fn check_agent_space_intersection(fixture: &Fixture) {
     .unwrap();
     let spaces: BTreeSet<_> = page.items.into_iter().map(|card| card.space.slug).collect();
     assert_eq!(spaces, BTreeSet::from([SPACE.to_owned()]));
+    let sam_page = list_feed(
+        &fixture.state,
+        &sam,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        sam_page
+            .items
+            .iter()
+            .any(|card| card.space.slug == "unjoined"),
+        "expected unjoined space task to be indexed"
+    );
+}
+
+async fn add_contributor(fixture: &Fixture, space: &str, username: &str) {
+    lorebay_core::add_space_member(
+        &fixture.state,
+        &fixture.person,
+        space,
+        username,
+        lorebay_core::SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -3459,7 +3467,12 @@ async fn check_feed_within(fixture: &Fixture) {
     .await
     .unwrap();
     assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].lines.len(), 1);
+    assert_eq!(page.items[0].count, 1);
+    let kept = &page.items[0].lines[0];
+    let kept_at = DateTime::parse_from_rfc3339(&kept.at)
+        .unwrap()
+        .with_timezone(&Utc);
+    assert_eq!(kept_at, base + TimeDelta::minutes(10));
 }
 
 #[tokio::test]
@@ -3469,117 +3482,99 @@ async fn shared_channel_omits_requests_and_reasons_and_keeps_failure_words() {
 }
 
 async fn check_shared_channel_feed(fixture: &Fixture) {
-    use lorebay_core::{
-        AskQuestion, CancelTaskInput, DeclineTaskInput, ReturnTaskInput, TaskCancelCode,
-        TaskCancelReason, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskReason,
-        ask_question, cancel_task, decline_task, return_task,
-    };
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
-    let returned_task = new_task(&fixture.state, &fixture.agent, "Returned work").await;
-    fixture
-        .state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&returned_task),
-                super::ended(),
-            )
+    let count = seed_shared_channel_events(fixture).await;
+    // Wait for every task and request event (not just a prefix) before indexing.
+    index_feed(fixture, count, |record| {
+        matches!(record.kind.as_str(), "task" | "request")
+    })
+    .await;
+    assert_shared_channel_redaction(fixture).await;
+}
+
+async fn seed_shared_channel_events(fixture: &Fixture) -> usize {
+    let returned = new_task(&fixture.state, &fixture.agent, "Returned work").await;
+    let declined = new_task(&fixture.state, &fixture.agent, "Declined work").await;
+    let canceled = new_task(&fixture.state, &fixture.agent, "Canceled work").await;
+    let failed = new_task(&fixture.state, &fixture.agent, "Failed work").await;
+    seed_verdict_tasks(fixture, &returned, &declined).await;
+    seed_canceled_and_failed(fixture, &canceled, &failed).await;
+    seed_private_question(fixture).await;
+    // 4 created + 2 finished + 1 returned + 1 declined + 1 canceled + 1 failed + 1 question.
+    11
+}
+
+async fn seed_verdict_tasks(
+    fixture: &Fixture,
+    returned: &lorebay_core::CreatedTask,
+    declined: &lorebay_core::CreatedTask,
+) {
+    use lorebay_core::{
+        DeclineTaskInput, ReturnTaskInput, TaskDeclineReason, TaskReason, decline_task, return_task,
+    };
+    let (state, agent, owner) = (&fixture.state, &fixture.agent, &fixture.person);
+    for task in [returned, declined] {
+        state
+            .run_write(async |write| finish_task(write, agent, target(task), super::ended()).await)
             .await
-        })
+            .unwrap();
+    }
+    let reason = TaskReason::try_from("PRIVATE-RETURN-REASON".to_owned()).unwrap();
+    let ret = ReturnTaskInput::builder().version(1).reason(reason).build();
+    state
+        .run_write(async |write| return_task(write, owner, target(returned), ret).await)
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            return_task(
-                write,
-                &fixture.person,
-                target(&returned_task),
-                ReturnTaskInput::builder()
-                    .version(1)
-                    .reason(TaskReason::try_from("PRIVATE-RETURN-REASON".to_owned()).unwrap())
-                    .build(),
-            )
-            .await
-        })
+    let dec = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::NotNeeded)
+        .build();
+    state
+        .run_write(async |write| decline_task(write, owner, target(declined), dec).await)
         .await
         .unwrap();
-    let declined_task = new_task(&fixture.state, &fixture.agent, "Declined work").await;
-    fixture
-        .state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&declined_task),
-                super::ended(),
-            )
-            .await
+}
+
+async fn seed_canceled_and_failed(
+    fixture: &Fixture,
+    canceled: &lorebay_core::CreatedTask,
+    failed: &lorebay_core::CreatedTask,
+) {
+    use lorebay_core::{
+        CancelTaskInput, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFailureInput,
+        TaskFinishInput, TaskNote, TaskReason, cancel_task,
+    };
+    let (state, agent) = (&fixture.state, &fixture.agent);
+    let words = TaskReason::try_from("PRIVATE-CANCEL-REASON".to_owned()).unwrap();
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words,
+            of: None,
         })
+        .build();
+    state
+        .run_write(async |write| cancel_task(write, agent, target(canceled), cancel).await)
         .await
         .unwrap();
-    fixture
-        .state
-        .run_write(async |write| {
-            decline_task(
-                write,
-                &fixture.person,
-                target(&declined_task),
-                DeclineTaskInput::builder()
-                    .version(1)
-                    .reason(TaskDeclineReason::NotNeeded)
-                    .build(),
-            )
-            .await
-        })
+    let tried = TaskNote::try_from("KEEP-FAILURE-WORDS".to_owned()).unwrap();
+    let fail = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(
+            TaskFailureInput::builder()
+                .reason(TaskReason::try_from("Failed step".to_owned()).unwrap())
+                .tried(Some(tried))
+                .build(),
+        ))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(failed), fail).await)
         .await
         .unwrap();
-    let canceled_task = new_task(&fixture.state, &fixture.agent, "Canceled work").await;
-    fixture
-        .state
-        .run_write(async |write| {
-            cancel_task(
-                write,
-                &fixture.agent,
-                target(&canceled_task),
-                CancelTaskInput::builder()
-                    .reason(TaskCancelReason::Agent {
-                        code: TaskCancelCode::Stopped,
-                        words: TaskReason::try_from("PRIVATE-CANCEL-REASON".to_owned()).unwrap(),
-                        of: None,
-                    })
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    let failed_task = new_task(&fixture.state, &fixture.agent, "Failed work").await;
-    fixture
-        .state
-        .run_write(async |write| {
-            finish_task(
-                write,
-                &fixture.agent,
-                target(&failed_task),
-                lorebay_core::TaskFinishInput::builder()
-                    .ending(TaskEnding::Failed(
-                        TaskFailureInput::builder()
-                            .reason(TaskReason::try_from("Failed step".to_owned()).unwrap())
-                            .tried(Some(
-                                lorebay_core::TaskNote::try_from("KEEP-FAILURE-WORDS".to_owned())
-                                    .unwrap(),
-                            ))
-                            .build(),
-                    ))
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
+}
+
+async fn seed_private_question(fixture: &Fixture) {
+    use lorebay_core::{AskQuestion, ask_question};
     let question = AskQuestion::builder()
         .to(fixture.person.person_id.clone())
         .question("PRIVATE-QUESTION".to_owned())
@@ -3590,26 +3585,29 @@ async fn check_shared_channel_feed(fixture: &Fixture) {
         .run_write(async |write| ask_question(write, &fixture.agent, SPACE, question).await)
         .await
         .unwrap();
-    index_feed(fixture, 1, |record| {
-        matches!(record.kind.as_str(), "task" | "request")
-    })
-    .await;
+}
 
+async fn assert_shared_channel_redaction(fixture: &Fixture) {
     let shared = shared_channel_state(fixture);
-    let direct_page = list_feed(
+    let one = FeedPosition {
+        limit: Some(1),
+        ..FeedPosition::default()
+    };
+    let direct = list_feed(
         &fixture.state,
         &fixture.agent,
         "team",
         FeedFilters::default(),
-        FeedPosition {
-            limit: Some(1),
-            ..FeedPosition::default()
-        },
+        one,
     )
     .await
     .unwrap();
-    assert!(!direct_page.shared_channel);
-    let direct_cursor = direct_page.next_cursor.clone();
+    assert!(!direct.shared_channel);
+    let full = read_feed_json(&fixture.state, &fixture.agent).await;
+    assert!(
+        full.contains("PRIVATE-QUESTION"),
+        "question missing: {full}"
+    );
     let shared_page = list_feed(
         &shared,
         &fixture.agent,
@@ -3621,32 +3619,50 @@ async fn check_shared_channel_feed(fixture: &Fixture) {
     .unwrap();
     assert!(shared_page.shared_channel);
     let dumped = serde_json::to_string(&shared_page).unwrap();
-    assert!(!dumped.contains("PRIVATE-QUESTION"), "{dumped}");
-    assert!(!dumped.contains("PRIVATE-RETURN-REASON"), "{dumped}");
-    assert!(!dumped.contains("PRIVATE-CANCEL-REASON"), "{dumped}");
-    assert!(!dumped.contains("not needed"), "{dumped}");
-    assert!(dumped.contains("KEEP-FAILURE-WORDS"), "{dumped}");
-    assert!(dumped.contains("Returned v1"), "{dumped}");
-    assert!(dumped.contains("Declined v1"), "{dumped}");
-    assert!(dumped.contains("Canceled"), "{dumped}");
-
-    let cross = list_feed(
+    for secret in [
+        "PRIVATE-QUESTION",
+        "PRIVATE-RETURN-REASON",
+        "PRIVATE-CANCEL-REASON",
+        "not needed",
+    ] {
+        assert!(!dumped.contains(secret), "{dumped}");
+    }
+    for kept in [
+        "KEEP-FAILURE-WORDS",
+        "Returned v1",
+        "Declined v1",
+        "Canceled",
+    ] {
+        assert!(dumped.contains(kept), "{dumped}");
+    }
+    let replay = FeedPosition {
+        limit: Some(1),
+        cursor: direct.next_cursor,
+        ..FeedPosition::default()
+    };
+    let err = list_feed(
         &shared,
         &fixture.agent,
         "team",
         FeedFilters::default(),
-        FeedPosition {
-            limit: Some(1),
-            cursor: direct_cursor,
-            ..FeedPosition::default()
-        },
+        replay,
     )
     .await
     .unwrap_err();
-    assert!(
-        matches!(cross, FeedError::Invalid("cursor", _)),
-        "{cross:?}"
-    );
+    assert!(matches!(err, FeedError::Invalid("cursor", _)), "{err:?}");
+}
+
+async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
+    let page = list_feed(
+        state,
+        caller,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    serde_json::to_string(&page).unwrap()
 }
 
 #[tokio::test]
@@ -3658,32 +3674,33 @@ async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
 async fn check_removed_knowledge_title(fixture: &Fixture) {
     fixture.space().await;
     fixture.join_agent(&fixture.agent, SPACE).await;
+    create_and_remove_guide(fixture).await;
+    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Launch guide").await;
+    let shared = shared_channel_state(fixture);
+    assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
+}
+
+async fn create_and_remove_guide(fixture: &Fixture) {
     let outcome = fixture
         .state
         .run_write(async |write| {
-            create_knowledge_entry(
-                write,
-                &fixture.person,
-                SPACE,
-                NewKnowledgeEntry::new(
-                    "Launch guide".into(),
-                    None,
-                    "Summary".into(),
-                    "Details".into(),
-                )?,
-            )
-            .await
+            let entry = NewKnowledgeEntry::new(
+                "Launch guide".into(),
+                None,
+                "Summary".into(),
+                "Details".into(),
+            )?;
+            create_knowledge_entry(write, &fixture.person, SPACE, entry).await
         })
         .await
         .unwrap();
     let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
         panic!("expected direct knowledge write");
     };
-    let target = VersionedKnowledgeTarget::new(
-        KnowledgeTarget::from_reference(entry.entry.id.clone()).unwrap(),
-        1,
-    )
-    .unwrap();
+    let target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.entry.id).unwrap(), 1)
+            .unwrap();
     fixture
         .state
         .run_write(async |write| {
@@ -3691,48 +3708,32 @@ async fn check_removed_knowledge_title(fixture: &Fixture) {
         })
         .await
         .unwrap();
-    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+}
 
-    let direct = list_feed(
-        &fixture.state,
-        &fixture.agent,
+async fn assert_removed_knowledge_line(state: &LibraryState, caller: &Caller, expected: &str) {
+    let page = list_feed(
+        state,
+        caller,
         "team",
         FeedFilters::default(),
         FeedPosition::default(),
     )
     .await
     .unwrap();
-    fn leaf(page: &lorebay_core::FeedPage) -> &lorebay_core::FeedLine {
-        page.items
-            .iter()
-            .flat_map(|card| &card.lines)
-            .flat_map(|line| {
-                if line.folded.is_empty() {
-                    vec![line]
-                } else {
-                    line.folded.iter().collect()
-                }
-            })
-            .find(|line| line.text.contains("Removed"))
-            .unwrap()
-    }
-    let line = leaf(&direct);
-    assert_eq!(line.text, "Removed Launch guide");
-    assert!(line.records[0].path.is_none());
-    assert!(line.records[0].short_link.is_none());
-
-    let shared = shared_channel_state(fixture);
-    let shared_page = list_feed(
-        &shared,
-        &fixture.agent,
-        "team",
-        FeedFilters::default(),
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap();
-    let line = leaf(&shared_page);
-    assert_eq!(line.text, "Removed a Knowledge entry");
+    let line = page
+        .items
+        .iter()
+        .flat_map(|card| &card.lines)
+        .flat_map(|line| {
+            if line.folded.is_empty() {
+                vec![line]
+            } else {
+                line.folded.iter().collect()
+            }
+        })
+        .find(|line| line.text.contains("Removed"))
+        .unwrap();
+    assert_eq!(line.text, expected);
     assert!(line.records[0].path.is_none());
     assert!(line.records[0].short_link.is_none());
 }
