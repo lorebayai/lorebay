@@ -11,10 +11,10 @@ use super::agent_waiting::{
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
-use super::waiting_requests::resolve_request_space;
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceReach, WaitingAccess, WaitingAfter, WaitingRequestRepository, WaitingSelection,
+    WaitingSpace,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, PageOptions,
@@ -37,10 +37,17 @@ pub async fn list_agent_waiting_requests(
     state: &LibraryState,
     caller: &Caller,
     options: PageOptions,
-    mut filters: WaitingRequestFilters,
+    filters: WaitingRequestFilters,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
     options.validate()?;
     filters.validate()?;
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("agent-waiting-requests:{}", sha256_hex(&scope)),
+        2,
+        caller,
+    );
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
@@ -53,14 +60,6 @@ pub async fn list_agent_waiting_requests(
                 .await
                 .map_err(audience_refusal)?;
             validate_audience_filters(audience, &filters)?;
-            let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
-            let scope = serde_json::to_string(&(&caller.tenant_id, &filters))
-                .map_err(anyhow::Error::from)?;
-            let binding = cursor_binding(
-                format!("agent-waiting-requests:{}", sha256_hex(&scope)),
-                2,
-                caller,
-            );
             agent_page(
                 state,
                 handle,
@@ -68,7 +67,6 @@ pub async fn list_agent_waiting_requests(
                 AgentWaitingRead {
                     options: &options,
                     filters: &filters,
-                    space,
                     binding: &binding,
                     audience,
                 },
@@ -91,7 +89,6 @@ struct WaitingCounts {
 struct AgentWaitingRead<'a> {
     options: &'a PageOptions,
     filters: &'a WaitingRequestFilters,
-    space: Option<Uuid>,
     binding: &'a CursorBinding,
     audience: RequestAudience,
 }
@@ -129,7 +126,7 @@ async fn agent_page(
     )
     .await?;
     let selection = WaitingSelection {
-        space: read.space,
+        space: read.filters.space.as_deref().map(WaitingSpace::Reference),
         agent: read.filters.agent.as_deref(),
         kind: read.filters.kind.as_deref(),
         reach: Some(SpaceReach::Inside(&allowed)),

@@ -12,7 +12,7 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
 use super::waiting_requests::{resolve_request_space, validate_request_filters};
-use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection};
+use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, PageOptions,
     PersonRequestError, PersonRequestListItem, messages,
@@ -149,7 +149,7 @@ pub async fn list_inbox_requests(
                 .person(caller.person_id())
                 .build();
             let selection = WaitingSelection {
-                space,
+                space: space.map(WaitingSpace::Id),
                 agent: filters.agent.as_deref(),
                 kind: filters.kind.as_deref(),
                 reach: None,

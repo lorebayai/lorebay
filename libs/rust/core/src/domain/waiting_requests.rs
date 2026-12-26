@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::space_person_request;
 use crate::repository::{
-    SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection,
+    SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace,
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -274,7 +274,7 @@ async fn waiting_page(
         .person(caller.person_id())
         .build();
     let selection = WaitingSelection {
-        space: read.space,
+        space: read.space.map(WaitingSpace::Id),
         agent: read.filters.agent.as_deref(),
         kind: read.filters.kind.as_deref(),
         reach: None,
