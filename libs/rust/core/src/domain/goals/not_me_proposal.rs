@@ -1,17 +1,18 @@
+use std::iter::once;
+
 use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use typed_builder::TypedBuilder;
 
 use super::change::goal_key;
-use super::confirmation::{self, Touched};
+use super::confirmation;
 use super::finish::{Ending, end_goal};
-use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::request_not_me::{
     NotMeStep, apply_due_void, check_preview_not_me, finish_preview_not_me, locked_relay,
     not_me_result, record_void,
 };
 use crate::domain::request_routing::lock_request_space;
-use crate::domain::space_access::{AuthorizedSpace, WRITE_ROLES};
+use crate::domain::space_access::WRITE_ROLES;
 use crate::domain::stored::stored_time;
 use crate::entity::{space_goal, space_person_request, space_request_relay, space_task};
 use crate::repository::{GoalRepository, PersonRequestRepository, TaskRepository};
@@ -20,7 +21,7 @@ use crate::{Caller, DecidedRequest, NotMeRequestInput, PersonRequestError, Write
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct LockedProposal {
-    space: AuthorizedSpace,
+    achievement: Option<space_person_request::Model>,
     goal: space_goal::Model,
     request: space_person_request::Model,
     relay: space_request_relay::Model,
@@ -90,7 +91,7 @@ async fn lock_goal_for_not_me(
     (observed, recorded): (&space_person_request::Model, &space_request_relay::Model),
 ) -> Result<LockedProposal, PersonRequestError> {
     let space_id = observed.space_id.ok_or(PersonRequestError::NotFound)?;
-    let space = lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES).await?;
+    lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES).await?;
     let goal_id = observed.goal_id.ok_or(PersonRequestError::NotFound)?;
     let goal = GoalRepository::builder()
         .connection(write.transaction())
@@ -107,19 +108,36 @@ async fn lock_goal_for_not_me(
     } else {
         Vec::new()
     };
-    let request = PersonRequestRepository::builder()
+    let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
-        .build()
-        .locked(
-            &space_id.to_string(),
-            ItemRef::parse(KeyKind::Request, &observed.id.to_string()),
-        )
-        .await?
-        .filter(|r| r.kind == "goal_proposal" && r.goal_id == Some(goal_id))
+        .build();
+    let achievement = if recorded.operation == "approve_goal" {
+        repo.latest_achievements_for_goals(&[goal_id])
+            .await?
+            .remove(&goal_id)
+    } else {
+        None
+    };
+    let ids: Vec<_> = once(observed.id)
+        .chain(achievement.as_ref().map(|row| row.id))
+        .collect();
+    // Lock every affected request by ID before locking any relay.
+    let mut requests = repo.locked_ids(&ids).await?;
+    let index = requests
+        .iter()
+        .position(|row| row.id == observed.id)
         .ok_or(PersonRequestError::NotFound)?;
+    let request = requests.remove(index);
+    if request.space_id != Some(space_id)
+        || request.kind != "goal_proposal"
+        || request.goal_id != Some(goal_id)
+    {
+        return Err(PersonRequestError::NotFound);
+    }
+    let achievement = requests.into_iter().next();
     let relay = locked_relay(write, caller, request.id, recorded).await?;
     Ok(LockedProposal {
-        space,
+        achievement,
         goal,
         request,
         relay,
@@ -155,9 +173,16 @@ async fn apply(
                 .update(active)
                 .await?
         };
-        confirmation::sync(write, (caller, &locked.space), &goal, Touched::Nothing)
+        if let Some(achievement) = locked.achievement.filter(|row| row.status == "pending") {
+            confirmation::stale(
+                write,
+                caller,
+                achievement,
+                format!("{} returned to Proposed", goal_key(&goal)),
+            )
             .await
             .map_err(anyhow::Error::from)?;
+        }
         apply_due_void(&mut after, goal.owner_person_id);
         after.target_version += 1;
         PersonRequestRepository::builder()

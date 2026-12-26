@@ -631,7 +631,7 @@ async fn refresh(
     save(write, caller, &row, REQUEST_REVISED).await
 }
 
-async fn stale(
+pub(super) async fn stale(
     write: &mut Write<'_>,
     caller: &Caller,
     mut row: space_person_request::Model,

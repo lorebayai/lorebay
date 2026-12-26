@@ -186,6 +186,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
             .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
             .await
             .unwrap();
+        let achievement = open_achievement(&r, &goal).await;
         let work = super::tasks::start(&r.state, &r.quill, SPACE, "Ship it", Some(&goal.key)).await;
         let planned = super::tasks::try_plan(
             &r.state,
@@ -207,22 +208,13 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
         assert_eq!(read.state, GoalState::Proposed);
         assert!(read.pursuer.is_none());
         assert_eq!(read.terms.version, 1);
-        assert_eq!(
-            read_task(&r.state, &r.sam, SPACE, &planned.key, None)
-                .await
-                .unwrap()
-                .task
-                .state,
-            TaskState::Canceled
-        );
-        let work = read_task(&r.state, &r.sam, SPACE, &work.key, None)
+        assert_returned_tasks(&r, (&planned.key, &work.key)).await;
+        let achievement = read_person_request(&r.state, &r.sam, SPACE, &achievement)
             .await
-            .unwrap()
-            .task;
-        assert!(
-            work.flags
-                .iter()
-                .any(|flag| flag.kind == TaskFlagKind::NotInForce)
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(achievement).unwrap()["status"],
+            "stale"
         );
         assert_previous_version_refused(&r, &read).await;
         assert_returned_notice(&r, &read).await;
@@ -299,4 +291,44 @@ async fn assert_returned_notice(r: &super::confirming::RelayTeam, goal: &Goal) {
                 .as_deref()
                 .is_some_and(|w| w.contains(&format!("{} returned to Proposed", goal.key)))
     }));
+}
+
+async fn assert_returned_tasks(r: &super::confirming::RelayTeam, (planned, working): (&str, &str)) {
+    assert_eq!(
+        read_task(&r.state, &r.sam, SPACE, planned, None)
+            .await
+            .unwrap()
+            .task
+            .state,
+        TaskState::Canceled
+    );
+    let task = read_task(&r.state, &r.sam, SPACE, working, None)
+        .await
+        .unwrap()
+        .task;
+    assert!(
+        task.flags
+            .iter()
+            .any(|flag| flag.kind == TaskFlagKind::NotInForce)
+    );
+}
+
+async fn open_achievement(r: &super::confirming::RelayTeam, goal: &Goal) -> String {
+    r.state
+        .run_write(async |write| {
+            lorebay_core::add_finding(write, &r.sam, at(&goal.key), "C-1", super::findings::pass())
+                .await
+        })
+        .await
+        .unwrap();
+    let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+        .await
+        .unwrap()
+        .goal;
+    read.waiting
+        .into_iter()
+        .find(|waiting| waiting.kind == "achievement")
+        .unwrap()
+        .request
+        .key
 }
