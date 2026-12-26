@@ -496,7 +496,7 @@ impl From<SpaceMemberError> for ToolError {
                 field,
                 code,
                 detail,
-            } => Self::validation_field(field, code, detail),
+            } => Self::validation_field(field, code, &detail.english()),
             error => Self::from_operation(error.code(), &error),
         }
     }
