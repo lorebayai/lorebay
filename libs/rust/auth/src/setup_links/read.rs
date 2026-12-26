@@ -304,28 +304,41 @@ async fn offered_now(
     if offers.is_empty() {
         return Ok(Vec::new());
     }
-    let joiner = match account {
-        Some(account) => {
-            let linked = AccountPersonRepository {
-                connection: transaction,
-            }
-            .by_account_and_tenant(account, link.tenant_id)
-            .await?;
-            let person = linked.map_or_else(primary_key, |row| row.person_id);
-            let tenant = link.tenant_id.to_string();
-            Some(joining_caller(person, tenant, ActorChannel::Web))
-        }
-        None => None,
+    let joiner = joiner_caller(transaction, link, account).await?;
+    offered_with(state, transaction, link, offers, joiner.as_ref()).await
+}
+
+async fn offered_with(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    link: &setup_link::Model,
+    offers: &[SetupLinkSpaceOffer],
+    joiner: Option<&lorebay_core::Caller>,
+) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
+    givable_setup_link_spaces(&state.library, transaction, link.tenant_id, offers, joiner)
+        .await
+        .map_err(space_error)
+}
+
+async fn joiner_caller(
+    transaction: &DatabaseTransaction,
+    link: &setup_link::Model,
+    account: Option<Uuid>,
+) -> Result<Option<lorebay_core::Caller>, SetupLinkError> {
+    let Some(account) = account else {
+        return Ok(None);
     };
-    givable_setup_link_spaces(
-        &state.library,
-        transaction,
-        link.tenant_id,
-        offers,
-        joiner.as_ref(),
-    )
-    .await
-    .map_err(space_error)
+    let linked = AccountPersonRepository {
+        connection: transaction,
+    }
+    .by_account_and_tenant(account, link.tenant_id)
+    .await?;
+    let person = linked.map_or_else(primary_key, |row| row.person_id);
+    let tenant = link.tenant_id.to_string();
+    Ok(Some(joining_caller(person, tenant, ActorChannel::Web)))
 }
 
 /// The Open spaces an acceptance may add now. A link that names an account adds no person.
@@ -338,10 +351,16 @@ async fn open_now(
     if link.account_id.is_some() {
         return Ok(Vec::new());
     }
+    let joiner = joiner_caller(transaction, link, account).await?;
+    if let Some(caller) = &joiner
+        && !state.library.sees_open_spaces(transaction, caller).await?
+    {
+        return Ok(Vec::new());
+    }
     let ids = open_space_ids(transaction, link.tenant_id)
         .await
         .map_err(anyhow::Error::from)?;
-    offered_now(state, transaction, link, &open_offers(ids), account).await
+    offered_with(state, transaction, link, &open_offers(ids), joiner.as_ref()).await
 }
 
 fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {

@@ -1,3 +1,4 @@
+use std::future::ready;
 use std::mem::take;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
@@ -5,8 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, Refusal, RefusalKind,
-    SpaceRole, WriteOperation, read_role,
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, Refusal,
+    RefusalKind, SpaceRole, WriteOperation, read_role,
 };
 use lorebay_database::DatabaseOptions;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -1069,4 +1070,150 @@ async fn check_verify_by_item_id((public, internal): (SocketAddr, SocketAddr), a
     )
     .await;
     assert_eq!(web["item"]["id"], item_id);
+}
+
+#[derive(Default)]
+struct HideOpenFrom {
+    hidden_person: Mutex<Option<String>>,
+    asks: Mutex<Vec<String>>,
+}
+
+impl CallerPolicy for HideOpenFrom {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        AllowAll.allow(transaction, call)
+    }
+
+    fn sees_open_spaces<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        let person = caller.person_id().to_owned();
+        self.asks.lock().unwrap().push(person.clone());
+        let hidden = self.hidden_person.lock().unwrap().as_deref() == Some(person.as_str());
+        Box::pin(ready(Ok(!hidden)))
+    }
+}
+
+#[tokio::test]
+async fn policy_keeps_open_spaces_from_one_person_and_default_keeps_them() {
+    check_open_space_visibility(Some(Arc::new(HideOpenFrom::default()))).await;
+    check_open_space_visibility(None).await;
+}
+
+async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
+    let (serving, fixture, internal, alice, bob) = start_open_space_server(policy.clone()).await;
+    let alice_id = get(internal, "/v1/namespaces/team", &alice).await["person_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    if let Some(policy) = &policy {
+        *policy.hidden_person.lock().unwrap() = Some(alice_id.clone());
+        policy.asks.lock().unwrap().clear();
+    }
+    let first = get(internal, &format!("{SPACES}?limit=1"), &alice).await;
+    if let Some(policy) = &policy {
+        assert_eq!(*policy.asks.lock().unwrap(), [alice_id.clone()]);
+        assert_eq!(first["items"][0]["name"], "Alice Home");
+        assert_eq!(first["next_cursor"], Value::Null, "{first}");
+    } else {
+        assert_ne!(first["next_cursor"], Value::Null, "{first}");
+        assert_eq!(
+            collect_space_names(internal, &alice).await,
+            ["Alice Home", "Open Alpha", "Open Beta"]
+        );
+    }
+    let alice_search = get(internal, "/v1/namespaces/team/search?q=Open", &alice).await;
+    if let Some(policy) = &policy {
+        assert_eq!(policy.asks.lock().unwrap().len(), 2);
+        assert_eq!(alice_search["groups"], json!([]));
+    } else {
+        assert_eq!(
+            space_search_names(&alice_search),
+            ["Open Alpha", "Open Beta"]
+        );
+    }
+    assert_eq!(
+        collect_space_names(internal, &bob).await,
+        ["Open Alpha", "Open Beta"]
+    );
+    let bob_search = get(internal, "/v1/namespaces/team/search?q=Open", &bob).await;
+    assert_eq!(space_search_names(&bob_search), ["Open Alpha", "Open Beta"]);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn start_open_space_server(
+    policy: Option<Arc<HideOpenFrom>>,
+) -> (
+    JoinHandle<anyhow::Result<()>>,
+    Fixture,
+    SocketAddr,
+    String,
+    String,
+) {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.release.insert("search_by_name".into(), true);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let mut builder = users_file_builder(fixture.config.clone());
+    if let Some(policy) = policy {
+        builder = builder.caller_policy(policy);
+    }
+    let (serving, (_, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let bob = browser_session(internal, "bob").await;
+    let private = json!({"name":"Alice Home","visibility":"private"});
+    json_call(internal, ("POST", SPACES), &alice, private, 201).await;
+    for name in ["Open Alpha", "Open Beta"] {
+        let open = json!({"name":name,"visibility":"open"});
+        json_call(internal, ("POST", SPACES), &bob, open, 201).await;
+    }
+    (serving, fixture, internal, alice, bob)
+}
+
+async fn collect_space_names(internal: SocketAddr, token: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let path = match &cursor {
+            Some(cursor) => format!("{SPACES}?limit=1&cursor={cursor}"),
+            None => format!("{SPACES}?limit=1"),
+        };
+        let page = get(internal, &path, token).await;
+        for item in page["items"].as_array().unwrap() {
+            names.push(item["name"].as_str().unwrap().to_owned());
+        }
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            return names;
+        }
+    }
+}
+
+fn space_search_names(answer: &Value) -> Vec<&str> {
+    let mut names: Vec<_> = answer["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|group| group["kind"] == "space")
+        .flat_map(|group| group["items"].as_array().unwrap())
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    names
 }

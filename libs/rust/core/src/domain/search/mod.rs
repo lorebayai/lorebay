@@ -215,12 +215,14 @@ pub async fn search_records(
         let (_slot, close) = spawn_blocking(move || (slot, typos::closest(&owned, names)))
             .await
             .map_err(anyhow::Error::from)?;
-        state
-            .run_read(caller, "search_records", CallTarget::None, async |handle| {
-                let search = Search::open(state, handle, caller, current).await?;
-                search.by_misspelled_name(&words, close, &mut found).await
-            })
-            .await?;
+        if !close.is_empty() {
+            state
+                .run_read(caller, "search_records", CallTarget::None, async |handle| {
+                    let search = Search::open(state, handle, caller, current).await?;
+                    search.by_misspelled_name(&words, close, &mut found).await
+                })
+                .await?;
+        }
     }
     Ok(found.into_results())
 }

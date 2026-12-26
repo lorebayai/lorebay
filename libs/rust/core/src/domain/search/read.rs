@@ -22,8 +22,8 @@ use crate::entity::{
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
-    outside_space_ids, readable_spaces_subquery, visible_files_query,
+    KnowledgeName, NameRows, OutsideSpaces, SearchNames, SearchRow, SearchSpaces, SpaceRepository,
+    current_name, outside_space_ids, readable_spaces_subquery, visible_files_query,
 };
 use crate::search_text::fold;
 use crate::{
@@ -193,11 +193,15 @@ impl<'a> Search<'a> {
         };
         let directory = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
             let person = person_for(handle, caller).await?;
-            Some(outside_space_ids((
-                &caller.tenant_id,
-                person.id,
-                person.reach,
-            )))
+            let open = state.sees_open_spaces(handle.transaction(), caller).await?;
+            (open || person.reach).then(|| {
+                outside_space_ids(OutsideSpaces {
+                    tenant: &caller.tenant_id,
+                    person: person.id,
+                    reach: person.reach,
+                    open,
+                })
+            })
         } else {
             None
         };
