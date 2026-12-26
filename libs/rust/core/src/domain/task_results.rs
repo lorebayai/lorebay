@@ -16,10 +16,10 @@ use super::people::people_names;
 use super::task_marks::{add_agent_marks, result_slots};
 use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
-    ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
-    load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
-    place_passages, resolve_decision_checkpoints, resolve_open_note_checkpoints,
-    resolve_verified_checkpoints, snapshot_deliverables,
+    ConfidenceLevel, PreparedResultSections, ResultConfidence, empty_sections_for,
+    insert_decisions, insert_open_notes, load_decisions_for_results, load_deliverables_for_results,
+    load_open_notes_for_results, place_passages, resolve_decision_checkpoints,
+    resolve_open_note_checkpoints, resolve_verified_checkpoints, snapshot_deliverables,
 };
 use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
@@ -147,6 +147,7 @@ pub(super) async fn filter_task_files<'a>(
             ResultDeliverable::File(file) => allowed.contains(&file.file.id),
             ResultDeliverable::Tombstone(_) => true,
         });
+        result.empty_sections = empty_sections_for(result);
         for note in &mut result.open {
             note.passage = note
                 .passage

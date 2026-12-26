@@ -7,9 +7,9 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, HistoryPageInput,
     LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NotePassageInput, OpenNoteInput,
-    StoreReport, TaskEnding, TaskFinishInput, TaskInclude, TaskResultDraft, TaskResultInput,
-    WriteOperation, add_checkpoint, finish_task, read_task, read_task_history, read_task_results,
-    report_agent_file, resolve_result_passages, start_agent_file_store,
+    ResultSection, StoreReport, TaskEnding, TaskFinishInput, TaskInclude, TaskResultDraft,
+    TaskResultInput, WriteOperation, add_checkpoint, finish_task, read_task, read_task_history,
+    read_task_results, report_agent_file, resolve_result_passages, start_agent_file_store,
 };
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
@@ -421,24 +421,22 @@ async fn assert_task_file_visibility(
     )
     .await
     .unwrap();
+    let included = &read.results.as_ref().unwrap().items;
     let snapshots = history.items.iter().filter_map(|cp| cp.result.as_ref());
     assert!(snapshots.clone().next().is_some());
     for result in read
         .task
         .result
         .iter()
-        .chain(
-            read.results
-                .as_ref()
-                .unwrap()
-                .items
-                .iter()
-                .map(|v| &v.result),
-        )
+        .chain(included.iter().map(|v| &v.result))
         .chain(versions.items.iter().map(|v| &v.result))
         .chain(snapshots.map(|snapshot| &snapshot.result))
     {
         assert_eq!(!result.deliverables.is_empty(), visible);
+        assert_eq!(
+            result.empty_sections.contains(&ResultSection::Deliverables),
+            !visible
+        );
         assert_eq!(result.open[0].passage.is_some(), visible);
     }
 }
