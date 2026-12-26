@@ -9,6 +9,7 @@ use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
 use super::super::knowledge::{find_entry_in_space, resolved_display_name};
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_requests::request_in_space;
+use super::super::short_links::{FoundLink, find_space_item_link};
 use super::super::space_access::{
     AuthorizedSpace, check_caller_namespace, read_operation_allowed, tenant_space,
 };
@@ -157,19 +158,12 @@ impl Resolver<'_> {
         let path = path.split_once('#').map_or(path, |(path, _)| path);
         let (path, query) = path.split_once('?').unwrap_or((path, ""));
         let path = path.trim_start_matches('/');
-        let tx = self.handle.transaction();
-        if let Some(token) = path.strip_prefix("s/") {
-            let target = CallTarget::ShortLink(token);
-            if self.allowed(target, "get_link").await?
-                && target_space_row(tx, self.caller, target)
-                    .await?
-                    .is_some_and(|space| space.id == self.space.space.id)
-            {
-                return Err(PinError::NotOffered);
-            }
-            return Err(PinError::NotFound);
+        if let Some((kind @ ("s" | "f" | "k"), token)) = path.split_once('/')
+            && !token.contains('/')
+        {
+            return self.short_link((kind, token), query, version).await;
         }
-        // TODO(#1181): Resolve /f/ and /k/ record short links.
+        let tx = self.handle.transaction();
         let route: Vec<_> = path.splitn(4, '/').collect();
         let [namespace, space, kind, value] = route.as_slice() else {
             return Err(PinError::NotFound);
@@ -209,6 +203,44 @@ impl Resolver<'_> {
             "requests" => {
                 self.request(value).await?;
                 Err(PinError::NotOffered)
+            }
+            _ => Err(PinError::NotFound),
+        }
+    }
+
+    async fn short_link(
+        &self,
+        (kind, token): (&str, &str),
+        query: &str,
+        version: Option<i64>,
+    ) -> Result<Target, PinError> {
+        let tx = self.handle.transaction();
+        if kind == "s" {
+            let target = CallTarget::ShortLink(token);
+            if self.allowed(target, "get_link").await?
+                && target_space_row(tx, self.caller, target)
+                    .await?
+                    .is_some_and(|space| space.id == self.space.space.id)
+            {
+                return Err(PinError::NotOffered);
+            }
+            return Err(PinError::NotFound);
+        }
+        let version = if kind == "f" {
+            address_version(query, version)?
+        } else {
+            if version.is_some() {
+                return Err(PinError::NotFound);
+            }
+            None
+        };
+        let space_id = self.space.space.id.to_string();
+        match find_space_item_link(tx, (&self.caller.tenant_id, &space_id), kind, token).await? {
+            Some(FoundLink::File { id, .. }) => {
+                self.file(&id, FileSelection::Version(version)).await
+            }
+            Some(FoundLink::Knowledge { id, .. }) => {
+                self.entry(KnowledgeTarget::new(None, Some(id))).await
             }
             _ => Err(PinError::NotFound),
         }

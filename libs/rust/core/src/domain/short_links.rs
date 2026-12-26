@@ -153,6 +153,33 @@ pub async fn find_link<C: ConnectionTrait>(
     }
 }
 
+/// Resolves a file or Knowledge entry short link inside one tenant and space.
+pub(crate) async fn find_space_item_link<C: ConnectionTrait>(
+    connection: &C,
+    (tenant_id, space_id): (&str, &str),
+    expected_kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    if !valid_link_token(token) {
+        return Ok(None);
+    }
+    Ok(find_link(connection, token)
+        .await?
+        .filter(|link| match link {
+            FoundLink::File {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "f" && tenant == tenant_id && space == space_id,
+            FoundLink::Knowledge {
+                tenant_id: tenant,
+                space_id: space,
+                ..
+            } => expected_kind == "k" && tenant == tenant_id && space == space_id,
+            _ => false,
+        }))
+}
+
 async fn find_record_link<C: ConnectionTrait>(
     connection: &C,
     kind: &str,

@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use crate::agents::agent_files::helpers::registration;
 use crate::helpers::{
-    DEVICE_A, Server, assert_problem, create_password_session_ok, list_page, login, request,
+    DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, list_page, login,
+    request,
 };
 use crate::idempotency::{replay, send};
 use crate::knowledge::helpers::seed;
@@ -118,6 +119,66 @@ async fn pins_replay_requires_current_access_and_survives_archiving() {
     let other = seed(&server, &owner, "briefing.md").await;
     assert_archive_replay(&server, &browser, other["key"].clone()).await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn pins_accept_record_short_links_and_hide_foreign_or_unknown() {
+    let (server, owner, agent) = setup().await;
+    let entry = seed(&server, &owner, "short-link.md").await;
+    let (file, _) = file_targets(&server, &owner, &agent).await;
+    let (entry_link, file_link) = (
+        entry["short_link"].as_str().unwrap(),
+        file["short_link"].as_str().unwrap(),
+    );
+    let file_tok = file_link.rsplit('/').next().unwrap();
+    let entry_tok = entry_link.rsplit('/').next().unwrap();
+    let pin_file = format!("/f/{file_tok}?v=1");
+    let file_pin = add(&server, &owner, json!({"target": pin_file})).await;
+    let entry_pin = add(&server, &owner, json!({"target": entry_link})).await;
+    assert_eq!(file_pin["target"]["short_link"], file_link);
+    assert_eq!(file_pin["version"]["number"], 1);
+    assert_eq!(entry_pin["target"]["short_link"], entry_link);
+    let mv = format!("{PINS}/{}/move", entry["id"].as_str().unwrap());
+    let moved = request(&server, &owner, Method::POST, &mv, json!({"place": 1}))
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(moved["pin"]["target"]["short_link"], entry_link);
+    let items = list_page(&server, &owner, PINS, &[]).await["items"].clone();
+    assert_eq!(items[0]["target"]["short_link"], entry_link);
+    assert_eq!(items[1]["target"]["short_link"], file_link);
+    let bob = login(&server, "bob").await;
+    for target in [
+        "/f/00000000".to_owned(),
+        "/k/00000000".to_owned(),
+        format!("/f/{entry_tok}"),
+        format!("/k/{file_tok}"),
+        foreign_entry_link(&server, &bob, "Other").await,
+        foreign_entry_link(&server, &owner, "Second").await,
+    ] {
+        let body = json!({"target": target});
+        let resp = request(&server, &owner, Method::POST, PINS, body).await;
+        assert_problem(resp, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+    server.stop().await;
+}
+
+async fn foreign_entry_link(server: &Server, person: &Value, name: &str) -> String {
+    let space = create_space(server, person, name).await;
+    let path = format!(
+        "/v1/namespaces/team/spaces/{}/knowledge",
+        space["slug"].as_str().unwrap()
+    );
+    let body = json!({"path": "private.md", "summary": "S", "content": "C"});
+    request(server, person, Method::POST, &path, body)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()["short_link"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn assert_archive_replay(server: &Server, owner: &Value, target: Value) {
