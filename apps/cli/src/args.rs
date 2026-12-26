@@ -1101,7 +1101,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(
             long,
             requires = "space",
-            help = "Search a space's requests by keyword"
+            help = "Find a space's requests of any kind by their own words (question, approval, result, checks or proposal; not task/goal titles or join requests)"
         )]
         keyword: Option<String>,
         #[command(flatten)]

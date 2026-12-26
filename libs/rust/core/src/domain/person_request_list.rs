@@ -16,11 +16,12 @@ use uuid::Uuid;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
+use super::agent_waiting_list::audience_refusal;
 use super::control_members::stored_member;
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
-use super::key::{KeyKind, format_key};
+use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::readable_entries;
 use super::live::readable_live_tasks;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -35,7 +36,7 @@ use super::tasks::ParentTask;
 use super::{
     ApprovalValue, DeclineReason, DuplicateEntryRef, GoalText, IfNoAnswer, KnowledgeProposalVendor,
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, TaskKeyword,
+    PersonRequestStatus, TaskKeyword, agent_only,
 };
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
@@ -55,7 +56,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
-    LibraryState, OperationHandle, VendorStrength,
+    LibraryState, OperationHandle, RequestAudience, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -525,7 +526,6 @@ pub async fn list_person_requests(
     let scope =
         serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 2, caller);
-    let after = decode_request_cursor(&binding, options.cursor.as_deref())?;
     state
         .run_read(
             caller,
@@ -534,6 +534,14 @@ pub async fn list_person_requests(
             async |handle| {
                 let space =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                let (audience, after) = request_list_position(
+                    (handle, state),
+                    caller,
+                    (&space.space.id.to_string(), &filters),
+                    &binding,
+                    options.cursor.as_deref(),
+                )
+                .await?;
                 let now = live_database_now(handle.transaction()).await?;
                 let mut rows = PersonRequestRepository::builder()
                     .connection(handle.transaction())
@@ -541,7 +549,11 @@ pub async fn list_person_requests(
                     .list(PersonRequestListRequest {
                         space: &space.space.id.to_string(),
                         now,
-                        status: filters.status.map(PersonRequestStatus::as_str),
+                        status: if audience == RequestAudience::SharedChannel {
+                            Some("pending")
+                        } else {
+                            filters.status.map(PersonRequestStatus::as_str)
+                        },
                         keyword,
                         after,
                         limit: options.page_size + 1,
@@ -552,7 +564,7 @@ pub async fn list_person_requests(
                 let next_cursor = rows
                     .last()
                     .filter(|_| more)
-                    .map(|row| request_cursor(&binding, row))
+                    .map(|row| request_cursor(&binding, row, audience))
                     .transpose()?;
                 let projection = (RequestProjectionMode::Summary, now);
                 let items = project_requests_at(
@@ -569,21 +581,60 @@ pub async fn list_person_requests(
         .await
 }
 
-fn decode_request_cursor(
+async fn request_list_position(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: &Caller,
+    (space, filters): (&str, &PersonRequestFilters),
     binding: &CursorBinding,
     cursor: Option<&str>,
-) -> Result<Option<PersonRequestAfter>, PersonRequestError> {
+) -> Result<(RequestAudience, Option<PersonRequestAfter>), PersonRequestError> {
+    let tx = handle.transaction();
+    let audience = state
+        .request_audience(tx, caller)
+        .await
+        .map_err(audience_refusal)?;
+    if audience == RequestAudience::SharedChannel
+        && (filters.keyword.is_some() || filters.status.is_some())
+    {
+        return Err(PersonRequestError::Validation {
+            field: if filters.keyword.is_some() {
+                "keyword"
+            } else {
+                "status"
+            },
+            detail: agent_only("Shared-channel sign-ins cannot select concealed request details."),
+        });
+    }
     let Some(position) = decode_keyset(binding, cursor, PersonRequestError::InvalidCursor)? else {
-        return Ok(None);
+        return Ok((audience, None));
     };
+    if audience == RequestAudience::SharedChannel {
+        if position.sort_key != SortKey::Integer(0) {
+            return Err(PersonRequestError::InvalidCursor);
+        }
+        let row = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .read(space, ItemRef::Id(&position.id.to_string()))
+            .await?
+            .ok_or(PersonRequestError::InvalidCursor)?;
+        return Ok((
+            audience,
+            Some(PersonRequestAfter {
+                created_at: wire_time(row.created_at),
+                number: row.number.ok_or(PersonRequestError::InvalidCursor)?,
+            }),
+        ));
+    }
     let SortKey::Text(value) = position.sort_key else {
         return Err(PersonRequestError::InvalidCursor);
     };
-    serde_json::from_str::<PersonRequestAfter>(&value)
+    let after = serde_json::from_str::<PersonRequestAfter>(&value)
         .ok()
         .filter(|value| value.number > 0 && valid_wire_time(value.created_at))
         .map(Some)
-        .ok_or(PersonRequestError::InvalidCursor)
+        .ok_or(PersonRequestError::InvalidCursor)?;
+    Ok((audience, after))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2214,7 +2265,11 @@ fn proposal_action(action: &str) -> Result<PersonRequestAction, PersonRequestErr
 fn request_cursor(
     binding: &CursorBinding,
     row: &space_person_request::Model,
+    audience: RequestAudience,
 ) -> Result<String, PersonRequestError> {
+    if audience == RequestAudience::SharedChannel {
+        return Ok(encode_keyset(binding, SortKey::Integer(0), row.id));
+    }
     let number = row
         .number
         .ok_or_else(|| anyhow::anyhow!("Space request cursor requires a number"))?;

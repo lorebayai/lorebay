@@ -11,9 +11,10 @@ use chrono::DateTime;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
     ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestStepUp, RequestWords,
-    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
-    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
+    RequestDecision, RequestHold, RequestRead, RequestReceipts, RequestResolution, RequestStepUp,
+    RequestWords, SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, present_person_request, read_request_step_up,
+    record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -26,7 +27,7 @@ use lorebay_core::{
     RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
     SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
     WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
-    decode_task_id, list_inbox_requests, list_person_requests, list_request_revisions,
+    decode_task_id, list_inbox_requests, list_request_reads, list_request_revisions,
     list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
     read_person_request_after_withdrawal, read_person_request_by_proposal_id,
     read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
@@ -136,6 +137,11 @@ pub(crate) struct ProposalPath {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListQuery {
     status: Option<String>,
+    /// Finds a space's requests of every kind by their own words: a question, its options
+    /// and its why; what an approval is for and its values; a result's headline; a goal's
+    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
+    /// accents don't count. Does not search the title of the task or goal, or an agent's
+    /// request to join.
     keyword: Option<String>,
 }
 
@@ -1250,7 +1256,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
         ListQuery,
     ),
     responses(
-        (status = 200, body = Page<PersonRequestListItemResponse>),
+        (status = 200, body = Page<RequestRead<PersonRequestListItemResponse>>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1270,9 +1276,9 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(query): ApiQuery<ListQuery>,
-) -> Result<Json<Page<PersonRequestListItemResponse>>, ApiProblem> {
+) -> Result<Json<Page<RequestRead<PersonRequestListItemResponse>>>, ApiProblem> {
     let filters = query.try_into()?;
-    let page = list_person_requests(
+    let page = list_request_reads(
         state.library(),
         &caller,
         &path.space,
@@ -1280,7 +1286,17 @@ pub(crate) async fn list<S: WebApiState>(
         filters,
     )
     .await?;
-    Ok(Json(api_page(page)?))
+    Ok(Json(
+        Page::builder()
+            .items(
+                page.items
+                    .into_iter()
+                    .map(|item| item.try_map(PersonRequestListItemResponse::try_from))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .next_cursor(page.next_cursor)
+            .build(),
+    ))
 }
 
 #[utoipa::path(
@@ -1294,7 +1310,7 @@ pub(crate) async fn list<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = ReadRequestResponse),
+        (status = 200, body = RequestRead<ReadRequestResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1312,31 +1328,36 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request(state.library(), &caller, &path.space, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let library = state.library();
+    let request = read_person_request(library, &caller, &path.space, &path.request).await?;
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
-    request: PersonRequest,
-    view: RequestDetailView,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+    (request, view, opening): (PersonRequest, RequestDetailView, Option<Uuid>),
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
+    let mut request = match present_person_request(state, caller, request).await? {
+        RequestRead::Full(request) => request,
+        RequestRead::Waiting { say, address } => {
+            return Ok(Json(RequestRead::Waiting { say, address }));
+        }
+    };
+    record_pickup_if_needed(state, caller, &mut request).await?;
+    record_request_opening_if_needed(state, caller, &request, opening).await?;
     let say = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     let step_up = read_request_step_up(state, caller, &request).await?;
     let request = PersonRequestResponse::from_read(request, view)?;
-    Ok(Json(ReadRequestResponse {
+    Ok(Json(RequestRead::Full(ReadRequestResponse {
         say,
         step_up,
         request,
-    }))
+    })))
 }
 
 #[utoipa::path(
@@ -2087,7 +2108,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         OpeningQuery,
     ),
     responses(
-        (status = 200, body = ReadRequestResponse),
+        (status = 200, body = RequestRead<ReadRequestResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -2105,13 +2126,11 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
     ApiQuery(query): ApiQuery<OpeningQuery>,
-) -> Result<Json<ReadRequestResponse>, ApiProblem> {
+) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let library = state.library();
+    let request = read_person_request_in_namespace(library, &caller, &path.request).await?;
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {

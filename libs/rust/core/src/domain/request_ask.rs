@@ -662,29 +662,13 @@ pub async fn resent_approval_words(
 }
 
 /// Said of a Question that still waits: who it asks and whose words answer it.
-pub async fn question_words(
-    state: &LibraryState,
-    caller: &Caller,
-    request: &PersonRequest,
-) -> Result<Option<String>, PersonRequestError> {
+pub fn question_words(request: &PersonRequest) -> Option<String> {
     let details = &request.details;
     let waits = details.kind == "question" && details.status == PersonRequestStatus::Pending;
-    let Some(asked) = details.waits_on.as_ref().filter(|_| waits) else {
-        return Ok(None);
-    };
-    let target = CallTarget::Object(TargetKind::Request, &details.id);
-    state
-        .run_read(caller, "get_request", target, async |handle| {
-            // A team bot's answer names no one.
-            let audience = state
-                .request_audience(handle.transaction(), caller)
-                .await
-                .map_err(audience_refusal)?;
-            let name = &asked.name;
-            Ok((audience != RequestAudience::SharedChannel)
-                .then(|| format!("This Question asks {name}; only {name}'s own words answer it.")))
-        })
-        .await
+    let name = &details.waits_on.as_ref().filter(|_| waits)?.name;
+    Some(format!(
+        "This Question asks {name}; only {name}'s own words answer it."
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1351,6 +1335,7 @@ fn new_request(
     now: DateTime<Utc>,
 ) -> Result<space_person_request::Model, PersonRequestError> {
     Ok(space_person_request::Model {
+        text_folded: String::new(),
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id,

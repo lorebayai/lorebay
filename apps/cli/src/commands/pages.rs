@@ -128,6 +128,17 @@ pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
     );
     outcome.delivery = output::extract_delivery(body);
     outcome.next = next;
+    if items
+        .first()
+        .is_some_and(|item| item.get("id").is_none() && item["say"].is_string())
+    {
+        let lines = items
+            .iter()
+            .filter_map(|item| item["say"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        outcome.human = Outcome::sentence(Value::Null, lines).human;
+    }
     if matches!(listing.paging, Paging::Grouped) {
         let grouped_next = group_pages(body, &listing.command);
         match grouped_next.as_slice() {

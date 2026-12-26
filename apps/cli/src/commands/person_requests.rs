@@ -338,6 +338,11 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         .and_then(Value::as_array)
         .and_then(|requests| requests.first())
         .unwrap_or(&response);
+    if body.get("id").is_none()
+        && let Some(say) = body["say"].as_str()
+    {
+        return Outcome::sentence(response.clone(), say);
+    }
     let request = body;
     // The server says why a Rule change can't be approved when it serves no step-up page.
     let unapprovable = body["say"].is_string();
@@ -1264,6 +1269,7 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
     }
     let id = current["id"]
         .as_str()
+        .or_else(|| current["address"].as_str()?.rsplit(['/', '=']).next())
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
     let operation = format!("{action}_request");

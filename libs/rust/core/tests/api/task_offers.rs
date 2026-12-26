@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -115,8 +116,11 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
         let after_offer = read_task(&fixture.state, &sam, &task).await;
         assert_eq!(after_offer.task.state, TaskState::Planned);
         assert!(after_offer.task.holder.is_none());
-        assert!(!after_offer.offer.as_ref().unwrap().taken);
-        assert_eq!(after_offer.offer.as_ref().unwrap().to.id, sam_id);
+        assert!(!after_offer.offer.as_ref().unwrap().expect_full().taken);
+        assert_eq!(
+            after_offer.offer.as_ref().unwrap().expect_full().to.id,
+            sam_id
+        );
 
         let refused = fixture
             .state
@@ -144,7 +148,7 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
             .unwrap();
         let after_yes = read_task(&fixture.state, &sam, &task).await;
         assert_eq!(after_yes.task.state, TaskState::Planned);
-        assert!(after_yes.offer.as_ref().unwrap().taken);
+        assert!(after_yes.offer.as_ref().unwrap().expect_full().taken);
 
         let claimed = fixture
             .state
