@@ -136,7 +136,8 @@ pub mod messages {
         "test-join-hold = { $line }\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
-         test-invite = Invite\n",
+         test-invite = Invite\n\
+         test-join-limit = This Host limits joining.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -2566,6 +2567,7 @@ fn build_library_state_with(
             &lorebay_problem::MESSAGES,
             &lorebay_http::MESSAGES,
             &lorebay_core::MESSAGES,
+            &lorebay_auth::MESSAGES,
             &messages::MESSAGES,
         ])))
         .build();

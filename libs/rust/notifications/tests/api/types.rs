@@ -544,7 +544,9 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
         .context("no disconnect words")?;
     assert_eq!(
         text.lines,
-        ["Lorebay disconnected your agent from your namespace · a space you were in was archived"],
+        [
+            "Lorebay disconnected your agent from your organization · a space you were in was archived"
+        ],
         "missing names fall back to plain words"
     );
     Ok(())

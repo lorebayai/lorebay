@@ -70,6 +70,7 @@ notifications-former-member = A former member
 notifications-space-gone = a space you were in
 notifications-org-gone = an org you were in
 notifications-your-agent = your agent
+notifications-your-organization = your organization
 notifications-your-tool = your tool
 # An agent named with its person, for a reader who is someone else.
 notifications-agent-of = { $person }'s { $agent }

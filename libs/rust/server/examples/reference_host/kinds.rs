@@ -7,14 +7,21 @@ use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-mod messages {
+pub(crate) mod messages {
     use lorebay_messages::{Catalog, File};
 
-    pub const FILES: &[File] = &[File::new(
-        "en",
-        "decisions",
-        "ref-decision-approve = Approve\nref-decision-decline = Decline\n",
-    )];
+    pub const FILES: &[File] = &[
+        File::new(
+            "en",
+            "decisions",
+            "ref-decision-approve = Approve\nref-decision-decline = Decline\n",
+        ),
+        File::new(
+            "en",
+            "refusals",
+            "ref-space-frozen = This space is frozen by host policy.\n",
+        ),
+    ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
 

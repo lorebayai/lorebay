@@ -314,7 +314,12 @@ fn catalogs_are_complete() {
 fn request_and_join_codes_have_titles() {
     let catalogs = catalogs(None);
     for (code, title) in [
+        ("agent.name_other_vendor", "Agent operation refused"),
+        ("agent.name_taken", "Agent operation refused"),
         ("agent.not_waiting", "Agent not waiting"),
+        ("agent.sign_in_has_agent", "Agent operation refused"),
+        ("agent_sign_in.ended", "Agent connection refused"),
+        ("agent_sign_in.only_one", "Agent operation refused"),
         ("knowledge.proposal_changed", "Proposal changed"),
         ("knowledge.proposal_out_of_date", "Proposal out of date"),
         ("knowledge.proposal_stale", "Proposal stale"),
@@ -325,6 +330,7 @@ fn request_and_join_codes_have_titles() {
         ("request.preview_changed", "Preview changed"),
         ("request.relay_not_allowed", "Relay not allowed"),
         ("request.version_changed", "Request version changed"),
+        ("sign_in.wrong_account", "Wrong account"),
         ("space.join_code_invalid", "Invalid join code"),
         ("space.sponsor_not_member", "Sponsor not a member"),
     ] {
