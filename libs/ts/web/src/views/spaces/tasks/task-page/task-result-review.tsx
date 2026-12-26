@@ -32,17 +32,30 @@ export function renderTaskCheckpoint(view: TaskView) {
     const chapter = view.historyLocations?.[checkpoint];
     return chapter !== undefined &&
       view.content.history?.some(({ number }) => number === chapter) ? (
-      <button
-        type="button"
-        className={tabsCss.evidence}
-        onClick={() => {
-          view.openHistory(chapter);
-        }}
-      >
-        Checkpoint {chapter}
-      </button>
+      <CheckpointLink chapter={chapter} onOpen={view.openHistory} />
     ) : undefined;
   };
+}
+
+function CheckpointLink({
+  chapter,
+  onOpen,
+}: {
+  chapter: number;
+  onOpen: (chapter: number) => void;
+}) {
+  const t = useTranslations();
+  return (
+    <button
+      type="button"
+      className={tabsCss.evidence}
+      onClick={() => {
+        onOpen(chapter);
+      }}
+    >
+      {t("web.tasks.taskPage.checkpointLabel", { chapter })}
+    </button>
+  );
 }
 
 export type TaskResultReviewRecord = {
@@ -130,13 +143,13 @@ function TestedLabel({ view }: { view: TaskView }) {
   const unchecked = isUnchecked(view);
   return (
     <span className={decisionCss.testedSummary}>
-      <span>Tested</span>
+      <span>{t("web.tasks.taskReview.testedLabel")}</span>
       <span className={decisionCss.figure}>
         {!unchecked && <Pips items={view.tested} />}
         <bdi>
           {unchecked
             ? t(uncheckedKey(view))
-            : (view.verifiedCount ?? checkedWords(view.tested))}
+            : (view.verifiedCount ?? checkedWords(view.tested, t))}
         </bdi>
       </span>
     </span>
@@ -228,6 +241,7 @@ function ReviewBody({
   files?: { rows: readonly FileListRowProps[]; count: string };
   outcome?: string;
 }) {
+  const t = useTranslations();
   return (
     <>
       {request && <p>{request}</p>}
@@ -253,7 +267,7 @@ function ReviewBody({
       {files && (
         <>
           <div className={css.reviewHeading}>
-            <CardTitle>Result files</CardTitle>
+            <CardTitle>{t("web.tasks.taskPage.resultFiles")}</CardTitle>
             <p>{files.count}</p>
           </div>
           <ul>
@@ -269,8 +283,15 @@ function ReviewBody({
 }
 
 function ReviewChecks(props: ReviewTested) {
+  const t = useTranslations();
   if ("summary" in props)
-    return <ResultCard name="Tested" presentation="pips" {...props.summary} />;
+    return (
+      <ResultCard
+        name={t("web.tasks.taskReview.testedLabel")}
+        presentation="pips"
+        {...props.summary}
+      />
+    );
   const { view, onLeave } = props;
   if (!showsTested(view)) return null;
   return (
@@ -278,9 +299,13 @@ function ReviewChecks(props: ReviewTested) {
       {view.tested.length ? (
         <CompactTested view={view} onLeave={onLeave} />
       ) : view.embedded ? (
-        <p className={decisionCss.evidenceEmpty}>Tested · None stated</p>
+        <p className={decisionCss.evidenceEmpty}>
+          {t("web.tasks.taskReview.testedNoneStated")}
+        </p>
       ) : (
-        <div className={decisionCss.evidenceRow}>Tested · None stated</div>
+        <div className={decisionCss.evidenceRow}>
+          {t("web.tasks.taskReview.testedNoneStated")}
+        </div>
       )}
     </>
   );
@@ -296,6 +321,7 @@ function TaskReviewEvidence({
   onLeave?: () => void;
   inline?: boolean;
 }) {
+  const t = useTranslations();
   const hiddenIds = new Set(
     view.result?.task.result.deliverables
       .filter(({ hidden }) => hidden.length)
@@ -306,7 +332,7 @@ function TaskReviewEvidence({
   if (full && !view.embedded) {
     const review = (
       <ResultReview
-        label="Delivered result"
+        label={t("web.tasks.taskReview.deliveredResult")}
         review={full}
         phone={view.phone}
         navigation={view.navigation}
@@ -319,8 +345,9 @@ function TaskReviewEvidence({
         {inline ? <PinnedReview>{review}</PinnedReview> : review}
         {hiddenIds.size > 0 && (
           <Notice>
-            {hiddenIds.size} {hiddenIds.size === 1 ? "file has" : "files have"}{" "}
-            hidden text.
+            {t("web.tasks.taskReview.hiddenTextSentence", {
+              count: hiddenIds.size,
+            })}
           </Notice>
         )}
       </>
@@ -356,7 +383,9 @@ function TaskReviewEvidence({
         >
           <span>
             {index === 0 &&
-              `${String(hiddenFiles.length)} ${hiddenFiles.length === 1 ? "file has" : "files have"} hidden text · `}
+              t("web.tasks.taskReview.hiddenTextPrefix", {
+                count: hiddenFiles.length,
+              })}
             {file.title} · {file.hiddenRun?.label}
           </span>
           <Icon icon={EyeOff} />

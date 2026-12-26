@@ -25,6 +25,10 @@ export function fileMarkTone(
   return mark && fileMarkTones[mark];
 }
 
+export function fileMarkLabel(t: Translate, mark: FileMark): string {
+  return t("web.tasks.taskPage.fileMark", { mark });
+}
+
 export type FileRecord = {
   id: string;
   spaceId: string;
@@ -133,14 +137,14 @@ export function projectTaskFile(
   };
 }
 
-export function fileWarning(file: FileRecord) {
+export function fileWarning(t: Translate, file: FileRecord) {
   if (file.hiddenRun) return file.hiddenRun.label;
   if (
     file.extracted === false ||
     (file.extracted === undefined &&
       ["image", "video", "archive"].includes(file.kind))
   )
-    return "Not scanned for secrets";
+    return t("web.tasks.taskPage.notScannedForSecrets");
   return undefined;
 }
 

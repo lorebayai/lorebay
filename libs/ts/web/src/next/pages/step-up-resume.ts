@@ -15,16 +15,31 @@ export type RuleStepUpScope = {
 };
 
 export type RuleStepUpResumeEntry = RuleStepUpScope & {
-  readonly action: "approveRule";
   readonly key: string;
-  readonly approveKey: string;
-  readonly proposal: string;
-  readonly hash: string;
-  readonly shown: readonly string[];
   readonly viewerId: string;
   readonly sent: boolean;
   readonly made: number;
-};
+} & (
+    | {
+        readonly action: "approveRule";
+        readonly approveKey: string;
+        readonly proposal: string;
+        readonly hash: string;
+        readonly shown: readonly string[];
+      }
+    | {
+        readonly action: "confirmGoal";
+        readonly confirmKey: string;
+        readonly goal: string;
+        readonly revision: number;
+        readonly passes: readonly string[];
+      }
+  );
+
+export const attemptCard = (entry: RuleStepUpResumeEntry) =>
+  entry.action === "confirmGoal" ? entry.requestId : entry.proposal;
+export const attemptShown = (entry: RuleStepUpResumeEntry) =>
+  entry.action === "confirmGoal" ? [] : entry.shown;
 
 export type InspectedRuleStepUpResume =
   | { readonly kind: "missing" }
@@ -33,19 +48,29 @@ export type InspectedRuleStepUpResume =
 
 function isHeldApproval(raw: unknown): raw is RuleStepUpResumeEntry {
   if (typeof raw !== "object" || raw === null) return false;
-  const entry = raw as Partial<RuleStepUpResumeEntry>;
+  const entry = raw as Record<string, unknown>;
+  const target =
+    entry.action === "approveRule"
+      ? typeof entry.approveKey === "string" &&
+        typeof entry.proposal === "string" &&
+        typeof entry.hash === "string" &&
+        Array.isArray(entry.shown) &&
+        entry.shown.every((id) => typeof id === "string")
+      : entry.action === "confirmGoal" &&
+        typeof entry.confirmKey === "string" &&
+        typeof entry.goal === "string" &&
+        typeof entry.revision === "number" &&
+        Number.isSafeInteger(entry.revision) &&
+        entry.revision > 0 &&
+        Array.isArray(entry.passes) &&
+        entry.passes.every((key) => typeof key === "string");
   return (
-    entry.action === "approveRule" &&
+    target &&
     typeof entry.key === "string" &&
-    typeof entry.approveKey === "string" &&
     typeof entry.token === "string" &&
     typeof entry.namespaceId === "string" &&
     typeof entry.spaceId === "string" &&
     typeof entry.requestId === "string" &&
-    typeof entry.proposal === "string" &&
-    typeof entry.hash === "string" &&
-    Array.isArray(entry.shown) &&
-    entry.shown.every((id) => typeof id === "string") &&
     typeof entry.viewerId === "string" &&
     typeof entry.sent === "boolean" &&
     typeof entry.made === "number" &&

@@ -127,20 +127,24 @@ async fn assert_named_version_downloads(
     let credentials = server.credentials();
     let web = credentials["bases"]["web"].as_str().unwrap();
     let address = format!("{web}/team/{space}/files/{task_path}");
-    for (target, scope) in [
-        (task_path.as_str(), &["--space", space][..]),
-        (address.as_str(), &[][..]),
+    let address_v1 = format!("{address}?v=1");
+    for (target, scope, version) in [
+        (task_path.as_str(), &["--space", space][..], Some("1")),
+        (address.as_str(), &[][..], Some("1")),
+        (address_v1.as_str(), &[][..], None),
     ] {
-        let args = [
+        fs::write(destination.join("report.txt"), b"stale").unwrap();
+        let mut args = vec![
             "file",
             "download",
             target,
             "--to",
             destination.to_str().unwrap(),
             "--replace",
-            "--version",
-            "1",
         ];
+        if let Some(version) = version {
+            args.extend(["--version", version]);
+        }
         assert_success(&server.run(&[args.as_slice(), scope].concat()).await);
         assert_eq!(
             fs::read(destination.join("report.txt")).unwrap(),
@@ -704,4 +708,57 @@ fn file_table(files: &[Value]) -> String {
         ));
     }
     table
+}
+
+#[tokio::test]
+async fn open_file_version_names_later_version() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let agent = server.agent("File agent").await;
+    let task =
+        task_with_agent_files(&server, &space, &agent, "Versioned file", "Report ready").await;
+    let file = &task["files"][0];
+    let key = file["key"].as_str().unwrap();
+    let id = task["task_id"].as_str().unwrap();
+    let revised = "Updated report";
+    server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/upload", space_path(&space)),
+            json!({"name":"report.txt","description":"Updated report","content":revised,"encoding":"utf-8","size":revised.len()}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let expected = server
+        .json(
+            Method::GET,
+            &format!("{}/files/{key}?v=1", space_path(&space)),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let mut opened_expected = expected.clone();
+    opened_expected["notice"] = json!("A later version exists: version 2.");
+    opened_expected["latest_version"] = json!(2);
+    let web = server.credentials()["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let short = format!("{}?v=1", file["short_link"].as_str().unwrap());
+    let by_key = format!("{web}/team/{space}/files/{key}?v=1");
+    let by_name = format!(
+        "{web}/team/{space}/files/{}/report.txt?v=1",
+        task["key"].as_str().unwrap()
+    );
+    for link in [&by_key, &by_name, &short] {
+        let opened = server.run(&["open", link, "--json"]).await;
+        assert_success(&opened);
+        assert_eq!(body(&opened), opened_expected);
+    }
+    let human = server.run(&["open", &short]).await;
+    assert_success(&human);
+    assert!(String::from_utf8_lossy(&human.stdout).contains("A later version exists: version 2."));
+    let shown = server.run(&["file", "show", &short, "--json"]).await;
+    assert_success(&shown);
+    assert_eq!(body(&shown), expected);
 }

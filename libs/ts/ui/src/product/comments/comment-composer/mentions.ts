@@ -211,28 +211,40 @@ export function selectedMentions(
   return resolved;
 }
 
+export type RecipientPart = {
+  id: string;
+  label: string;
+  role?: string;
+  detail?: string;
+};
+
 export function recipientNames(
   members: readonly CommentComposerMember[],
   ids: readonly string[],
   choices: ReadonlyMap<string, CommentComposerMember>,
-) {
+): RecipientPart[] {
   return members
     .filter(({ id }) => ids.includes(id))
     .map(({ id, name, role }) => {
       const detail = choices.get(id)?.detail;
-      if (detail) return `${name} (${role}, ${detail})`;
+      if (detail) return { id, label: name, role, detail };
       if (
         members.filter(
           (member) => normalizedLabel(member.name) === normalizedLabel(name),
         ).length > 1
       )
-        return `${name} (${role})`;
+        return { id, label: name, role };
       const first = firstName(name);
-      return members.filter(
-        (member) =>
-          normalizedLabel(firstName(member.name)) === normalizedLabel(first),
-      ).length > 1
-        ? name
-        : first;
+      return {
+        id,
+        label:
+          members.filter(
+            (member) =>
+              normalizedLabel(firstName(member.name)) ===
+              normalizedLabel(first),
+          ).length > 1
+            ? name
+            : first,
+      };
     });
 }

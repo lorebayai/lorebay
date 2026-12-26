@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lorebay_http::ApiTime;
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ConnectionTrait, prelude::DateTimeWithTimeZone};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -8,6 +9,7 @@ use uuid::Uuid;
 
 use super::check_state::Board;
 use super::*;
+use crate::StoredReason;
 use crate::domain::TASK_REASON_MAX_CHARACTERS;
 use crate::domain::agent_departure::bounded_reason_name;
 use crate::domain::key::{KeyKind, format_key};
@@ -364,14 +366,56 @@ pub(super) fn passed_on(
     }))
 }
 
-pub(in crate::domain) fn goal_dropped_reason(goal_key: &str, dropper: &str) -> String {
-    let prefix = format!("not needed: {goal_key} was dropped by ");
-    let limit = TASK_REASON_MAX_CHARACTERS.saturating_sub(prefix.chars().count());
-    format!("{prefix}{}", bounded_reason_name(dropper, limit))
+pub(in crate::domain) fn goal_dropped_reason(
+    goal_key: &str,
+    dropper: Option<&str>,
+) -> StoredReason {
+    let goal = MessageValue::Text(goal_key.to_owned());
+    match dropper {
+        Some(name) => {
+            let prefix = format!("not needed: {goal_key} was dropped by ");
+            let limit = TASK_REASON_MAX_CHARACTERS.saturating_sub(prefix.chars().count());
+            StoredReason::coded(
+                "work_end.goal_dropped",
+                message!(
+                    messages,
+                    "work-end-goal-dropped",
+                    goal = goal,
+                    name = MessageValue::Text(bounded_reason_name(name, limit))
+                ),
+            )
+        }
+        None => StoredReason::coded(
+            "work_end.goal_dropped_by_former_member",
+            message!(
+                messages,
+                "work-end-goal-dropped-by-former-member",
+                goal = goal
+            ),
+        ),
+    }
 }
 
-pub(in crate::domain) fn goal_achieved_reason(goal_key: &str) -> String {
-    format!("not needed: {goal_key} was achieved")
+pub(in crate::domain) fn goal_achieved_reason(goal_key: &str) -> StoredReason {
+    StoredReason::coded(
+        "work_end.goal_achieved",
+        message!(
+            messages,
+            "work-end-goal-achieved",
+            goal = MessageValue::Text(goal_key.to_owned())
+        ),
+    )
+}
+
+pub(in crate::domain) fn plan_dropped_reason(agent: String) -> StoredReason {
+    StoredReason::coded(
+        "work_end.dropped_from_plan",
+        message!(
+            messages,
+            "work-end-dropped-from-plan",
+            agent = MessageValue::Text(agent)
+        ),
+    )
 }
 
 pub(super) fn queue_goal_task_notices(

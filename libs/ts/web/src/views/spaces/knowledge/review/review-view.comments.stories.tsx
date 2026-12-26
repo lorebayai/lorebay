@@ -55,7 +55,7 @@ async function typeDraft(canvasElement: HTMLElement) {
 async function openOwnerMenu(canvasElement: HTMLElement) {
   const page = inPage(canvasElement);
   const [first] = await page.findAllByRole("button", {
-    name: /More for Maya Chen’s comment/u,
+    name: /More for \u2068Maya Chen\u2069’s comment/u,
   });
   if (!first) throw new Error("Owner actions unavailable");
   await userEvent.click(first);
@@ -80,7 +80,11 @@ const steps = {
       await userEvent.click(
         within(confirm).getByRole("button", { name: "Remove text" }),
       );
-      await inPage(canvasElement).findByText("removed by Dana · Nov 25");
+      await inPage(canvasElement).findByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "removed by Dana · Nov 25",
+      );
     },
   ],
   failed: [

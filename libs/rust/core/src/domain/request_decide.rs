@@ -46,6 +46,7 @@ use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
     PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
+use crate::StoredReason;
 use crate::entity::{space_person_request, space_request_hold, space_task};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
@@ -1083,9 +1084,13 @@ pub(super) async fn withdraw_offer_rows(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut by_reason: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
-    for (row, reason) in &rows {
-        by_reason.entry(reason.as_str()).or_default().push(row.id);
+    let stored: Vec<_> = rows
+        .iter()
+        .map(|(row, reason)| (row.id, StoredReason::Words(reason.clone())))
+        .collect();
+    let mut by_reason: BTreeMap<&StoredReason, Vec<Uuid>> = BTreeMap::new();
+    for (id, reason) in &stored {
+        by_reason.entry(reason).or_default().push(*id);
     }
     repo.withdraw_with_reasons(&by_reason, None, at, cause)
         .await?;

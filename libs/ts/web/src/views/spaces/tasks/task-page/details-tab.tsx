@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useState } from "react";
@@ -15,21 +17,6 @@ function matchesVoided(record: EarlierVerdict, voided: VoidedVerdict) {
         record.who === voided.who &&
         record.channel === voided.channel &&
         record.words === voided.words;
-}
-
-function verdictSummaryVerb(record: EarlierVerdict): string {
-  switch (record.review) {
-    case "accepted":
-      return " accepted";
-    case "changes_requested":
-      return " returned";
-    case "declined":
-      return " declined";
-    case "unreviewed":
-      return "";
-    default:
-      return "";
-  }
 }
 
 function orderedUniqueVerdicts(
@@ -62,6 +49,7 @@ function EarlierVerdictsStatus({
   resultsPage: NonNullable<TaskView["resultsPage"]>;
   buttonSize: TaskView["buttonSize"];
 }) {
+  const t = useTranslations();
   return (
     <>
       {resultsPage.error && !resultsPage.loading && (
@@ -72,7 +60,7 @@ function EarlierVerdictsStatus({
       )}
       {resultsPage.loading && !resultsPage.hasMore && (
         <p role="status" className={css.outcomeMeta}>
-          Loading earlier verdicts…
+          {t("web.tasks.taskReview.loadingEarlierVerdicts")}
         </p>
       )}
       {resultsPage.hasMore && (
@@ -81,10 +69,10 @@ function EarlierVerdictsStatus({
             variant="ghost"
             size={buttonSize}
             loading={resultsPage.loading}
-            loadingLabel="Loading…"
+            loadingLabel={t("web.tasks.taskPage.loadingEllipsis")}
             onClick={resultsPage.onMore}
           >
-            Show earlier verdicts
+            {t("web.tasks.taskReview.showEarlierVerdicts")}
           </Button>
         </div>
       )}
@@ -93,6 +81,8 @@ function EarlierVerdictsStatus({
 }
 
 export function DetailsTab({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { voidedVerdict, resultsPage } = view;
   const returns = orderedUniqueVerdicts(
     view.earlierVerdicts,
@@ -129,15 +119,19 @@ export function DetailsTab({ view }: { view: TaskView }) {
   const { details } = view;
   const reviewerQuestion = view.reading?.places
     .flatMap(({ notes }) => notes)
-    .find(({ label }) => label === `${view.scene.agent} asks you:`)?.words;
+    .find(
+      (note) =>
+        Boolean(note.reviewLine) ||
+        note.label === `${view.scene.agent} asks you:`,
+    )?.words;
   const noteCount =
     Number(Boolean(reviewerQuestion)) + (details?.notes.length ?? 0);
   const recorded = details
     ? [
         {
           id: "next",
-          name: "Next step",
-          meta: "Stated",
+          name: t("web.tasks.taskPage.nextStepLabel"),
+          meta: t("web.tasks.taskPage.statedMeta"),
           body: details.next && (
             <Says
               words={details.next}
@@ -149,8 +143,8 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
         {
           id: "decisions",
-          name: "Decisions",
-          meta: String(details.decisions.length),
+          name: t("web.tasks.taskPage.sectionDecisions"),
+          meta: format.number(details.decisions.length),
           body: details.decisions.length ? (
             <ul>
               {details.decisions.map((words, index) => (
@@ -169,8 +163,8 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
         {
           id: "dead-end",
-          name: "Didn’t work",
-          meta: String(details.deadEnds.length),
+          name: t("web.tasks.taskPage.didntWorkLabel"),
+          meta: format.number(details.deadEnds.length),
           body:
             details.deadEnds.length > 0 &&
             details.deadEnds.map((entry, index) => (
@@ -185,15 +179,15 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
         {
           id: "notes",
-          name: "Reviewer notes",
-          meta: String(noteCount),
+          name: t("web.tasks.taskPage.reviewerNotesLabel"),
+          meta: format.number(noteCount),
           body: noteCount ? (
             <>
               {reviewerQuestion && (
                 <>
                   <Says
                     words={reviewerQuestion}
-                    about=" asks you"
+                    about={t("web.tasks.taskPage.asksYouSuffix")}
                     agent={view.scene.agent}
                     harness={view.scene.harness}
                   />
@@ -221,17 +215,28 @@ export function DetailsTab({ view }: { view: TaskView }) {
       resultsPage.loading ||
       resultsPage.hasMore),
   );
+  const latestReviewState =
+    voidedVerdict || latestRecord?.voidedBy
+      ? "voided"
+      : latestRecord?.review === "accepted" ||
+          latestRecord?.review === "changes_requested" ||
+          latestRecord?.review === "declined"
+        ? latestRecord.review
+        : "none";
   const items = [
     ...recorded,
     ...(hasEarlier && latestRecord
       ? [
           {
             id: "earlier",
-            name: "Earlier verdicts",
+            name: t("web.tasks.taskReview.earlierVerdicts"),
             meta: (
               <Who
                 name={latestRecord.who}
-                words={`Version ${String(latestRecord.version)}${voidedVerdict || latestRecord.voidedBy ? " taken back" : verdictSummaryVerb(latestRecord)}`}
+                words={t("web.tasks.taskReview.latestVerdictSummary", {
+                  version: latestRecord.version,
+                  state: latestReviewState,
+                })}
               />
             ),
             body: (
@@ -260,7 +265,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
                             view.whenAppeared("verdict");
                           }}
                         >
-                          When did this appear?
+                          {t("web.tasks.taskPage.whenAppeared")}
                         </Button>
                       )}
                   </PriorVerdict>

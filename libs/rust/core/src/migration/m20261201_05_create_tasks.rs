@@ -2,7 +2,7 @@ use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, LINK_CEILING, TEXT_CEILI
 use sea_orm_migration::prelude::Table as TableBuilder;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, integer, text, text_null, text_uniq,
+    big_integer, big_integer_null, boolean, integer, json_binary_null, text, text_null, text_uniq,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
@@ -174,6 +174,8 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(uuid_null(SpaceTask::PlannerAgentId))
         .col(text_null(SpaceTask::StateReason))
+        .col(text_null(SpaceTask::StateReasonCode))
+        .col(json_binary_null(SpaceTask::StateReasonValues))
         .col(uuid_null(SpaceTask::StateChangedBy))
         .col(uuid_null(SpaceTask::StateChangedAgentId))
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
@@ -194,6 +196,7 @@ fn task() -> TableCreateStatement {
     task_keys(&mut table);
     task_ending_columns(&mut table);
     task_checks(&mut table);
+    task_reason_checks(&mut table);
     task_ending_checks(&mut table);
     task_ending_state_checks(&mut table);
     task_holding_session_checks(&mut table);
@@ -409,7 +412,9 @@ fn task_checks(table: &mut TableCreateStatement) {
                 .eq("planned")
                 .or(Expr::col(SpaceTask::State)
                     .is_in(["failed", "canceled"])
-                    .eq(Expr::col(SpaceTask::StateReason).is_not_null())),
+                    .eq(Expr::col(SpaceTask::StateReason)
+                        .is_not_null()
+                        .or(Expr::col(SpaceTask::StateReasonCode).is_not_null()))),
         )
         .check((
             "space_task_link_token_check",
@@ -1544,4 +1549,24 @@ async fn goal_plan_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     Ok(())
+}
+
+fn task_reason_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_task_state_reason_code_values_check",
+            Expr::col(SpaceTask::StateReasonCode)
+                .is_null()
+                .eq(Expr::col(SpaceTask::StateReasonValues).is_null()),
+        ))
+        .check((
+            "space_task_state_reason_code_check",
+            length(SpaceTask::StateReasonCode).between(1, 100),
+        ))
+        .check((
+            "space_task_state_reason_words_code_check",
+            Expr::col(SpaceTask::StateReason)
+                .is_null()
+                .or(Expr::col(SpaceTask::StateReasonCode).is_null()),
+        ));
 }

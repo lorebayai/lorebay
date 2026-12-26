@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../../shell/copy-text";
 import {
@@ -148,7 +149,10 @@ function Checkpoint({ chapter }: { chapter: HistoryChapter }) {
 }
 
 function Slot({ slot, active }: { slot: SnapshotSlot; active: number }) {
+  const t = useTranslations();
   const { latest, current, first } = slot;
+  const addedThis = t("web.tasks.taskPage.historyAddedThis");
+  const updatedThis = t("web.tasks.taskPage.historyUpdatedThis");
   return (
     <div className={css.slot} data-future={!current || undefined}>
       <div className={css.slotMeasure} aria-hidden="true">
@@ -159,7 +163,7 @@ function Slot({ slot, active }: { slot: SnapshotSlot; active: number }) {
         <Author
           name={latest.author}
           harness={latest.harness}
-          words="added this"
+          words={addedThis}
         />
       </div>
       <div className={css.slotBody}>
@@ -175,13 +179,13 @@ function Slot({ slot, active }: { slot: SnapshotSlot; active: number }) {
                 harness={current.record.harness}
                 words={
                   current.record.after ??
-                  (first === active ? "added this" : "updated this")
+                  (first === active ? addedThis : updatedThis)
                 }
               />
             )}
           </>
         ) : (
-          <small>Appears later</small>
+          <small>{t("web.tasks.taskPage.appearsLater")}</small>
         )}
       </div>
     </div>
@@ -197,6 +201,7 @@ function Snapshot({
   chapter: HistoryChapter;
   chapters: readonly HistoryChapter[];
 }) {
+  const t = useTranslations();
   const reader = useRef<HTMLElement>(null);
   const entry = useRef(
     chapter.records?.find(({ blockIds }) => blockIds?.length)?.blockIds?.[0],
@@ -272,7 +277,7 @@ function Snapshot({
     >
       <div className={css.documentBar}>
         <strong>{document.title}</strong>
-        <span>Version {version}</span>
+        <span>{t("web.tasks.taskPage.versionLabel", { version })}</span>
       </div>
       {!documentSlot?.current && documentSlot ? (
         <div className={css.snapshot}>
@@ -298,11 +303,11 @@ function Snapshot({
                   <Author
                     name={credit.record.author}
                     harness={credit.record.harness}
-                    words={
+                    words={t(
                       firstAppearance === chapter.number
-                        ? "added this"
-                        : "updated this"
-                    }
+                        ? "web.tasks.taskPage.historyAddedThis"
+                        : "web.tasks.taskPage.historyUpdatedThis",
+                    )}
                   />
                 )}
                 {anchored.map((slot) => (
@@ -340,6 +345,7 @@ function ChapterStrip({
   page?: HistoryPage;
   onSelect: (chapter: number) => void;
 }) {
+  const t = useTranslations();
   const track = useRef<HTMLOListElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
   const previous = chapters[index - 1];
@@ -380,11 +386,15 @@ function ChapterStrip({
 
   return (
     <>
-      <div className={css.strip} role="group" aria-label="Chapters">
+      <div
+        className={css.strip}
+        role="group"
+        aria-label={t("web.tasks.taskPage.chaptersLabel")}
+      >
         <IconButton
           className={css.stripArrow}
           icon={ChevronLeft}
-          label="Previous chapter"
+          label={t("web.tasks.taskPage.previousChapter")}
           disabled={!previous}
           focusableWhenDisabled={Boolean(page)}
           onClick={() => {
@@ -433,7 +443,11 @@ function ChapterStrip({
           ref={nextButton}
           className={css.stripArrow}
           icon={ChevronRight}
-          label={more?.loading ? "Loading more chapters" : "Next chapter"}
+          label={t(
+            more?.loading
+              ? "web.tasks.taskPage.loadingMoreChapters"
+              : "web.tasks.taskPage.nextChapter",
+          )}
           loading={more?.loading}
           disabled={!next && !more?.hasMore}
           // A page can end on the chapter it opens; native disabling would drop focus.
@@ -446,7 +460,7 @@ function ChapterStrip({
       </div>
       {page && (
         <VisuallyHidden role="status">
-          {page.loading && "Loading more chapters"}
+          {page.loading && t("web.tasks.taskPage.loadingMoreChapters")}
         </VisuallyHidden>
       )}
       {more?.error && !more.loading && (
@@ -471,6 +485,7 @@ export function History({
   chapters?: readonly HistoryChapter[];
   request?: HistoryRequest;
 }) {
+  const t = useTranslations();
   const region = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
@@ -510,9 +525,9 @@ export function History({
           view.openHistory(chapter.number);
         }}
       >
-        <span>History</span>
+        <span>{t("web.tasks.taskPage.historyLabel")}</span>
         <span className={css.count}>
-          {total} {total === 1 ? "checkpoint" : "checkpoints"}
+          {t("web.tasks.taskPage.checkpointsCount", { count: total })}
         </span>
         <Icon icon={ChevronDown} />
       </button>
@@ -535,7 +550,12 @@ export function History({
   );
   const followUpPrompt =
     link &&
-    `Start a follow-up from chapter ${String(chapter.number)} of ${view.scene.key} · ${view.scene.title}: ${link}`;
+    t("web.tasks.taskPage.followUpFromChapterPrompt", {
+      chapter: chapter.number,
+      key: view.scene.key,
+      title: view.scene.title,
+      link,
+    });
   const { voidedVerdict } = view;
   const voidedEntries = [
     ...(voidedVerdict ? [voidedVerdict] : []),
@@ -581,14 +601,21 @@ export function History({
           leadingIcon={ArrowLeft}
           onClick={close}
         >
-          {view.scene.kind === "result" || view.scene.kind === "delivered"
-            ? "Back to the result"
-            : "Back to the task"}
+          {t(
+            view.scene.kind === "result" || view.scene.kind === "delivered"
+              ? "web.tasks.taskPage.backToResult"
+              : "web.tasks.taskPage.backToTask",
+          )}
         </Button>
         {link && (
           <Menu presentation={view.phone ? "sheet" : "popover"}>
             <MenuTrigger
-              render={<IconButton icon={Ellipsis} label="Replay actions" />}
+              render={
+                <IconButton
+                  icon={Ellipsis}
+                  label={t("web.tasks.taskPage.replayActions")}
+                />
+              }
             />
             <MenuContent
               variant={view.phone ? "actions" : "compact"}
@@ -608,7 +635,7 @@ export function History({
                   );
                 }}
               >
-                Copy link
+                {t("web.tasks.taskPage.copyLink")}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -618,11 +645,11 @@ export function History({
         <ManualCopy
           key={manualAttempt}
           value={manual.value}
-          label="Checkpoint link to copy by hand"
+          label={t("web.tasks.taskPage.checkpointLinkCopyFallback")}
         />
       )}
       <h2 id={headingId} ref={heading} tabIndex={-1}>
-        How it got here
+        {t("web.tasks.taskPage.howItGotHere")}
       </h2>
       <ChapterStrip
         chapters={chapters}
@@ -649,8 +676,8 @@ export function History({
             variant="primary"
             size={view.buttonSize}
             text={followUpPrompt}
-            label="Start a follow-up from here"
-            copiedLabel="Copied prompt"
+            label={t("web.tasks.taskPage.startFollowUpFromHere")}
+            copiedLabel={t("web.tasks.taskPage.copiedPrompt")}
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")
@@ -663,7 +690,7 @@ export function History({
           {manualFollowUp === followUpPrompt && (
             <ManualCopy
               key={manualFollowUpAttempt}
-              label="Checkpoint follow-up prompt to copy by hand"
+              label={t("web.tasks.taskPage.checkpointFollowUpCopyFallback")}
               value={manualFollowUp}
             />
           )}
