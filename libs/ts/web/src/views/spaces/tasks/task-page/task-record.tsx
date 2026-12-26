@@ -150,19 +150,34 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
   const unfiled = t("web.tasks.list.unfiled");
   const canPick =
     filing !== undefined &&
+    !filing.readonly &&
     (filing.current !== null ||
       filing.options.length > 0 ||
       filing.error !== undefined ||
       filing.pending);
-  const goalValue = canPick ? (
-    <GoalPicker filing={filing} phone={view.phone} />
-  ) : goal?.href ? (
+  const goalTextValue = goal?.href ? (
     <Link href={goal.href}>{goal.value}</Link>
   ) : (
     <span dir="auto">{goal?.value ?? unfiled}</span>
   );
+  const goalValue = canPick ? (
+    <GoalPicker filing={filing} phone={view.phone} />
+  ) : filing?.error ? (
+    <div className={css.goalPicker}>
+      {goalTextValue}
+      <OutcomeLine
+        className={css.goalError}
+        outcome={{ kind: "refused", message: filing.error }}
+      />
+    </div>
+  ) : (
+    goalTextValue
+  );
   const showGoal =
-    canPick || goal || isReleased("goal_page", view.navigation.released);
+    canPick ||
+    Boolean(filing?.error) ||
+    goal ||
+    isReleased("goal_page", view.navigation.released);
 
   return (
     <>

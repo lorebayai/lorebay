@@ -189,6 +189,7 @@ export interface TaskFiling {
   options: readonly TaskGoalOption[];
   pending: boolean;
   error?: string;
+  readonly?: boolean;
   onSelect: (goal: string) => void;
 }
 

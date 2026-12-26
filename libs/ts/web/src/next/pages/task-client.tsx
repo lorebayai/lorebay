@@ -148,7 +148,6 @@ export function TaskClient({
   const [goalOverride, setGoalOverride] = useState<{
     base: TaskDetail;
     goal: TaskGoalOption | null;
-    goalHidden: boolean;
   }>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
@@ -180,7 +179,6 @@ export function TaskClient({
       return {
         ...withVerdict,
         goal: goalOverride.goal,
-        goal_hidden: goalOverride.goalHidden,
       };
     }
     return withVerdict;
@@ -347,7 +345,6 @@ export function TaskClient({
       setGoalOverride({
         base: first,
         goal: updated.goal ?? null,
-        goalHidden: updated.goal_hidden ?? false,
       });
     }
     refresh();
@@ -721,17 +718,18 @@ export function TaskClient({
         cancelRefused={cancel.refused}
         onCancel={cancel.onCancel}
         filing={
-          canFile &&
-          !task.goal_hidden &&
-          (filingGoals.length > 0 ||
-            task.goal != null ||
-            filing.error !== undefined ||
-            filing.pending)
+          (canFile &&
+            (filingGoals.length > 0 ||
+              task.goal != null ||
+              filing.error !== undefined ||
+              filing.pending)) ||
+          filing.error !== undefined
             ? {
                 current: task.goal ?? null,
                 options: filingGoals,
                 pending: filing.pending,
                 error: filing.error,
+                readonly: !canFile,
                 onSelect: filing.onSelect,
               }
             : undefined

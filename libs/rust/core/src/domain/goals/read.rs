@@ -18,7 +18,6 @@ use super::words::{self, enum_value};
 use super::*;
 use crate::domain::agent_names::{agent_names, agent_names_for, matches_agent_query};
 use crate::domain::key::{KeyKind, format_key};
-use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_decide::live_database_now;
 use crate::domain::short_links::request_short_link;
@@ -554,9 +553,10 @@ async fn list_in_spaces(
     let filter = apply_own_filter((explicit_owner, explicit_pursuers), caller, own)?;
     let empty = Vec::new();
     let states = states(&query);
-    let (rows, more) = visible_goal_rows(
-        (tx, state, caller),
-        GoalPageQuery {
+    let mut rows = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .page(GoalPageQuery {
             spaces: if filter.excludes_all { &empty } else { spaces },
             states: &states,
             owner: filter.owner,
@@ -569,11 +569,10 @@ async fn list_in_spaces(
             limit: page.page_size + 1,
             finished_since: (state.read_time() - state.settings().core.tasks.goals_done_shown_for)
                 .fixed_offset(),
-        },
-        page.page_size,
-        query.order.as_deref(),
-    )
-    .await?;
+        })
+        .await?;
+    let more = rows.len() as u64 > page.page_size;
+    rows.truncate(page.page_size as usize);
     let pairs: Vec<_> = rows.iter().map(|row| (row.id, row.terms_version)).collect();
     let terms = GoalTermsRepository::builder()
         .connection(tx)
@@ -588,64 +587,6 @@ async fn list_in_spaces(
         next_cursor,
         can_set,
     })
-}
-
-async fn visible_goal_rows(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
-    base: GoalPageQuery<'_>,
-    page_size: u64,
-    order: Option<&str>,
-) -> Result<(Vec<space_goal::Model>, bool), GoalError> {
-    let mut visible = Vec::new();
-    let mut after = base.after.clone();
-    let raw_limit = page_size + 1;
-    let goals = GoalRepository::builder().connection(tx).build();
-    let term_repo = GoalTermsRepository::builder().connection(tx).build();
-    while visible.len() as u64 <= page_size {
-        let mut step = base.clone();
-        step.after = after;
-        step.limit = raw_limit;
-        let batch = goals.page(step).await?;
-        let exhausted = (batch.len() as u64) < raw_limit;
-        let Some(last) = batch.last().cloned() else {
-            break;
-        };
-        let records = batch
-            .iter()
-            .map(|row| ReadRecord {
-                tenant_id: row.tenant_id,
-                space_id: row.space_id,
-                id: row.id,
-                target_id: row.id.to_string(),
-            })
-            .collect();
-        let allowed = readable_records(
-            state,
-            tx,
-            Some(caller),
-            ("get_goal", TargetKind::Goal),
-            records,
-        )
-        .await?;
-        visible.extend(batch.into_iter().filter(|row| allowed.contains(&row.id)));
-        if exhausted || visible.len() as u64 > page_size {
-            break;
-        }
-        let batch_terms = if order == Some("deadline") {
-            term_repo
-                .current_for(&[(last.id, last.terms_version)])
-                .await?
-        } else {
-            Vec::new()
-        };
-        let sort = cursor_sort(&last, &batch_terms, order)?;
-        let (key, number): (String, i64) =
-            serde_json::from_str(&sort).map_err(anyhow::Error::from)?;
-        after = Some((key, number, last.id));
-    }
-    let more = visible.len() as u64 > page_size;
-    visible.truncate(page_size as usize);
-    Ok((visible, more))
 }
 
 /// An agent's own goals are those it pursues; a person's are those they own.

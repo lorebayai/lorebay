@@ -540,7 +540,7 @@ fn task_field(item: &Value, field: &str) -> String {
         )
     } else if field == "goal" {
         if item["goal"].is_null() {
-            null_goal_label(item).into()
+            "Unfiled".into()
         } else {
             display_value(&item["goal"]["key"])
         }
@@ -808,7 +808,7 @@ fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static st
     }
     if field == "goal" {
         let value = if body["goal"].is_null() {
-            null_goal_label(body).into()
+            "Unfiled".into()
         } else {
             format!(
                 "{} · {}",
@@ -824,14 +824,6 @@ fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static st
         fields.push(Field::Multiline(label, value.replace('\n', "\n  ")));
     } else {
         fields.push(Field::SingleLine(label, value));
-    }
-}
-
-fn null_goal_label(item: &Value) -> &'static str {
-    if item["goal_hidden"].as_bool() == Some(true) {
-        "Restricted goal"
-    } else {
-        "Unfiled"
     }
 }
 

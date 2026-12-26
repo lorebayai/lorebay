@@ -230,15 +230,7 @@ function taskFacts(
             value: `${task.goal.key} · ${task.goal.title}`,
           },
         ]
-      : task.goal_hidden
-        ? [
-            {
-              id: "goal",
-              label: t("web.tasks.goalPicker.label"),
-              value: t("web.tasks.goalPicker.hidden"),
-            },
-          ]
-        : []),
+      : []),
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),

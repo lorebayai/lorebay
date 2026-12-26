@@ -27,7 +27,7 @@ use crate::repository::{
 };
 use crate::{
     ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
-    RequestAudience, ServerWordsInput, TargetKind, Write,
+    RequestAudience, ServerWordsInput, Write,
 };
 
 use super::agent_names::{agent_names, agent_names_for_caller};
@@ -36,7 +36,7 @@ use super::agent_waiting::{
     allow_waiting_space_policy, readable_waiting_spaces, waiting_words_input,
 };
 use super::goals::named_agents;
-use super::live::{ReadRecord, readable_live_tasks, readable_records};
+use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
@@ -1026,7 +1026,7 @@ async fn load_lookups(
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
-    let goals = load_goals((tx, state), caller, rows, (&pursuits, &flips, &plans)).await?;
+    let goals = load_goals(tx, rows, (&pursuits, &flips, &plans)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
@@ -1202,11 +1202,10 @@ fn notice_goal_id(
 }
 
 async fn load_goals(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
-    caller: &Caller,
+    tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     (pursuits, flips, plans): GoalSources<'_>,
-) -> anyhow::Result<HashMap<Uuid, space_goal::Model>> {
+) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
         .iter()
         .filter(|row| is_goal_notice(&row.kind))
@@ -1215,34 +1214,12 @@ async fn load_goals(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let loaded = GoalRepository::builder()
+    Ok(GoalRepository::builder()
         .connection(tx)
         .build()
         .by_ids(&ids)
-        .await?;
-    if loaded.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let records = loaded
-        .iter()
-        .map(|row| ReadRecord {
-            tenant_id: row.tenant_id,
-            space_id: row.space_id,
-            id: row.id,
-            target_id: row.id.to_string(),
-        })
-        .collect();
-    let allowed = readable_records(
-        state,
-        tx,
-        Some(caller),
-        ("get_goal", TargetKind::Goal),
-        records,
-    )
-    .await?;
-    Ok(loaded
+        .await?
         .into_iter()
-        .filter(|row| allowed.contains(&row.id))
         .map(|row| (row.id, row))
         .collect())
 }

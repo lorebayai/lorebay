@@ -109,7 +109,6 @@ const taskGoal = z.object({
 const taskSummaryFields = {
   parent: parentTask.nullable().optional(),
   goal: taskGoal.nullable().optional(),
-  goal_hidden: z.boolean().optional(),
   task_id: z.string(),
   key: z.string(),
   title: z.string(),

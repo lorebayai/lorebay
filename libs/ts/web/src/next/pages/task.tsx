@@ -45,6 +45,7 @@ export type TaskParams = { namespace: string; space: string; key: string };
 async function readActiveGoals(namespace: string, space: string) {
   const options: { id: string; key: string; title: string }[] = [];
   const seen = new Set<string>();
+  const seenIds = new Set<string>();
   let cursor: string | undefined;
   try {
     do {
@@ -60,7 +61,8 @@ async function readActiveGoals(namespace: string, space: string) {
         ...(cursor && { cursor }),
       });
       for (const goal of page.items) {
-        if (goal.state === "active") {
+        if (goal.state === "active" && !seenIds.has(goal.id)) {
+          seenIds.add(goal.id);
           options.push({ id: goal.id, key: goal.key, title: goal.title });
         }
       }

@@ -164,7 +164,7 @@ async fn run_list_task_groups(
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(empty_task_groups(identity, group, prompt));
     };
-    let goal = filter_goal((state, handle), caller, space_id, filters).await?;
+    let goal = filter_goal(handle, space_id, filters).await?;
     let db_now = live_database_now(handle.transaction()).await?;
     let snapshot = TaskSnapshot::for_spaces(
         handle.transaction(),
@@ -333,7 +333,7 @@ pub(super) async fn summaries(
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<TaskSummary>, TaskError> {
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
-    let goals = goals_for((state, Some(caller)), handle, &records).await?;
+    let goals = goals_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
         summary_review_context(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;

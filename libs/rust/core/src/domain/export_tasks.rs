@@ -98,7 +98,7 @@ async fn project_tasks(
             .map(|(id, name)| (id.to_string(), name.clone())),
     );
     let parents = parents_for((state, None), handle, &rows).await?;
-    let goals = goals_for((state, None), handle, &rows).await?;
+    let goals = goals_for(handle, &rows).await?;
     let space_name = space_identity(handle, &space.to_string()).await?.name;
     let last_calls = load_holder_activity(tx, tenant, &rows).await?;
     let episodes = task_episodes_since(tx, &rows, last_calls.values().copied().min())
@@ -198,7 +198,7 @@ async fn load_checkpoints(
 struct TaskContext<'a> {
     names: HashMap<String, String>,
     parents: HashMap<Uuid, ParentTask>,
-    goals: HashMap<Uuid, Option<TaskGoal>>,
+    goals: HashMap<Uuid, TaskGoal>,
     space_name: String,
     now: i64,
     episodes: HoldEpisodes,

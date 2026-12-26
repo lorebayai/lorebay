@@ -9,16 +9,16 @@ use sea_orm::DatabaseTransaction;
 use lorebay_core::{
     ActorChannel, AgentDepartureKey, AllowAll, Allowance, AskedRequest, CallContext, CallOperation,
     CallTarget, Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
-    GoalGateChanges, GoalQuery, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate,
-    NewSpace, NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget,
-    REQUEST_WITHDRAWN, Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task,
-    TaskChanges, TaskEnding, TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind,
-    TaskGoalChange, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskSettings, TaskState, add_finding, answer_request, ask_question,
-    change_goal, change_goal_gates, change_lapsed_claims, change_person, change_task, claim_task,
-    confirm_goal, create_space, create_task, deliver_ordinary_arrivals, drop_goal, finish_task,
-    get_goal, list_arrivals, list_goals, list_namespace_tasks, list_task_groups, plan_task,
-    pursue_goal, read_person_request, read_task, remove_agent,
+    GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate, NewSpace,
+    NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
+    Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
+    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
+    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
+    TaskState, add_finding, answer_request, ask_question, change_goal, change_goal_gates,
+    change_lapsed_claims, change_person, change_task, claim_task, confirm_goal, create_space,
+    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
+    list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
+    remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -1285,173 +1285,38 @@ impl CallerPolicy for HideGoalReads {
     }
 }
 
-async fn seed_hidden_goal_task(f: &Fixture) -> (LibraryState, lorebay_core::Goal, CreatedTask) {
-    f.space().await;
-    let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-    let task = start(&f.state, &f.agent, SPACE, "Filed work", Some(&goal.key)).await;
-    let hidden = f.state_with(Gates {
-        caller_policy: Some(Arc::new(HideGoalReads)),
-        ..Gates::default()
-    });
-    (hidden, goal, task)
-}
-
 #[tokio::test]
-async fn hidden_goal_is_marked_hidden_on_task_reads() {
+async fn change_task_refuses_unreadable_destination_goal() {
     databases(async |f| {
-        let (hidden, _goal, active_task) = seed_hidden_goal_task(f).await;
-        let read = read_task(&hidden, &f.person, SPACE, &active_task.key, None)
-            .await
-            .unwrap();
-        assert!(read.task.goal.is_none());
-        assert!(read.task.goal_hidden);
-        let listed = list_task_groups(
-            &hidden,
-            &f.person,
-            SPACE,
-            page(),
-            TaskGroupQuery {
-                filters: filters(None),
-                group: None,
-                without_prompt: false,
-            },
-        )
-        .await
-        .unwrap();
-        let row = listed
-            .items
-            .iter()
-            .find(|item| item.key == active_task.key)
-            .unwrap();
-        assert!(row.goal.is_none());
-        assert!(row.goal_hidden);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn hidden_goal_filter_matches_no_tasks() {
-    databases(async |f| {
-        let (hidden, goal, _active_task) = seed_hidden_goal_task(f).await;
-        let mut by_goal = filters(None);
-        by_goal.goal = Some(goal.key.clone());
-        let listed = list_task_groups(
-            &hidden,
-            &f.person,
-            SPACE,
-            page(),
-            TaskGroupQuery {
-                filters: by_goal,
-                group: None,
-                without_prompt: false,
-            },
-        )
-        .await
-        .unwrap();
-        assert!(listed.items.is_empty());
-        assert!(listed.groups.unwrap().iter().all(|group| group.count == 0));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn change_task_on_hidden_goal_omits_goal_id() {
-    databases(async |f| {
-        let (hidden, goal, active_task) = seed_hidden_goal_task(f).await;
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let task = start(&f.state, &f.agent, SPACE, "Unfiled work", None).await;
+        let hidden = f.state_with(Gates {
+            caller_policy: Some(Arc::new(HideGoalReads)),
+            ..Gates::default()
+        });
         let err = hidden
             .run_write(async |w| {
                 change_task(
                     w,
                     &f.agent,
-                    target(&active_task),
-                    TaskChanges::builder().goal(TaskGoalChange::Unfiled).build(),
+                    target(&task),
+                    TaskChanges::builder()
+                        .goal(TaskGoalChange::Under(goal.key.clone()))
+                        .build(),
                 )
                 .await
             })
             .await
             .unwrap_err();
-        assert!(
-            matches!(err, TaskError::Validation { field: "goal", .. }),
-            "{err:?}"
-        );
-        let detail = err.to_string();
-        assert!(!detail.contains(&goal.id.to_string()), "{detail}");
-        assert!(!detail.contains(&goal.key), "{detail}");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn hidden_goal_is_refused_on_plan() {
-    databases(async |f| {
-        let (hidden, goal, active_task) = seed_hidden_goal_task(f).await;
-        let err = try_plan(
-            &hidden,
-            (&f.agent, SPACE),
-            active_task.task_id.expose(),
-            "Child under hidden active goal",
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            matches!(err, TaskError::Validation { field: "goal", .. }),
-            "{err:?}"
-        );
-        let detail = err.to_string();
-        assert!(!detail.contains(&goal.key), "{detail}");
-        assert!(!detail.contains(&goal.id.to_string()), "{detail}");
-
-        drop_g(
-            &f.state,
-            &f.person,
-            (SPACE, &goal.key),
-            ("Secret reason", true),
-        )
-        .await
-        .unwrap();
-        let plan_err = try_plan(
-            &hidden,
-            (&f.agent, SPACE),
-            active_task.task_id.expose(),
-            "Child under hidden dropped goal",
-            None,
-        )
-        .await
-        .unwrap_err();
-        assert!(
-            matches!(plan_err, TaskError::Validation { field: "goal", .. }),
-            "{plan_err:?}"
-        );
-        let plan_detail = plan_err.to_string();
-        assert!(!plan_detail.contains("Secret reason"), "{plan_detail}");
-        assert!(!plan_detail.contains(&goal.key), "{plan_detail}");
-        assert!(!plan_detail.contains(&goal.id.to_string()), "{plan_detail}");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn hidden_goal_is_refused_on_start() {
-    databases(async |f| {
-        let (hidden, goal, _active_task) = seed_hidden_goal_task(f).await;
-        drop_g(
-            &f.state,
-            &f.person,
-            (SPACE, &goal.key),
-            ("Secret reason", true),
-        )
-        .await
-        .unwrap();
-        let start_err = hidden
+        let missing = hidden
             .run_write(async |w| {
-                create_task(
+                change_task(
                     w,
                     &f.agent,
-                    SPACE,
-                    NewTask::builder()
-                        .title(title("Start under hidden dropped goal"))
-                        .goal(goal.key.clone())
+                    target(&task),
+                    TaskChanges::builder()
+                        .goal(TaskGoalChange::Under("G-99".into()))
                         .build(),
                 )
                 .await
@@ -1459,128 +1324,14 @@ async fn hidden_goal_is_refused_on_start() {
             .await
             .unwrap_err();
         assert!(
-            matches!(start_err, TaskError::Validation { field: "goal", .. }),
-            "{start_err:?}"
+            matches!(err, TaskError::Validation { field: "goal", .. }),
+            "{err:?}"
         );
-        assert!(
-            !start_err.to_string().contains("Secret reason"),
-            "{start_err:?}"
+        assert_eq!(err.code(), missing.code());
+        assert_eq!(
+            err.to_string().replace(&goal.key, "G-99"),
+            missing.to_string()
         );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn hidden_goal_hides_goal_ending_cancel_reason_on_read_and_refusal() {
-    databases(async |f| {
-        let (hidden, goal, parent) = seed_hidden_goal_task(f).await;
-        let child = try_plan(
-            &f.state,
-            (&f.agent, SPACE),
-            parent.task_id.expose(),
-            "Child",
-            None,
-        )
-        .await
-        .unwrap();
-        drop_g(
-            &f.state,
-            &f.person,
-            (SPACE, &goal.key),
-            ("Secret reason", true),
-        )
-        .await
-        .unwrap();
-        let read = read_task(&hidden, &f.person, SPACE, &child.key, None)
-            .await
-            .unwrap();
-        assert!(read.task.goal.is_none());
-        assert!(read.task.goal_hidden);
-        assert!(
-            read.task.state_reason.is_none(),
-            "{:?}",
-            read.task.state_reason
-        );
-        let err = hidden
-            .run_write(async |w| {
-                change_task(
-                    w,
-                    &f.agent,
-                    target(&child),
-                    TaskChanges::builder().goal(TaskGoalChange::Unfiled).build(),
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        let detail = err.to_string();
-        assert_eq!(err.code(), "task.canceled", "{err:?}");
-        assert!(!detail.contains(&goal.key), "{detail}");
-        assert!(!detail.contains(&goal.id.to_string()), "{detail}");
-        assert!(!detail.contains("dropped by"), "{detail}");
-        assert!(!detail.contains("Secret reason"), "{detail}");
-    })
-    .await;
-}
-
-struct HideOneGoal(String);
-
-impl CallerPolicy for HideOneGoal {
-    fn permissions<'a>(
-        &'a self,
-        tx: &'a DatabaseTransaction,
-        caller: &'a Caller,
-    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
-        AllowAll.permissions(tx, caller)
-    }
-
-    fn allow<'a>(
-        &'a self,
-        _: &'a DatabaseTransaction,
-        call: &'a CallContext<'a>,
-    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        let hidden_id = self.0.clone();
-        Box::pin(async move {
-            if matches!(call.operation, CallOperation::Read("get_goal"))
-                && matches!(call.target, CallTarget::Object(TargetKind::Goal, id) if id == hidden_id)
-            {
-                return Ok(Allowance::Refused(Refusal {
-                    kind: RefusalKind::Rule,
-                    code: "access.role_not_allowed",
-                    sentence: "Hidden goal".into(),
-                    members: Default::default(),
-                }));
-            }
-            Ok(Allowance::Allowed)
-        })
-    }
-}
-
-#[tokio::test]
-async fn hidden_goal_is_excluded_from_list_goals() {
-    databases(async |f| {
-        f.space().await;
-        let first = set(f, &f.person, SPACE, input()).await.unwrap();
-        let second = set(f, &f.person, SPACE, input()).await.unwrap();
-        let hidden = f.state_with(Gates {
-            caller_policy: Some(Arc::new(HideOneGoal(first.id.to_string()))),
-            ..Gates::default()
-        });
-        let listed = list_goals(
-            &hidden,
-            &f.person,
-            SPACE,
-            GoalQuery::default(),
-            PageOptions {
-                page_size: 1,
-                cursor: None,
-            },
-        )
-        .await
-        .unwrap();
-        let keys: Vec<_> = listed.items.iter().map(|item| item.key.as_str()).collect();
-        assert_eq!(keys, vec![second.key.as_str()]);
-        assert!(listed.next_cursor.is_none());
     })
     .await;
 }
