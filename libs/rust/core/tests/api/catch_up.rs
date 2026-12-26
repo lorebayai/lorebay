@@ -1887,6 +1887,19 @@ async fn check_seen_reads(fixture: &Fixture) {
 }
 
 async fn assert_seen_entry_checks(fixture: &Fixture) {
+    let refused = list_feed(
+        &fixture.state,
+        &fixture.agent,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "lorebay feed runs only as a person. alice reads the Feed in Lorebay's web."
+    );
     let caller = browser_caller(&fixture.person);
     assert!(matches!(
         get_since_you_looked(&fixture.state, &caller, "team", space_counts()).await,
