@@ -232,6 +232,7 @@ export function requestView(
   scope: InboxScope,
   now: number,
   focus?: Extract<InboxDetail, { kind: "request" }>,
+  reader?: string,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -278,9 +279,18 @@ export function requestView(
         decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";
+  const askerLabel =
+    reader && row.asker.kind === "agent" && row.asker.name
+      ? inboxAgentLabel(t, row.asker, reader)
+      : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
-      ? spaceOnlyTarget(t, space?.id ?? "", row.asker.name ?? "", kind)
+      ? spaceOnlyTarget(
+          t,
+          space?.id ?? "",
+          askerLabel ?? row.asker.name ?? "",
+          kind,
+        )
       : {
           spaceId: space?.id ?? "",
           section,
@@ -292,6 +302,7 @@ export function requestView(
     id: row.id,
     kind,
     asker: row.asker.name ?? "",
+    askerLabel,
     askerSponsor:
       row.asker.kind === "agent" ? row.asker.sponsor.name : undefined,
     askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
@@ -319,7 +330,12 @@ export function requestView(
             ),
           }
         : undefined,
-    submittedVersion: "headline" in words ? words.version : undefined,
+    submittedVersion:
+      "headline" in words
+        ? words.version
+        : row.kind === "result"
+          ? row.resolution?.version
+          : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
     review:
       focus?.review && "value" in focus.review ? focus.review.value : undefined,
@@ -641,7 +657,7 @@ const requestChoices = [
 export function inboxFilterChoices(
   t: Translate,
   tab: InboxFilters["tab"],
-  spaces: readonly { slug: string; name: string }[],
+  spaces: readonly { id: string; name: string }[],
   agents: ReadonlyMap<string, InboxAgent>,
   group: NotificationGroup | null = null,
   reader?: string,
@@ -651,7 +667,7 @@ export function inboxFilterChoices(
     {
       id: "space",
       label: t("web.catchUp.inbox.filterSpace"),
-      options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
+      options: spaces.map(({ id, name }) => ({ value: id, label: name })),
     },
     {
       id: "kind",

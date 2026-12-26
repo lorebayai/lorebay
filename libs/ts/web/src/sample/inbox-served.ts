@@ -232,9 +232,16 @@ export function relayedTakenBackVerdictActivity() {
   );
 }
 
+const otherSponsor = world.people.find(({ id }) => id === "priya");
+if (!otherSponsor) throw new Error("Expected a request sponsor");
+
+export const taskQuestionAskers = {
+  title: voidedTask.title,
+  agent: agent.name,
+  sponsor: otherSponsor.name,
+};
+
 export function taskRequestActivities() {
-  const sponsor = world.people.find(({ id }) => id === "priya");
-  if (!sponsor) throw new Error("Expected a request sponsor");
   const base = {
     ...relayedAnswer,
     state: "open" as const,
@@ -253,7 +260,7 @@ export function taskRequestActivities() {
         id: "019ba8d1-c480-7c12-82c9-001970990022",
         sponsor: {
           id: "019ba8d1-c480-7c12-82c9-001970990023",
-          name: sponsor.name,
+          name: taskQuestionAskers.sponsor,
         },
       },
       words: { ...base.words, question: inboxRequests[0].question },
@@ -283,6 +290,25 @@ export function taskRequestActivities() {
       target: null,
       words: null,
       proposals: world.tasks.slice(0, 2),
+    },
+    {
+      ...relayedTakenBackVerdict,
+      id: "019ba8d1-c480-7c12-82c9-001970990026",
+      key: "R-60",
+      words: { version: 1, headline: "Prepared a new Crew FAQ layout." },
+      resolution: {
+        ...relayedTakenBackVerdict.resolution,
+        decision: "decline_task",
+        outcome: `declined: wrong approach · taken back by ${reader.name} (Not me)`,
+        relay: {
+          ...relayedTakenBackVerdict.resolution.relay,
+          quote: "This approach will not work.",
+        },
+        not_me: {
+          ...relayedTakenBackVerdict.resolution.not_me,
+          request: { id: "019ba8d1-c480-7c12-82c9-001970990026", key: "R-60" },
+        },
+      },
     },
   ];
   const parsed = listInboxRequests.answer.parse({

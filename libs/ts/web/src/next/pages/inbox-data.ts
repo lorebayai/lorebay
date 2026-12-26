@@ -35,6 +35,21 @@ export const inboxFilters = z.object({
 });
 export type InboxFilters = z.output<typeof inboxFilters>;
 
+export async function readInboxSpaceFilter(
+  namespace: string,
+  reference?: string,
+) {
+  if (!reference) return undefined;
+  if (z.uuidv7().safeParse(reference).success) return reference.toLowerCase();
+  try {
+    return (await readSpace(namespace, reference)).id;
+  } catch (error) {
+    if (error instanceof WebApiError && [403, 404].includes(error.status))
+      return reference;
+    throw error;
+  }
+}
+
 export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("waiting"), cursor: filter }),
   /** A later page of New for you. */

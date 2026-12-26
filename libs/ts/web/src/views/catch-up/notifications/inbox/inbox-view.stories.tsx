@@ -12,6 +12,7 @@ import {
   relayedAnswerId,
   relayedTakenBackVerdictActivity,
   relayedTakenBackVerdictId,
+  taskQuestionAskers,
   taskRequestActivities,
 } from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
@@ -119,6 +120,18 @@ export const AllTaskRequests: Story = {
   name: "All · requests from a task",
   args: { state: "all-server", served: taskRequests },
   play: async ({ canvas }) => {
+    const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
+    const { title, agent, sponsor } = taskQuestionAskers;
+    for (const label of [agent, `${sponsor}'s ${agent}`]) {
+      await expect(
+        canvas.getByRole("button", {
+          name: (name) =>
+            unisolate(name).startsWith(
+              `Question · ${title} · ${label} asks · `,
+            ),
+        }),
+      ).toBeVisible();
+    }
     for (const item of taskRequests) {
       const detail = item.taskRequest;
       if (!detail) throw new Error("Expected a source task and request words");
@@ -139,15 +152,21 @@ export const AllTaskRequests: Story = {
         }),
       ).toBeVisible();
       if (item.actor) {
-        const label = item.actor.replace(/[\u2068\u2069]/gu, "");
-        const name = button.textContent.replace(/[\u2068\u2069]/gu, "");
+        const label = unisolate(item.actor);
+        const name = unisolate(button.textContent);
         await expect(name).toContain(label);
         await expect(name.split(detail.title)).toHaveLength(2);
         if (item.receipt) {
-          await expect(name.match(/approved/giu)).toHaveLength(1);
-          await expect(name).toContain(
-            `Asked by ${detail.asker.replace(/[\u2068\u2069]/gu, "")}`,
-          );
+          if (item.receipt.verb === "Declined") {
+            await expect(name.match(/declined/giu)).toHaveLength(1);
+            await expect(name).toContain(`${world.me.name} declined v1`);
+            await expect(name).toContain("wrong approach");
+            await expect(name).toContain("relayed by Lark");
+            await expect(name.match(/taken back/giu)).toHaveLength(1);
+          } else {
+            await expect(name.match(/approved/giu)).toHaveLength(1);
+          }
+          await expect(name).toContain(`Asked by ${unisolate(detail.asker)}`);
         }
       }
     }

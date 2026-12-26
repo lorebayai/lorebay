@@ -332,6 +332,7 @@
     "requestResolvedNote": "{actor} {verb, select, Answered {answered} Approved {approved} Declined {declined} Accepted {accepted} Changes_requested {changes requested} Dismissed {dismissed} Confirmed {confirmed} Not_yet {not yet} Provided {provided} Acknowledged {acknowledged} Handed_off {handed off} Reassigned {reassigned} Resolved {resolved} Recorded {recorded} Taken_back {taken back} other {{verb}}}",
     "agentForPerson": "{sponsor}'s {agent}",
     "requestAskedBy": "Asked by {asker}",
+    "declinedResultVersion": "{actor, select, missing {Declined v{version}} other {{actor} declined v{version}}}",
     "knowledgeChangeCount": "{count, plural, one {# Knowledge change} other {# Knowledge changes}}",
     "removedFromSpaceSentence": "<act>{actor}</act> removed you from <obj></obj>",
     "sentenceWithOutcomeAfter": "<act>{actor}</act> {verb, select, Answered {answered} Approved {approved} Declined {declined} Accepted {accepted} Changes_requested {changes requested} Dismissed {dismissed} Confirmed {confirmed} Not_yet {not yet} Provided {provided} Acknowledged {acknowledged} Handed_off {handed off} Reassigned {reassigned} Resolved {resolved} Recorded {recorded} Taken_back {taken back} other {{verb}}} <obj></obj> {after}",

@@ -65,17 +65,31 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
   }
   const { text, attribution } = item.receipt;
   const verb = item.outcomeVerb ?? item.receipt.verb;
+  const declineVersion =
+    verb === "Declined" ? request.submittedVersion : undefined;
   const answer =
-    text.trim().toLowerCase() === verb.toLowerCase() ? undefined : text;
-  const verdict = request.submittedVersion !== undefined && answer;
+    declineVersion !== undefined
+      ? text.replace(/^declined(?:: | · |$)/iu, "")
+      : text.trim().toLowerCase() === verb.toLowerCase()
+        ? undefined
+        : text;
+  const verdict =
+    request.submittedVersion !== undefined &&
+    declineVersion === undefined &&
+    answer;
   const decision =
-    verdict ||
-    (actor
-      ? t("web.catchUp.inbox.requestResolvedNote", {
-          actor: `\u2068${actor}\u2069`,
-          verb: verbSelectKey(verb),
+    declineVersion !== undefined
+      ? t("web.catchUp.inbox.declinedResultVersion", {
+          actor: actor ? `\u2068${actor}\u2069` : "missing",
+          version: declineVersion,
         })
-      : verbLabel(t, verb));
+      : verdict ||
+        (actor
+          ? t("web.catchUp.inbox.requestResolvedNote", {
+              actor: `\u2068${actor}\u2069`,
+              verb: verbSelectKey(verb),
+            })
+          : verbLabel(t, verb));
   const asker =
     task.asker &&
     t("web.catchUp.inbox.requestAskedBy", {

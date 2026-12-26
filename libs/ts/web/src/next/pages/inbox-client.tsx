@@ -29,7 +29,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import { matchRoute, routePath } from "../../routes";
+import { routePath } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import {
   connectionMissingKey,
@@ -1654,6 +1654,7 @@ export function InboxClient({
       scope,
       time,
       focusedRequest?.row.id === raw.id ? focusedRequest : undefined,
+      reader,
     );
   const outcomeOf = (row: InboxRequest) => resolutionOutcome(t, row, reader);
   const actualRow = (raw: InboxRequest) =>
@@ -1968,13 +1969,6 @@ export function InboxClient({
     alsoDecide: waiting.also_decide_count,
     resolved: resolved.length,
   };
-  const spaceOptions = frame.spaces.flatMap(({ href, name }) => {
-    const path = new URL(href).pathname.slice(
-      new URL(webBase).pathname.replace(/\/+$/u, "").length,
-    );
-    const slug = matchRoute(path)?.params.space;
-    return slug ? [{ slug, name }] : [];
-  });
   const failedGoal = goalConsent
     ? failedWrites.findLast(
         ({ accepted: { intent, row } }) =>
@@ -2205,7 +2199,7 @@ export function InboxClient({
       filterChoices={inboxFilterChoices(
         t,
         query.tab,
-        spaceOptions,
+        frame.spaces,
         agentChoices,
         notificationGroups,
         reader,
