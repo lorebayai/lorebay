@@ -38,6 +38,7 @@ pub(crate) const PERSON_SUBTASKS_MAX: usize = 100;
 pub struct TaskLink {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub state: TaskState,
     /// A blocker's holder or else planner; a sub-task's current or last holder, none while Planned.
@@ -55,6 +56,7 @@ pub struct TaskLink {
 pub struct TaskKnowledgeLink {
     /// The entry's current path.
     pub path: String,
+    pub short_link: Option<String>,
     pub removed: bool,
 }
 
@@ -578,6 +580,11 @@ async fn linked_tasks(
             let link = TaskLink::builder()
                 .task_id(encode_task_id(row.random_id))
                 .key(format_key(KeyKind::Task, row.number))
+                .short_link(super::short_links::short_link(
+                    state.settings(),
+                    super::short_links::LinkKind::Task,
+                    &row.link_token,
+                ))
                 .title(row.title)
                 .state(
                     TaskState::try_from(row.state.as_str())
@@ -638,9 +645,19 @@ async fn knowledge_links(
         .into_iter()
         .filter_map(|row| {
             let entry = entries.get(&row.knowledge_id)?;
+            let removed = entry.deleted_at.is_some();
             let link = TaskKnowledgeLink {
                 path: entry.path.clone(),
-                removed: entry.deleted_at.is_some(),
+                short_link: (!removed)
+                    .then(|| {
+                        super::short_links::short_link(
+                            state.settings(),
+                            super::short_links::LinkKind::Knowledge,
+                            &entry.link_token,
+                        )
+                    })
+                    .flatten(),
+                removed,
             };
             Some((row.task_id, link))
         })

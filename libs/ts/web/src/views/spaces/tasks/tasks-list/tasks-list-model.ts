@@ -46,11 +46,13 @@ export type TaskResultBinding = {
 
 export type Task = {
   id: string;
+  recordId?: string;
   spaceId: string;
   key: string;
   title: string;
   reason: string;
   agent: string;
+  agentId?: string;
   sponsor: string;
   group: TaskGroup;
   status: TaskStatus;

@@ -82,6 +82,11 @@ impl TestConfig {
 pub trait FixtureHost: Send + Sync {
     fn setup_links(&self) -> SetupLinks;
 
+    /// Hosts without a configured server org refuse account setup links even if the store offers links.
+    fn server_account_setup_links(&self) -> SetupLinks {
+        self.setup_links()
+    }
+
     /// The isolation sweep provisions its org contributor with reach.
     fn make_person(
         &self,

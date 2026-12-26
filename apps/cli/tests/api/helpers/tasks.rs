@@ -395,8 +395,9 @@ async fn assert_file_opened(server: &Server, space: &str, file: &Value) {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: {}\nName: {}\nTitle: {}\nKind: {}\nSummary: {}\nSize: {}\nAgent name: {}\nVersion: 1\nState: draft\nHash: {}\nTask: T-1\nCreated at: {}\nCompleted at: {}\nVersions: v1 · draft\nText: {}\n",
+            "Key: {}\nShort link: {}\nName: {}\nTitle: {}\nKind: {}\nSummary: {}\nSize: {}\nAgent name: {}\nVersion: 1\nState: draft\nHash: {}\nTask: T-1\nCreated at: {}\nCompleted at: {}\nVersions: v1 · draft\nText: {}\n",
             field("key"),
+            field("short_link"),
             field("name"),
             field("title"),
             field("kind"),

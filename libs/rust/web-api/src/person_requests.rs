@@ -9,11 +9,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
-    Caller, LibrarySettings, LibraryState, RequestDecision, RequestHold, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, list_agent_waiting_requests, read_request_step_up,
-    record_step_up_opener, write_once,
+    ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
+    ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
+    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestStepUp, RequestWords,
+    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -23,15 +23,15 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, PersonRequestWrite, ProposalRevisionsTarget, RequestAcknowledgement,
     RequestAsker, RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind,
-    RequestHeldUp, RequestRevision, RequestState, RevisedPersonRequest, SubmittedPersonRequest,
-    TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder,
-    WaitingRequestView, WaitingRequestsPage, approve_person_request, decode_task_id,
-    list_inbox_requests, list_person_requests, list_request_revisions, list_waiting_requests,
-    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed,
-    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
-    submit_person_requests, withdraw_person_request,
+    RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
+    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
+    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
+    decode_task_id, list_inbox_requests, list_person_requests, list_request_revisions,
+    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
+    record_pickup_if_needed, record_request_opening_if_needed, reject_person_request,
+    revise_person_request, rule_words, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -145,6 +145,23 @@ pub(crate) struct ListQuery {
 pub(crate) struct OpeningQuery {
     /// The opening's UUIDv7, which the web sends once the request is on screen.
     opening: Option<String>,
+    /// Include the current reader's authorized source task title for Inbox focus.
+    inbox: Option<bool>,
+}
+
+impl OpeningQuery {
+    fn detail_view(&self) -> RequestDetailView {
+        match self.inbox {
+            Some(true) => RequestDetailView::Inbox,
+            _ => RequestDetailView::Standard,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestDetailView {
+    Inbox,
+    Standard,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -300,6 +317,8 @@ pub(crate) struct PersonRequestEntryResponse {
     id: String,
     #[schema(required = true)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
@@ -593,7 +612,24 @@ pub(crate) struct RevisedResponse {
 pub(crate) struct RequestTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    title: Option<String>,
+}
+
+impl RequestTaskResponse {
+    fn for_source(task: RequestTaskRef, title: Option<String>) -> Self {
+        Self {
+            task_id: task.task_id,
+            key: task.key,
+            short_link: task.short_link,
+            state: task.state,
+            title,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -769,6 +805,7 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             kind: entry.kind,
             id: entry.id,
             key: entry.key,
+            short_link: entry.short_link,
             path: entry.path,
             title: entry.title,
             version: entry.version,
@@ -939,19 +976,23 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
     }
 }
 
+fn agent_join_response(join: AgentAdmission) -> AgentJoinResponse {
+    AgentJoinResponse {
+        agent_id: join.agent_id,
+        space_id: join.space_id,
+        state: join.state,
+        request: join.request,
+        waiting_on: join.waiting_on,
+    }
+}
+
 impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
-            agent_join: item.agent_join.map(|join| AgentJoinResponse {
-                agent_id: join.agent_id,
-                space_id: join.space_id,
-                state: join.state,
-                request: join.request,
-                waiting_on: join.waiting_on,
-            }),
+            agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
             already_holds: item.already_holds,
@@ -973,11 +1014,9 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             held_space_detail: item.held_space_detail,
             fold: item.fold,
             agent_open_count: item.agent_open_count,
-            task: item.task.map(|task| RequestTaskResponse {
-                task_id: task.task_id,
-                key: task.key,
-                state: task.state,
-            }),
+            task: item
+                .task
+                .map(|task| RequestTaskResponse::for_source(task, item.source_task_title)),
             id: item.id,
             key: item.key,
             short_link: item.short_link,
@@ -1007,6 +1046,15 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
 impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
+        Self::from_read(request, RequestDetailView::Standard)
+    }
+}
+
+impl PersonRequestResponse {
+    fn from_read(mut request: PersonRequest, view: RequestDetailView) -> Result<Self, ApiProblem> {
+        if view == RequestDetailView::Standard {
+            request.details.source_task_title = None;
+        }
         Ok(Self {
             details: (*request.details).try_into()?,
             from_task_key: request.from_task_key,
@@ -1269,17 +1317,18 @@ pub(crate) async fn read<S: WebApiState>(
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request).await
+    read_answer(state.library(), &caller, request, query.detail_view()).await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
     request: PersonRequest,
+    view: RequestDetailView,
 ) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let say = approval_words(state, caller, &request).await?;
     let step_up = read_request_step_up(state, caller, &request).await?;
-    let request = request.try_into()?;
+    let request = PersonRequestResponse::from_read(request, view)?;
     Ok(Json(ReadRequestResponse {
         say,
         step_up,
@@ -2071,7 +2120,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request).await
+    read_answer(state.library(), &caller, request, query.detail_view()).await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {
@@ -2432,6 +2481,7 @@ mod tests {
             kind: "vendor".into(),
             id: "vendor-42".into(),
             key: None,
+            short_link: None,
             path: String::new(),
             title: "Vendor 42".into(),
             version: Some(1),
@@ -2443,6 +2493,7 @@ mod tests {
                 "kind": "vendor",
                 "id": "vendor-42",
                 "key": null,
+                "short_link": null,
                 "title": "Vendor 42",
                 "version": 1,
             })

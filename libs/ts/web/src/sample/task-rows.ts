@@ -131,6 +131,9 @@ const sendDate: Ask = {
   taskId: "T-22",
   spaceId: "crew",
   id: "R-32",
+  recordId: "request-demo-launch-send-date",
+  askerId: "harbor",
+  answererId: "elena",
   kind: "answer",
   who: "Harbor",
   verb: "asks",
@@ -151,6 +154,7 @@ const sendDate: Ask = {
 export const nextAsk: Ask = {
   ...sendDate,
   id: "next",
+  recordId: undefined,
   from: {
     title: "Launch email schedule",
     href: routePath("task", {

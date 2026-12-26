@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { PinButton } from "@lorebay/ui/pin-button";
 import { SortableList } from "@lorebay/ui/sortable-list";
@@ -16,11 +17,6 @@ export type ArrangeSpacesProps = {
   onCancel: () => void;
 };
 
-const zones = [
-  { id: "pinned", label: "Pinned", emptyLabel: "No pinned spaces" },
-  { id: "spaces", label: "Your spaces", emptyLabel: "No other spaces" },
-];
-
 function pinnedFirst(spaces: readonly ArrangedSpace[]) {
   return [
     ...spaces.filter(({ pinned }) => pinned),
@@ -34,6 +30,19 @@ export function ArrangeSpaces({
   onSave,
   onCancel,
 }: ArrangeSpacesProps) {
+  const t = useTranslations();
+  const zones = [
+    {
+      id: "pinned",
+      label: t("web.shell.arrangeSpaces.pinned"),
+      emptyLabel: t("web.shell.arrangeSpaces.noPinned"),
+    },
+    {
+      id: "spaces",
+      label: t("web.shell.frame.yourSpaces"),
+      emptyLabel: t("web.shell.arrangeSpaces.noOtherSpaces"),
+    },
+  ];
   const [draft, setDraft] = useState(() => pinnedFirst(spaces));
   const save = (
     <Button
@@ -43,20 +52,20 @@ export function ArrangeSpaces({
         onSave(draft.map(({ id, pinned }) => ({ id, pinned })));
       }}
     >
-      Save
+      {t("web.shell.arrangeSpaces.save")}
     </Button>
   );
   const cancel = (
     <Button size="page-action" onClick={onCancel}>
-      Cancel
+      {t("web.shell.dialogParts.cancel")}
     </Button>
   );
 
   return (
     <ActionDialog
-      title="Arrange spaces"
-      backLabel="Back to spaces"
-      description="Keep your most used spaces first, on every device."
+      title={t("web.shell.arrangeSpaces.title")}
+      backLabel={t("web.shell.arrangeSpaces.backLabel")}
+      description={t("web.shell.arrangeSpaces.description")}
       phone={phone}
       onClose={onCancel}
       actions={
@@ -73,9 +82,9 @@ export function ArrangeSpaces({
         )
       }
     >
-      <p className={css.help}>Drag a grip, or use Space and the arrow keys.</p>
+      <p className={css.help}>{t("web.shell.arrangeSpaces.help")}</p>
       <SortableList
-        label="Your space order"
+        label={t("web.shell.arrangeSpaces.listLabel")}
         zones={zones}
         items={draft.map((space) => ({
           id: space.id,
