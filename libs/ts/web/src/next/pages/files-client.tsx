@@ -203,8 +203,9 @@ export function FilesClient({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { panelOpen, activeFileId } = useSpacePanelKept();
-  const openFileRoute = (href: string) => {
+  const { panelOpen, activeFileId, reportOpenedFile } = useSpacePanelKept();
+  const openFileRoute = (href: string, fileId?: string) => {
+    if (fileId) reportOpenedFile(href, fileId);
     if (panelOpen) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
   };
@@ -600,7 +601,7 @@ export function FilesClient({
                 selected: activeFileId === file.id,
                 onOpen: href
                   ? () => {
-                      openFileRoute(href);
+                      openFileRoute(href, file.id);
                     }
                   : undefined,
               };
@@ -673,7 +674,7 @@ export function FilesClient({
               today,
               readerId: reader,
               onOpenResult: (result) => {
-                openFileRoute(result.href);
+                openFileRoute(result.href, result.id);
               },
             }
       }

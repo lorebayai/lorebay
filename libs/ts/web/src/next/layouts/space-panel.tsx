@@ -33,6 +33,7 @@ const SpacePanelKeptContext = createContext<{
   panelOpen: boolean;
   activeFileId: string | undefined;
   reportActiveFileId: (id: string | undefined) => void;
+  reportOpenedFile: (href: string, id: string) => void;
   knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
   keptRecord: undefined,
@@ -40,8 +41,25 @@ const SpacePanelKeptContext = createContext<{
   panelOpen: false,
   activeFileId: undefined,
   reportActiveFileId: () => undefined,
+  reportOpenedFile: () => undefined,
   knowledgeFocus: undefined,
 });
+
+function normalizedFileKey(raw: string): string {
+  return `file:${raw
+    .split("/")
+    .map((segment) => decodeSegment(segment))
+    .join("/")}`;
+}
+
+function fileKeyFromHref(href: string): string | undefined {
+  const parsed = URL.parse(href, "http://localhost");
+  const marker = "/files/";
+  const index = parsed?.pathname.lastIndexOf(marker) ?? -1;
+  if (!parsed || index < 0) return undefined;
+  const rest = parsed.pathname.slice(index + marker.length);
+  return rest ? normalizedFileKey(rest) : undefined;
+}
 
 export function useSpacePanelKept() {
   return useContext(SpacePanelKeptContext);
@@ -95,16 +113,23 @@ export function SpacePanel({
     active?.key.startsWith("file:") && version ? `?v=${version}` : "";
   const panelOpen = active !== undefined;
   const activeFileKey = active?.key.startsWith("file:")
-    ? active.key
+    ? normalizedFileKey(active.contentKey)
     : undefined;
   const [reportedFile, setReportedFile] = useState<{
     key: string;
     id: string;
   }>();
-  const activeFileId =
-    activeFileKey && reportedFile?.key === activeFileKey
+  const [openedFile, setOpenedFile] = useState<{
+    key: string;
+    id: string;
+  }>();
+  const activeFileId = activeFileKey
+    ? reportedFile?.key === activeFileKey
       ? reportedFile.id
-      : undefined;
+      : openedFile?.key === activeFileKey
+        ? openedFile.id
+        : undefined
+    : undefined;
   const reportActiveFileId = useCallback(
     (id: string | undefined) => {
       if (!activeFileKey) return;
@@ -120,6 +145,13 @@ export function SpacePanel({
     },
     [activeFileKey],
   );
+  const reportOpenedFile = useCallback((href: string, id: string) => {
+    const key = fileKeyFromHref(href);
+    if (!key) return;
+    setOpenedFile((prev) =>
+      prev?.key === key && prev.id === id ? prev : { key, id },
+    );
+  }, []);
   const knowledgeFocusRef = useRef<KnowledgeFocusRequest | undefined>(
     undefined,
   );
@@ -152,6 +184,7 @@ export function SpacePanel({
         panelOpen,
         activeFileId,
         reportActiveFileId,
+        reportOpenedFile,
         knowledgeFocus,
       }}
     >
