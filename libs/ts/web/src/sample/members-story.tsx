@@ -367,7 +367,8 @@ function MembersScenario({
   const writable = readerRole !== "Viewer" && available;
   const authority = { name: frameViewer.name, role: readerRole, writable };
   const savedGoals =
-    linkedFindings.collection("crew")?.goals ?? memberState.goalRecords;
+    linkedFindings.collection(spaceId)?.goals ??
+    (crew ? memberState.goalRecords : undefined);
   function goalSourceAtHref(href: string) {
     return (
       savedGoals?.find((goal) => goal.href === href) ??
@@ -1131,7 +1132,12 @@ function MembersScenario({
   function effectiveGoal(source: GoalListGoal) {
     const saved = linkedFindings.read(source) ?? source;
     return goalWithCrewPayment(
-      goalAfterMemberChange(saved, memberState, frameViewer.name),
+      goalAfterMemberChange(
+        saved,
+        memberState,
+        frameViewer.name,
+        crewAccess.id,
+      ),
       crewAccess,
       crewRequests,
     );

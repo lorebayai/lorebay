@@ -463,12 +463,27 @@ function GoalRecordStory({
     : undefined;
   if (record) {
     const reader = recordViewer?.name ?? world.me.name;
-    const source = record.agent && agent(record.agent.name);
+    const readerId = recordAccess?.id;
+    const source = record.agent
+      ? record.agent.id
+        ? world.agents.find(({ id }) => id === record.agent?.id)
+        : agent(record.agent.name)
+      : undefined;
     const path = record.href.split("/");
+    const canWriteRecord = recordAccess
+      ? contentWritable(recordAccess)
+      : Boolean(record.mayCheck);
+    const isOwner = readerId
+      ? record.ownerId === readerId
+      : record.owner === reader;
     const selectedChecks = record.checks.map((check) => ({
       ...check,
       canCheck: Boolean(
-        record.mayCheck && !record.finished && !proposed && check.canCheck,
+        canWriteRecord &&
+        record.mayCheck &&
+        !record.finished &&
+        !proposed &&
+        check.canCheck,
       ),
     }));
     Object.assign(visible, {
@@ -485,14 +500,17 @@ function GoalRecordStory({
       hasAgent: Boolean(record.agent),
       checks: selectedChecks,
       closed: Boolean(record.finished),
-      canCheck: Boolean(record.mayCheck && !record.finished && !proposed),
+      canCheck: Boolean(
+        canWriteRecord && record.mayCheck && !record.finished && !proposed,
+      ),
       canConfirm: Boolean(
+        canWriteRecord &&
         record.mayCheck &&
-        record.owner === reader &&
+        isOwner &&
         !record.finished &&
         !proposed,
       ),
-      viewOnly: !record.mayCheck,
+      viewOnly: !canWriteRecord || !record.mayCheck,
       spend:
         record.budget == null
           ? undefined
@@ -514,7 +532,9 @@ function GoalRecordStory({
         termsOwner &&
         !visible.viewOnly &&
         !visible.closed &&
-        visible.owner === visible.reader,
+        (recordAccess
+          ? record.ownerId === recordAccess.id
+          : visible.owner === visible.reader),
       )
     : visible.canConfirm;
   const dialog =
@@ -719,7 +739,11 @@ function GoalRecordStory({
       document.removeEventListener("click", navigateDecisionLink);
     };
   }, []);
-  const requester = agent(request?.asker ?? visible.agent);
+  const requester = request?.askerId
+    ? world.agents.find(({ id }) => id === request.askerId)
+    : record?.agent?.id
+      ? world.agents.find(({ id }) => id === record.agent?.id)
+      : agent(request?.asker ?? visible.agent);
   const displayBusy =
     currentState === "miles" || (currentState === "split" && !request)
       ? "Miles Carter"
@@ -1254,7 +1278,11 @@ function GoalRecordStory({
       : []),
     ...((
       record
-        ? record.finished && record.mayCheck && visible.owner === visible.reader
+        ? record.finished &&
+          record.mayCheck &&
+          (recordAccess
+            ? record.ownerId === recordAccess.id
+            : visible.owner === visible.reader)
         : currentState === "achieved-owner"
     )
       ? [
@@ -1370,7 +1398,17 @@ function GoalRecordStory({
           previous && applyCheckFinding(previous, finding, visible.reader);
         if (!updated) return;
         if (record && onCheckRecorded) onCheckRecorded(updated);
-        else setFindings((old) => ({ ...old, [updated.id]: updated }));
+        else {
+          setFindings((old) => ({ ...old, [updated.id]: updated }));
+          if (
+            updated.state === "passed" &&
+            updated.by !== previous.by &&
+            currentState === "deferred"
+          ) {
+            setCurrentState("ready");
+            setReason("");
+          }
+        }
         setOpenCheck(updated.id);
         setDialog(undefined);
       }}

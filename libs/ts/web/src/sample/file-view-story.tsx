@@ -516,12 +516,11 @@ function FileRecordStory({
   );
   const crewRequests = members.state?.crewRequests;
   function storedGoalAtHref(href: string) {
-    const scope = href.slice(0, href.lastIndexOf("/goals/"));
-    const spaceId = matchRoute(scope)?.params.space;
+    const key = matchRoute(href)?.params.key;
     const records =
-      (spaceId ? goals.collection(spaceId)?.goals : undefined) ??
-      (scope === crewAddress ? members.state?.goalRecords : undefined);
-    return records?.find((goal) => goal.href === href);
+      goals.collection(spaceId)?.goals ??
+      (spaceId === "crew" ? members.state?.goalRecords : undefined);
+    return key ? records?.find((goal) => goal.key === key) : undefined;
   }
   function goalAtHref(href: string) {
     return storedGoalAtHref(href) ?? addressedGoal(href, canWrite, viewer);
@@ -966,7 +965,7 @@ function FileRecordStory({
       addressed &&
       (addressed.href.startsWith(crewAddress + "/goals/")
         ? goalWithCrewPayment(
-            goalAfterMemberChange(addressed, members.state, viewer),
+            goalAfterMemberChange(addressed, members.state, viewer, access.id),
             access,
             crewRequests,
           )

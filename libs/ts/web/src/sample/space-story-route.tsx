@@ -3168,16 +3168,29 @@ function SpaceStoryRouteBody({
           session.populationScene === "goal-achieved"
             ? "goal-achieved"
             : undefined,
+          access.id,
         ))
       : undefined;
   const projectedGoal =
     goalSource &&
     goalAfterMemberChange(goalSource, memberEffects, reader.name, access.id);
-  const goal = linked.read(
+  const storedGoal = linked.read(
     projectedGoal && space === "crew"
       ? goalWithCrewPayment(projectedGoal, access, memberEffects?.crewRequests)
       : projectedGoal,
   );
+  const goal = storedGoal && {
+    ...storedGoal,
+    mayCheck: writable && !storedGoal.finished,
+    checks: storedGoal.checks.map((check) => ({
+      ...check,
+      canCheck:
+        writable &&
+        !storedGoal.finished &&
+        storedGoal.health !== "Proposed" &&
+        check.canCheck !== false,
+    })),
+  };
   const catalog = currentFileRecords(session);
   const roomTasks = knownSpace ? roomTaskRecords(session, space, reader) : [];
   const task = spaceTaskAt(canonicalAddress, reader, catalog, roomTasks);
@@ -4174,6 +4187,7 @@ function SpaceStoryRouteBody({
             key={href}
             state="active"
             record={goal}
+            recordAccess={access}
             ownership={goalOwnershipOffer(scopeMembers, access, goal)}
             phone={phone}
 
@@ -4200,7 +4214,7 @@ function SpaceStoryRouteBody({
             }}
             onExit={searchVisit ? undefined : onBack}
             onCheckRecorded={(check) => {
-              linked.save(goal, check);
+              if (writable) linked.save(goal, check);
             }}
             onRecordLink={(next) => {
               navigate(next);

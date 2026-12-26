@@ -53,10 +53,10 @@ function scopeChapter(chapter: Chapter, spaceId: string): ScopedChapter {
   };
 }
 
-function scopeScene(scene: SampleScene): PublishedScene {
+function scopeScene(scene: SampleScene, goalId?: string): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
-  const id = fixture(scene.key);
+  const id = goalId ?? fixture(scene.key);
   const readerId = person(scene.reader)?.id ?? scene.reader;
   return {
     ...scene,
@@ -3516,7 +3516,7 @@ export function addressedGoalLive(
     }));
   if (research || customerStories) {
     const scene: SampleScene = {
-      id: goal.key,
+      id: goal.id,
       key: goal.key,
       goal: goal.title,
       goalHref: goal.href,
@@ -3556,16 +3556,20 @@ export function addressedGoalLive(
       asks: [],
       steps: [],
     };
-    return withGoalConfirmation(scopeScene(scene), goal);
+    return withGoalConfirmation(scopeScene(scene, goal.id), goal);
   }
   const current =
     goal.finished === "Achieved"
       ? {
           ...goalLiveSample("finished"),
+          id: goal.id,
           why: goal.reason,
           ended: goal.finishedOn,
         }
-      : withGoalConfirmation(goalLiveSample("default"), goal);
+      : withGoalConfirmation(
+          { ...goalLiveSample("default"), id: goal.id },
+          goal,
+        );
   const retained = ready.things.find((item) => item.id === anchor);
   return {
     ...current,

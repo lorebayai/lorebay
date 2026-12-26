@@ -12,12 +12,13 @@ const reader = world.me.name;
 type FixtureGoal = Omit<
   GoalListGoal,
   "href" | "agent" | "spaceId" | "ownerId"
-> & { agent?: string };
+> & { agent?: string; ownerId?: string; agentId?: string };
 export const notInForceGoal = {
-  id: "G-7",
+  id: "gid-crew-not-in-force",
   key: "G-7",
   title: "Crew partner onboarding",
   owner: "Sam Ortiz",
+  ownerId: person("Sam Ortiz")?.id,
   health: "Proposed",
   reason: "Waiting for Sam to approve",
   outcome: "Give Crew partners one guide for getting started.",
@@ -490,7 +491,12 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
         "Launch evidence received Nov 24",
         "María Alejandra von Überlingen-Fernández · Александра",
         1,
-        { health: "On track", agent: "Harbor", due: "Dec 19" },
+        {
+          health: "On track",
+          agent: "Harbor",
+          ownerId: `worst-owner-${String(index + 1)}`,
+          due: "Dec 19",
+        },
       ),
     ),
   ];
@@ -498,6 +504,10 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
 
 export function goalAddress(spaceId: string, key: string) {
   return routePath("goal", { namespace: world.org.slug, space: spaceId, key });
+}
+
+function fixtureGoalId(spaceId: string, goal: FixtureGoal) {
+  return goal.id.startsWith("gid-") ? goal.id : `gid-${spaceId}-${goal.key}`;
 }
 
 export function listGoalFixtures(
@@ -520,16 +530,21 @@ function projectGoalFixture(
   currentReader: string,
   currentReaderId?: string,
 ): GoalListGoal {
-  const worker = goal.agent && agent(goal.agent);
+  const worker = goal.agentId
+    ? world.agents.find(({ id }) => id === goal.agentId)
+    : goal.agent
+      ? agent(goal.agent)
+      : undefined;
   const readerId =
     currentReaderId ??
     (currentReader === reader
       ? world.me.personal
       : world.people.find(({ name }) => name === currentReader)?.id);
-  const ownerId = person(goal.owner)?.id ?? "";
+  const ownerId =
+    goal.ownerId ?? person(goal.owner)?.id ?? `fixture-owner-${goal.key}`;
   return {
     ...goal,
-    id: `goal-${spaceId}-${goal.key}`,
+    id: fixtureGoalId(spaceId, goal),
     reason:
       goal.request?.kind === "proposal" &&
       (readerId && goal.request.deciderId
@@ -567,20 +582,37 @@ function projectGoalFixture(
   };
 }
 
+export function reservedGoalKeys(spaceId: string) {
+  const keys = new Set(
+    world.goals.filter(({ space }) => space === spaceId).map(({ key }) => key),
+  );
+  if (spaceId === "crew") {
+    keys.add(tokenFindingGoal.key);
+    keys.add(notInForceGoal.key);
+    for (const proposal of proposalGoals) keys.add(proposal.key);
+  }
+  return keys;
+}
+
 export function addressedGoal(
   href: string,
 
   mayCheck: boolean,
   currentReader: string,
   state = "default",
+  currentReaderId?: string,
 ): GoalListGoal | undefined {
   const route = matchRoute(new URL(href, sampleBases.web).pathname);
   if (route?.id !== "goal" || route.params.namespace !== world.org.slug) return;
   const { space, key } = route.params;
   if (!space || !key) return undefined;
-  const listed = listGoalFixtures(state, mayCheck, space, currentReader).find(
-    (item) => item.key === key,
-  );
+  const listed = listGoalFixtures(
+    state,
+    mayCheck,
+    space,
+    currentReader,
+    currentReaderId,
+  ).find((item) => item.key === key);
   if (listed) return listed;
   if (space === "crew") {
     const fixture = [tokenFindingGoal, notInForceGoal, ...proposalGoals].find(
@@ -593,6 +625,7 @@ export function addressedGoal(
         mayCheck,
         space,
         currentReader,
+        currentReaderId,
       );
   }
   const source = world.goals.find(
@@ -604,6 +637,7 @@ export function addressedGoal(
     mayCheck,
     space,
     currentReader,
+    currentReaderId,
   );
   return {
     ...goal,

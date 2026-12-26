@@ -18,6 +18,7 @@ import { useCallback, useRef, useState } from "react";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
+  defaultOrgId,
   goalRecordChanges,
   useLinkedGoalFindings,
   type SavedGoalTerms,
@@ -180,10 +181,13 @@ export function initialMemberState(
   };
 }
 
-export function useMemberSession(initial?: () => MemberState | undefined) {
+export function useMemberSession(
+  initial?: () => MemberState | undefined,
+  orgId = defaultOrgId,
+) {
   const [state, setState] = useState<MemberState | undefined>(initial);
   const latest = useRef(state);
-  const findings = useLinkedGoalFindings();
+  const findings = useLinkedGoalFindings(orgId);
 
   const read = useCallback(() => latest.current, []);
   const update = useCallback(
@@ -444,7 +448,7 @@ export function offerGoalOwnership(
         actor.id === recipient.id ||
         known?.offeredTo ||
         goal.request?.kind === "offer" ||
-        (known ? known.lead !== actor.id : goal.owner !== actor.name)
+        (known ? known.lead !== actor.id : goal.ownerId !== actor.id)
       )
         return prior;
       return {

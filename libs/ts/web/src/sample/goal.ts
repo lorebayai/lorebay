@@ -305,8 +305,10 @@ export function goalSample(state: string) {
         title,
         id: `C-${String(index + 4)}`,
         state: "unchecked" as const,
-        finding: "Not checked yet.",
-        summary: "Not checked yet",
+        finding: "",
+        defaultFinding: true as const,
+        summary: "",
+        defaultSummary: true as const,
         canCheck,
       })),
     );

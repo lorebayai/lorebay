@@ -30,7 +30,7 @@ import {
 } from "./goal-proposals";
 
 export const tokenFindingGoal = {
-  id: "goal-crew-G-321",
+  id: "gid-token-finding",
   spaceId: "crew",
   ownerId: world.me.personal,
   key: "G-321",
@@ -57,8 +57,10 @@ export const tokenFindingGoal = {
       id: "C-2",
       title: "Release download opens",
       state: "unchecked",
-      finding: "Not checked yet.",
-      summary: "Not checked yet",
+      finding: "",
+      defaultFinding: true,
+      summary: "",
+      defaultSummary: true,
     },
   ],
 } satisfies Omit<GoalListGoal, "href" | "agent">;
@@ -559,7 +561,13 @@ export function goalWithCheck(
         }
       : check,
   );
-  const current = { ...goal, checks };
+  const current: GoalListGoal = {
+    ...goal,
+    checks,
+    ...(updated.state === "passed" && updated.by !== previous.by
+      ? { deferredReason: undefined }
+      : {}),
+  };
   if (current.request?.kind === "confirm" && !hasAchievementBasis(current))
     current.request = undefined;
   if (

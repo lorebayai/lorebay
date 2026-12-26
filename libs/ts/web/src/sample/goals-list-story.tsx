@@ -71,7 +71,7 @@ import {
   type SavedGoalTerms,
 } from "./goal-findings";
 import { crewProposals } from "./goal-proposals";
-import { listGoalFixtures } from "./space-goals";
+import { listGoalFixtures, reservedGoalKeys } from "./space-goals";
 import { orgPath } from "./spaces";
 
 const inspect: Record<string, string> = {
@@ -357,8 +357,13 @@ function GoalsListScenario({
   });
 
   function create(draft: GoalSetupDraft) {
+    const reserved = reservedGoalKeys(space.id);
     let next = 301;
-    while (goals.some(({ key }) => key === `G-${String(next)}`)) next++;
+    while (
+      reserved.has(`G-${String(next)}`) ||
+      goals.some(({ key }) => key === `G-${String(next)}`)
+    )
+      next++;
     const key = `G-${String(next)}`;
     const { name, offer, ...terms } = draft;
     const offeredName = offer
@@ -371,7 +376,7 @@ function GoalsListScenario({
         canCheck: true,
         mayDecide: !check.decider || check.decider === reader,
       })),
-      id: `goal-${space.id}-${key}`,
+      id: `created-${space.id}-${String(next)}-${String(goals.length)}`,
       key,
       spaceId: space.id,
       ownerId: access.id,
