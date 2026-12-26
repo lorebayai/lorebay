@@ -47,7 +47,7 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
 
   const { task_id, key } =
     await test.step("an agent plans a task while it works", async () => {
-      const parent = toolRecord<TaskRecord>(
+      const parent = toolRecord<TaskRecord & { short_link: string | null }>(
         await toolWrite(planner, "start_task", {
           space_id: space.id,
           title: "Prepare the release",
@@ -64,7 +64,9 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
         await planner.call("get_task", { task_id: planned.task_id }),
       );
       expect(read.state).toBe("planned");
-      expect(read.parent).toEqual({ task_id: parent.task_id, key: parent.key });
+      expect(read.parent).toEqual({
+        task_id: parent.task_id, key: parent.key, short_link: parent.short_link,
+      });
       return planned;
     });
 

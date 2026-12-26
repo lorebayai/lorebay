@@ -41,7 +41,7 @@ test("smoke: discovery, sign-in, a space, a task and an MCP call", async ({
     await test.step("reaches MCP at a namespace address", async () => {
       const agent = await connect(org, person, "Smoke agent");
       await joinSpace(session, agent, space, "Smoke agent");
-      const created = toolRecord<{ key: string; task_id: string }>(
+      const created = toolRecord<{ key: string; task_id: string; short_link: string | null }>(
         await toolWrite(agent, "start_task", {
           space_id: space.id,
           title: "Check the server",
@@ -57,6 +57,7 @@ test("smoke: discovery, sign-in, a space, a task and an MCP call", async ({
       expect(child.parent).toEqual({
         task_id: created.task_id,
         key: created.key,
+        short_link: created.short_link,
       });
       const read = toolRecord(
         await agent.call("get_task", { task_id: created.task_id }),
