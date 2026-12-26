@@ -21,6 +21,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { GoalConfirmation } from "../../api/goal-confirmation";
+import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
 import {
   requiresInboxHandoff,
@@ -525,7 +526,7 @@ export function InboxClient({
     until: number;
   }>();
   const [agentChoices, setAgentChoices] = useState(
-    () => new Map<string, string>(),
+    () => new Map<string, InboxAgent>(),
   );
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>(
     {},
@@ -664,9 +665,9 @@ export function InboxClient({
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
   if (agentsFrom !== current) {
     setAgentsFrom(current);
-    const next = new Map<string, string>();
-    function rememberAgent({ id, name }: { id: string; name: string }) {
-      next.set(id, name);
+    const next = new Map<string, InboxAgent>();
+    function rememberAgent(agent: InboxAgent) {
+      next.set(agent.id, agent);
     }
     for (const item of current.items) {
       if ("row" in item && item.row.asker.kind === "agent")
@@ -1753,6 +1754,7 @@ export function InboxClient({
         canReverse,
         outcomeOf(actual),
         t,
+        reader,
       ),
       actual.resolution?.not_me,
       canReverse,
@@ -2206,6 +2208,7 @@ export function InboxClient({
         spaceOptions,
         agentChoices,
         notificationGroups,
+        reader,
       )}
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}

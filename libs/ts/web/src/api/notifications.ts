@@ -4,6 +4,8 @@ import type { Endpoint } from "./endpoint";
 import { notMe } from "./requests";
 
 const named = z.object({ id: z.string(), name: z.string() });
+const agent = named.extend({ sponsor: named.nullable().optional() });
+export type InboxAgent = z.output<typeof agent>;
 const scoped = named.extend({ slug: z.string() });
 const inboxNamespace = scoped.extend({
   kind: z.enum(["org", "personal"]),
@@ -18,7 +20,7 @@ const update = z.object({
   account: z.boolean(),
   org: named.nullable(),
   space: scoped.nullable(),
-  agent: named.nullable(),
+  agent: agent.nullable(),
   record_id: z.string().nullable(),
   record_key: z.string().nullable(),
   short_link: z.string().nullable(),

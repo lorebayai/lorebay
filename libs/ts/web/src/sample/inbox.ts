@@ -1198,7 +1198,7 @@ const serverPayloads: readonly InboxUpdate[] = [
 ];
 function finished(
   id: string,
-  name: string,
+  { id: agentId, name }: { id: string; name: string },
   key: string,
   title: string,
   occurred_at: string,
@@ -1212,7 +1212,7 @@ function finished(
     account: false,
     org: null,
     space: { id: "crew", name: "Crew launch", slug: "crew" },
-    agent: { id: name.toLowerCase(), name },
+    agent: { id: agentId, name },
     record_id: id,
     record_key: key,
     record_title: title,
@@ -1229,24 +1229,26 @@ function finished(
 }
 
 /** Finished results their reader hasn't opened. */
+const harbor = required(agent("harbor"), "Harbor");
+const lark = required(agent("lark"), "Lark");
 export const newWork: readonly Activity[] = [
   finished(
     "new-faq",
-    "Harbor",
+    harbor,
     "T-19",
     "Crew FAQ and emails",
     "2026-11-25T14:48:00Z",
   ),
   finished(
     "new-schedule",
-    "Lark",
+    lark,
     "T-22",
     "Launch email schedule",
     "2026-11-25T13:25:00Z",
   ),
   finished(
     "new-summary",
-    "Harbor",
+    harbor,
     "T-51",
     "Launch week summary",
     "2026-11-25T12:40:00Z",
@@ -1254,7 +1256,7 @@ export const newWork: readonly Activity[] = [
 ];
 
 export const serverTaskResults = newWork
-  .filter(({ actor }) => actor === agent("harbor")?.name)
+  .filter(({ id }) => id === "new-faq" || id === "new-summary")
   .map((result, index) => ({ ...result, minutes: 12 + index }));
 export const serverUpdates: readonly Activity[] = [
   ...serverTaskResults,
@@ -1281,7 +1283,7 @@ export const manyNewWork: readonly Activity[] = [
     .map((title, index) =>
       finished(
         `new-${String(index)}`,
-        index % 2 ? "Lark" : "Harbor",
+        index % 2 ? lark : harbor,
         `T-${String(120 + index)}`,
         title,
         new Date(

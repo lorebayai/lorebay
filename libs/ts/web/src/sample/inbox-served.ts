@@ -2,6 +2,7 @@ import { englishTranslator } from "./translator";
 import type { z } from "zod";
 import { world } from "@lorebay/ui/story-data";
 import { getInboxRequest, listInboxRequests } from "../api/requests";
+import { requests as inboxRequests } from "./inbox";
 // eslint-disable-next-line no-restricted-imports -- Story fixture runs the page's projection over sample data.
 import {
   requestRowActivity,
@@ -130,6 +131,7 @@ const voidedTask = {
   task_id: "019ba8d1-c480-7c12-82c9-001970990015",
   key: "T-65",
   state: "done",
+  title: "Crew FAQ and emails",
 };
 const voidedAttribution = `relayed by ${agent.name}, which made ${voidedTask.key}`;
 
@@ -146,7 +148,7 @@ const relayedTakenBackVerdict = {
     id: voidedTask.task_id,
     key: voidedTask.key,
     kind: "task",
-    title: "Crew FAQ and emails",
+    title: voidedTask.title,
     version: 1,
   },
   task: voidedTask,
@@ -227,5 +229,82 @@ export function relayedTakenBackVerdictActivity() {
     false,
     resolutionOutcome(englishTranslator, row, reader.id),
     englishTranslator,
+  );
+}
+
+export function taskRequestActivities() {
+  const sponsor = world.people.find(({ id }) => id === "priya");
+  if (!sponsor) throw new Error("Expected a request sponsor");
+  const base = {
+    ...relayedAnswer,
+    state: "open" as const,
+    resolution: null,
+    task: voidedTask,
+    target: relayedTakenBackVerdict.target,
+  };
+  const items = [
+    { ...base, asked_at: "2026-11-25T14:55:00.000Z" },
+    {
+      ...base,
+      id: "019ba8d1-c480-7c12-82c9-001970990021",
+      asked_at: "2026-11-25T14:54:00.000Z",
+      asker: {
+        ...base.asker,
+        id: "019ba8d1-c480-7c12-82c9-001970990022",
+        sponsor: {
+          id: "019ba8d1-c480-7c12-82c9-001970990023",
+          name: sponsor.name,
+        },
+      },
+      words: { ...base.words, question: inboxRequests[0].question },
+    },
+    {
+      ...base,
+      id: "019ba8d1-c480-7c12-82c9-001970990024",
+      state: "resolved",
+      kind: "approval",
+      verb: "approve",
+      words: { action: relayedTakenBackVerdict.words.headline, values: [] },
+      resolution: {
+        ...relayedAnswer.resolution,
+        resolved_at: "2026-11-25T14:53:00.000Z",
+        decision: "approve_request",
+        outcome: "Approved",
+        relay: null,
+        not_me: null,
+      },
+    },
+    {
+      ...base,
+      id: "019ba8d1-c480-7c12-82c9-001970990025",
+      asked_at: "2026-11-25T14:52:00.000Z",
+      kind: "proposal",
+      verb: "review",
+      target: null,
+      words: null,
+      proposals: world.tasks.slice(0, 2),
+    },
+  ];
+  const parsed = listInboxRequests.answer.parse({
+    as_of: "2026-11-25T15:00:00.000Z",
+    items: items.map((item) => ({ ...item, position: item.id })),
+    next_cursor: null,
+  });
+  const now = Date.parse(parsed.as_of);
+  const scope = {
+    namespace: world.org.slug,
+    namespaceId: relayedAnswer.space.id,
+    viewer: reader.id,
+  };
+  return parsed.items.map((row) =>
+    requestRowActivity(
+      row,
+      requestView(englishTranslator, "en", row, scope, now),
+      now,
+      false,
+      resolutionOutcome(englishTranslator, row, reader.id),
+      englishTranslator,
+      reader.id,
+    ),
   );
 }

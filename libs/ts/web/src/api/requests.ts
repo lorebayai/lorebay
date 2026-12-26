@@ -259,6 +259,7 @@ const row = ref.extend({
       task_id: z.string(),
       key: z.string(),
       state: z.string().optional(),
+      title: z.string().optional(),
     })
     .nullable(),
   asked_at: time,
@@ -614,6 +615,7 @@ export const requestDetail = z.object({
       task_id: z.string(),
       key: z.string(),
       state: z.string().optional(),
+      title: z.string().optional(),
     })
     .nullable(),
   cause: z.string().nullable(),

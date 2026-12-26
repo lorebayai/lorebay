@@ -9,7 +9,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import type { InboxUpdate } from "../../api/notifications";
+import type { InboxAgent, InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
 import {
   agentJoinName,
@@ -455,6 +455,16 @@ export function hasTakenBackText(outcome: string, name: string): boolean {
   return outcome.toLowerCase().includes(`taken back by ${name.toLowerCase()}`);
 }
 
+function inboxAgentLabel(t: Translate, agent: InboxAgent, reader?: string) {
+  const sponsor = agent.sponsor;
+  return sponsor?.name && sponsor.id !== reader
+    ? t("web.catchUp.inbox.agentForPerson", {
+        agent: `\u2068${agent.name}\u2069`,
+        sponsor: `\u2068${sponsor.name}\u2069`,
+      })
+    : agent.name;
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -462,12 +472,33 @@ export function requestRowActivity(
   canReverse: boolean,
   outcome: Outcome | undefined,
   t: Translate,
+  reader?: string,
 ): Activity {
   const item = requestActivity(request, outcome);
-  if (row.target?.kind === "task" && row.target.id === row.task?.task_id) {
-    item.taskTitle = row.target.title;
+  const asker =
+    row.asker.kind === "agent" && row.asker.name
+      ? inboxAgentLabel(t, row.asker, reader)
+      : request.asker;
+  item.spaceName = row.space?.name;
+  if (row.task?.title) {
+    item.taskRequest = {
+      title: row.task.title,
+      asker,
+      words:
+        row.kind === "proposal" && !row.target
+          ? t("web.catchUp.inbox.knowledgeChangeCount", {
+              count: row.proposals.length,
+            })
+          : request.question,
+    };
   }
-  if (!row.resolution || !item.receipt) return item;
+  if (!row.resolution || !item.receipt) {
+    if (!outcome && row.asker.kind === "agent" && row.asker.name) {
+      item.actor = asker;
+      item.actorType = "agent";
+    }
+    return item;
+  }
   const target = row.resolution.not_me;
   const alreadyTakenBack =
     target?.state === "voided" &&
@@ -482,7 +513,7 @@ export function requestRowActivity(
     ...item,
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
-    noteKind: item.taskTitle && !row.resolution.relay ? "resolved" : undefined,
+    noteKind: undefined,
     note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
@@ -611,8 +642,9 @@ export function inboxFilterChoices(
   t: Translate,
   tab: InboxFilters["tab"],
   spaces: readonly { slug: string; name: string }[],
-  agents: ReadonlyMap<string, string>,
+  agents: ReadonlyMap<string, InboxAgent>,
   group: NotificationGroup | null = null,
+  reader?: string,
 ): InboxFilterChoices[] {
   const groupLabel = group?.label.trim() ? group.label : undefined;
   return [
@@ -637,7 +669,10 @@ export function inboxFilterChoices(
     {
       id: "agent",
       label: t("web.catchUp.inbox.filterAgent"),
-      options: [...agents].map(([value, label]) => ({ value, label })),
+      options: [...agents].map(([value, agent]) => ({
+        value,
+        label: inboxAgentLabel(t, agent, reader),
+      })),
     },
     ...(tab === "all"
       ? [

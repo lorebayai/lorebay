@@ -12,6 +12,7 @@ import {
   relayedAnswerId,
   relayedTakenBackVerdictActivity,
   relayedTakenBackVerdictId,
+  taskRequestActivities,
 } from "../../../../sample/inbox-served";
 import { InboxStory, OwnAgentInboxStory } from "../../../../sample/inbox-story";
 
@@ -109,6 +110,55 @@ export const AllServerUpdatesPhone = {
   ...AllServerUpdates,
   ...scenario("all-server", true),
   name: "All · server updates · phone",
+};
+
+const taskRequests = taskRequestActivities();
+
+export const AllTaskRequests: Story = {
+  ...scenario("all-server"),
+  name: "All · requests from a task",
+  args: { state: "all-server", served: taskRequests },
+  play: async ({ canvas }) => {
+    for (const item of taskRequests) {
+      const detail = item.taskRequest;
+      if (!detail) throw new Error("Expected a source task and request words");
+      const button = canvas.getByRole("button", {
+        name: (name) =>
+          name.includes(` · ${detail.title} · `) && name.includes(detail.words),
+      });
+      const row = button.closest("li");
+      if (!row) throw new Error("Expected a request row");
+      const view = within(row);
+      await expect(
+        view.getByText(detail.title, { selector: "strong", exact: true }),
+      ).toBeVisible();
+      await expect(
+        view.getByText(detail.words, {
+          selector: '[aria-hidden="true"] bdi',
+          exact: true,
+        }),
+      ).toBeVisible();
+      if (item.actor) {
+        const label = item.actor.replace(/[\u2068\u2069]/gu, "");
+        const name = button.textContent.replace(/[\u2068\u2069]/gu, "");
+        await expect(name).toContain(label);
+        await expect(name.split(detail.title)).toHaveLength(2);
+        if (item.receipt) {
+          await expect(name.match(/approved/giu)).toHaveLength(1);
+          await expect(name).toContain(
+            `Asked by ${detail.asker.replace(/[\u2068\u2069]/gu, "")}`,
+          );
+        }
+      }
+    }
+  },
+};
+
+export const AllTaskRequestsPhone: Story = {
+  ...AllTaskRequests,
+  ...scenario("all-server", true),
+  name: "All · requests from a task · phone",
+  args: { ...AllTaskRequests.args, phone: true },
 };
 
 export const InYourName = {

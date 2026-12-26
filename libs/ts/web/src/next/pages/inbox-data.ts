@@ -347,7 +347,11 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     !row.target &&
     row.task
   )
-    return { kind: "task" as const, key: row.task.key, title: row.task.key };
+    return {
+      kind: "task" as const,
+      key: row.task.key,
+      title: row.task.title ?? row.task.key,
+    };
   if (!row.target) return;
   const { target } = row;
   const scope = { namespace, space: row.space.slug };
