@@ -20,20 +20,6 @@
     "achieved": "Achieved",
     "proposed": "Proposed"
   },
-  "changeKinds": {
-    "goalUpdates": "goal updates",
-    "results": "results",
-    "answers": "answers",
-    "knowledgeChanges": "Knowledge changes",
-    "peopleAndLiveViews": "people and live views"
-  },
-  "changeCounts": {
-    "goalUpdates": "{count, plural, one {# goal update} other {# goal updates}}",
-    "results": "{count, plural, one {# result} other {# results}}",
-    "answers": "{count, plural, one {# answer} other {# answers}}",
-    "knowledgeChanges": "{count, plural, one {# Knowledge change} other {# Knowledge changes}}",
-    "peopleAndLiveViews": "{count, plural, one {# person or live view} other {# people and live views}}"
-  },
   "pages": {
     "label": "List pages",
     "previous": "Previous",

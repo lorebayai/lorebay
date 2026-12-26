@@ -6,6 +6,7 @@ import comments from "./comments.json";
 import compositions from "./compositions.json";
 import files from "./files.json";
 import goals from "./goals.json";
+import homeOnlyWidgets from "./home-only-widgets.json";
 import homeWidgets from "./home-widgets.json";
 import knowledge from "./knowledge.json";
 import marketing from "./marketing.json";
@@ -28,6 +29,7 @@ export default {
   compositions,
   files,
   goals,
+  homeOnlyWidgets,
   homeWidgets,
   knowledge,
   marketing,

@@ -2,7 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::helpers::{approve, body, creation, requests_path, submit};
+use super::helpers::{approve, body, creation, read, requests_path, submit};
+use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, REDIRECT_URI, Server, assert_problem, authorize_for,
     authorize_for_client, authorize_for_client_with, call, call_error, confirm_agent_join,
@@ -549,6 +550,37 @@ async fn list_arrivals_gives_shared_channel_generic_links() {
     assert!(words.starts_with("A task was returned · open in Lorebay: "));
     assert!(!words.contains("error cases") && item.get("key").is_none());
     server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_tells_only_the_asker_of_a_taken_back_decision_without_its_name() {
+    let (server, owner, other) = fixture().await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let relayer = authorize_claude_agent(&server, &owner, "Juno").await;
+    list_arrivals_mcp(&server, &shared, "shared", None).await;
+    list_arrivals_mcp(&server, &other, "other", None).await;
+    let asked = ask_question(&server, &shared, "shared", None, "alice").await;
+    let id = asked["id"].as_str().unwrap();
+    let arguments = json!({"request_id":id,"text":"North","quote":"Take the north lane."});
+    call(&server, &relayer, "answer_request", arguments).await;
+    let current = read(&server, &owner, id).await;
+    let input = json!({"decision":current["resolution"]["not_me"]["decision"]});
+    let path = format!("{}/{id}/not-me", requests_path());
+    post_json(&server, &owner, &path, input, StatusCode::OK).await;
+    let arrived = list_arrivals_mcp(&server, &shared, "shared", None).await;
+    let items = arrived["items"].as_array().unwrap();
+    let item = items.iter().find(|item| item["kind"] == "not_me").unwrap();
+    let address = item["address"].as_str().unwrap();
+    let words = format!("A decision was taken back · open in Lorebay: {address}");
+    assert_eq!(item["words"], words);
+    assert!(item.get("key").is_none() && item.get("short_link").is_none());
+    // The reopened request waits on Alice again, which her other agents do hear.
+    let elsewhere = list_arrivals_mcp(&server, &other, "other", None).await;
+    let others = elsewhere["items"].as_array().unwrap();
+    assert!(
+        others.iter().all(|item| item["kind"] == "request"),
+        "{elsewhere}"
+    );
 }
 
 #[tokio::test]

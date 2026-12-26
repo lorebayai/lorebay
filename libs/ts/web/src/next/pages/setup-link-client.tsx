@@ -1,8 +1,10 @@
 "use client";
 
 import { isRedirectError } from "next/dist/client/components/redirect-error";
+import { useTranslations } from "#translator";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import {
   announceSignOut,
@@ -96,6 +98,7 @@ export function SetupLinkClient({
   acceptAction: AcceptSetupLink;
   confirmAction: ConfirmAction;
 }) {
+  const t = useTranslations();
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
@@ -154,8 +157,25 @@ export function SetupLinkClient({
     setPicked({ revision, ids: selected });
 
   function renderBody() {
-    if (join.result?.ok)
-      return <SetupLinkOutcome state="already_in" {...join.result.value} />;
+    if (join.result?.ok) {
+      const { message, messageCode, messageValues, organization, href } =
+        join.result.value;
+      return (
+        <SetupLinkOutcome
+          state="already_in"
+          organization={organization}
+          href={href}
+          message={
+            messageCode === "person.already_in" && messageValues
+              ? t.rich("web.account.setupLink.alreadyIn", {
+                  name: () => <bdi>{messageValues.name}</bdi>,
+                  org: () => <bdi>{messageValues.org}</bdi>,
+                })
+              : message
+          }
+        />
+      );
+    }
     const refusal = [join.result, send.result].flatMap((failure) => {
       if (failure?.ok !== false) return [];
       return setupLinkRefusal(failure.code, failure.detail) ?? [];
@@ -202,8 +222,7 @@ export function SetupLinkClient({
         ? {
             tone: "warning" as const,
             message:
-              join.result.detail ??
-              "This link changed since you opened it. Check it again.",
+              refusalText(t, join.result) ?? t("web.account.setupLink.changed"),
           }
         : refusalNotice(join.result);
 

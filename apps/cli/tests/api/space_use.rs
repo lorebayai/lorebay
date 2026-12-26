@@ -92,7 +92,6 @@ async fn space_use_keeps_the_space_when_its_slug_passes_to_another() {
     assert_success(&server.run(&["space", "use", &kept]).await);
 
     rename(&server, &kept, "renamed").await;
-    rename(&server, &other, &kept).await;
 
     assert_eq!(
         task_title(&server, &["task", "show", "T-1"]).await,

@@ -14,6 +14,7 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect, Set, UpdateMany,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -32,6 +33,7 @@ use crate::entity::{
     space_agent_approval, space_hold as hold, space_knowledge as entry,
     space_knowledge_proposal as proposal, space_request_attachment_span as span, space_task,
 };
+use crate::search_text::folded_text;
 
 /// Whose requests outside any space end with them.
 #[derive(Clone, Copy, Debug)]
@@ -432,9 +434,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
-    pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {
+    pub async fn insert_many(&self, mut models: Vec<ActiveModel>) -> Result<(), DbErr> {
         if models.is_empty() {
             return Ok(());
+        }
+        for model in &mut models {
+            model.text_folded = Set(folded_request_text(model));
         }
         Entity::insert_many(models)
             .exec_without_returning(self.connection)
@@ -443,6 +448,15 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
     /// Stores `model`; a request that stops waiting on whoever opened it is unopened again.
     pub async fn update(&self, mut model: ActiveModel) -> Result<Model, DbErr> {
+        if model.prompt.is_set()
+            || model.why.is_set()
+            || model.meanwhile.is_set()
+            || model.if_no_answer_text.is_set()
+            || model.options.is_set()
+            || model.values.is_set()
+        {
+            model.text_folded = Set(folded_request_text(&model));
+        }
         let opener = model.opened_by.try_as_ref().copied().flatten();
         let waiter = model.waits_on.try_as_ref();
         if opener.is_some() && waiter.is_some_and(|waiter| *waiter != opener) {
@@ -905,24 +919,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             );
         }
         if let Some(keyword) = request.keyword {
-            let mut matching = Query::select();
-            matching
-                .column((proposal::Entity, proposal::Column::RequestId))
-                .from(proposal::Entity)
-                .left_join(
-                    entry::Entity,
-                    Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
-                        .equals((entry::Entity, entry::Column::Id)),
-                )
-                .cond_where(folded_condition(
-                    self.connection.get_database_backend(),
-                    keyword,
-                    [
-                        (proposal::Entity, proposal::Column::TextFolded).into_column_ref(),
-                        (entry::Entity, entry::Column::NameFolded).into_column_ref(),
-                    ],
-                ));
-            query = query.filter(Column::Id.in_subquery(matching.to_owned()));
+            query = query.filter(request_keyword_condition(
+                self.connection.get_database_backend(),
+                keyword,
+            ));
         }
         if let Some(status) = request.status {
             query = query
@@ -1150,4 +1150,116 @@ fn active_request_hold() -> SelectStatement {
                     .and(Expr::exists(attached))),
         )
         .to_owned()
+}
+
+fn folded_request_text(model: &ActiveModel) -> String {
+    let mut fields = Vec::new();
+    let options = model.options.try_as_ref().and_then(Option::as_ref);
+    let values = model.values.try_as_ref().and_then(Option::as_ref);
+    match model.kind.try_as_ref().map(String::as_str) {
+        Some("question") => {
+            fields.extend(
+                [
+                    &model.prompt,
+                    &model.why,
+                    &model.meanwhile,
+                    &model.if_no_answer_text,
+                ]
+                .into_iter()
+                .filter_map(|field| field.try_as_ref().and_then(Option::as_deref))
+                .map(str::to_owned),
+            );
+            fields.extend(
+                options
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|option| option["label"].as_str())
+                    .map(str::to_owned),
+            );
+        }
+        Some("approval") => {
+            fields.extend(
+                [&model.prompt, &model.meanwhile]
+                    .into_iter()
+                    .filter_map(|field| field.try_as_ref().and_then(Option::as_deref))
+                    .map(str::to_owned),
+            );
+            fields.extend(
+                values
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|value| [value["name"].as_str(), value["value"].as_str()])
+                    .flatten()
+                    .map(str::to_owned),
+            );
+        }
+        Some("result") => {
+            fields.extend(model.prompt.try_as_ref().and_then(Option::as_ref).cloned());
+        }
+        Some("achievement") => fields.extend(achievement_text(values)),
+        _ => {}
+    }
+    folded_text(fields.iter().map(|field| Some(field.as_str())))
+}
+
+fn achievement_text(values: Option<&Value>) -> Vec<String> {
+    let mut fields = Vec::new();
+    for check in values
+        .and_then(|value| value["checks"].as_array())
+        .into_iter()
+        .flatten()
+    {
+        let wording = check["wording"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| {
+                part["inferred"]
+                    .as_str()
+                    .or_else(|| part["quoted"].as_str())
+            })
+            .collect::<String>();
+        fields.push(wording);
+        fields.extend(
+            check["evidence"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    fields
+}
+
+fn request_keyword_condition(backend: DbBackend, keyword: &str) -> Condition {
+    let matching = Query::select()
+        .expr(Expr::val(1))
+        .from(proposal::Entity)
+        .left_join(
+            entry::Entity,
+            Expr::col((proposal::Entity, proposal::Column::KnowledgeId))
+                .equals((entry::Entity, entry::Column::Id)),
+        )
+        .and_where(
+            Expr::col((proposal::Entity, proposal::Column::RequestId)).equals((Entity, Column::Id)),
+        )
+        .cond_where(folded_condition(
+            backend,
+            keyword,
+            [
+                (proposal::Entity, proposal::Column::TextFolded).into_column_ref(),
+                (entry::Entity, entry::Column::NameFolded).into_column_ref(),
+            ],
+        ))
+        .to_owned();
+    Condition::any()
+        .add(folded_condition(
+            backend,
+            keyword,
+            [(Entity, Column::TextFolded).into_column_ref()],
+        ))
+        .add(Expr::exists(matching))
 }

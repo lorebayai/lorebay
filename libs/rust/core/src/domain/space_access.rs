@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_messages::{Catalogs, Message, Value, message};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -577,7 +578,7 @@ pub(crate) struct AuthorizedSpace {
     pub role: SpaceRole,
 }
 
-/// The caller's space by its ID, else by a current or retained slug, with its current slug.
+/// The caller's space by its ID, or by a current or retained slug, with its current slug.
 pub(crate) async fn tenant_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -588,36 +589,44 @@ pub(crate) async fn tenant_space(
         .connection(transaction)
         .build();
     let tenant = stored_id(&caller.tenant_id);
-    // Stored slugs aren't rechecked and may look like an ID, so an unknown ID is tried as a slug.
-    if let Some(found) = spaces
-        .live_by_id(space)
-        .await?
-        .filter(|found| Some(found.tenant_id) == tenant)
-    {
-        let current = slugs
-            .current(space)
-            .await?
-            .ok_or(SpaceAccessError::NotFound)?;
-        return Ok((found, current.slug));
+    match Reference::parse(space) {
+        Reference::Id(id) => {
+            let id = id.to_string();
+            let found = spaces
+                .live_by_id(&id)
+                .await?
+                .filter(|found| Some(found.tenant_id) == tenant)
+                .ok_or(SpaceAccessError::NotFound)?;
+            let current = slugs
+                .current(&id)
+                .await?
+                .ok_or(SpaceAccessError::NotFound)?;
+            Ok((found, current.slug))
+        }
+        Reference::Name(name) if is_id_shaped(name) => Err(SpaceAccessError::NotFound),
+        Reference::Name(name) => {
+            let row = slugs
+                .by_slug(&caller.tenant_id, name)
+                .await?
+                .ok_or(SpaceAccessError::NotFound)?;
+            let space_id = row.space_id.to_string();
+            let found = spaces
+                .live_by_id(&space_id)
+                .await?
+                .filter(|found| Some(found.tenant_id) == tenant)
+                .ok_or(SpaceAccessError::NotFound)?;
+            let current = if row.retained_at.is_none() {
+                row.slug
+            } else {
+                slugs
+                    .current(&space_id)
+                    .await?
+                    .ok_or(SpaceAccessError::NotFound)?
+                    .slug
+            };
+            Ok((found, current))
+        }
     }
-    let row = slugs
-        .by_slug(&caller.tenant_id, space)
-        .await?
-        .ok_or(SpaceAccessError::NotFound)?;
-    let space_id = row.space_id.to_string();
-    let found = spaces
-        .live_by_id(&space_id)
-        .await?
-        .filter(|found| Some(found.tenant_id) == tenant)
-        .ok_or(SpaceAccessError::NotFound)?;
-    if row.retained_at.is_none() {
-        return Ok((found, row.slug));
-    }
-    let current = slugs
-        .current(&space_id)
-        .await?
-        .ok_or(SpaceAccessError::NotFound)?;
-    Ok((found, current.slug))
 }
 
 pub(super) async fn read_operation_allowed(

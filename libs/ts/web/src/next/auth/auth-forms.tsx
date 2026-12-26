@@ -1,14 +1,19 @@
 "use client";
 
+import { formats } from "@lorebay/ui/format";
+import { useLocale, useTranslations } from "#translator";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type SubmitEvent,
 } from "react";
 
+import type { WebMessageKey } from "../../../messages";
+import { refusalText } from "../../shell/action-result";
 import {
   DownloadStartedView,
   signInNotice,
@@ -17,11 +22,11 @@ import type {
   AccountBusy,
   AccountNotice,
 } from "../../views/account/accounts/sign-up/account-parts";
-import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
 import {
-  retryMessage,
-  securityCheckMessage,
+  validation,
+  type FieldRefusal,
 } from "../../views/account/accounts/sign-up/account-validation";
+import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
 import type { AuthState } from "./auth-action";
 import { useStripCode } from "./use-auth-submission";
 
@@ -32,6 +37,7 @@ export function DocumentContinuation({
   href?: string;
   showFallback?: boolean;
 }) {
+  const t = useTranslations();
   const opened = useRef<string>(undefined);
   useEffect(() => {
     if (!href || opened.current === href) return;
@@ -42,7 +48,7 @@ export function DocumentContinuation({
   return href ? (
     <noscript>
       <meta httpEquiv="refresh" content={`0; url=${href}`} />
-      {showFallback && <a href={href}>Continue</a>}
+      {showFallback && <a href={href}>{t("web.account.entry.continueLink")}</a>}
     </noscript>
   ) : null;
 }
@@ -83,24 +89,52 @@ export function refusalOutdated(
   );
 }
 
-export const utcTime = (at: string | number) =>
-  new Intl.DateTimeFormat("en", { timeStyle: "short", timeZone: "UTC" }).format(
-    new Date(at),
-  ) + " UTC";
+export const utcTime = (at: string | number, locale = "en") =>
+  `${formats(locale, "UTC").time(at)} UTC`;
+
+function LockedText({ at }: { at: string }) {
+  const locale = useLocale();
+  return signInNotice({
+    kind: "locked",
+    retryTime: utcTime(Math.ceil(Date.parse(at) / 60_000) * 60_000, locale),
+  }).message;
+}
+
+function RefusalNoticeText({
+  result,
+}: {
+  result: { code?: string; messageKey?: WebMessageKey; detail?: string };
+}) {
+  const t = useTranslations();
+  return (
+    refusalText(t, result) ??
+    t(
+      result.code === "bot_check.failed"
+        ? validation.securityCheck
+        : validation.retry,
+    )
+  );
+}
 
 export function lockedNotice({
   detail,
+  messageKey,
   retryAt,
 }: {
   detail?: string;
+  messageKey?: WebMessageKey;
   retryAt?: string;
 }): AccountNotice {
   return retryAt
-    ? signInNotice({
-        kind: "locked",
-        retryTime: utcTime(Math.ceil(Date.parse(retryAt) / 60_000) * 60_000),
-      })
-    : { tone: "warning" as const, message: detail };
+    ? { tone: "warning", message: <LockedText at={retryAt} /> }
+    : {
+        tone: "warning",
+        message: messageKey ? (
+          <RefusalNoticeText result={{ messageKey, detail }} />
+        ) : (
+          detail
+        ),
+      };
 }
 
 export function refusalNotice(
@@ -110,13 +144,23 @@ export function refusalNotice(
   if (!result || result.ok || result.fields) return undefined;
   if (refusalOutdated(result, outdated)) return undefined;
   if (result.code === "sign_in.locked") return lockedNotice(result);
-  return {
-    message:
-      result.detail ??
-      (result.code === "bot_check.failed"
-        ? securityCheckMessage
-        : retryMessage),
-  };
+  return { message: <RefusalNoticeText result={result} /> };
+}
+
+/** Translates structured field refusals at render, keeping object identity stable while typing. */
+export function useFieldWords(
+  fields?: Readonly<Record<string, FieldRefusal>>,
+): Record<string, string> | undefined {
+  const t = useTranslations();
+  return useMemo(() => {
+    if (!fields) return undefined;
+    const words: Record<string, string> = {};
+    for (const [name, refusal] of Object.entries(fields)) {
+      const text = refusalText(t, refusal);
+      if (text !== undefined) words[name] = text;
+    }
+    return words;
+  }, [fields, t]);
 }
 
 /** These ask for the same details again, so the typed password stays. */

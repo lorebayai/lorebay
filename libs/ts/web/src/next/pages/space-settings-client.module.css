@@ -8,9 +8,3 @@
   white-space: normal;
   text-align: start;
 }
-
-.exportHints {
-  display: grid;
-  gap: var(--space-xs);
-  margin-block-start: var(--space-2xs);
-}

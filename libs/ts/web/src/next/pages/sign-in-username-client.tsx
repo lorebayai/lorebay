@@ -1,5 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
+
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import { UsernameView } from "../../views/account/accounts/sign-in/username-view";
@@ -22,6 +25,7 @@ export function SignInUsernameClient({
     form: FormData,
   ) => Promise<UsernameResult>;
 }) {
+  const t = useTranslations();
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
   return (
@@ -31,11 +35,13 @@ export function SignInUsernameClient({
         webBase={webBase}
         busy={pending}
         offline={false}
+        focusKey={result}
         refusal={
           result?.ok === false
             ? {
                 sentence:
-                  result.detail ?? "We couldn’t save your username. Try again.",
+                  refusalText(t, result) ??
+                  t("web.account.username.saveFailed"),
                 suggestion: result.suggestion,
               }
             : undefined

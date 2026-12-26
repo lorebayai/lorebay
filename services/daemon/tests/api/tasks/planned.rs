@@ -35,7 +35,7 @@ async fn plan_task_links_blockers_and_knowledge_until_blocker_ends_done() {
     assert_eq!(task["blocked_by"][0]["state"], "working");
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"vendor-list","removed":false,"short_link":seeded["short_link"]}])
+        json!([{"id":seeded["id"],"path":"vendor-list","removed":false,"short_link":seeded["short_link"]}])
     );
     assert_eq!(
         read(&server, &person, &task_key(2)).await["blocks"][0]["key"],
@@ -423,14 +423,14 @@ async fn read_task_follows_linked_knowledge_path_and_hides_removed_entry_from_ag
     let task = read(&server, &person, &task_key(2)).await;
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"suppliers","removed":false,"short_link":seeded["short_link"]}])
+        json!([{"id":seeded["id"],"path":"suppliers","removed":false,"short_link":seeded["short_link"]}])
     );
     knowledge::delete(&server, &person, &entry).await;
 
     let task = read(&server, &person, &task_key(2)).await;
     assert_eq!(
         task["knowledge"],
-        json!([{"path":"suppliers","removed":true,"short_link":null}])
+        json!([{"id":seeded["id"],"path":"suppliers","removed":true,"short_link":null}])
     );
     let task = read(&server, &agent, &task_key(2)).await;
     assert_eq!(task["knowledge"], json!([]));

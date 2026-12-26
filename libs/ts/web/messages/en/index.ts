@@ -5,6 +5,7 @@ import audit from "./audit.json";
 import catchUp from "./catch-up.json";
 import comments from "./comments.json";
 import connectAi from "./connect-ai.json";
+import dataExport from "./data-export.json";
 import files from "./files.json";
 import goalOutlines from "./goal-outlines.json";
 import goalPages from "./goal-pages.json";
@@ -29,6 +30,7 @@ export default {
   catchUp,
   comments,
   connectAi,
+  dataExport,
   files,
   goalOutlines,
   goalPages,

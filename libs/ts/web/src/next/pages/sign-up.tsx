@@ -1,12 +1,12 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
 import { slotContext } from "../../slots";
-import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
+import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
@@ -64,8 +64,12 @@ export async function SignUpPageContent({
   const botCheck = await documentBotCheck(
     signUpOffered(discovery, Boolean(setup)) ? config : null,
   );
+  const locale = await getLocale();
+  const passwordRule = hosted
+    ? undefined
+    : (await getTranslations())(validation.passwordRule);
   const notice = host.slots.signUpNotice?.(
-    slotContext(await readDiscovery(), null, null, await getLocale()),
+    slotContext(await readDiscovery(), null, null, locale),
   );
   return (
     <SignUpClient
@@ -74,7 +78,7 @@ export async function SignUpPageContent({
       signUp={signUp}
       setupLink={entry}
       hosted={hosted}
-      passwordRule={hosted ? undefined : passwordRule}
+      passwordRule={passwordRule}
       providers={choices}
       methods={offered}
       delivery={botCheck ? await challengeDelivery() : undefined}

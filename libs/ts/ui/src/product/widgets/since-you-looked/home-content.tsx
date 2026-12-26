@@ -1,5 +1,6 @@
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
+import { useFormats } from "../../../format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
@@ -13,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { nothingNewText } from "../goals/home-content";
 import {
   widgetTint,
   type HomeChange,
@@ -28,15 +30,14 @@ export type HomeGoalChange = HomeChange & {
 
 export function homeChangeKinds(t: Translate) {
   return [
-    t("ui.widgets.changeKinds.goalUpdates"),
-    t("ui.widgets.changeKinds.results"),
-    t("ui.widgets.changeKinds.answers"),
-    t("ui.widgets.changeKinds.knowledgeChanges"),
-    t("ui.widgets.changeKinds.peopleAndLiveViews"),
+    t("ui.homeOnlyWidgets.changeKinds.goalUpdates"),
+    t("ui.homeOnlyWidgets.changeKinds.results"),
+    t("ui.homeOnlyWidgets.changeKinds.answers"),
+    t("ui.homeOnlyWidgets.changeKinds.knowledgeChanges"),
+    t("ui.homeOnlyWidgets.changeKinds.peopleAndLiveViews"),
   ] as const;
 }
 
-const formatter = new Intl.NumberFormat("en");
 const spaceMarks: Record<string, LucideIcon> = {
   coins: Coins,
   tag: Tag,
@@ -64,10 +65,15 @@ function ChangeSubject({
 }
 
 function Contributors({ people }: { people: readonly HomeContributor[] }) {
-  const names = people.map(({ name }) => name);
+  const format = useFormats();
+  const names = people.map(({ name }) => `\u2068${name}\u2069`);
   if (!names.length) return null;
   return (
-    <span className={css.contributors} role="img" aria-label={names.join(", ")}>
+    <span
+      className={css.contributors}
+      role="img"
+      aria-label={format.list(names, "comma")}
+    >
       {people.map((record) => {
         const { name } = record;
         return record.harness ? (
@@ -99,11 +105,11 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
 }
 
 const changeCounts = [
-  "ui.widgets.changeCounts.goalUpdates",
-  "ui.widgets.changeCounts.results",
-  "ui.widgets.changeCounts.answers",
-  "ui.widgets.changeCounts.knowledgeChanges",
-  "ui.widgets.changeCounts.peopleAndLiveViews",
+  "ui.homeOnlyWidgets.changeCounts.goalUpdates",
+  "ui.homeOnlyWidgets.changeCounts.results",
+  "ui.homeOnlyWidgets.changeCounts.answers",
+  "ui.homeOnlyWidgets.changeCounts.knowledgeChanges",
+  "ui.homeOnlyWidgets.changeCounts.peopleAndLiveViews",
 ] as const;
 
 const totalFor = (parts: readonly number[]) =>
@@ -129,8 +135,8 @@ export function HomeSinceYouLooked({
   limit = 3,
 }: HomeSinceYouLookedProps) {
   const t = useTranslations();
-  if (!changes.length)
-    return <p className={css.empty}>Nothing new since you looked</p>;
+  const format = useFormats();
+  if (!changes.length) return <p className={css.empty}>{nothingNewText(t)}</p>;
   const max = Math.max(1, ...changes.map(({ parts }) => totalFor(parts)));
   return (
     <ul className={css.changeList} data-phone={phone || undefined}>
@@ -140,15 +146,21 @@ export function HomeSinceYouLooked({
         const record = spaces.find((space) => space.id === id);
         if (!record) return null;
         const total = totalFor(parts);
-        const kindWords = parts
-          .map((part, index) => {
-            const key = changeCounts[index];
-            return part && key ? t(key, { count: part }) : "";
-          })
-          .filter(Boolean)
-          .join(" · ");
-        const count = formatter.format(total);
-        const changesLabel = `${count} new`;
+        const kindWords = format.list(
+          parts
+            .map((part, index) => {
+              const key = changeCounts[index];
+              return part && key ? t(key, { count: part }) : "";
+            })
+            .filter(Boolean),
+          "dot",
+        );
+        const changesLabel = t("ui.homeOnlyWidgets.sinceYouLooked.newCount", {
+          count: total,
+        });
+        const maxLabel = t("ui.homeOnlyWidgets.sinceYouLooked.newCount", {
+          count: max,
+        });
         const body = (
           <>
             <span className={css.changeHeading}>
@@ -159,7 +171,7 @@ export function HomeSinceYouLooked({
               className={css.changeScale}
               role="img"
               aria-label={changesLabel}
-              data-count-reserve={`${formatter.format(max)} new`}
+              data-count-reserve={maxLabel}
             >
               <span
                 className={css.changeFill}
@@ -180,7 +192,12 @@ export function HomeSinceYouLooked({
         const click = () =>
           onOpen?.(
             goal?.name ?? record.name,
-            [changesLabel, kindWords].filter(Boolean).join(" · "),
+            kindWords
+              ? t("ui.homeOnlyWidgets.sinceYouLooked.detail", {
+                  changes: changesLabel,
+                  kinds: kindWords,
+                })
+              : changesLabel,
             href,
           );
         return (

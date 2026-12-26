@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value, message};
-use lorebay_types::Secret;
+use lorebay_types::{Reference, Secret, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -54,6 +54,7 @@ pub struct TaskLink {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskKnowledgeLink {
+    pub id: String,
     /// The entry's current path.
     pub path: String,
     pub short_link: Option<String>,
@@ -260,7 +261,7 @@ pub(in crate::domain) fn check_link_counts(
 ) -> Result<(), TaskError> {
     for (field, given, kind) in [
         ("blocked_by", blocked_by, "tasks"),
-        ("knowledge", knowledge, "paths"),
+        ("knowledge", knowledge, "entries"),
     ] {
         if given.len() > most {
             return Err(TaskError::Validation {
@@ -647,6 +648,7 @@ async fn knowledge_links(
             let entry = entries.get(&row.knowledge_id)?;
             let removed = entry.deleted_at.is_some();
             let link = TaskKnowledgeLink {
+                id: entry.id.to_string(),
                 path: entry.path.clone(),
                 short_link: (!removed)
                     .then(|| {
@@ -706,49 +708,81 @@ fn knowledge_refusal() -> TaskError {
     }
 }
 
-/// The entries at `paths`, in the order given, each once.
+/// The entries named by paths or IDs, in the order given, each once.
 async fn checked_knowledge(
     (state, caller): (&LibraryState, &Caller),
     tx: &DatabaseTransaction,
     space: Uuid,
-    paths: &[String],
+    references: &[String],
 ) -> Result<Vec<Uuid>, TaskError> {
-    let refusal = knowledge_refusal;
-    let keys = paths
-        .iter()
-        .map(|path| {
-            KnowledgeTarget::new(Some(path.clone()), None).map_err(|_| refusal())?;
-            Ok(path.to_lowercase())
+    let (id_refs, path_keys, parsed) = parse_knowledge_refs(references)?;
+    let repo = KnowledgeRepository::builder().connection(tx).build();
+    let by_id = if id_refs.is_empty() {
+        Vec::new()
+    } else {
+        Box::pin(repo.by_ids(&id_refs)).await?
+    };
+    let by_path = if path_keys.is_empty() {
+        Vec::new()
+    } else {
+        Box::pin(repo.by_path_keys(&space.to_string(), &path_keys)).await?
+    };
+    let entries: Vec<_> = parsed
+        .into_iter()
+        .map(|item| match item {
+            Ok(id) => by_id
+                .iter()
+                .find(|row| row.id == id && row.space_id == space && row.deleted_at.is_none()),
+            Err(key) => by_path
+                .iter()
+                .find(|row| row.path_key.as_ref() == Some(&key) && row.deleted_at.is_none()),
         })
-        .collect::<Result<Vec<_>, TaskError>>()?;
-    let rows = Box::pin(
-        KnowledgeRepository::builder()
-            .connection(tx)
-            .build()
-            .by_path_keys(&space.to_string(), &keys),
-    )
-    .await?;
-    let entries = keys
-        .iter()
-        .map(|key| {
-            rows.iter()
-                .find(|row| row.path_key.as_ref() == Some(key) && row.deleted_at.is_none())
-                .cloned()
-                .ok_or_else(refusal)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut ids: Vec<_> = entries.iter().map(|entry| entry.id).collect();
-    let readable: HashSet<_> = Box::pin(readable_entries(state, tx, Some(caller), entries))
+        .map(|row| row.cloned().ok_or_else(knowledge_refusal))
+        .collect::<Result<_, _>>()?;
+    let mut seen = HashSet::new();
+    let unique: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id))
+        .collect();
+    let ids: Vec<_> = unique.iter().map(|entry| entry.id).collect();
+    let readable: HashSet<_> = Box::pin(readable_entries(state, tx, Some(caller), unique))
         .await?
         .into_iter()
         .map(|entry| entry.id)
         .collect();
     if ids.iter().any(|id| !readable.contains(id)) {
-        return Err(refusal());
+        return Err(knowledge_refusal());
     }
-    let mut seen = HashSet::new();
-    ids.retain(|id| seen.insert(*id));
     Ok(ids)
+}
+
+type ParsedKnowledgeRefs = (Vec<Uuid>, Vec<String>, Vec<Result<Uuid, String>>);
+
+fn parse_knowledge_refs(references: &[String]) -> Result<ParsedKnowledgeRefs, TaskError> {
+    let mut id_refs = Vec::new();
+    let mut path_keys = Vec::new();
+    let mut parsed = Vec::with_capacity(references.len());
+    for reference in references {
+        match Reference::parse(reference) {
+            Reference::Id(id) => {
+                id_refs.push(id);
+                parsed.push(Ok(id));
+            }
+            Reference::Name(name) if is_id_shaped(name) => return Err(knowledge_refusal()),
+            Reference::Name(path) => {
+                KnowledgeTarget::new(Some(path.to_owned()), None)
+                    .map_err(|_| knowledge_refusal())?;
+                let key = path.to_lowercase();
+                path_keys.push(key.clone());
+                parsed.push(Err(key));
+            }
+        }
+    }
+    id_refs.sort_unstable();
+    id_refs.dedup();
+    path_keys.sort_unstable();
+    path_keys.dedup();
+    Ok((id_refs, path_keys, parsed))
 }
 
 /// Queues one notice for each blocked task and canceled blocker, to whoever plans the blocked task now.

@@ -66,6 +66,8 @@ export type SecurityDialog =
       initialPassword?: string;
       passwordRule?: string;
       error?: string;
+      /** True when the error repeats the built-in minimum rule hint. */
+      errorIsRule?: boolean;
       busy?: boolean;
     }
   | {

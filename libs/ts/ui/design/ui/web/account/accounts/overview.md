@@ -16,4 +16,5 @@ tab to [Navigation](../../shell/app-shell/wireframes.md#phone-the-me-tab).
 | [Profile](profile/overview.md) | Your name and photo, exporting your spaces, and deleting the account. |
 | [Sign-in & security](sign-in-and-security/overview.md) | Ways to sign in, two-step sign-in where the account store offers it, and signed-in browsers. |
 | [Appearance](appearance/overview.md) | How Lorebay looks for you. |
+| [Export](export/overview.md) | Export your Personal namespace or an organization as a ZIP file. |
 | [Tokens](tokens/overview.md) | Your API tokens, and creating one. |

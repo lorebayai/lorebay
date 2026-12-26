@@ -1,5 +1,12 @@
 import type { Host } from "@lorebay/web";
-import { coreRoles, getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import {
+  coreRoles,
+  getConfig,
+  namespaceExportNavItems,
+  namespaceExportRoute,
+  ossAuth,
+  ossSession,
+} from "@lorebay/web/server";
 
 export const host: Host = {
   brand: { name: "Lorebay" },
@@ -10,6 +17,9 @@ export const host: Host = {
   session: ossSession,
   auth: ossAuth,
   roles: coreRoles,
-  slots: {},
-  routes: [],
+  slots: {
+    settingsNavItems: (ctx) =>
+      namespaceExportNavItems(ctx, getConfig().bases.web),
+  },
+  routes: [namespaceExportRoute],
 };

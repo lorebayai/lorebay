@@ -22,6 +22,7 @@ mod knowledge_proposals;
 mod knowledge_rules;
 mod logout;
 mod namespaces;
+mod not_me;
 mod open;
 mod pages;
 mod person_add;
@@ -67,7 +68,7 @@ pub(crate) async fn run(
             exports::run(&store, space.as_deref(), &to, mode).await
         }
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
-        Command::Knowledge { command } => knowledge::run(command, &store).await,
+        Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {
             server,
             no_browser,

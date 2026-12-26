@@ -1343,6 +1343,7 @@ export function projectTested(
         (item.state === "not_run" ? undefined : fallbackAgent),
       harness: outcome ? outcome.by.vendor?.name : fallbackHarness,
       words: outcome?.note ?? undefined,
+      outcomeEvidence: outcome?.evidence ?? undefined,
       when: outcome?.at ? day(outcome.at, clock) : undefined,
       outcomes: item.outcomes.map((entry) => ({
         id: entry.id,

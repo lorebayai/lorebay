@@ -117,10 +117,11 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         for name, body in re.findall(r"\blocation\s+([^{]+)\{([^{}]*)\}", without_comments(dump.stdout))
     }
     upload = "~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$"
-    for location in ("^~ /previews/", upload):
+    pages = "~* ^/(auth/callback|auth/confirm|forgot-password|notifications/unsubscribe|sign-in|sign-up|web/email-unsubscribes)(/|$)"
+    for location in ("^~ /previews/", upload, pages):
         if not re.search(r"\berror_log\s+/dev/null\s+emerg\s*;", locations.get(location, "")):
             raise SystemExit(f"nginx must not log errors in location {location}")
-    for location in (upload, "^~ /previews/", "/"):
+    for location in (upload, "^~ /previews/", pages, "/"):
         header = r"\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;"
         if len(re.findall(header, locations.get(location, ""))) != 1:
             raise SystemExit(f"nginx must forward the client address in location {location}")

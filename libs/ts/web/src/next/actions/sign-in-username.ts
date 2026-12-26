@@ -6,6 +6,7 @@ import { acceptUsername, changeProfile } from "../../api/accounts";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
 import { endSessionOnRefusal } from "../../server/session";
+import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import {
   authAccess,
   formText,
@@ -54,7 +55,7 @@ export async function acceptUsernameAction(
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Enter a username.",
+      messageKey: validation.usernameMissing,
       draft,
     };
   let accepted;

@@ -99,6 +99,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       ],
       ["/settings/notifications", "notifications", undefined, "Notifications"],
       ["/settings/appearance", "appearance", undefined, "Appearance"],
+      ["/settings/export", "profile", undefined, "Export"],
       [
         `/${org.slug}/settings/audit-log`,
         "audit_log",
@@ -134,6 +135,10 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             level: 1,
           }),
         ).toBeVisible();
+        if (path === "/settings/export")
+          await expect(
+            signedIn.getByRole("button", { name: "Export…" }),
+          ).toBeVisible();
         if (path === "/settings/notifications")
           await expectNotificationsSettings(
             signedIn,
@@ -156,7 +161,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       } else await expectLinkNotice(signedIn);
     }
     // These pages aren't built, so their addresses go to Settings where it is served.
-    for (const section of ["tokens", "webhooks", "export"]) {
+    for (const section of ["tokens", "webhooks"]) {
       const address = `${discovery.bases.web}/settings/${section}`;
       const settings = `${discovery.bases.web}/settings`;
       await signedIn.goto(address);
