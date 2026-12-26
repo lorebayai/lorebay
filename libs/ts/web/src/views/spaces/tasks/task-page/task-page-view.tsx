@@ -39,7 +39,8 @@ import {
 import { ApprovalStepUp } from "./approval";
 import { CompactVerdictEffect, Foot, ReviewEvidence } from "./decision";
 import { CancelTaskDialog } from "./decision-dialogs";
-import { LoadingTask, MissingTask, useServerMarkup } from "./edges";
+import { MissingTask, useServerMarkup } from "./edges";
+import { LoadingTask } from "./task-loading";
 import { TaskActors, TaskNavigation } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
 import { projectTaskFile, taskSourceHref } from "./files-model";
@@ -375,7 +376,9 @@ function TaskPage({
         key={scene.key}
         view={view}
         topic="retry"
-        label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} to retry`}
+        label={t("web.tasks.taskPage.askSponsorToRetry", {
+          sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+        })}
       />
     );
   const result = scene.kind === "result";
@@ -423,54 +426,91 @@ function TaskPage({
     const canceled = view.content.canceled;
     const planned = view.content.planned;
     const failed = view.content.failed;
+    const returned = scene.status === "returned" || scene.word === "Returned";
     const waiting =
-      scene.kind === "failed" || scene.word === "Returned"
+      scene.kind === "failed" || returned
         ? undefined
         : (action ?? (receipt ? undefined : readOnlyRequest(view, t)));
     const earlier = view.earlierVerdicts.filter(
       ({ version }) => version <= view.version,
     );
-    const returned = scene.word === "Returned";
     const recordedReason = view.verdict ? undefined : view.verdictReason;
     const previewed = view.files.find(({ id }) => id === view.previewFile);
     const reporter =
       scene.kind === "failed" ? failureReporter(scene, failed) : null;
     const status =
       returned && scene.statusBy && !recordedReason
-        ? `${scene.statusBy.split(" ")[0] ?? scene.statusBy} returned v${String(view.version)}`
+        ? t("web.tasks.taskReview.returnedVersionShort", {
+            who: scene.statusBy.split(" ")[0] ?? scene.statusBy,
+            version: view.version,
+          })
         : reporter
-          ? `${reporter} reports it failed: ${scene.why}`
+          ? t("web.tasks.taskPage.reportsItFailed", {
+              reporter,
+              why: scene.why,
+            })
           : recordedReason && !returned
             ? `${scene.why} · ${recordedReason}`
             : scene.why;
     const effects =
       scene.kind === "canceled" && canceled
         ? [
-            ...(canceled.why ? [{ label: "Reason", value: canceled.why }] : []),
+            ...(canceled.why
+              ? [
+                  {
+                    label: t("web.tasks.taskPage.reasonLabel"),
+                    value: canceled.why,
+                  },
+                ]
+              : []),
             ...(canceled.replacement
               ? [
                   {
-                    label: "Superseded by",
+                    label: t("web.tasks.taskPage.supersededByLabel"),
                     value: canceled.replacement.label,
                     detail: canceled.replacement.state,
                   },
                 ]
               : []),
             ...(canceled.partial
-              ? [{ label: "Partial result", value: canceled.partial }]
+              ? [
+                  {
+                    label: t("web.tasks.taskPage.partialResultLabel"),
+                    value: canceled.partial,
+                  },
+                ]
               : []),
             ...(canceled.sideEffect
-              ? [{ label: "Side effects", value: canceled.sideEffect }]
+              ? [
+                  {
+                    label: t("web.tasks.taskPage.sideEffectsLabel"),
+                    value: canceled.sideEffect,
+                  },
+                ]
               : []),
           ]
         : scene.kind === "failed" && failed
           ? [
-              { label: "Tried", value: failed.tried },
-              { label: "Needs", value: failed.needs },
-              { label: "Next step", value: failed.next },
+              {
+                label: t("web.tasks.taskPage.triedLabel"),
+                value: failed.tried,
+              },
+              {
+                label: t("web.tasks.taskPage.needsLabel"),
+                value: failed.needs,
+              },
+              {
+                label: t("web.tasks.taskPage.nextStepLabel"),
+                value: failed.next,
+              },
             ].filter(({ value }) => value)
           : scene.kind === "planned" && planned?.brief
-            ? [{ label: "Brief", value: planned.brief }]
+            ? [
+                {
+                  label: t("web.tasks.taskPage.briefLabel"),
+                  value: planned.brief,
+                },
+              ]
             : [];
     return (
       <article
@@ -527,16 +567,19 @@ function TaskPage({
             returned
               ? undefined
               : canceled?.at !== undefined
-                ? { text: "Canceled task" }
+                ? { text: t("web.tasks.taskPage.canceledTaskReceipt") }
                 : receipt
           }
         />
         {scene.kind === "now" &&
           view.canAct &&
           view.isSponsor &&
-          scene.word === "Working" && (
+          (scene.status === "working" || scene.word === "Working") && (
             <p className={css.embeddedHint}>
-              Stopping happens in {scene.agent}’s own chat.
+              {t.rich("web.tasks.taskPage.stoppingInOwnChat", {
+                agent: scene.agent,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </p>
           )}
         {returned && (
@@ -563,7 +606,9 @@ function TaskPage({
                   {manualReturn === props.returnedPrompt.text && (
                     <ManualCopy
                       key={manualReturnAttempt}
-                      label="Next-attempt prompt to copy by hand"
+                      label={t(
+                        "web.tasks.taskPage.nextAttemptPromptCopyFallback",
+                      )}
                       value={manualReturn}
                     />
                   )}
@@ -577,7 +622,10 @@ function TaskPage({
           </div>
         )}
         {earlier.length > 0 && (
-          <TaskFold label="Earlier verdicts" count={earlier.length}>
+          <TaskFold
+            label={t("web.tasks.taskReview.earlierVerdicts")}
+            count={earlier.length}
+          >
             {earlier.map((record) => (
               <PriorVerdict key={record.id ?? record.version} record={record} />
             ))}
@@ -605,7 +653,7 @@ function TaskPage({
           <div>
             {!view.historyRequest && <Facts view={view} compact />}
             {deliverable && (
-              <Group title="Deliverable">
+              <Group title={t("web.tasks.taskPage.deliverableHeading")}>
                 <Row
                   title={deliverable.title}
                   reason={deliverable.summary}
@@ -682,8 +730,10 @@ function TaskPage({
               onClick={view.latest}
             >
               {view.latestVersion === undefined
-                ? "Review latest version"
-                : `Review version ${String(view.latestVersion)}`}
+                ? t("web.tasks.taskReview.reviewLatestVersion")
+                : t("web.tasks.taskReview.reviewVersion", {
+                    version: view.latestVersion,
+                  })}
             </Button>
           )}
         <TaskBody view={view} compact />
@@ -724,8 +774,10 @@ function TaskPage({
             onClick={view.latest}
           >
             {view.latestVersion === undefined
-              ? "Review latest version"
-              : `Review version ${String(view.latestVersion)}`}
+              ? t("web.tasks.taskReview.reviewLatestVersion")
+              : t("web.tasks.taskReview.reviewVersion", {
+                  version: view.latestVersion,
+                })}
           </Button>
         )}
       {phoneFactsFirst && !view.historyRequest && phoneFacts}

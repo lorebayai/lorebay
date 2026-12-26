@@ -234,6 +234,7 @@ export function TaskClient({
     detailsOpen || chapter !== undefined || Boolean(verdictNotMe)
       ? "details"
       : tab,
+    clock.timeZone,
   );
   const completed = selectedRow !== undefined || task.state === "done";
   const shown = result;
@@ -438,8 +439,7 @@ export function TaskClient({
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion
-    ? Math.max(newerResultVersion ?? 0, staleVersion.latestVersion ?? 0) ||
-      undefined
+    ? newerResultVersion
     : task.result_version > 0
       ? task.result_version
       : undefined;
@@ -669,8 +669,8 @@ export function TaskClient({
         resultChoices={resultChoices}
         selectedChoice={selectedChoice}
         onSelectChoice={(choiceKey) => {
+          if (choiceKey === selectedChoice) return;
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onSelectChoice(choiceKey);
         }}
@@ -678,7 +678,6 @@ export function TaskClient({
         resultsPage={resultsPage}
         onVersionChange={(nextVersion) => {
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onVersionChange(nextVersion);
         }}
@@ -769,17 +768,14 @@ export function TaskClient({
         }}
         onStepUpChange={noop}
         onLatest={() => {
+          if (staleVersion && newerResultVersion === undefined) {
+            refresh();
+            return;
+          }
           review.clearCheckRecovery();
           review.clearConflict();
           review.clearDecidedNow();
-          if (
-            staleVersion?.latestVersion &&
-            staleVersion.latestVersion > task.result_version
-          ) {
-            onSelectChoice(`saved:${String(staleVersion.latestVersion)}`);
-          } else {
-            selectLatest();
-          }
+          selectLatest();
           refresh();
         }}
         onVerdict={review.onVerdict}

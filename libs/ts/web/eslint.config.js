@@ -8,9 +8,9 @@ import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 const unconverted = [
   "src/views/spaces/comments/**",
   //
-  "src/views/spaces/tasks/{task-page,tasks-board}/**",
+  "src/views/spaces/tasks/tasks-board/**",
   //
-  "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
+  "src/next/pages/{tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
   //
   "src/views/spaces/requests/*.{ts,tsx}",
