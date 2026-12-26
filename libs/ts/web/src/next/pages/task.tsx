@@ -323,7 +323,7 @@ export async function TaskRoute({
 
 export default withAreas(
   [
-    "web.comments",
+    "comments",
     "ui.diffView",
     "ui.files",
     "goals",
