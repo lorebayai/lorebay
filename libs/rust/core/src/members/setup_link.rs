@@ -76,7 +76,8 @@ pub async fn are_tenant_spaces(
 }
 
 /// Keeps offers in their stored order, including archived spaces and former givers.
-/// Deleted or foreign spaces and offers whose giver has no identity in the tenant are omitted.
+/// Deleted tenants have no offers. Deleted or foreign spaces and offers whose giver has no
+/// identity in the tenant are omitted.
 pub async fn stored_setup_link_offers(
     tx: &DatabaseTransaction,
     tenant: Uuid,
@@ -398,17 +399,12 @@ async fn tenant_spaces(
     tenant: Uuid,
     offers: &[SetupLinkSpaceOffer],
 ) -> Result<HashMap<Uuid, space::Model>, DbErr> {
-    let ids = space_ids(offers).iter().map(Uuid::to_string).collect();
     let spaces = SpaceRepository::builder()
         .connection(tx)
         .build()
-        .live_by_ids(ids)
+        .live_by_ids_in_tenant(tenant, space_ids(offers))
         .await?;
-    Ok(spaces
-        .into_iter()
-        .filter(|space| space.tenant_id == tenant)
-        .map(|space| (space.id, space))
-        .collect())
+    Ok(spaces.into_iter().map(|space| (space.id, space)).collect())
 }
 
 /// Adds or restores the person's membership, or answers false where the server's entitlements refuse.

@@ -12,11 +12,12 @@ use crate::{
 };
 
 /// Checks a person's right to add someone at `role`, with the tenant and membership locked through
-/// commit. Call in a write transaction before child locks. The Host authorizes the caller and
-/// checks entitlements. Use a membership write operation to change the row, since upgrading its
-/// shared lock can deadlock.
-/// Missing or inaccessible records return `NotFound`. Personal spaces refuse invitations.
-/// Lock failures return `Database`.
+/// commit. Call in a write transaction before child locks. The Host authorizes disclosure and
+/// checks caller policy and entitlements. Use a membership write operation to change the row, since
+/// upgrading its shared lock can deadlock.
+/// Missing or hidden records return `NotFound`. A joinable Open space or a space visible through
+/// Reach returns `PermissionRequired` to a nonmember. Grant permission is checked before archive
+/// and hold state. Personal spaces refuse invitations. Lock failures return `Database`.
 pub async fn check_may_add_to_space(
     state: &LibraryState,
     tx: &DatabaseTransaction,
@@ -34,26 +35,36 @@ pub async fn check_may_add_to_space(
             TenantError::NotFound => SpaceAccessError::NotFound,
             error => error.into(),
         })?;
-    PersonRepository::builder()
+    let active_person = PersonRepository::builder()
         .connection(tx)
         .build()
         .by_id(&tenant_id, &person)
         .await?
         .filter(|person| person.removed_at.is_none())
         .ok_or(SpaceAccessError::NotFound)?;
-    let space = SpaceRepository::builder()
-        .connection(tx)
-        .build()
+    let spaces = SpaceRepository::builder().connection(tx).build();
+    let space = spaces
         .live_by_id(&space.to_string())
         .await?
         .filter(|space| space.tenant_id == tenant)
         .ok_or(SpaceAccessError::NotFound)?;
-    let held = MemberRepository::builder()
+    let Some(held) = MemberRepository::builder()
         .connection(tx)
         .build()
         .share_person(space.id, &person)
         .await?
-        .ok_or(SpaceAccessError::NotFound)?;
+    else {
+        let visible = (space.visibility.is_some() && active_person.reach)
+            || spaces
+                .joinable_by_id(tenant, space.id, active_person.id)
+                .await?;
+        return Err(if visible {
+            SpaceAccessError::PermissionRequired
+        } else {
+            SpaceAccessError::NotFound
+        });
+    };
+    check_space_member_add_role(parse_role(&held.role)?, stored_adders(&space.adders)?, role)?;
     if space.state == "archived" {
         return Err(SpaceAccessError::Archived { space: space.name });
     }
@@ -67,7 +78,7 @@ pub async fn check_may_add_to_space(
         }
         .into());
     }
-    check_space_member_add_role(parse_role(&held.role)?, stored_adders(&space.adders)?, role)
+    Ok(())
 }
 
 /// Reads active roles in the requested spaces of this live tenant, including archived spaces.

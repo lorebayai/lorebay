@@ -43,7 +43,8 @@ pub struct SetupLinkView {
     /// spaces the host keeps from the reader (which accepting may still add).
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
-    /// Open choices on a read by code. Signed-out callers see the joining role, and signed-in callers see the effective role.
+    /// Open choices on a read by code. For signed-in callers the joining role includes any
+    /// default-offer ceiling and the person's role cap.
     #[builder(default = Vec::new())]
     pub open_spaces: Vec<SetupLinkSpace>,
     #[builder(default = false)]
