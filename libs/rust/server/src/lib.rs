@@ -1,5 +1,6 @@
 //! The server builder, its registries, router and discovery.
 
+pub use agents::*;
 pub use app_state::*;
 pub use builder::*;
 pub use capacity::*;
@@ -16,6 +17,7 @@ pub use refusals::ServerError;
 pub use signature::*;
 pub use timers::*;
 
+mod agents;
 mod app_state;
 mod bases;
 mod builder;

@@ -16,6 +16,8 @@ use tokio::time::Instant;
 use tracing::warn;
 use typed_builder::TypedBuilder;
 
+use crate::ProviderSettings;
+
 #[derive(Debug, Error)]
 pub(crate) enum KeysError {
     #[error("could not fetch signing keys")]
@@ -35,20 +37,27 @@ pub(super) struct SigningKeys {
     client: Client,
     url: String,
     key_retention: Duration,
+    /// The least time between two reads of the key set.
+    keys_wait: Duration,
     state: Arc<RwLock<KeyState>>,
     fetching: Arc<Mutex<()>>,
 }
 
 impl SigningKeys {
-    pub(super) fn new(url: String, access_token_lifetime: Duration) -> Result<Self, ClientError> {
+    pub(super) fn new(
+        url: String,
+        access_token_lifetime: Duration,
+        provider: &ProviderSettings,
+    ) -> Result<Self, ClientError> {
         let client = Client::builder()
             .redirect(Policy::none())
-            .timeout(FETCH_TIMEOUT)
+            .timeout(provider.timeout)
             .build()?;
         Ok(Self::builder()
             .client(client)
             .url(url)
             .key_retention(access_token_lifetime.saturating_add(CACHE_TTL))
+            .keys_wait(provider.keys_wait)
             .state(Arc::new(RwLock::default()))
             .fetching(Arc::new(Mutex::default()))
             .build())
@@ -94,7 +103,7 @@ impl SigningKeys {
 
     async fn cooling_down(&self, lookup: &Lookup) -> bool {
         let state = self.state.read().await;
-        let recent = |at: Instant| at.elapsed() < REFETCH_COOLDOWN;
+        let recent = |at: Instant| at.elapsed() < self.keys_wait;
         state.failed_fetch_started_at.is_some_and(recent)
             || (matches!(lookup, Lookup::Missing | Lookup::Unconfirmed)
                 && state.refetched_at.is_some_and(recent))
@@ -145,9 +154,6 @@ impl SigningKeys {
 
 // Providers rotate without notice; refresh their published key set within ten minutes.
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
-// Caps retries during key rotation and provider outages.
-const REFETCH_COOLDOWN: Duration = Duration::from_secs(30);
-const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 type SigningKey = (Algorithm, DecodingKey);
 

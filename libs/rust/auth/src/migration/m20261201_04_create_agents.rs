@@ -124,7 +124,7 @@ fn oauth_client() -> TableCreateStatement {
             "oauth_client_metadata_url_check",
             Expr::col(OauthClient::MetadataUrl)
                 .is_null()
-                .or(length(OauthClient::MetadataUrl).lte(512)),
+                .or(length(OauthClient::MetadataUrl).lte(2048)),
         ))
         .col(timestamp_with_time_zone_null(
             OauthClient::MetadataFetchedAt,

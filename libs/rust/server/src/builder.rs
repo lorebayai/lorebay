@@ -598,7 +598,7 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.log_numbers_set();
-        self.load_bot_check();
+        self.load_bot_check()?;
         self.load_notifier()?;
         let unsubscribe_keys = match UnsubscribeKeys::from_config(&self.config.notifications) {
             Ok(keys) => keys,
@@ -674,8 +674,14 @@ impl ServerBuilder {
         Ok(())
     }
 
-    fn load_bot_check(&mut self) {
-        self.parts.insert(default_bot_check(&self.config.bot_check));
+    fn load_bot_check(&mut self) -> Result<()> {
+        let settings = self
+            .parts
+            .get::<lorebay_auth::Settings>()
+            .context("missing auth Settings")?;
+        let check = default_bot_check(&self.config.bot_check, &settings.provider);
+        self.parts.insert(check);
+        Ok(())
     }
 
     fn load_notifier(&mut self) -> Result<()> {
@@ -923,8 +929,17 @@ impl ServerBuilder {
                 .parts
                 .get::<Arc<dyn Clock>>()
                 .context("missing Clock")?;
+            let settings = self
+                .parts
+                .get::<lorebay_auth::Settings>()
+                .context("missing auth Settings")?;
             accounts
-                .bind(database.clone(), &self.config.identity, clock)
+                .bind(
+                    database.clone(),
+                    &self.config.identity,
+                    &settings.password,
+                    clock,
+                )
                 .await?;
         }
         self.insert_file_streams(database, blobs.clone(), root)?;

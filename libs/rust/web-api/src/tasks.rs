@@ -576,8 +576,9 @@ pub(crate) struct ListTasksQuery {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReadTaskQuery {
-    /// Adds `outline`. An agent gets the task's newest checkpoints that fit in 20,000 characters,
-    /// and `limit` and `cursor` don't apply; a person gets a page, oldest first.
+    /// Adds `outline`. An agent gets the task's newest checkpoints that fit in 20,000 characters
+    /// unless the server sets another, and `limit` and `cursor` don't apply; a person gets a page,
+    /// oldest first.
     #[serde(default)]
     include_outline: bool,
     #[serde(default)]
@@ -1219,7 +1220,8 @@ pub(crate) enum TaskOutlineIncludeResponse {
     Preview(AgentCheckpointPreviewResponse),
 }
 
-/// A task's newest checkpoints, newest first, as many as fit in 20,000 characters.
+/// A task's newest checkpoints, newest first, as many as fit in 20,000 characters unless the server
+/// sets another.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentCheckpointPreviewResponse {

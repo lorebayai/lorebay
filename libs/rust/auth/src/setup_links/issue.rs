@@ -10,7 +10,7 @@ use url::form_urlencoded::Serializer;
 use uuid::Uuid;
 
 use super::spaces::{check_offers, offers, stored_offers};
-use super::{NewSetupLink, SETUP_LINK_MAX_LIFETIME, SetupLinkError, SetupLinkGiven};
+use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
@@ -97,8 +97,12 @@ fn checked_link(
     state: &AuthState,
     mut link: NewSetupLink,
 ) -> Result<(NewSetupLink, Option<String>), SetupLinkError> {
-    if link.lifetime.is_zero() || link.lifetime > SETUP_LINK_MAX_LIFETIME {
-        return Err(SetupLinkError::InvalidLifetime);
+    let links = &state.settings.links;
+    let lifetime = link.lifetime.unwrap_or(links.setup_link);
+    if lifetime.is_zero() || lifetime > links.longest_setup {
+        return Err(SetupLinkError::InvalidLifetime {
+            max: links.longest_setup,
+        });
     }
     link.email = link
         .email
@@ -129,7 +133,7 @@ pub(crate) async fn give_account_link(
         .await
         .map_err(anyhow::Error::from)?;
     let (code, code_hash) = new_code(state)?;
-    let expires_at = now + link.lifetime;
+    let expires_at = now + link.lifetime.unwrap_or(state.settings.links.setup_link);
     let mut new = new_link(link, None, code_hash, now, expires_at)?;
     new.account_id = Set(Some(account_id));
     let row = links.insert(new).await.map_err(anyhow::Error::from)?;
@@ -168,7 +172,7 @@ async fn give_link_in(
     };
 
     let now = DateTime::<Utc>::from(state.clock.now());
-    let expires_at = now + link.lifetime;
+    let expires_at = now + link.lifetime.unwrap_or(state.settings.links.setup_link);
     let (row, code, offer_changed) = match existing {
         Some(row)
             if row.used_at.is_none()

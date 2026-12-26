@@ -52,6 +52,8 @@ pub(crate) struct PreviewGrants {
     keys: Option<PreviewGrantKeys>,
     base: Url,
     has_preview_base: bool,
+    /// `sign_in.browser_idle`, after which a tab's browser session opens no preview.
+    browser_idle: Duration,
 }
 
 impl PreviewGrants {
@@ -67,7 +69,11 @@ impl PreviewGrants {
         }
         let bases = parts.get::<Bases>().context("missing Bases")?;
         let has_preview_base = bases.previews.is_some();
+        let identity = parts
+            .get::<lorebay_auth::Settings>()
+            .context("missing auth Settings")?;
         Ok(Self {
+            browser_idle: identity.browser_idle,
             library,
             database: parts.get::<Database>().context("missing Database")?,
             clock: parts.get::<Arc<dyn Clock>>().context("missing Clock")?,
@@ -289,7 +295,9 @@ impl PreviewGrants {
             .person_id(row.person_id)
             .tenant_id(row.tenant_id)
             .build();
-        let caller = browser_session_caller(&self.database, self.clock.as_ref(), session).await?;
+        let clock = self.clock.as_ref();
+        let caller =
+            browser_session_caller(&self.database, clock, session, self.browser_idle).await?;
         let grant = caller.zip(GrantPurpose::parse(&row.purpose));
         Ok(grant.map(|(caller, purpose)| {
             OpenedGrant::builder()

@@ -164,6 +164,7 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .context("missing AgentSignInTimers")?,
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
+            .limits(identity.settings.clone())
             .fresh_settings(
                 parts
                     .get::<Settings>()
@@ -191,10 +192,12 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
             device,
             reason,
             host,
+            idle,
         } => Err(CallerError::CliSignInEnded {
             device,
             reason,
             host,
+            idle,
         }
         .into()),
         LoginError::SessionEnded => Err(CallerError::SessionEnded.into()),
@@ -418,6 +421,8 @@ struct SignInResolver {
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
     fresh_settings: Option<(Settings, HashKey, Arc<Catalogs>)>,
+    /// The idle limits, from `Identity`.
+    limits: Arc<Settings>,
     surface: Surface,
 }
 
@@ -523,6 +528,7 @@ impl CallerResolver for SignInResolver {
                 hash_key,
                 window: settings.fresh_sign_in_for,
                 cli_code_window: settings.cli_code_sign_in_within,
+                limits: &self.limits,
                 clock: self.clock.as_ref(),
                 catalogs,
             };
@@ -704,10 +710,13 @@ impl CallerResolver for SignInResolver {
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<PersonalContextAccess>> {
         Box::pin(async move {
-            Ok(
-                personal_context_access_in_transaction(transaction, caller, self.clock.as_ref())
-                    .await?,
+            Ok(personal_context_access_in_transaction(
+                transaction,
+                caller,
+                &self.limits,
+                self.clock.as_ref(),
             )
+            .await?)
         })
     }
     fn agent_writer_in_transaction<'a>(

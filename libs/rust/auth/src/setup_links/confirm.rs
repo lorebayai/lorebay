@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use anyhow::anyhow;
 use axum::http::{Method, StatusCode};
@@ -36,7 +36,6 @@ use crate::repository::{
 };
 
 const CONFIRM_CODE_LABEL: &str = "setup-link-confirm";
-const CONFIRM_LINK_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 const CONFIRM_LINK_EVENT: &str = "setup_links.confirm_link";
 const OPERATION: WriteOperation = WriteOperation::CreateConfirmLink;
 
@@ -196,6 +195,7 @@ async fn prepare_confirm(
     ] {
         let key = identity.hash_key.limiter_key(prefix, &id.to_string());
         identity
+            .settings
             .sign_up_window
             .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
             .await?;
@@ -264,6 +264,7 @@ async fn reserve_address_email(
         .hash_key
         .limiter_key(EMAIL_ADDRESS_PREFIX, email_key);
     let reserved = identity
+        .settings
         .email_address_window
         .reserve(identity.rate_limits.as_ref(), tx, &key, reservations)
         .await;
@@ -283,7 +284,7 @@ async fn record_confirm(
     let id = primary_key();
     let now = DateTime::<Utc>::from(state.clock.now());
     let code = derive_confirm_code(&state.identity.hash_key, id);
-    let expires_at = now + CONFIRM_LINK_LIFETIME;
+    let expires_at = now + state.settings.links.confirm;
     SetupLinkConfirmRepository { connection: tx }
         .insert(setup_link_confirm::ActiveModel {
             id: Set(id),

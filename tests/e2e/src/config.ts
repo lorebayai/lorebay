@@ -28,9 +28,12 @@ function checkTimers(target: { readonly facts?: Partial<Facts> }): void {
   if (timers["tasks.advanced.quiet_early"] > timers["tasks.quiet"]) {
     throw new Error("tasks.advanced.quiet_early must not exceed tasks.quiet");
   }
-  if (timers["timers.sign_in_unused"] >= timers["timers.sign_in_disconnect"]) {
+  if (
+    timers["agents.advanced.flag_unused_after"] >=
+    timers["agents.disconnect_unused_after"]
+  ) {
     throw new Error(
-      "timers.sign_in_unused must be shorter than timers.sign_in_disconnect",
+      "agents.advanced.flag_unused_after must be shorter than agents.disconnect_unused_after",
     );
   }
 }
