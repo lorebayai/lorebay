@@ -13,7 +13,6 @@ import css from "./page.module.css";
 
 function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
   const t = useTranslations();
-  const format = useFormats();
   if (fact.figure === "off" || fact.figure === "on")
     return (
       <span className={css.goalStatus} data-tone={fact.figure}>
@@ -108,7 +107,10 @@ export function Facts({
           Boolean(fact.href) &&
           Boolean(fact.refParts?.length);
         const waitParts =
-          !hasStructuredWait && fact.id.startsWith("wait-") && fact.href && detail
+          !hasStructuredWait &&
+          fact.id.startsWith("wait-") &&
+          fact.href &&
+          detail
             ? detail.split(" · ")
             : undefined;
         const waitRef = hasStructuredWait

@@ -197,18 +197,18 @@ export function PassageNotes({
                   v: () => authorTag(author, harness),
                 })
               : label &&
-              (shortLabel ? (
-                <>
-                  <span className={css.fullLabel}>
-                    {byline(label, author, harness)}
-                  </span>
-                  <span className={css.shortLabel}>
-                    {byline(shortLabel, author, harness)}
-                  </span>
-                </>
-              ) : (
-                byline(label, author, harness)
-              ));
+                (shortLabel ? (
+                  <>
+                    <span className={css.fullLabel}>
+                      {byline(label, author, harness)}
+                    </span>
+                    <span className={css.shortLabel}>
+                      {byline(shortLabel, author, harness)}
+                    </span>
+                  </>
+                ) : (
+                  byline(label, author, harness)
+                ));
           return (
             <Note
               key={index}

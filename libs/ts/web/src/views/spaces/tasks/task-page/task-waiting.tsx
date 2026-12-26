@@ -354,12 +354,7 @@ export function readOnlyRequest(
     lead: (
       <>
         {t.rich("web.tasks.taskPage.askLead", {
-          kind:
-            ask.kind === "approval" ||
-            ask.kind === "answer" ||
-            ask.kind === "verdict"
-              ? ask.kind
-              : "other",
+          kind: ask.kind,
           verb: ask.verb,
           who: () =>
             compactOtherParty ? (

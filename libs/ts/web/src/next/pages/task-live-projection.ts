@@ -201,10 +201,7 @@ function shelfFiles(
     );
 }
 
-export function requestWording(
-  { words, verb }: OutlineRequest,
-  t?: Translate,
-) {
+export function requestWording({ words, verb }: OutlineRequest, t?: Translate) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
   if (words && "version" in words) {
@@ -526,7 +523,8 @@ function questions(
       short: title,
       asker: asker.name,
       askerHarness: asker.harness,
-      answerer: request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
+      answerer:
+        request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
       answererId: request.waits_on?.id,
       age: age(request.created_at, clock),
       why: (words && "why" in words ? words.why : undefined) ?? "",
