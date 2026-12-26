@@ -191,7 +191,14 @@ pub async fn change_knowledge_entry(
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
+    let entry = apply_changes(
+        write.transaction(),
+        caller,
+        entry,
+        changes,
+        (None, None, before.content.as_deref()),
+    )
+    .await?;
     let operation = WriteOperation::ChangeKnowledgeEntry;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
@@ -668,7 +675,7 @@ pub(super) async fn apply_changes(
     caller: &Caller,
     entry: entry::Model,
     mut changes: KnowledgeChanges,
-    (person_request_id, takes_back): (Option<&str>, Option<i64>),
+    (person_request_id, takes_back, before_content): (Option<&str>, Option<i64>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     let target_rule = changes.rule.unwrap_or(entry.rule);
     let content = changed_content(transaction, &entry, &mut changes).await?;
@@ -676,7 +683,7 @@ pub(super) async fn apply_changes(
         super::knowledge_rules::check_rules_limit(transaction, &entry, target_rule, body).await?;
     }
     let next_derived =
-        next_derived_display_name(transaction, &entry, &changes, content.as_ref()).await?;
+        next_derived_display_name(&entry, &changes, content.as_ref(), before_content);
     let mut model = entry.into_active_model();
     if let Some(rule) = changes.rule {
         model.rule = Set(rule);
@@ -912,7 +919,14 @@ async fn apply_direct_change(
     changes: KnowledgeChanges,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
+    let entry = apply_changes(
+        write.transaction(),
+        caller,
+        entry,
+        changes,
+        (None, None, before.content.as_deref()),
+    )
+    .await?;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -1153,17 +1167,17 @@ pub(super) fn resolved_display_name(entry: &entry::Model) -> String {
     )
 }
 
-async fn next_derived_display_name(
-    transaction: &DatabaseTransaction,
+fn next_derived_display_name(
     entry: &entry::Model,
     changes: &KnowledgeChanges,
     content: Option<&(String, String)>,
-) -> Result<Option<Option<String>>, KnowledgeError> {
+    before_content: Option<&str>,
+) -> Option<Option<String>> {
     if changes.path.is_none()
         && changes.display_name == DisplayNameChange::Keep
         && content.is_none()
     {
-        return Ok(None);
+        return None;
     }
     let next_name = match &changes.display_name {
         DisplayNameChange::Keep => entry.display_name.as_deref(),
@@ -1171,23 +1185,11 @@ async fn next_derived_display_name(
         DisplayNameChange::Set(name) => Some(name.as_str()),
     };
     if next_name.is_some() {
-        return Ok(Some(None));
+        return Some(None);
     }
     let next_path = changes.path.as_deref().unwrap_or(&entry.path);
-    let owned_body = if content.is_none() && entry.latest_version.is_some() {
-        KnowledgeVersionRepository::builder()
-            .connection(transaction)
-            .build()
-            .last_content(&entry.id.to_string())
-            .await?
-            .content
-    } else {
-        None
-    };
-    let body = content
-        .map(|(_, body)| body.as_str())
-        .or(owned_body.as_deref());
-    Ok(Some(stored_derived_display_name(next_path, None, body)))
+    let body = content.map(|(_, body)| body.as_str()).or(before_content);
+    Some(stored_derived_display_name(next_path, None, body))
 }
 
 async fn changed_content(
@@ -1304,7 +1306,7 @@ pub(super) async fn restore_version(
     caller: &Caller,
     entry: entry::Model,
     changes: Option<KnowledgeChanges>,
-    takes_back: i64,
+    (takes_back, before_content): (i64, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     if let Some(changes) = changes {
         return apply_changes(
@@ -1312,7 +1314,7 @@ pub(super) async fn restore_version(
             caller,
             entry,
             changes,
-            (None, Some(takes_back)),
+            (None, Some(takes_back), before_content),
         )
         .await;
     }

@@ -285,49 +285,35 @@ async fn refresh_reserved_entry(
     if proposal.action != "create" {
         return Ok(());
     }
-    if let Some(name) = &proposal.new_path {
-        ensure_path_available(
-            write.transaction(),
-            &proposal.space_id.to_string(),
-            name,
-            Some(&entry.id.to_string()),
-        )
-        .await?;
-    }
-    let next_path = proposal.new_path.as_deref().unwrap_or(&entry.path);
-    let next_name = if proposal.clear_display_name {
-        None
-    } else {
-        proposal
-            .new_display_name
-            .as_deref()
-            .or(entry.display_name.as_deref())
-    };
-    let next_derived =
-        stored_derived_display_name(next_path, next_name, proposal.new_content.as_deref());
+    let next_path = proposal
+        .new_path
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("Create proposal has no path"))?;
+    ensure_path_available(
+        write.transaction(),
+        &proposal.space_id.to_string(),
+        next_path,
+        Some(&entry.id.to_string()),
+    )
+    .await?;
+    let next_name = (!proposal.clear_display_name)
+        .then(|| proposal.new_display_name.clone())
+        .flatten();
+    let next_derived = stored_derived_display_name(
+        next_path,
+        next_name.as_deref(),
+        proposal.new_content.as_deref(),
+    );
     let mut active = entry.clone().into_active_model();
-    if let Some(name) = &proposal.new_path {
-        active.path = Set(name.clone());
-        active.path_key = Set(Some(name.to_lowercase()));
-    }
-    if proposal.clear_display_name {
-        active.display_name = Set(None);
-    } else if let Some(name) = &proposal.new_display_name {
-        active.display_name = Set(Some(name.clone()));
-    }
-    if next_derived != entry.derived_display_name {
-        active.derived_display_name = Set(next_derived);
-    }
-    if proposal.new_path.is_some()
-        || active.display_name.is_set()
-        || active.derived_display_name.is_set()
-    {
-        active.updated_at = Set(stored_time(now_millis()?)?);
-        KnowledgeRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(active)
-            .await?;
-    }
+    active.path = Set(next_path.to_owned());
+    active.path_key = Set(Some(next_path.to_lowercase()));
+    active.display_name = Set(next_name);
+    active.derived_display_name = Set(next_derived);
+    active.updated_at = Set(stored_time(now_millis()?)?);
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
     Ok(())
 }

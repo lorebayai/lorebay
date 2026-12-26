@@ -383,6 +383,7 @@ pub(crate) struct KnowledgeProposalResponse {
     outdated: Option<bool>,
     #[schema(required = true)]
     new_name: Option<String>,
+    proposed_title: String,
     clear_name: bool,
     #[schema(required = true)]
     new_path: Option<String>,
@@ -868,6 +869,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             revised_at: optional_time(proposal.revised_at)?,
             outdated: proposal.outdated,
             new_name: proposal.new_name,
+            proposed_title: proposal.proposed_title,
             clear_name: proposal.clear_name,
             new_path: proposal.new_path,
             new_summary: proposal.new_summary,

@@ -1115,6 +1115,8 @@ fn resolve_target<'a>(
     let dest_path = child.new_path.as_deref().unwrap_or(&entry.path);
     let dest_display = if child.clear_display_name {
         None
+    } else if child.action == "create" {
+        child.new_display_name.as_deref()
     } else {
         child
             .new_display_name

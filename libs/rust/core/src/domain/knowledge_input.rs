@@ -1,3 +1,4 @@
+use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
 use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
@@ -361,16 +362,14 @@ pub(super) fn derive_knowledge_display_name(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Derives an entry's title from `path` and sanitized `content`, keeping the
-/// first-line heading's capitals when it matches the path's title ignoring case
-/// and fits within `KNOWLEDGE_NAME_MAX_CHARACTERS`.
 pub(super) fn derive_knowledge_title(path: &str, content: Option<&str>) -> String {
     let fallback = derive_knowledge_display_name(path);
     let Some(heading) = content.and_then(first_line_heading) else {
         return fallback;
     };
+    let caseless = CaseMapper::new();
     if heading.chars().count() <= KNOWLEDGE_NAME_MAX_CHARACTERS
-        && heading.to_lowercase() == fallback.to_lowercase()
+        && caseless.fold_string(heading) == caseless.fold_string(&fallback)
     {
         heading.to_owned()
     } else {
@@ -378,8 +377,7 @@ pub(super) fn derive_knowledge_title(path: &str, content: Option<&str>) -> Strin
     }
 }
 
-/// Returns the heading-cased title to store on `space_knowledge` when no author
-/// name is set and the title differs from the path's default casing.
+// Kept separate from display_name so derived casing never poses as an author's name.
 pub(super) fn stored_derived_display_name(
     path: &str,
     display_name: Option<&str>,
@@ -394,7 +392,7 @@ pub(super) fn stored_derived_display_name(
 }
 
 fn first_line_heading(content: &str) -> Option<&str> {
-    let line = content.lines().next()?;
+    let line = content.split(['\r', '\n']).next()?;
     let trimmed = line
         .strip_prefix("   ")
         .or_else(|| line.strip_prefix("  "))

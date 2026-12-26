@@ -945,6 +945,7 @@ async fn apply_person_request(
     caller: &Caller,
     person_request: &proposal::Model,
     entry: entry::Model,
+    before_content: Option<&str>,
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
@@ -1002,7 +1003,11 @@ async fn apply_person_request(
         caller,
         entry,
         changes,
-        (Some(&person_request.request_id.to_string()), None),
+        (
+            Some(&person_request.request_id.to_string()),
+            None,
+            before_content,
+        ),
     )
     .await?)
 }
@@ -1024,9 +1029,12 @@ async fn apply_create(
         .new_content
         .clone()
         .ok_or_else(|| anyhow::anyhow!("Create proposal has no content"))?;
-    let derived =
-        stored_derived_display_name(&entry.path, entry.display_name.as_deref(), Some(&content));
+    let display_name = (!proposal.clear_display_name)
+        .then(|| proposal.new_display_name.clone())
+        .flatten();
+    let derived = stored_derived_display_name(&entry.path, display_name.as_deref(), Some(&content));
     let mut entry = entry.into_active_model();
+    entry.display_name = Set(display_name);
     entry.derived_display_name = Set(derived);
     entry.latest_version = Set(Some(number));
     entry.deleted_at = Set(None);
@@ -1183,7 +1191,14 @@ async fn apply_bound_proposal(
     }
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
+    let entry = apply_person_request(
+        write.transaction(),
+        caller,
+        model,
+        entry,
+        before.content.as_deref(),
+    )
+    .await?;
     if !before_rule && entry.rule {
         super::knowledge_rules::pass_pending_rule_parents(
             write,

@@ -795,10 +795,31 @@ async fn assert_approved_proposal_title(fixture: &Fixture) {
     let request = read_person_request(&fixture.state, &fixture.person, SPACE, "R-1")
         .await
         .unwrap();
-    assert_eq!(&request.details.proposals[0].hash, hash);
-    decide(fixture, &fixture.person, &proposal_id)
+    let proposal = &request.details.proposals[0];
+    assert_eq!(proposal.proposed_title, "Prices include VAT");
+    assert_eq!(proposal.new_name, None);
+    let expected_payload = r##"{"body":"# Prices include VAT\nAll prices include tax.","name":"Prices include VAT","path":"prices-include-vat","rule":false,"summary":"Tax note"}"##;
+    let expected_hash = lorebay_types::sha256_hex(expected_payload);
+    assert_eq!(hash, &expected_hash);
+    assert_eq!(&proposal.hash, hash);
+    let approved = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &proposal_id,
+                (hash.clone(), None),
+            )
+            .await
+        })
         .await
         .unwrap();
+    assert!(matches!(
+        approved,
+        lorebay_core::ApprovePersonRequestOutcome::Done { .. }
+    ));
     let path_target = KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap();
     let published = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, path_target)
         .await
@@ -809,4 +830,110 @@ async fn assert_approved_proposal_title(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(entries.items[0].name, "Prices include VAT");
+    let delete_req = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &bob,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Delete {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap(),
+                        published.version.unwrap(),
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let delete_revisions = lorebay_core::list_request_revisions(
+        &fixture.state,
+        &fixture.person,
+        lorebay_core::ProposalRevisionsTarget::builder()
+            .space(SPACE)
+            .request(delete_req.person_request.details.key.as_deref().unwrap())
+            .proposal_id(Some(delete_req.proposal_ids[0].as_str()))
+            .build(),
+        page(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        delete_revisions.items[0].base_name.as_deref(),
+        Some("Prices include VAT")
+    );
+    let named = fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap(),
+                    published.version.unwrap(),
+                )
+                .unwrap(),
+                KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Set("Custom name".to_owned()),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let named_entry = direct_entry(named).unwrap().entry;
+    let cleared = fixture
+        .state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                &bob,
+                SPACE,
+                VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap(),
+                    named_entry.version.unwrap(),
+                )
+                .unwrap(),
+                KnowledgeChanges::new(None, DisplayNameChange::Clear, None, None, None).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let KnowledgeWriteOutcome::Proposed(clear_req) = cleared else {
+        panic!("expected clear proposal");
+    };
+    let clear_key = clear_req.person_request.details.key.as_deref().unwrap();
+    let clear_before = read_person_request(&fixture.state, &fixture.person, SPACE, clear_key)
+        .await
+        .unwrap();
+    assert_eq!(
+        clear_before.details.proposals[0].proposed_title,
+        "Prices include VAT"
+    );
+    assert_eq!(clear_before.details.proposals[0].new_name, None);
+    let clear_done = decide(fixture, &fixture.person, &clear_req.proposal_ids[0])
+        .await
+        .unwrap();
+    let Some(lorebay_core::RequestWords::Proposal(words)) = clear_done.details.words else {
+        panic!("expected proposal words");
+    };
+    assert!(
+        words.proposals[0]
+            .difference
+            .iter()
+            .any(|row| row == "Name: Custom name → Prices include VAT"),
+        "unexpected difference: {:?}",
+        words.proposals[0].difference
+    );
 }

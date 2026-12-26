@@ -1369,3 +1369,95 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
 }
+
+#[tokio::test]
+async fn reopened_create_keeps_proposal_author_name_sqlite() {
+    with_sqlite(async |fixture, _| assert_reopened_create_name(fixture).await).await;
+}
+
+async fn assert_reopened_create_name(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    let bob = writes::person(fixture, "bob").await.unwrap();
+    writes::member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let entry = lorebay_core::NewKnowledgeEntry::new(
+        "prices-include-vat".to_owned(),
+        Some("Tax guide".to_owned()),
+        "Tax note".to_owned(),
+        "# Prices include VAT\nAll prices include tax.".to_owned(),
+    )
+    .unwrap();
+    let pending = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &bob,
+                lorebay_core::PersonRequestSource::Space(SPACE),
+                lorebay_core::PersonRequestContent::Create {
+                    entry,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    let proposal_id = pending.details.proposals[0].id.clone();
+    relay_approval(&state, &agent, &pending, 0).await;
+    let path_target =
+        lorebay_core::KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap();
+    let clear = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Clear,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                lorebay_core::VersionedKnowledgeTarget::new(path_target.clone(), 1).unwrap(),
+                clear,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    take_back_approval(&state, &fixture.person, "prices-include-vat", 1).await;
+    let reopened = lorebay_core::read_person_request(
+        &state,
+        &fixture.person,
+        SPACE,
+        pending.details.key.as_deref().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened.details.proposals[0].proposed_title, "Tax guide");
+    let listed = list_knowledge_proposals(
+        &state,
+        &fixture.person,
+        SPACE,
+        page(),
+        KnowledgeProposalFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed.page.items[0].proposals[0].title, "Tax guide");
+    let hash = reopened.details.proposals[0].hash.clone();
+    state
+        .run_write(async |write| {
+            approve_person_request(write, &fixture.person, SPACE, &proposal_id, (hash, None)).await
+        })
+        .await
+        .unwrap();
+    let published = lorebay_core::read_knowledge_entry(&state, &fixture.person, SPACE, path_target)
+        .await
+        .unwrap();
+    assert_eq!(published.name, "Tax guide");
+}

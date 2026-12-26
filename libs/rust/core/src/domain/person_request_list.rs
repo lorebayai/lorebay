@@ -417,6 +417,7 @@ pub struct KnowledgeProposal {
     pub outdated: Option<bool>,
     pub new_path: Option<String>,
     pub new_name: Option<String>,
+    pub proposed_title: String,
     pub clear_name: bool,
     pub new_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1889,18 +1890,18 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let hash = super::knowledge_hash::proposal_hash(
-            child,
-            entry,
-            self.versions
-                .iter()
-                .filter(|v| {
-                    v.knowledge_id == child.knowledge_id
-                        && Some(v.version) <= child.base_version
-                        && v.kind == "content"
-                })
-                .max_by_key(|v| v.version),
-        )?;
+        let base_version = self
+            .versions
+            .iter()
+            .filter(|v| {
+                v.knowledge_id == child.knowledge_id
+                    && Some(v.version) <= child.base_version
+                    && v.kind == "content"
+            })
+            .max_by_key(|v| v.version);
+        let hash = super::knowledge_hash::proposal_hash(child, entry, base_version)?;
+        let proposed_title =
+            super::knowledge_hash::resolved_proposal_title(child, entry, base_version);
         let reason = child
             .decline_reason
             .as_deref()
@@ -1911,7 +1912,7 @@ impl RequestProjection<'_> {
             .iter()
             .find(|entry| Some(entry.id) == child.decline_duplicate_of);
 
-        let mut result = self.child_record(child, entry, &hash, reverses)?;
+        let mut result = self.child_record(child, entry, (&hash, &proposed_title), reverses)?;
         result.reject_reason = format_decline_reason(
             reason,
             duplicate.map(|entry| entry.path.as_str()),
@@ -1941,14 +1942,13 @@ impl RequestProjection<'_> {
         &self,
         child: &proposal::Model,
         entry: &entry::Model,
-        hash: &str,
+        (hash, proposed_title): (&str, &str),
         reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
-        let decided_by = child
-            .decided_by
-            .map(|id| person_name(self.names, id))
-            .transpose()?;
+        let person = |id: Option<Uuid>| id.map(|id| person_name(self.names, id)).transpose();
+        let agent = |id: Option<Uuid>| id.and_then(|id| self.agents.get(&id).cloned());
+        let decided_by = person(child.decided_by)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
@@ -1959,22 +1959,16 @@ impl RequestProjection<'_> {
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
             requester_agent_id: child.requester_agent_id.map(|id| id.to_string()),
-            requester_agent_name: child
-                .requester_agent_id
-                .and_then(|id| self.agents.get(&id).cloned()),
+            requester_agent_name: agent(child.requester_agent_id),
             reviser_agent_id: child.reviser_agent_id.map(|id| id.to_string()),
-            reviser_agent_name: child
-                .reviser_agent_id
-                .and_then(|id| self.agents.get(&id).cloned()),
-            revised_by: child
-                .revised_by
-                .map(|id| person_name(self.names, id))
-                .transpose()?,
+            reviser_agent_name: agent(child.reviser_agent_id),
+            revised_by: person(child.revised_by)?,
             revised_at: child.revised_at.map(wire_time),
             outdated: (child.status == "pending")
                 .then_some(reverses.is_none() && proposal_outdated(child, entry)),
             new_path: child.new_path.clone(),
             new_name: child.new_display_name.clone(),
+            proposed_title: proposed_title.to_owned(),
             clear_name: child.clear_display_name,
             new_summary: child.new_summary.clone(),
             new_content: (self.mode == RequestProjectionMode::Full)
@@ -1985,16 +1979,7 @@ impl RequestProjection<'_> {
             base_version: child.base_version,
             rationale: child.rationale.clone(),
             base_path: child.base_path.clone(),
-            base_name: child.base_path.as_ref().map(|path| {
-                let derived = (child.status == "pending" && path == &entry.path)
-                    .then_some(entry.derived_display_name.as_deref())
-                    .flatten();
-                super::knowledge::display_name_or_derived(
-                    path,
-                    child.base_display_name.as_deref(),
-                    derived,
-                )
-            }),
+            base_name: proposal_base_name(child, entry),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,
             decided_at: child.decided_at.map(wire_time),
@@ -2969,4 +2954,13 @@ pub(super) fn format_decline_reason(
         (Some(label), Some(text)) => Some(format!("{label}: {text}")),
         (label, text) => label.or_else(|| text.map(str::to_owned)),
     }
+}
+
+fn proposal_base_name(child: &proposal::Model, entry: &entry::Model) -> Option<String> {
+    child.base_path.as_ref().map(|path| {
+        let derived = (child.status == "pending" && path == &entry.path)
+            .then_some(entry.derived_display_name.as_deref())
+            .flatten();
+        super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref(), derived)
+    })
 }

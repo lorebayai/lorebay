@@ -82,11 +82,21 @@ pub(super) fn proposal_before(
     }
     let old = change_baseline(child, entry, versions);
     Some(KnowledgeProposalBefore {
-        name: display_name_or_derived(old.path, old.display_name, old.derived_display_name),
+        name: baseline_name(child.status == "pending", &old),
         path: old.path.to_owned(),
         summary: old.summary.to_owned(),
         rule: old.rule,
     })
+}
+
+fn baseline_name(pending: bool, old: &ChangeBaseline<'_>) -> String {
+    if pending {
+        display_name_or_derived(old.path, old.display_name, old.derived_display_name)
+    } else {
+        old.display_name
+            .map(str::to_owned)
+            .unwrap_or_else(|| derive_knowledge_title(old.path, Some(old.body)))
+    }
 }
 
 fn build_difference<'a>(
@@ -206,16 +216,12 @@ fn change_difference<'a>(
     } else {
         child.new_display_name.as_deref().or(old.display_name)
     };
-    let old_name = display_name_or_derived(old.path, old.display_name, old.derived_display_name);
+    let old_name = baseline_name(child.status == "pending", &old);
     let new_summary = child.new_summary.as_deref().unwrap_or(old.summary);
     let new_body = child.new_content.as_deref().unwrap_or(old.body);
-    let new_name = new_display_name.map(str::to_owned).unwrap_or_else(|| {
-        if child.status == "pending" {
-            derive_knowledge_title(new_path, Some(new_body))
-        } else {
-            display_name_or_derived(new_path, None, None)
-        }
-    });
+    let new_name = new_display_name
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(new_path, Some(new_body)));
     let new_rule = child.new_rule.unwrap_or(old.rule);
     let rule_change = old.rule || new_rule;
 

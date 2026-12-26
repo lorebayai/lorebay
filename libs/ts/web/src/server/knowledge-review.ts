@@ -135,6 +135,7 @@ export function namesOf(
     | "base_name_explicit"
     | "new_path"
     | "new_name"
+    | "proposed_title"
     | "clear_name"
     | "target"
   >,
@@ -148,7 +149,9 @@ export function namesOf(
     item.clear_name === true ||
     (!item.new_name && proposedPath !== basePath && !item.base_name_explicit);
   const newName =
-    item.new_name ?? (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+    item.proposed_title ||
+    item.new_name ||
+    (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
   return { basePath, baseName, proposedPath, newName };
 }
 

@@ -858,6 +858,30 @@ async fn assert_derived_title_rules(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(kept.name, "Custom VAT note");
+    let back = rename_entry(state, person, "prices-include-vat", kept.version.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(back.name, "Custom VAT note");
+    let back_v = back.version.unwrap();
+    let cleared = set_name(state, person, DisplayNameChange::Clear, back_v)
+        .await
+        .unwrap();
+    assert_eq!(cleared.name, "Prices include VAT");
+    assert_eq!(cleared.version, Some(back_v));
+    let unicode = create(state, person, "straße", "Road note", "# STRASSE\nRoad.")
+        .await
+        .unwrap();
+    assert_eq!(unicode.name, "STRASSE");
+    let cr = create(
+        state,
+        person,
+        "vat-note",
+        "Tax note",
+        "# Vat NOTE\rTax note",
+    )
+    .await
+    .unwrap();
+    assert_eq!(cr.name, "Vat NOTE");
 }
 
 fn no_filters() -> KnowledgeFilters {
