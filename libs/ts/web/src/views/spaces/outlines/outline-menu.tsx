@@ -12,12 +12,14 @@ import css from "./outline-menu.module.css";
 
 export function OutlineActionMenu({
   label,
+  recordId,
   title,
   context,
   skipFocusReturn,
   children,
 }: {
   label: string;
+  recordId?: string;
   title: ReactNode;
   context?: ReactNode;
   skipFocusReturn?: () => boolean;
@@ -37,6 +39,7 @@ export function OutlineActionMenu({
             variant="ghost"
             icon={Ellipsis}
             label={label}
+            data-testid={recordId ? `outline-actions-${recordId}` : undefined}
           />
         }
       />

@@ -59,6 +59,8 @@ pub(crate) struct RulesAnswer {
 pub(crate) struct RuleListItem {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     path: String,
     name: String,
     share: u64,
@@ -69,6 +71,7 @@ impl From<KnowledgeRuleListItem> for RuleListItem {
         Self {
             id: item.id,
             key: item.key,
+            short_link: item.short_link,
             path: item.path,
             name: item.name,
             share: item.share,

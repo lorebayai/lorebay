@@ -17,6 +17,7 @@ use crate::constants::{
     AGENTS_DIR, AGENTS_FILE, AGENTS_LOCK, CLI_CREDENTIALS, CLI_TIMEOUT, CLI_USAGE,
     CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
 };
+use crate::http::DiscoveredCommand;
 
 use crate::error::{Failure, Result};
 
@@ -51,6 +52,9 @@ pub(crate) struct CliSignIn {
     pub namespace: String,
     pub namespace_id: String,
     pub surfaces: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[builder(default = Vec::new())]
+    pub commands: Vec<DiscoveredCommand>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub device: Option<String>,
@@ -312,7 +316,26 @@ impl Saved {
     }
 }
 
+impl CliSignIn {
+    pub fn lists_command(&self, group: &str, verb: &str) -> bool {
+        command_listed(&self.commands, group, verb)
+    }
+}
+
+fn command_listed(commands: &[DiscoveredCommand], group: &str, verb: &str) -> bool {
+    commands
+        .iter()
+        .any(|command| command.group == group && command.verb == verb)
+}
+
 impl SignIn {
+    pub fn lists_command(&self, group: &str, verb: &str) -> bool {
+        match &self.credential {
+            Credential::Agent(agent) => command_listed(&agent.discovery.commands, group, verb),
+            Credential::Person(person) => person.lists_command(group, verb),
+        }
+    }
+
     pub fn lists(&self, surface: &str) -> bool {
         self.surfaces.iter().any(|listed| listed == surface)
     }

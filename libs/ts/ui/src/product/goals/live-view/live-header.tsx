@@ -309,6 +309,7 @@ function LiveHeaderTools({
       icon={Ellipsis}
       label={menuLabel}
       data-live-menu=""
+      data-testid="live-menu"
     />
   );
   const copyLink = () => {
@@ -332,7 +333,11 @@ function LiveHeaderTools({
           trigger={trigger}
           actions={
             <>
-              <PhoneSheetAction icon={Copy} onClick={copyLink}>
+              <PhoneSheetAction
+                icon={Copy}
+                onClick={copyLink}
+                data-testid="live-copy-link"
+              >
                 {t("ui.goals.liveHeader.copyLink")}
               </PhoneSheetAction>
               <PhoneSheetAction onClick={onHistory}>
@@ -347,6 +352,7 @@ function LiveHeaderTools({
                 <PhoneSheetAction
                   icon={extraAction.icon}
                   onClick={extraAction.run}
+                  data-testid="live-extra-action"
                 >
                   <span>{extraAction.label}</span>
                 </PhoneSheetAction>
@@ -361,14 +367,17 @@ function LiveHeaderTools({
             <MenuItem onClick={onHistory}>
               {t("ui.goals.liveHeader.history")}
             </MenuItem>
-            <MenuItem onClick={copyLink}>
+            <MenuItem onClick={copyLink} data-testid="live-copy-link">
               {t("ui.goals.liveHeader.copyLink")}
             </MenuItem>
             {togglePaused && (
               <MenuItem onClick={togglePaused}>{pauseLabel}</MenuItem>
             )}
             {extraAction && (
-              <MenuItem onClick={extraAction.run}>
+              <MenuItem
+                onClick={extraAction.run}
+                data-testid="live-extra-action"
+              >
                 {extraAction.icon && <Icon icon={extraAction.icon} />}
                 <span>{extraAction.label}</span>
               </MenuItem>
@@ -467,7 +476,7 @@ function GoalHeading({
                 setPursuitOpen(event.currentTarget.open);
               }}
             >
-              <summary>
+              <summary data-testid="live-pursuit-plan">
                 {t("ui.goals.liveHeader.pursuitAndPlan")}{" "}
                 <Icon icon={ChevronDown} />
               </summary>
@@ -565,6 +574,7 @@ function GoalHeading({
                           variant={"ink"}
                           render={<button type="button" />}
                           className={local.planLink}
+                          data-testid="live-open-plan"
                           onClick={() => {
                             onPlan();
                           }}

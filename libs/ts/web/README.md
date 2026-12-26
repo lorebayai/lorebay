@@ -92,6 +92,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
 | `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
+| `goalOutlines` | `views/spaces/outlines/goal-live-view/` |
 | `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
 | `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |

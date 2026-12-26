@@ -107,7 +107,10 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     assert_eq!(live_task["target"]["id"], expected.alice_task["task_id"]);
     assert_eq!(live_task["target"]["key"], expected.alice_task["key"]);
     assert_eq!(live_task["target"]["name"], "Agent task");
-    assert_eq!(live_task["target"]["short_link"], Value::Null);
+    assert_eq!(
+        live_task["target"]["short_link"],
+        expected.alice_task["short_link"]
+    );
     assert_eq!(live_task["space"]["name"], "Visible Space");
 
     let live_file = items

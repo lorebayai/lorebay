@@ -594,7 +594,10 @@ function FeedScenario({
     request &&
     spaceRequestAuthority(linkSession, request, state, inheritedReader);
   const own = authority?.own;
-  const held = request && heldSpaceRequest(linkSession, request, profile.name);
+  const held =
+    request &&
+    authority &&
+    heldSpaceRequest(linkSession, request, authority.access);
   const canDecide =
     authority?.canAct &&
     !state.startsWith("read-only") &&

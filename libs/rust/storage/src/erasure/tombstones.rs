@@ -8,7 +8,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, Statement,
+    QueryOrder, QuerySelect, Set, Statement, TryInsertResult,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -21,8 +21,8 @@ use crate::entity::{
     scope_keys,
 };
 use crate::{
-    Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry, PurgeClass, Scope,
-    ScopeChain, ScopeKind, StorageError, Tombstone,
+    Erasure, ErasureCause, ErasureEntryParts, ErasureParts, ErasureRecord, ErasureRegistry,
+    PurgeClass, Scope, ScopeChain, ScopeKind, StorageError, Tombstone,
 };
 
 const TOMBSTONE_ORDER_LOCK: i64 = 0x4c4f_5245_544f_4d42;
@@ -37,27 +37,21 @@ pub(super) struct TombstoneStamp {
     pub(super) created_at: DateTimeWithTimeZone,
 }
 
-/// Records permanent tombstones and purges in the caller's write; unregistered parts or pairs return `InvalidScope`.
+/// Records permanent tombstones and purges, or replay parts alone, in the caller's write.
 /// `TooLarge` when the journal entry's upper bound exceeds `JOURNAL_ENTRY_MAX_BYTES`; roll back on error.
-pub async fn erase<C: ConnectionTrait>(
+pub async fn erase<'a, C: ConnectionTrait>(
     tx: &C,
     registry: &ErasureRegistry,
     erasures: &[Erasure],
-    parts: &ErasureParts,
+    parts: impl Into<ErasureEntryParts<'a>>,
 ) -> Result<ErasureRecord, StorageError> {
-    validate(erasures, registry, parts)?;
-    let now = erasure_time(tx).await?;
-    let entry_id = Uuid::now_v7();
-    erasure_entries::Entity::insert(erasure_entries::ActiveModel {
-        id: Set(entry_id),
-        parts: Set(serde_json::to_value(parts).map_err(anyhow::Error::from)?),
-        journaled_at: Set(None),
-        created_at: Set(now),
-    })
-    .exec(tx)
-    .await
-    .map_err(database_error)?;
-    check_entry_size(tx, entry_id, now, erasures).await?;
+    let (entry_id, now) = insert_entry(tx, registry, erasures, parts.into()).await?;
+    if erasures.is_empty() {
+        return Ok(ErasureRecord {
+            entry_id,
+            tombstone_ids: Vec::new(),
+        });
+    }
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
     lock_erasure_scopes(tx, ordered.iter().map(|erasure| erasure.scope), false).await?;
@@ -102,6 +96,50 @@ pub async fn erase<C: ConnectionTrait>(
             })
             .collect::<Result<_, _>>()?,
     })
+}
+
+async fn insert_entry(
+    tx: &impl ConnectionTrait,
+    registry: &ErasureRegistry,
+    erasures: &[Erasure],
+    entry: ErasureEntryParts<'_>,
+) -> Result<(Uuid, DateTimeWithTimeZone), StorageError> {
+    let (id, parts) = match entry {
+        ErasureEntryParts::New(parts) => (Uuid::now_v7(), parts),
+        ErasureEntryParts::Replay { id, parts } if erasures.is_empty() => (id, parts),
+        ErasureEntryParts::Replay { .. } => {
+            return Err(StorageError::InvalidScope(
+                "a replay entry cannot have scopes".into(),
+            ));
+        }
+    };
+    validate(erasures, registry, parts)?;
+    let now = erasure_time(tx).await?;
+    check_entry_size(id, now, erasures, parts)?;
+    let insert = erasure_entries::Entity::insert(erasure_entries::ActiveModel {
+        id: Set(id),
+        parts: Set(serde_json::to_value(parts).map_err(anyhow::Error::from)?),
+        journaled_at: Set(None),
+        created_at: Set(now),
+    });
+    if matches!(entry, ErasureEntryParts::Replay { .. }) {
+        let result = insert
+            .on_conflict(
+                OnConflict::column(erasure_entries::Column::Id)
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .try_insert()
+            .exec(tx)
+            .await
+            .map_err(database_error)?;
+        if matches!(result, TryInsertResult::Empty) {
+            return Err(StorageError::Corrupt);
+        }
+    } else {
+        insert.exec(tx).await.map_err(database_error)?;
+    }
+    Ok((id, now))
 }
 
 /// Holds the named scopes against new tombstones until this write commits.
@@ -382,13 +420,13 @@ fn validate(
     registry: &ErasureRegistry,
     parts: &ErasureParts,
 ) -> Result<(), StorageError> {
-    if erasures.is_empty()
+    if (erasures.is_empty() && parts.is_empty())
         || erasures
             .iter()
             .any(|erasure| erasure.scope.kind == ScopeKind::Export)
     {
         return Err(StorageError::InvalidScope(
-            "erasure requires tenant, account, space, record, file, version or personal_context scopes"
+            "erasure requires parts or supported scopes, and cannot include export scopes"
                 .to_owned(),
         ));
     }
@@ -410,6 +448,10 @@ fn validate(
             "personal_context erasure requires Core's part".to_owned(),
         ));
     }
+    validate_parts(registry, parts)
+}
+
+fn validate_parts(registry: &ErasureRegistry, parts: &ErasureParts) -> Result<(), StorageError> {
     for name in parts.keys() {
         if !registry
             .functions
@@ -592,7 +634,16 @@ async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone,
     Ok(cutoff.map_or(now, |cutoff| Ord::max(now, cutoff)))
 }
 
-async fn sample_tombstone_clock(
+pub(super) async fn sample_tombstone_clock(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    match try_erasure_clock(tx).await? {
+        Some(now) => Ok(Some(now)),
+        None => oldest_open_erasure(tx).await,
+    }
+}
+
+async fn try_erasure_clock(
     tx: &impl ConnectionTrait,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
     if tx.get_database_backend() != DbBackend::Postgres {
@@ -608,13 +659,9 @@ async fn sample_tombstone_clock(
         .await
         .map_err(database_error)?
         .ok_or(StorageError::Corrupt)?;
-    match row
-        .try_get::<Option<DateTimeUtc>>("", "now")
-        .map_err(database_error)?
-    {
-        Some(now) => Ok(Some(now.into())),
-        None => oldest_open_erasure(tx).await,
-    }
+    row.try_get::<Option<DateTimeUtc>>("", "now")
+        .map(|now| now.map(Into::into))
+        .map_err(database_error)
 }
 
 // Work is bounded but commits are not, so an open erasure's start caps the cutoff.
